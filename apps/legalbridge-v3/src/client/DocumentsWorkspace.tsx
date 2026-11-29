@@ -77,7 +77,9 @@ interface EventRow {
 interface StatementShares {
   conditionId: number; conditionNo: string | null;
   payee: { partyId: number; name: string; sharePpm: number } | null;
-  shares: Array<{ partyId: number; name: string; sharePpm: number; netMinor: number }>;
+  shares: Array<{ partyId: number; name: string; sharePpm: number; netMinor: number;
+                  /** 許諾者経由で預かって分配する分（許諾者の行だけ）。 */
+                  via?: Array<{ partyId: number; partyName: string; sharePpm: number }> }>;
 }
 
 /**
@@ -87,11 +89,12 @@ interface StatementShares {
 function PayeePicker(
   { shares, value, onChange }: { shares: StatementShares[]; value: number | null; onChange: (id: number | null) => void }
 ) {
-  const people = new Map<number, { name: string; pct: string[]; net: number }>();
+  const people = new Map<number, { name: string; pct: string[]; net: number; via: Set<string> }>();
   for (const c of shares) {
     for (const x of c.shares) {
-      const cur = people.get(x.partyId) ?? { name: x.name, pct: [], net: 0 };
+      const cur = people.get(x.partyId) ?? { name: x.name, pct: [], net: 0, via: new Set<string>() };
       cur.pct.push(`${x.sharePpm / 10000}%`); cur.net += x.netMinor;
+      for (const v of x.via ?? []) cur.via.add(v.partyName);
       people.set(x.partyId, cur);
     }
   }
@@ -101,7 +104,7 @@ function PayeePicker(
       <select value={value ?? ""} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
         <option value="">— 受取人を選ぶ —</option>
         {[...people.entries()].map(([id, p]) => (
-          <option key={id} value={id}>{p.name}（{p.pct.join("・")}） {money(p.net)}</option>
+          <option key={id} value={id}>{p.name}（{p.pct.join("・")}{p.via.size ? `。${[...p.via].join("・")}分を含む` : ""}） {money(p.net)}</option>
         ))}
       </select>
       <small className="faint">

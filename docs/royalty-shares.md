@@ -53,6 +53,21 @@ Excel（従来の手計算）は明細行ごとに切り捨て（全体額はこ
 
 条件の画面から直接出す道（`/conditions/:id/statement-documents`。OUT 条件向け）も `payeePartyId` を受ける。
 
+### 3.1.1 許諾者経由の取り分（221）
+
+当社から各人に払う条件（`distribution = direct`）で、一部の人の分だけ許諾者（条件の相手先）が受け取って分配する形。
+例：DucQrews（15%）・高沢（15%）・ハーベストバレー（1%。DucQrews から払う）→ ハーベストバレーの行に「許諾者経由」。
+
+- 列：`condition_shares.via_counterparty`（`infra/v3/221_share_via_counterparty.sql`。`catchup_schema.sql` にも入っている）。
+- 払う先の取り分は `royalty/shares.ts` の `payeeShares`：経由の行を相手先の行に足す（相手先が取り分に入っていなければ、経由の分だけで相手先の行を作る）。
+  試算の `shares`・受取人の選択・計算書（`statement-service.ts`）・受取人のそろい具合（`payee-coverage.ts`）・入金からの精算（`receipt-settle.ts`）がこれを使う。
+  経由の人は受取人に選べない（「許諾者の計算書に入ります」）。全員が経由なら、許諾者から分配と同じく相手先 1 枚（受取人を選ばなくてよい）。
+- 計算書の紙：許諾者宛ての行に `viaNote`、備考に「※ 許諾料には、許諾者から分配いただく分（許諾料全体のうち ハーベストバレー 6.25%）を含みます。」。
+  100%（全員が経由）なら料率の欄に取り分を掛けない。
+- 条件書の備考：「分配：ハーベストバレー分は許諾者から、ほかは被許諾者から直接分配」（全員が経由なら「分配：許諾者から分配」）。
+  許諾者自身の取り分が無い条件（高沢＋ハーベストバレーなど）でも「取り分 0%」と書かず、警告も出さない。
+- 入れる画面：条件明細の「許諾料の分配」と、作品のまとめて直す・文書の対象著作物の表の取り分（当社から直接分配のときだけ「許諾者経由」の列が出る）。
+
 ### 3.2 条件書（出版等利用許諾条件書）
 
 - 相手先（代表）宛ての条件書：作品の行の下（許諾期間・備考と同じ行）に「共同著作 作家B 66.67%・作家C 33.33%」が出る（`pub-terms.ts` の `sharesText`。代表が分配なら「代表が分配：」を付す。紙と電子で按分が違えば「紙：…／電子：…」）。料率の欄は全体の料率のまま。
@@ -63,7 +78,8 @@ Excel（従来の手計算）は明細行ごとに切り捨て（全体額はこ
 
 ```
 v3.condition_shares (id, condition_id → conditions, party_id → parties,
-                     share_ppm 1..1000000, sort_order, note)   UNIQUE (condition_id, party_id)
+                     share_ppm 1..1000000, sort_order, note,
+                     via_counterparty boolean DEFAULT false)   UNIQUE (condition_id, party_id)   -- via は 221
 v3.statements.payee_party_id → parties   （空＝条件の相手先）
 v3.statements.share_ppm                  （空＝100%）
 UNIQUE INDEX statements_document_condition_payee_uq (document_id, condition_id, COALESCE(payee_party_id, 0))

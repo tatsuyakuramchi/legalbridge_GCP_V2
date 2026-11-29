@@ -39,7 +39,7 @@ interface CondEdit { ratePpm?: number; shares?: ShareEdit[]; distribution?: Dist
 
 /** 保留中の台帳の変更（POST /work-matrix/apply にそのまま渡す形）。文書の下書き保存・決定で当てる。 */
 export interface LedgerPending {
-  conditions: Array<{ id: number; ratePpm?: number; shares?: Array<{ partyId: number; sharePpm: number; note: string | null }>; distribution?: Distribution }>;
+  conditions: Array<{ id: number; ratePpm?: number; shares?: Array<{ partyId: number; sharePpm: number; note: string | null; viaCounterparty?: boolean }>; distribution?: Distribution }>;
   works: Array<{ id: number; copyrightNotice?: string; thirdPartyRights?: string | null }>;
   mode: "revise" | "correct";
   effectiveFrom: string | null;
@@ -194,7 +194,7 @@ export function PubTitlesTable({ rows, seed, pending, onClose, onApply, onLedger
     const body = {
       conditions: ledgerChanges.map((x) => ({
         id: x.id, ...(x.ratePpm !== undefined ? { ratePpm: x.ratePpm } : {}),
-        ...(x.shares ? { shares: x.shares.map((v) => ({ partyId: v.partyId, sharePpm: v.sharePpm, note: v.note })) } : {}),
+        ...(x.shares ? { shares: x.shares.map((v) => ({ partyId: v.partyId, sharePpm: v.sharePpm, note: v.note, ...(v.viaCounterparty ? { viaCounterparty: true } : {}) })) } : {}),
         ...(x.distribution ? { distribution: x.distribution } : {})
       })),
       works: workChanges, mode, effectiveFrom: effectiveFrom || null, creditFrom: todayStr(), reason: reason.trim()
@@ -219,7 +219,7 @@ export function PubTitlesTable({ rows, seed, pending, onClose, onApply, onLedger
       onLedgerPending({
         conditions: ledgerChanges.map((x) => ({
           id: x.id, ...(x.ratePpm !== undefined ? { ratePpm: x.ratePpm } : {}),
-          ...(x.shares ? { shares: x.shares.map((v) => ({ partyId: v.partyId, sharePpm: v.sharePpm, note: v.note })) } : {}),
+          ...(x.shares ? { shares: x.shares.map((v) => ({ partyId: v.partyId, sharePpm: v.sharePpm, note: v.note, ...(v.viaCounterparty ? { viaCounterparty: true } : {}) })) } : {}),
           ...(x.distribution ? { distribution: x.distribution } : {})
         })),
         works: workChanges, mode, effectiveFrom: effectiveFrom || null, reason: reason.trim(),

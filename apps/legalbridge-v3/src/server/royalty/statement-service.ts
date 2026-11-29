@@ -29,7 +29,7 @@ export const unitBasisNote = (x: { copies: number; exempt: number; pct: number |
 const laterExemptNote = (x: { copies: number; exempt: number; pct: number | null }, gross: number) =>
   `報告額 ¥${Math.round(gross).toLocaleString("ja-JP")} ×（${x.copies.toLocaleString("ja-JP")}部 − 非加算 ${
     x.exempt.toLocaleString("ja-JP")}部${x.pct ? `（${x.pct}%）` : ""}）÷ ${x.copies.toLocaleString("ja-JP")}部`;
-import { allocateShares, loadDistribution, loadShares, pickShare, type ConditionShareRow } from "./shares.js";
+import { allocateShares, loadDistribution, loadShares, payeeShares, pickShare, viaText, type PayeeShareRow } from "./shares.js";
 import { rootAgreementJoin } from "../conditions/contracts.js";
 
 export interface CalculationInput {
@@ -148,8 +148,11 @@ export interface CalculationPreview {
    * （全体を取り分で割ったもの）。受取人を選んで試算したときは、fee・payment・
    * amounts・events がその受取人の額になり、whole に割る前の全体が入る。
    */
-  shares: Array<{ partyId: number; name: string; kind: string | null; sharePpm: number; netMinor: number }> | null;
-  payee: { partyId: number; name: string; sharePpm: number } | null;
+  shares: Array<{ partyId: number; name: string; kind: string | null; sharePpm: number; netMinor: number;
+                  /** 許諾者経由で預かって分配する分（許諾者の行だけ）。 */
+                  via?: Array<{ partyId: number; partyName: string; sharePpm: number }> }> | null;
+  payee: { partyId: number; name: string; sharePpm: number;
+           via?: Array<{ partyId: number; partyName: string; sharePpm: number }> } | null;
   whole: { grossMinor: number; netMinor: number } | null;
 }
 
@@ -821,14 +824,25 @@ export class RoyaltyStatementService {
       }
       return whole;
     }
-    const ppm = shares.map((x) => x.sharePpm);
+    // 当社が払う先ごとの取り分。許諾者経由（221）の行は相手先（許諾者）の分に足す。
+    const cpRow = condition.counterpartyId === null ? undefined : (await client.query(
+      "SELECT id, name, kind FROM parties WHERE id = $1", [condition.counterpartyId])).rows[0] as
+      { id: number; name: string; kind: string | null } | undefined;
+    const cp = cpRow ?? null;
+    const payable = payeeShares(shares, cp ? { id: Number(cp.id), name: String(cp.name ?? ""), kind: cp.kind } : null);
+    const viaParties = payable.flatMap((x) => x.via);
+    const ppm = payable.map((x) => x.sharePpm);
     const netByShare = allocateShares(whole.amounts.netMinor, ppm);
-    whole.shares = shares.map((x, i) => ({
-      partyId: x.partyId, name: x.partyName, kind: x.partyKind, sharePpm: x.sharePpm, netMinor: netByShare[i]
+    whole.shares = payable.map((x, i) => ({
+      partyId: x.partyId, name: x.partyName, kind: x.partyKind, sharePpm: x.sharePpm, netMinor: netByShare[i],
+      ...(x.via.length ? { via: x.via } : {})
     }));
-    const share = options.requirePayee || input.payeePartyId ? pickShare(shares, input.payeePartyId) : null;
+    // 全員が許諾者経由（払う先が許諾者 1 者で 100%）なら、許諾者から分配と同じく相手先 1 枚。受取人は選ばなくてよい。
+    const onlyCounterparty = payable.length === 1 && cp && payable[0]!.partyId === Number(cp.id);
+    if (onlyCounterparty && !input.payeePartyId) return whole;
+    const share = options.requirePayee || input.payeePartyId ? pickShare(payable, input.payeePartyId, viaParties) : null;
     if (!share) return whole;
-    return this.forPayee(client, whole, shares, share, condition);
+    return this.forPayee(client, whole, payable, share, condition);
   }
 
   /**
@@ -836,7 +850,7 @@ export class RoyaltyStatementService {
    * 受取人の源泉（個人かどうか・非居住者か）を当てる。明細の行も同じ比で割る。
    */
   private async forPayee(
-    client: Queryable, whole: CalculationPreview, shares: ConditionShareRow[], share: ConditionShareRow,
+    client: Queryable, whole: CalculationPreview, shares: PayeeShareRow[], share: PayeeShareRow,
     condition: Awaited<ReturnType<RoyaltyStatementService["loadCondition"]>>
   ): Promise<CalculationPreview> {
     const currency = whole.condition.currency;
@@ -860,7 +874,7 @@ export class RoyaltyStatementService {
       actual_ex_tax: net,
       tax_amount: taxAmount,
       total_inc_tax: net + taxAmount,
-      formula_breakdown: `${whole.fee.formula_breakdown} ／ 取り分 ${pct}%（${share.partyName}）= ${net}`
+      formula_breakdown: `${whole.fee.formula_breakdown} ／ 取り分 ${pct}%（${share.partyName}${share.via.length ? `。うち ${viaText(share.via)} は許諾者から分配` : ""}）= ${net}`
     };
     // 源泉は受取人で決まる（条件の相手先ではなく）。
     const p = (await client.query(
@@ -886,7 +900,8 @@ export class RoyaltyStatementService {
       payment: { ...payment, withholdingEnabled, withholdingParty: payeeParty },
       amounts: { grossMinor, netMinor, taxMinor: toMinor(taxAmount, currency), agOffsetMinor, mgTopupMinor },
       events,
-      payee: { partyId: share.partyId, name: share.partyName, sharePpm: share.sharePpm },
+      payee: { partyId: share.partyId, name: share.partyName, sharePpm: share.sharePpm,
+               ...(share.via.length ? { via: share.via } : {}) },
       whole: { grossMinor: whole.amounts.grossMinor, netMinor: whole.amounts.netMinor }
     };
   }

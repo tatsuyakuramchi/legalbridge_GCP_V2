@@ -17,7 +17,9 @@ import { roundToMillion, sharePpmFromEffective } from "../server/works/share-mat
  *   4. 理由を入れて「確かめる」（試算。何も変えない）→「この内容で変更する」
  */
 
-export type ShareEdit = { partyId: number; partyName: string; sharePpm: number; note: string | null };
+export type ShareEdit = { partyId: number; partyName: string; sharePpm: number; note: string | null;
+  /** 許諾者経由で払う（当社から直接分配の条件で、この人の分だけ許諾者が預かって分配する）。 */
+  viaCounterparty?: boolean };
 export type Distribution = "direct" | "representative";
 interface CondEdit {
   name?: string; ratePpm?: number; shares?: ShareEdit[]; distribution?: Distribution;
@@ -54,13 +56,14 @@ const toPpm = (text: string): number | null => {
 };
 /** 取り分の表示。料率が分かれば実質料率（料率 × 取り分）も添える。 */
 const sharesText = (s: ShareEdit[], ratePpm?: number | null) => (s.length
-  ? s.map((x) => `${x.partyName} ${pct(x.sharePpm)}${ratePpm ? `（実質 ${pct(Math.round((ratePpm * x.sharePpm) / 1_000_000))}）` : ""}${x.note ? `［${x.note}］` : ""}`).join(" ／ ")
+  ? s.map((x) => `${x.partyName} ${pct(x.sharePpm)}${ratePpm ? `（実質 ${pct(Math.round((ratePpm * x.sharePpm) / 1_000_000))}）` : ""}${x.viaCounterparty ? "［許諾者経由］" : ""}${x.note ? `［${x.note}］` : ""}`).join(" ／ ")
   : "（取り分なし＝相手先に全額）");
 /** 表のセル：取り分があれば頭に分配方法を付ける。 */
 export const withDist = (s: ShareEdit[], d: Distribution, ratePpm?: number | null) =>
   (s.length ? `【${DISTRIBUTION_LABEL[d]}】${sharesText(s, ratePpm)}` : sharesText(s, ratePpm));
 export const sameShares = (a: ShareEdit[], b: ShareEdit[]) =>
-  a.length === b.length && a.every((x, i) => x.partyId === b[i]!.partyId && x.sharePpm === b[i]!.sharePpm && (x.note ?? "") === (b[i]!.note ?? ""));
+  a.length === b.length && a.every((x, i) => x.partyId === b[i]!.partyId && x.sharePpm === b[i]!.sharePpm && (x.note ?? "") === (b[i]!.note ?? "")
+    && Boolean(x.viaCounterparty) === Boolean(b[i]!.viaCounterparty));
 const todayStr = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -576,7 +579,9 @@ export function SharesEditor({ cond, initial, conds, ratePpm, distribution, onDo
   const ppm = rows.some((r) => r.by === "eff") && rate
     ? roundToMillion(raw)
     : raw.map((v) => Math.round(v));
-  const typed: ShareEdit[] = rows.map((r, i) => ({ partyId: r.partyId, partyName: r.partyName, sharePpm: ppm[i]!, note: r.note?.trim() || null }));
+  const typed: ShareEdit[] = rows.map((r, i) => ({ partyId: r.partyId, partyName: r.partyName, sharePpm: ppm[i]!, note: r.note?.trim() || null,
+    // 許諾者経由は当社から直接分配のときだけ（許諾者から分配なら全員が許諾者経由）。許諾者その人には付けない。
+    ...(dist === "direct" && r.viaCounterparty && r.partyId !== cond.counterpartyId ? { viaCounterparty: true } : {}) }));
   // 相手先 1 人の 100% だけなら、取り分なし（相手先に全額）と同じ。取り分の行は作らない。
   const list: ShareEdit[] = typed.length === 1 && typed[0]!.partyId === cond.counterpartyId && typed[0]!.sharePpm === 1_000_000 && !typed[0]!.note
     ? [] : typed;
@@ -601,7 +606,8 @@ export function SharesEditor({ cond, initial, conds, ratePpm, distribution, onDo
     <div className="mx-edit mx-pop mx-shares">
       <div className="faint">条件の料率 {rate ? <b>{pct(rate)}</b> : "—"}。取り分（100 分率）か実質料率（料率 × 取り分）のどちらかを入れる</div>
       <table>
-        <thead><tr><th>共著者</th><th>取り分（100 分率）</th><th>実質料率</th><th>表記</th><th></th></tr></thead>
+        <thead><tr><th>共著者</th><th>取り分（100 分率）</th><th>実質料率</th><th>表記</th>
+          {dist === "direct" && <th title="当社から払わず、許諾者が受け取って分配する">許諾者経由</th>}<th></th></tr></thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={r.partyId}>
@@ -614,6 +620,10 @@ export function SharesEditor({ cond, initial, conds, ratePpm, distribution, onDo
                 : <span className="faint">料率なし</span>}</td>
               <td><input value={r.note ?? ""} style={{ width: 120 }} placeholder="例：原案" aria-label={`${r.partyName} の表記`}
                          onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, note: e.target.value } : y)))} /></td>
+              {dist === "direct" && <td style={{ textAlign: "center" }}>{r.partyId === cond.counterpartyId
+                ? <span className="faint">—</span>
+                : <input type="checkbox" checked={Boolean(r.viaCounterparty)} aria-label={`${r.partyName} を許諾者経由で払う`}
+                         onChange={(e) => setRows((x) => x.map((y, j) => (j === i ? { ...y, viaCounterparty: e.target.checked } : y)))} />}</td>}
               <td><button className="linky" onClick={() => setRows((x) => x.filter((_, j) => j !== i))} title="外す">×</button></td>
             </tr>
           ))}
@@ -641,6 +651,11 @@ export function SharesEditor({ cond, initial, conds, ratePpm, distribution, onDo
             当社から直接分配<span className="faint">（共著者等それぞれに当社が支払う。条件書の備考は「分配：被許諾者から直接分配」）</span></label>
           <label className="row" style={{ gap: 4 }}><input type="radio" name={`dist-${cond.id}`} checked={dist === "representative"} onChange={() => setDist("representative")} />
             許諾者から分配<span className="faint">（許諾者が全額を受け取り、共著者等に分配する。備考は「分配：許諾者から分配」）</span></label>
+          {dist === "direct" && typed.some((s) => s.viaCounterparty) && (
+            <span className="faint">許諾者経由（{typed.filter((s) => s.viaCounterparty).map((s) => s.partyName).join("・")}）の分は、当社から払わず
+              {cond.counterpartyName ?? "許諾者"}の計算書・支払に乗せます（{cond.counterpartyName ?? "許諾者"}が分配）。
+              条件書の備考は「分配：{typed.filter((s) => s.viaCounterparty).map((s) => s.partyName).join("・")}分は許諾者から、ほかは被許諾者から直接分配」</span>
+          )}
           {dist === "representative" && !distOk && (
             <span className="faint">相手先（{cond.counterpartyName ?? "許諾者"}）を入れていないので、許諾者は全額を受け取り、全額を共著者等に分配します。
               条件書には許諾者の取り分を書きません（「0%」とは出ません）</span>

@@ -6,7 +6,7 @@ import type { ConditionEventService } from "../conditions/event-service.js";
 import type { PaymentService } from "../payments/service.js";
 import type { StatementIssuer } from "./statement-issue.js";
 import type { RoyaltyReceiptService, Receipt } from "./receipts.js";
-import { loadDistribution, loadShares } from "./shares.js";
+import { loadDistribution, loadShares, payeeShares } from "./shares.js";
 import { WORK_LINEAGE_UP_SQL } from "./ledger-service.js";
 import { ppmToPct } from "./economics.js";
 import { coveringIns } from "./receipts.js";
@@ -203,7 +203,12 @@ export class ReceiptSettleService {
     if (!shares.length) return [];
     // 代表者が分配するなら計算書は相手先 1 枚。
     if ((await loadDistribution(this.database, conditionId)) === "representative") return [];
-    return shares.map((s) => ({ partyId: s.partyId, partyName: s.partyName }));
+    // 許諾者経由（221）の人は相手先（許諾者）の計算書に入る。払う先ごとに 1 人。
+    const cp = (await this.database.query(
+      "SELECT p.id, p.name, p.kind FROM conditions c JOIN parties p ON p.id = c.counterparty_id WHERE c.id = $1", [conditionId]))
+      .rows[0] as { id: number; name: string; kind: string | null } | undefined;
+    return payeeShares(shares, cp ? { id: Number(cp.id), name: String(cp.name ?? ""), kind: cp.kind } : null)
+      .map((s) => ({ partyId: s.partyId, partyName: s.partyName }));
   }
 
   /** 自社製造・自社販売に効く作者：作品（とその元）に付いた in_house の IN 条件（料率・単価）。 */

@@ -10,7 +10,9 @@ import { CHILD_TITLES_SQL, SOURCE_TITLES_SQL, originalWorkTitle, statementProduc
 import { rootAgreementJoin } from "../conditions/contracts.js";
 
 /** 条件の取り分（共著。A-068）。条件書の「共同著作」欄と、受取人宛ての条件書の取り分に出す。 */
-export interface ContextShare { partyId: number; name: string; partyCode: string | null; sharePpm: number }
+export interface ContextShare { partyId: number; name: string; partyCode: string | null; sharePpm: number;
+  /** 許諾者経由で払う（221）。条件書の備考「分配：… 分は許諾者から」に使う。 */
+  viaCounterparty?: boolean }
 
 /**
  * テンプレート変数の供給元になる文脈を、条件・合意・当事者・作品から組み立てる。
@@ -824,7 +826,8 @@ export class DocumentContextRepository {
            JOIN condition_shares s ON s.condition_id = x.id
           GROUP BY w.id
        )
-       SELECT l.wanted_id, s.party_id, p.name, to_jsonb(p) ->> 'party_code' AS party_code, s.share_ppm
+       SELECT l.wanted_id, s.party_id, p.name, to_jsonb(p) ->> 'party_code' AS party_code, s.share_ppm,
+              COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false) AS via
          FROM latest l
          JOIN condition_shares s ON s.condition_id = l.condition_id
          JOIN parties p ON p.id = s.party_id
@@ -832,7 +835,8 @@ export class DocumentContextRepository {
     for (const row of r.rows as Array<Record<string, any>>) {
       const id = Number(row.wanted_id);
       out.set(id, [...(out.get(id) ?? []), {
-        partyId: Number(row.party_id), name: String(row.name ?? ""), partyCode: str(row.party_code), sharePpm: Number(row.share_ppm)
+        partyId: Number(row.party_id), name: String(row.name ?? ""), partyCode: str(row.party_code), sharePpm: Number(row.share_ppm),
+        ...(row.via === true ? { viaCounterparty: true } : {})
       }]);
     }
     return out;

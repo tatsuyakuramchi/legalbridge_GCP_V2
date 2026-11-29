@@ -1,5 +1,6 @@
 import { DomainError } from "../core/errors.js";
 import { usageBundleLines, type BundleLine } from "../documents/royalty-patch.js";
+import { SHARE_TOTAL_PPM, viaText } from "./shares.js";
 import { toMajor, toMinor } from "./economics.js";
 import { unitPriceLabel } from "./usage-type.js";
 import type { CalculationPreview } from "./statement-service.js";
@@ -116,10 +117,13 @@ export function eventBundleLines(preview: CalculationPreview): BundleLine[] {
 }
 
 /** 受取人宛て（共著の取り分）の試算なら、行に取り分を持たせる（額は取り分を掛けたもの）。 */
-function shareOf(preview: CalculationPreview): { sharePct?: number; payeeName?: string } {
-  const p = preview.payee as { name?: string; sharePpm?: number } | null | undefined;
+function shareOf(preview: CalculationPreview): { sharePct?: number; payeeName?: string; viaNote?: string } {
+  const p = preview.payee;
   if (!p || !p.sharePpm) return {};
-  return { sharePct: p.sharePpm / 10000, payeeName: p.name ?? "" };
+  const viaNote = p.via?.length ? viaText(p.via) : undefined;
+  // 許諾者経由で全員分を預かる（100%）なら、取り分は掛けない（「16%×100%」と出さない）。
+  if (p.sharePpm >= SHARE_TOTAL_PPM) return viaNote ? { viaNote } : {};
+  return { sharePct: p.sharePpm / 10000, payeeName: p.name ?? "", ...(viaNote ? { viaNote } : {}) };
 }
 
 /** 出版の利用形態 → 紙に出す媒体名。出版でなければ空。 */

@@ -27,7 +27,9 @@ import { readSublicenseKind, type ConditionUsageType } from "../core/condition-u
 import { upsertCredit } from "./credits.js";
 export { roundToMillion, sharePpmFromEffective } from "./share-math.js";
 
-export interface MatrixShare { partyId: number; partyName: string; sharePpm: number; note: string | null }
+export interface MatrixShare { partyId: number; partyName: string; sharePpm: number; note: string | null;
+  /** 許諾者経由で払う（221）。当社から各人に払う条件のときだけ。 */
+  viaCounterparty?: boolean }
 
 export interface MatrixCondition {
   id: number; conditionNo: string | null; name: string; workId: number;
@@ -69,7 +71,7 @@ export interface MatrixConditionChange {
   termStart?: string | null;
   termEnd?: string | null;
   exclusivity?: "exclusive" | "non_exclusive" | null;
-  shares?: Array<{ partyId: number; sharePpm: number; note?: string | null }>;
+  shares?: Array<{ partyId: number; sharePpm: number; note?: string | null; viaCounterparty?: boolean | null }>;
   /** 分配方法。direct＝当社（被許諾者）から各人に直接、representative＝許諾者（代表者）が受け取って分配。 */
   distribution?: "direct" | "representative";
 }
@@ -366,13 +368,15 @@ export class WorkMatrixService {
           if (touchesShares) {
             // 取り分を直していなければ今の取り分のまま、分配方法だけを替える。
             const shares = c.shares ?? ((await db.query(
-              "SELECT party_id, share_ppm, note FROM condition_shares WHERE condition_id = $1 ORDER BY sort_order, id", [c.id])).rows as any[])
-              .map((s) => ({ partyId: Number(s.party_id), sharePpm: Number(s.share_ppm), note: str(s.note) }));
+              `SELECT party_id, share_ppm, note, COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false) AS via
+                 FROM condition_shares s WHERE condition_id = $1 ORDER BY sort_order, id`, [c.id])).rows as any[])
+              .map((s) => ({ partyId: Number(s.party_id), sharePpm: Number(s.share_ppm), note: str(s.note), viaCounterparty: s.via === true }));
             if (c.distribution !== undefined && !shares.length) {
               throw new DomainError("VALIDATION", "取り分の無い条件には分配方法を付けられません（相手先に全額）。先に共著者と取り分を入れてください");
             }
             const distribution = c.distribution ?? ((str(head.distribution) as "direct" | "representative" | null) ?? null);
-            await writes.replaceShares(target, shares.map((s) => ({ partyId: s.partyId, sharePpm: s.sharePpm, note: s.note ?? null })),
+            await writes.replaceShares(target, shares.map((s) => ({ partyId: s.partyId, sharePpm: s.sharePpm, note: s.note ?? null,
+                                                                     viaCounterparty: s.viaCounterparty === true })),
                                        actor, shares.length ? distribution : null);
           }
           await recordAudit(db, {
@@ -433,7 +437,8 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
         WHERE c.work_id = ANY($1::bigint[]) AND c.kind = 'license' AND c.status IN ('active', 'scheduled')
         ORDER BY c.work_id, c.direction, c.usage_type NULLS LAST, c.condition_no NULLS LAST, c.id`, [ids])).rows as any[];
     const shares = conds.length ? (await db.query(
-      `SELECT s.condition_id, s.party_id, p.name, s.share_ppm, s.note
+      `SELECT s.condition_id, s.party_id, p.name, s.share_ppm, s.note,
+              COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false) AS via
          FROM condition_shares s JOIN parties p ON p.id = s.party_id
         WHERE s.condition_id = ANY($1::bigint[]) ORDER BY s.condition_id, s.sort_order, s.id`,
       [conds.map((c) => Number(c.id))])).rows as any[] : [];
@@ -458,7 +463,8 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
           counterpartyId: int(c.counterparty_id), counterpartyName: str(c.counterparty_name),
           distribution: str(c.distribution),
           shares: shares.filter((s) => Number(s.condition_id) === Number(c.id)).map((s) => ({
-            partyId: Number(s.party_id), partyName: String(s.name), sharePpm: Number(s.share_ppm), note: str(s.note)
+            partyId: Number(s.party_id), partyName: String(s.name), sharePpm: Number(s.share_ppm), note: str(s.note),
+            ...(s.via === true ? { viaCounterparty: true } : {})
           })),
           hasDocument: c.has_document === true, hasEvents: c.has_events === true, hasPayment: c.has_payment === true,
           suggestedName: matrixSuggestedName(String(c.name ?? ""), title, str(c.usage_type), str(c.part_name),

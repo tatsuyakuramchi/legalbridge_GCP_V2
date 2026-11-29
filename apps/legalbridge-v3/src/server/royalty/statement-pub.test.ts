@@ -233,3 +233,14 @@ test("担当者の代わりの事業名：案件の事業区分、案件が無�
   assert.ok(!resolveLegacyVariable("STAFF_UNIT", { owner: { name: "倉持" }, conditions: [{ usageType: "pub_print" }] }));
   assert.equal(resolveLegacyVariable("STAFF_UNIT", { owner: null, conditions: [{ usageType: "pub_print" }] }), "出版事業");
 });
+
+test("許諾者経由（221）：計算書の備考に「許諾者から分配いただく分（…）を含みます」。100% なら料率に取り分を掛けない", async () => {
+  const { shareNoteOf } = await import("../documents/royalty-patch.js");
+  const base = { conditionId: 1, eventId: 1, contractTitle: "", contractNumber: "", conditionName: "", methodLabel: "", salesJpy: 1000,
+                 ratePct: 16, paymentJpy: 160, basisNote: "", payerName: "", intakeCurrency: "" } as unknown as BundleLine;
+  assert.equal(shareNoteOf([{ ...base, viaNote: "合同会社ハーベストバレー 6.25%" }]),
+    "※ 許諾料には、許諾者から分配いただく分（許諾料全体のうち 合同会社ハーベストバレー 6.25%）を含みます。");
+  const both = shareNoteOf([{ ...base, sharePct: 53.125, payeeName: "DucQrews", viaNote: "合同会社ハーベストバレー 6.25%" }]);
+  assert.match(both, /共著の取り分（DucQrews 様 53\.125%）/);
+  assert.match(both, /ハーベストバレー 6\.25%/);
+});

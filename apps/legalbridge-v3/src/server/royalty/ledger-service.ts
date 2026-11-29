@@ -75,7 +75,7 @@ export interface LedgerCondition {
   /** 対象の許諾先（A-063）。この許諾先だけに効く料率。空なら一律（その作品の許諾先すべて）。 */
   targetPartyId?: number | null; targetPartyName?: string | null;
   /** 共著の取り分（A-068）。空なら相手先 1 者に 100%。計算書は受取人ごとに 1 枚。 */
-  shares?: Array<{ partyId: number; name: string; sharePpm: number }>;
+  shares?: Array<{ partyId: number; name: string; sharePpm: number; via?: boolean }>;
   /**
    * 算定の基礎の価格（list 本体価格／supply 卸値／receipts 受領額）。紙出版で receipts 以外なら、
    * 報告は 部数・非加算部数・基準価格 で入れ、（部数 − 非加算部数）× 基準価格 × 料率 で計算する。
@@ -650,13 +650,15 @@ export class RoyaltyLedgerService {
 
       // 共著の取り分（A-068）。回の画面で受取人を選ばせるために条件に添える。
       const shareRows = ids.length ? (await q.query(
-        `SELECT s.condition_id, s.party_id, p.name, s.share_ppm
+        `SELECT s.condition_id, s.party_id, p.name, s.share_ppm,
+                COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false) AS via
            FROM condition_shares s JOIN parties p ON p.id = s.party_id
           WHERE s.condition_id = ANY($1::bigint[]) ORDER BY s.sort_order, s.id`, [ids])).rows as any[] : [];
       const conditions: LedgerCondition[] = rows.map((c) => ({
         id: Number(c.id), conditionNo: str(c.condition_no), name: String(c.name),
         shares: shareRows.filter((x) => Number(x.condition_id) === Number(c.id))
-          .map((x) => ({ partyId: Number(x.party_id), name: String(x.name), sharePpm: Number(x.share_ppm) })),
+          .map((x) => ({ partyId: Number(x.party_id), name: String(x.name), sharePpm: Number(x.share_ppm),
+                         ...(x.via === true ? { via: true } : {}) })),
         usageType: str(c.usage_type), usageLabel: c.usage_type ? conditionUsageLabel(c.usage_type) : "利用形態なし",
         workId: int(c.work_id), workTitle: str(c.work_title),
         agreementId: int(c.agreement_id), agreementNo: str(c.agreement_no),
