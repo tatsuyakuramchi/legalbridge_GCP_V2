@@ -420,6 +420,11 @@ export interface BundleLine {
   sharePct?: number | null;
   /** 受取人の名前（取り分の説明に出す）。 */
   payeeName?: string | null;
+  /**
+   * 受取人（許諾者）が預かって分配する分（221 許諾者経由）。「合同会社ハーベストバレー 6.25%」。
+   * sharePct にはこの分も入っている。備考に「うち … は許諾者から分配」と出す。
+   */
+  viaNote?: string | null;
 }
 
 export function bundleLinesFrom(source: Data): BundleLine[] {
@@ -434,6 +439,7 @@ export function bundleLinesFrom(source: Data): BundleLine[] {
     ratePct: num(row.ratePct),
     sharePct: row.sharePct === undefined || row.sharePct === null || row.sharePct === "" ? null : num(row.sharePct),
     payeeName: row.payeeName === undefined || row.payeeName === null ? null : String(row.payeeName),
+    viaNote: row.viaNote === undefined || row.viaNote === null || row.viaNote === "" ? null : String(row.viaNote),
     paymentJpy: num(row.paymentJpy),
     basisNote: String(row.basisNote ?? ""),
     payerName: String(row.payerName ?? ""),
@@ -799,7 +805,8 @@ function spanLabel(keys: number[]): string {
   const from = monthLabelOf(ks[0]), to = monthLabelOf(ks[ks.length - 1]);
   return from === to ? from : `${from}〜${to}`;
 }
-const pctText = (value: number) => `${Math.round(value * 100) / 100}%`;
+// 取り分は百万分率で持つので、第4位まで出せば切れない（53.125%・6.25%）。
+const pctText = (value: number) => `${Math.round(value * 10000) / 10000}%`;
 /** 料率の欄。共著の取り分を掛けた行は「15%×20%」（報告売上 × 料率 × 取り分 ＝ 許諾料）。 */
 const rateText = (l: BundleLine) => {
   // 単価 × 部数の条件は料率を掛けない（0% とは出さない）。
@@ -813,11 +820,17 @@ const rateText = (l: BundleLine) => {
  */
 export function shareNoteOf(lines: BundleLine[]): string {
   const shared = lines.filter((l) => l.sharePct);
-  if (!shared.length) return "";
+  if (!shared.length && !lines.some((l) => l.viaNote)) return "";
   const pcts = [...new Set(shared.map((l) => pctText(Number(l.sharePct))))];
   const who = [...new Set(shared.map((l) => String(l.payeeName ?? "").trim()).filter(Boolean))];
   const label = `${who.length === 1 ? `${who[0]} 様 ` : ""}${pcts.join("・")}`;
-  return `※ 許諾料は、報告売上 × 料率 に共著の取り分（${label}）を掛けた額です（料率の欄の「×${pcts.join("・×")}」が取り分）。`;
+  const vias = [...new Set(lines.map((l) => String(l.viaNote ?? "").trim()).filter(Boolean))];
+  const head = shared.length
+    ? `※ 許諾料は、報告売上 × 料率 に共著の取り分（${label}）を掛けた額です（料率の欄の「×${pcts.join("・×")}」が取り分）。`
+    : "";
+  // 許諾者経由（221）：許諾者が預かって分配する分を含むことを書く。
+  const via = vias.length ? `※ 許諾料には、許諾者から分配いただく分（許諾料全体のうち ${vias.join("／")}）を含みます。` : "";
+  return [head, via].filter(Boolean).join("\n");
 }
 
 /**

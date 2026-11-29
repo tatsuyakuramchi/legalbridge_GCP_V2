@@ -84,6 +84,8 @@ export interface ConditionShare {
   sharePpm: number;
   sortOrder: number;
   note: string | null;
+  /** 許諾者経由で払う（221）。当社から各人に払う条件で、この人の分だけ相手先が預かって分配する。 */
+  viaCounterparty?: boolean;
 }
 
 export interface ConditionDetail extends ConditionSummary {

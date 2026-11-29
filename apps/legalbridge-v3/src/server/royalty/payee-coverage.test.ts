@@ -50,3 +50,14 @@ test("台帳の回：受取人の計算書がそろうまで計算書済にし�
   assert.equal(state(ev({ missingPayees: ["イラストB"] })), "reported");
   assert.equal(state(ev({ missingPayees: [] })), "issued");
 });
+
+test("許諾者経由（221）の人には計算書が要らない。許諾者（相手先）の計算書でそろう", () => {
+  const shares = [
+    { series: 10, conditionId: 10, partyId: 1, name: "DucQrews", distribution: "direct", counterpartyId: 1, counterpartyName: "DucQrews" },
+    { series: 10, conditionId: 10, partyId: 2, name: "高沢", distribution: "direct", counterpartyId: 1, counterpartyName: "DucQrews" },
+    { series: 10, conditionId: 10, partyId: 3, name: "HV", distribution: "direct", via: true, counterpartyId: 1, counterpartyName: "DucQrews" }
+  ];
+  const c = buildCoverage([{ eventId: 500, series: 10 }], shares, [{ eventId: 500, payeePartyId: 1, documentId: 900 }]).get(500)!;
+  assert.deepEqual(c.required.map((p) => p.partyId), [1, 2]);
+  assert.deepEqual(missingPayees(c), ["高沢"]);
+});

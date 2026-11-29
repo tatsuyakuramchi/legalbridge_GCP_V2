@@ -3480,7 +3480,9 @@ export function createRoutes(database: Transactable) {
       partyId: z.coerce.number().int().positive(),
       /** 百万分率。60% は 600000。 */
       sharePpm: z.coerce.number().int().min(1).max(1_000_000),
-      note: z.string().trim().max(200).nullable().optional()
+      note: z.string().trim().max(200).nullable().optional(),
+      /** 許諾者経由で払う（221）。当社からこの人に払わず、許諾者の計算書・支払に乗せる。 */
+      viaCounterparty: z.boolean().nullable().optional()
     })).max(20),
     /** 分配を誰がするか（A-070）。direct=当社が受取人ごとに払う / representative=代表が分配。空は direct。 */
     distribution: z.enum(["direct", "representative"]).nullable().optional(),
@@ -4046,7 +4048,8 @@ export function createRoutes(database: Transactable) {
       shares: z.array(z.object({
         partyId: z.coerce.number().int().positive(),
         sharePpm: z.coerce.number().int().min(1).max(1_000_000),
-        note: z.string().trim().max(200).nullable().optional()
+        note: z.string().trim().max(200).nullable().optional(),
+        viaCounterparty: z.boolean().nullable().optional()
       })).max(20).optional(),
       distribution: z.enum(["direct", "representative"]).optional(),
       flatAmount: z.coerce.number().int().min(0).optional(),

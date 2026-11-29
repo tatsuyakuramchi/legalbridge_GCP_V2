@@ -261,7 +261,8 @@ export class ConditionRepository {
     return rows.map((s) => ({
       partyId: s.partyId, partyName: s.partyName,
       partyKind: s.partyKind === "corporate" || s.partyKind === "individual" ? s.partyKind : null,
-      sharePpm: s.sharePpm, sortOrder: s.sortOrder, note: s.note
+      sharePpm: s.sharePpm, sortOrder: s.sortOrder, note: s.note,
+      ...(s.viaCounterparty ? { viaCounterparty: true } : {})
     }));
   }
 

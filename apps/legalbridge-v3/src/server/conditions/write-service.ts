@@ -14,7 +14,7 @@ import { conditionNameFor } from "./naming.js";
 import { autoRenewBlocksTermRewrite } from "./renewal.js";
 import { conditionUsageLabel, isSublicensingUsage, pubMediaOfUsage, usageOfPubMedia,
          type ConditionUsageType } from "../core/condition-usage.js";
-import { validateShareInput } from "../royalty/shares.js";
+import { hasViaColumn, validateShareInput } from "../royalty/shares.js";
 import { normalizeSettlementRule, type SettlementCycle, type SettlementMode } from "./settlement-mode.js";
 import { normalizeTimeSettlement } from "./time-settlement.js";
 import { IN_LIEU_REWARD_LABEL, firstEditionBasisText, firstEditionFee, withinSixtyDays, type PriceBasis, type SublicenseMode } from "./royalty-in-lieu.js";
@@ -1737,7 +1737,7 @@ export class ConditionWriteService {
    * されるおそれがあるため。付けたいときは MG・AG を外してから。
    */
   async replaceShares(
-    id: number, shares: Array<{ partyId: number; sharePpm: number; note?: string | null }>, actor: string,
+    id: number, shares: Array<{ partyId: number; sharePpm: number; note?: string | null; viaCounterparty?: boolean | null }>, actor: string,
     /** 分配を誰がするか（A-070）。空は direct。取り分が空なら意味を持たない（null にする）。 */
     distribution: "direct" | "representative" | null = null,
     /**
@@ -1749,7 +1749,9 @@ export class ConditionWriteService {
     try {
       return await inTransaction(this.database, async (client) => {
         const rows = shares.map((s) => ({ partyId: Number(s.partyId), sharePpm: Number(s.sharePpm),
-                                          note: String(s.note ?? "").trim() || null }));
+                                          note: String(s.note ?? "").trim() || null,
+                                          // 許諾者経由（221）は当社から各人に払う条件でだけ意味を持つ。許諾者から分配なら持たない。
+                                          viaCounterparty: distribution !== "representative" && s.viaCounterparty === true }));
         const cp = (await client.query("SELECT counterparty_id FROM conditions WHERE id = $1", [id])).rows[0] as { counterparty_id?: number } | undefined;
         validateShareInput(rows, cp?.counterparty_id ?? null);
         if (rows.length) {
@@ -1782,7 +1784,7 @@ export class ConditionWriteService {
   /** 条件 1 本の取り分を入れ直す。検証もここ。 */
   private async writeSharesOf(
     client: Queryable, id: number,
-    rows: Array<{ partyId: number; sharePpm: number; note: string | null }>,
+    rows: Array<{ partyId: number; sharePpm: number; note: string | null; viaCounterparty?: boolean }>,
     distribution: "direct" | "representative" | null, actor: string
   ): Promise<{ written: number; workId: number | null }> {
     const existing = await this.repository.requireExisting(client, id);
@@ -1808,18 +1810,34 @@ export class ConditionWriteService {
     const removed = await client.query("DELETE FROM condition_shares WHERE condition_id = $1", [id]);
     const mode = rows.length ? (distribution === "representative" ? "representative" : "direct") : null;
     await client.query("UPDATE conditions SET distribution = $2, updated_at = now() WHERE id = $1", [id, mode]);
+    // 許諾者経由（221）の印。列が無い DB（221 を当てる前）では、印を付けようとしたときだけ断る。
+    const via = mode === "direct" && rows.some((r) => r.viaCounterparty);
+    if (via && !(await hasViaColumn(client))) {
+      throw new DomainError("VALIDATION", "「許諾者経由」はまだ使えません（データベースの更新 221 が当たっていません）");
+    }
+    if (via) {
+      const cp = (await client.query("SELECT counterparty_id FROM conditions WHERE id = $1", [id])).rows[0] as { counterparty_id?: number | null } | undefined;
+      if (!cp?.counterparty_id) throw new DomainError("VALIDATION", `${tag}相手先（許諾者）の無い条件に「許諾者経由」は付けられません`);
+      if (rows.some((r) => r.viaCounterparty && Number(r.partyId) === Number(cp.counterparty_id))) {
+        throw new DomainError("VALIDATION", `${tag}許諾者その人の取り分には「許諾者経由」を付けられません`);
+      }
+    }
     let written = 0;
     for (const [index, row] of rows.entries()) {
       const r = await client.query(
-        `INSERT INTO condition_shares (condition_id, party_id, share_ppm, sort_order, note)
-         VALUES ($1, $2, $3, $4, $5)`,
-        [id, row.partyId, row.sharePpm, index, row.note]);
+        via
+          ? `INSERT INTO condition_shares (condition_id, party_id, share_ppm, sort_order, note, via_counterparty)
+             VALUES ($1, $2, $3, $4, $5, $6)`
+          : `INSERT INTO condition_shares (condition_id, party_id, share_ppm, sort_order, note)
+             VALUES ($1, $2, $3, $4, $5)`,
+        via ? [id, row.partyId, row.sharePpm, index, row.note, row.viaCounterparty === true]
+            : [id, row.partyId, row.sharePpm, index, row.note]);
       written += r.rowCount ?? 0;
     }
     await recordAudit(client, {
       actor, action: "condition.replace_shares", targetType: "condition", targetId: id,
       detail: { removed: removed.rowCount ?? 0, written, distribution: mode,
-                shares: rows.map((r) => ({ partyId: r.partyId, sharePpm: r.sharePpm })) }
+                shares: rows.map((r) => ({ partyId: r.partyId, sharePpm: r.sharePpm, ...(via && r.viaCounterparty ? { via: true } : {}) })) }
     });
     return { written, workId: head.work_id === null || head.work_id === undefined ? null : Number(head.work_id) };
   }
@@ -2270,9 +2288,11 @@ export class ConditionWriteService {
       [id, newId]
     );
     // 共著の取り分も引き継ぐ。引き継がないと、新しい版の計算書・支払が相手先 1 件の全額になる。
+    // 許諾者経由（221）の印も一緒に（列が無い DB では取り分だけ）。
+    const via = await hasViaColumn(client);
     await client.query(
-      `INSERT INTO condition_shares (condition_id, party_id, share_ppm, sort_order, note)
-       SELECT $2, party_id, share_ppm, sort_order, note FROM condition_shares WHERE condition_id = $1
+      `INSERT INTO condition_shares (condition_id, party_id, share_ppm, sort_order, note${via ? ", via_counterparty" : ""})
+       SELECT $2, party_id, share_ppm, sort_order, note${via ? ", via_counterparty" : ""} FROM condition_shares WHERE condition_id = $1
        ON CONFLICT (condition_id, party_id) DO NOTHING`,
       [id, newId]
     );

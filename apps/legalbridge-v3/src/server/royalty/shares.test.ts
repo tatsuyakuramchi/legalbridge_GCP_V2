@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allocateShares, pickShare, validateShareInput } from "./shares.js";
+import { allocateShares, payeeShares, pickShare, validateShareInput } from "./shares.js";
 import { DomainError } from "../core/errors.js";
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -63,4 +63,19 @@ test("受取人の選び方：取り分があれば必須、無ければ渡せ�
   assert.throws(() => pickShare(shares, 9), (e: unknown) => e instanceof DomainError && /取り分にありません/.test(e.message));
   assert.equal(pickShare([], null), null);
   assert.throws(() => pickShare([], 1), (e: unknown) => e instanceof DomainError && /取り分がありません/.test(e.message));
+});
+
+test("払う先の取り分：許諾者経由の行は許諾者に足す。許諾者がいなければ経由の分で許諾者の行を作る", () => {
+  const row = (partyId: number, partyName: string, sharePpm: number, viaCounterparty = false) =>
+    ({ partyId, partyName, partyKind: null, sharePpm, sortOrder: 0, note: null, viaCounterparty });
+  const cp = { id: 1, name: "DucQrews" };
+  assert.deepEqual(payeeShares([row(1, "DucQrews", 468750), row(2, "高沢", 468750), row(3, "HV", 62500, true)], cp)
+    .map((x) => [x.partyId, x.sharePpm, x.via.map((v) => v.partyName)]),
+    [[1, 531250, ["HV"]], [2, 468750, []]]);
+  assert.deepEqual(payeeShares([row(2, "高沢", 937500), row(3, "HV", 62500, true)], cp)
+    .map((x) => [x.partyId, x.partyName, x.sharePpm]), [[2, "高沢", 937500], [1, "DucQrews", 62500]]);
+  assert.deepEqual(payeeShares([row(2, "高沢", 937500), row(3, "HV", 62500, true)], null).map((x) => x.partyId), [2, 3],
+    "相手先が分からなければ経由の印は無いものとして扱う");
+  assert.throws(() => validateShareInput([{ partyId: 1, sharePpm: 500000, viaCounterparty: true }, { partyId: 2, sharePpm: 500000 }], 1),
+    (e: unknown) => e instanceof DomainError && /許諾者その人/.test(e.message));
 });

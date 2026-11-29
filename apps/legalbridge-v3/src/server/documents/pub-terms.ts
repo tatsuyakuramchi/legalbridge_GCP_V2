@@ -364,7 +364,9 @@ const ppmRatePct = (ppm: number) => String(Number((ppm / 10000).toFixed(rateDigi
 export function sharesText(condition: Data | null | undefined): string {
   const shares = list(condition?.shares);
   if (!shares.length) return "";
-  const body = shares.map((s) => `${text(s.name)} ${ppmPct(number(s.sharePpm) ?? 0)}%`).join("・");
+  const representative = text(condition?.distribution) === "representative";
+  // 許諾者経由（221）の人は「（許諾者から）」を添える（当社から直接払う条件のときだけ）。
+  const body = shares.map((s) => `${text(s.name)} ${ppmPct(number(s.sharePpm) ?? 0)}%${!representative && s.viaCounterparty === true ? "（許諾者から）" : ""}`).join("・");
   return `${text(condition?.distribution) === "representative" ? "代表が分配：" : ""}${body}`;
 }
 
@@ -382,12 +384,26 @@ export const DISTRIBUTION_NOTE = {
 export function distributionNoteOf(conditions: Array<{ media: string; condition: Data | undefined }>): string {
   const withShares = conditions.filter((x) => x.condition && list(x.condition.shares).length > 0);
   if (!withShares.length) return "";
-  const modeOf = (c: Data) => (text(c.distribution) === "representative" ? "representative" : "direct");
-  const modes = new Set(withShares.map((x) => modeOf(x.condition!)));
-  if (modes.size === 1) return DISTRIBUTION_NOTE[[...modes][0] as "representative" | "direct"];
-  const short = { representative: "許諾者から", direct: "被許諾者から直接" } as const;
-  return `${DISTRIBUTION_NOTE_HEAD}${withShares.map((x) => `${x.media}は${short[modeOf(x.condition!)]}`).join("・")}`;
+  // 分け方の言い方。当社から直接払う条件でも、許諾者経由（221）の人がいればその人の分は許諾者から。
+  //   全員が許諾者経由 → 許諾者から分配／一部 → 「ハーベストバレー分は許諾者から、ほかは被許諾者から直接分配」
+  const phraseOf = (c: Data): { full: string; short: string } => {
+    if (text(c.distribution) === "representative") return { full: "許諾者から分配", short: "許諾者から" };
+    const cp = number(c.counterpartyId);
+    const others = list(c.shares).filter((s) => number(s.partyId) !== cp);
+    const via = others.filter((s) => s.viaCounterparty === true).map((s) => text(s.name));
+    if (via.length && via.length === others.length) return { full: "許諾者から分配", short: "許諾者から" };
+    if (!via.length) return { full: "被許諾者から直接分配", short: "被許諾者から直接" };
+    const head = `${via.join("・")}分は許諾者から、ほかは被許諾者から直接`;
+    return { full: `${head}分配`, short: head };
+  };
+  const phrases = withShares.map((x) => ({ media: x.media, ...phraseOf(x.condition!) }));
+  if (new Set(phrases.map((p) => p.full)).size === 1) return `${DISTRIBUTION_NOTE_HEAD}${phrases[0]!.full}`;
+  return `${DISTRIBUTION_NOTE_HEAD}${phrases.map((p) => `${p.media}は${p.short}`).join("・")}`;
 }
+
+/** 許諾者経由（221）の人がいるか。いれば、許諾者が取り分に入っていなくても全額が無いわけではない。 */
+const hasVia = (c: Data): boolean =>
+  text(c.distribution) !== "representative" && list(c.shares).some((s) => s.viaCounterparty === true);
 
 /**
  * 分配を受ける人の名前（作品ごとに番号を持つ条件書の「共著者等」欄）。割合は書かない
@@ -511,7 +527,8 @@ export function licensorShareNote(print: Data | undefined, digital: Data | undef
     const partyId = number(c.counterpartyId);
     const own = list(c.shares).find((s) => number(s.partyId) === partyId);
     // 許諾者（代表）が全額を共著者等に分配する条件は、許諾者の取り分を書かない（「0%」と書かない）。
-    if (!own && text(c.distribution) === "representative") return "";
+    // 許諾者経由の人の分だけを預かる条件（許諾者自身の取り分は無い）も同じ。
+    if (!own && (text(c.distribution) === "representative" || hasVia(c))) return "";
     const ppm = number(own?.sharePpm) ?? 0;
     return `${label} 取り分 ${ppmRatePct(Math.round((whole * ppm) / 100))}%（全体 ${percentText(whole)}）`;
   };
@@ -522,7 +539,7 @@ export function licensorShareNote(print: Data | undefined, digital: Data | undef
 export function licensorShareMissing(c: Data | undefined): boolean {
   if (!c || !list(c.shares).length) return false;
   // 許諾者から分配する条件で許諾者が入っていないのは、全額を分配する意図（警告しない）。
-  if (text(c.distribution) === "representative") return false;
+  if (text(c.distribution) === "representative" || hasVia(c)) return false;
   const partyId = number(c.counterpartyId);
   return !list(c.shares).some((s) => number(s.partyId) === partyId);
 }

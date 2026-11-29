@@ -19,6 +19,73 @@ export interface ConditionShareRow {
   sharePpm: number;
   sortOrder: number;
   note: string | null;
+  /**
+   * 許諾者経由で払う（221）。当社からこの人に計算書・支払を出さず、条件の相手先（許諾者）の分に乗せる。
+   * 当社から各人に払う条件（direct）でだけ意味を持つ。
+   */
+  viaCounterparty: boolean;
+}
+
+/** 当社が払う先ごとの取り分。許諾者経由の行は相手先の分に足し、内訳を via に持つ。 */
+export interface PayeeShareRow {
+  partyId: number;
+  partyName: string;
+  partyKind: string | null;
+  /** 当社が払う割合（自分の分 ＋ 許諾者経由で預かる分）。 */
+  sharePpm: number;
+  /** 預かって分配する分（許諾者のときだけ）。 */
+  via: Array<{ partyId: number; partyName: string; sharePpm: number }>;
+}
+
+/**
+ * 当社が払う先の取り分（純粋関数）。許諾者経由（viaCounterparty）の行は相手先の行に足す。
+ * 相手先が取り分に入っていなければ、許諾者経由の分だけで相手先の行を作る（最初の経由の行の位置に置く）。
+ * 相手先が分からなければ、経由の印は無いものとして扱う（その人に直接払う）。
+ */
+export function payeeShares(
+  shares: ConditionShareRow[], counterparty: { id: number; name: string; kind?: string | null } | null
+): PayeeShareRow[] {
+  const cpId = counterparty ? Number(counterparty.id) : null;
+  const out: PayeeShareRow[] = [];
+  let cp: PayeeShareRow | null = null;
+  const cpRow = (): PayeeShareRow => {
+    if (cp) return cp;
+    const own = shares.find((s) => s.partyId === cpId);
+    cp = { partyId: cpId!, partyName: own?.partyName ?? counterparty!.name, partyKind: own?.partyKind ?? counterparty!.kind ?? null,
+           sharePpm: 0, via: [] };
+    out.push(cp);
+    return cp;
+  };
+  for (const s of shares) {
+    if (cpId && s.partyId === cpId) { cpRow().sharePpm += s.sharePpm; continue; }
+    if (cpId && s.viaCounterparty) {
+      const row = cpRow();
+      row.sharePpm += s.sharePpm;
+      row.via.push({ partyId: s.partyId, partyName: s.partyName, sharePpm: s.sharePpm });
+      continue;
+    }
+    out.push({ partyId: s.partyId, partyName: s.partyName, partyKind: s.partyKind, sharePpm: s.sharePpm, via: [] });
+  }
+  return out;
+}
+
+/** 「合同会社ハーベストバレー 6.25%」。許諾者経由で預かる分の言い方。 */
+export const viaText = (via: PayeeShareRow["via"]): string =>
+  via.map((v) => `${v.partyName} ${Number((v.sharePpm / 10000).toFixed(4))}%`).join("・");
+
+/** condition_shares に via_counterparty の列があるか（221 を当てる前の DB でも落ちないように）。 */
+const viaColumnCache = new WeakMap<object, Promise<boolean>>();
+export async function hasViaColumn(client: Queryable): Promise<boolean> {
+  const key = client as unknown as object;
+  let found = viaColumnCache.get(key);
+  if (!found) {
+    found = client.query(
+      `SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'v3' AND table_name = 'condition_shares' AND column_name = 'via_counterparty'`)
+      .then((r) => r.rows.length > 0).catch(() => false);
+    viaColumnCache.set(key, found);
+  }
+  return found;
 }
 
 /**
@@ -61,7 +128,9 @@ export async function loadShares(client: Queryable, conditionId: number): Promis
      ), latest AS (
        SELECT max(s.condition_id) AS condition_id FROM condition_shares s WHERE s.condition_id IN (SELECT id FROM series)
      )
-     SELECT s.party_id, p.name AS party_name, p.kind AS party_kind, s.share_ppm, s.sort_order, s.note
+     SELECT s.party_id, p.name AS party_name, p.kind AS party_kind, s.share_ppm, s.sort_order, s.note,
+            -- 許諾者経由（221）。列が無い DB でも落ちないよう、行ごと JSON で読む。
+            COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false) AS via_counterparty
        FROM condition_shares s
        JOIN parties p ON p.id = s.party_id
       WHERE s.condition_id = (SELECT condition_id FROM latest)
@@ -72,7 +141,8 @@ export async function loadShares(client: Queryable, conditionId: number): Promis
     partyKind: str(row.party_kind),
     sharePpm: Number(row.share_ppm),
     sortOrder: int(row.sort_order) ?? 0,
-    note: str(row.note)
+    note: str(row.note),
+    viaCounterparty: row.via_counterparty === true
   }));
 }
 
@@ -88,7 +158,9 @@ export async function loadDistribution(client: Queryable, conditionId: number): 
 }
 
 /** 取り分のある条件で受取人を選んでいるか確かめ、その行を返す。 */
-export function pickShare(shares: ConditionShareRow[], payeePartyId: number | null | undefined): ConditionShareRow | null {
+export function pickShare<T extends { partyId: number; partyName: string; sharePpm: number }>(
+  shares: T[], payeePartyId: number | null | undefined, viaOf: Array<{ partyId: number; partyName: string }> = []
+): T | null {
   if (!shares.length) {
     if (payeePartyId) {
       throw new DomainError("VALIDATION", "この条件には取り分がありません。受取人は条件の相手先です");
@@ -100,6 +172,11 @@ export function pickShare(shares: ConditionShareRow[], payeePartyId: number | nu
       `取り分のある条件です。受取人を選んでください（${shares.map((s) => `${s.partyName} ${s.sharePpm / 10000}%`).join("・")}）`);
   }
   const found = shares.find((s) => s.partyId === Number(payeePartyId));
+  const via = viaOf.find((v) => v.partyId === Number(payeePartyId));
+  if (!found && via) {
+    throw new DomainError("VALIDATION",
+      `${via.partyName} の分は許諾者経由で払います（許諾者の計算書に入ります）。受取人には許諾者を選んでください`);
+  }
   if (!found) {
     throw new DomainError("VALIDATION", "選んだ受取人はこの条件の取り分にありません");
   }
@@ -108,7 +185,7 @@ export function pickShare(shares: ConditionShareRow[], payeePartyId: number | nu
 
 /** 取り分の入力の検証。合計 100%、同じ権利者は 1 回、2 者以上（1 者なら取り分は要らない）。 */
 export function validateShareInput(
-  rows: Array<{ partyId: number; sharePpm: number }>,
+  rows: Array<{ partyId: number; sharePpm: number; viaCounterparty?: boolean }>,
   /**
    * 条件の相手先。分かっていれば、相手先以外の 1 者だけ（100%）を認める：相手先の取り分は無く、全額がその人に
    * 渡る（例：許諾者 1% を編集者に。許諾者から分配なら許諾者が全額を払う、当社から直接なら当社がその人に払う）。
@@ -131,6 +208,9 @@ export function validateShareInput(
       throw new DomainError("VALIDATION", "取り分は 0% より大きく 100% 以下で入れてください");
     }
     sum += ppm;
+    if (row.viaCounterparty && counterpartyId && id === Number(counterpartyId)) {
+      throw new DomainError("VALIDATION", "許諾者その人の取り分には「許諾者経由」を付けられません");
+    }
   }
   if (sum !== SHARE_TOTAL_PPM) {
     throw new DomainError("VALIDATION", `取り分の合計を 100% にしてください（いまは ${sum / 10000}%）`);

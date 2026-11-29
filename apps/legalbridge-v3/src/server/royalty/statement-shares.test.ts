@@ -9,7 +9,7 @@ import { DomainError } from "../core/errors.js";
  *   条件：料率 15%・相手先 11（法人）。取り分：A（#21 個人）60% / B（#22 法人）40%。
  */
 interface Options {
-  shares?: Array<{ party_id: number; party_name: string; party_kind: string; share_ppm: number }>;
+  shares?: Array<{ party_id: number; party_name: string; party_kind: string; share_ppm: number; via_counterparty?: boolean }>;
   siblings?: Array<{ document_id: number; payee_party_id: number }>;
   hasStatement?: boolean;
 }
@@ -38,6 +38,7 @@ const responder = (options: Options = {}) => (text: string, params: unknown[]): 
   if (text.includes("FROM condition_shares s")) {
     return (options.shares ?? SHARES).map((s) => ({ ...s, sort_order: 0, note: null }));
   }
+  if (text.includes("SELECT id, name, kind FROM parties WHERE id = $1")) return [{ id: 11, name: "許諾者K", kind: "corporate" }];
   if (text.includes("FROM parties WHERE id = $1")) {
     const id = Number(params[0]);
     return [{ kind: id === 21 ? "individual" : "corporate", withholding: false, residency: "resident",
@@ -144,4 +145,43 @@ test("代表が分配する契約（A-070）：取り分があっても全体の
   // 確定も受取人なしで通る（相手先 1 枚）。
   const done = await royalty.finalize({ conditionId: 5, documentId: 6, period: "2026上期", reported: { salesInput: 60300 } }, "x");
   assert.equal(done.netMinor, 9045);
+});
+
+test("許諾者経由（221）：印の付いた人の分は許諾者（相手先）の計算書に乗る。その人は受取人に選べない", async () => {
+  const shares = [
+    { party_id: 11, party_name: "許諾者K", party_kind: "corporate", share_ppm: 500000 },
+    { party_id: 21, party_name: "作家A", party_kind: "individual", share_ppm: 400000 },
+    { party_id: 23, party_name: "編集H", party_kind: "corporate", share_ppm: 100000, via_counterparty: true }
+  ];
+  const { service: royalty } = service({ shares });
+  const whole = await royalty.preview({ conditionId: 5, period: "2026上期", reported: { salesInput: 60300 } });
+  assert.deepEqual(whole.shares!.map((s) => [s.partyId, s.sharePpm, s.netMinor]), [[11, 600000, 5427], [21, 400000, 3618]],
+    "払う先は許諾者（50% ＋ 編集H 10%）と作家A の 2 者");
+  assert.deepEqual(whole.shares![0]!.via, [{ partyId: 23, partyName: "編集H", sharePpm: 100000 }]);
+  const k = await royalty.preview({ conditionId: 5, period: "2026上期", reported: { salesInput: 60300 }, payeePartyId: 11 });
+  assert.equal(k.amounts.netMinor, 5427, "9,045 × 60%");
+  assert.deepEqual(k.payee!.via, [{ partyId: 23, partyName: "編集H", sharePpm: 100000 }]);
+  assert.match(k.fee.formula_breakdown, /うち 編集H 10% は許諾者から分配/);
+  await assert.rejects(royalty.preview({ conditionId: 5, period: "2026上期", reported: { salesInput: 60300 }, payeePartyId: 23 }),
+    (e: unknown) => e instanceof DomainError && /許諾者経由で払います/.test(e.message));
+});
+
+test("許諾者経由：許諾者の取り分が無くても、経由の分だけで許諾者に払う。全員が経由なら受取人を選ばず全体", async () => {
+  const shares = [
+    { party_id: 21, party_name: "作家A", party_kind: "individual", share_ppm: 937500 },
+    { party_id: 23, party_name: "編集H", party_kind: "corporate", share_ppm: 62500, via_counterparty: true }
+  ];
+  const { service: royalty } = service({ shares });
+  const whole = await royalty.preview({ conditionId: 5, period: "2026上期", reported: { salesInput: 60300 } });
+  assert.deepEqual(whole.shares!.map((s) => [s.partyId, s.sharePpm]), [[21, 937500], [11, 62500]]);
+
+  const onlyVia = service({ shares: [
+    { party_id: 11, party_name: "許諾者K", party_kind: "corporate", share_ppm: 937500 },
+    { party_id: 23, party_name: "編集H", party_kind: "corporate", share_ppm: 62500, via_counterparty: true }
+  ] }).service;
+  const r = await onlyVia.preview({ conditionId: 5, period: "2026上期", reported: { salesInput: 60300 } });
+  assert.equal(r.payee, null);
+  assert.equal(r.amounts.netMinor, 9045, "許諾者 1 者に全体（許諾者から分配と同じ）");
+  const k = await onlyVia.preview({ conditionId: 5, period: "2026上期", reported: { salesInput: 60300 }, payeePartyId: 11 });
+  assert.equal(k.amounts.netMinor, 9045, "許諾者を選んでも全体（100%）");
 });

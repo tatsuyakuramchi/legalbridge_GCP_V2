@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  PUB_TERMS_VARIABLES, PUB_TITLES_FIELD, isPubTermsTemplate, mediaOfCondition, mediaSharesText, payeeRateText, payeeShareText, percentText, sharesMismatch,
+  PUB_TERMS_VARIABLES, PUB_TITLES_FIELD, distributionNoteOf, licensorShareMissing, licensorShareNote, isPubTermsTemplate, mediaOfCondition, mediaSharesText, payeeRateText, payeeShareText, percentText, sharesMismatch,
   pubTermsPatch, pubTermsSuggestions, pubTermsWarnings, pubTitleSeeds, renewUnitOf, rowBlockerOf, sharesText, withPubRateDigits
 } from "./pub-terms.js";
 import { pubMediaOf, pubMediaOfScopes } from "../core/pub-media.js";
@@ -753,4 +753,17 @@ test("許諾者から分配で許諾者が取り分に無い（全額を分配�
   const direct = { ...rep, distribution: "direct" };
   assert.equal(licensorShareNote(direct, undefined), "紙 取り分 0%（全体 1%）");
   assert.equal(licensorShareMissing(direct), true);
+});
+
+test("許諾者経由（221）：備考の分配は「〇〇分は許諾者から、ほかは被許諾者から直接分配」。許諾者の取り分が無くても 0% と書かない", () => {
+  const sh = (partyId: number, name: string, sharePpm: number, viaCounterparty = false) => ({ partyId, name, sharePpm, viaCounterparty });
+  const mixed = { ratePct: 16, counterpartyId: 1, distribution: "direct",
+                  shares: [sh(1, "DucQrews", 468750), sh(2, "高沢", 468750), sh(3, "ハーベストバレー", 62500, true)] };
+  assert.equal(distributionNoteOf([{ media: "電子", condition: mixed }]), "分配：ハーベストバレー分は許諾者から、ほかは被許諾者から直接分配");
+  const allVia = { ...mixed, shares: [sh(1, "DucQrews", 937500), sh(3, "ハーベストバレー", 62500, true)] };
+  assert.equal(distributionNoteOf([{ media: "電子", condition: allVia }]), "分配：許諾者から分配");
+  const noLicensor = { ...mixed, shares: [sh(2, "高沢", 937500), sh(3, "ハーベストバレー", 62500, true)] };
+  assert.equal(licensorShareNote(undefined, noLicensor), "");
+  assert.equal(licensorShareMissing(noLicensor), false);
+  assert.equal(licensorShareNote(undefined, mixed), "電子 取り分 7.5%（全体 16%）", "許諾者自身の取り分（経由の分は足さない）");
 });

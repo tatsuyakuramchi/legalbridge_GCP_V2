@@ -17,7 +17,9 @@ import { ListSearch, useDebounced } from "./ListTools.js";
  * 100% を受け取る）。買い切りは定額の条件 1 本で持つので、ここは関係ない。
  */
 
-type Row = { partyId: number; name: string; value: string; note: string };
+type Row = { partyId: number; name: string; value: string; note: string;
+  /** 許諾者経由で払う（221。当社から各人に払うときだけ）。 */
+  via?: boolean };
 type Mode = "rate" | "share";
 /** 分配を誰がするか（A-070）。 */
 type Distribution = "direct" | "representative";
@@ -82,7 +84,8 @@ export function ConditionShares(
     setMode(m);
     setDistribution(detail.distribution ?? "direct");
     setRows(shares.length
-      ? shares.map((s) => ({ partyId: s.partyId, name: s.partyName, value: valueOf(s.sharePpm, m), note: s.note ?? "" }))
+      ? shares.map((s) => ({ partyId: s.partyId, name: s.partyName, value: valueOf(s.sharePpm, m), note: s.note ?? "",
+                             via: s.viaCounterparty === true }))
       // 空から始めるときは相手先を 1 行目に置く（たいてい代表＝相手先が 1 人目）。
       : detail.counterparty ? [{ partyId: detail.counterparty.id, name: detail.counterparty.name, value: "", note: "" }] : []);
     setEditing(true); setError(null); setKeyword("");
@@ -106,13 +109,18 @@ export function ConditionShares(
   const total = ppm.reduce((a, b) => a + b, 0);
   const rateSum = rows.reduce((a, r) => a + (num(r.value) || 0), 0);
   const representativeIn = !detail.counterparty || rows.some((r) => r.partyId === detail.counterparty!.id);
-  const ok = rows.length >= 2 && total === TOTAL && (distribution === "direct" || representativeIn);
+  const cpId = detail.counterparty?.id ?? null;
+  // 2 者以上。相手先以外の 1 者だけ（100%）もよい（相手先の取り分は無く、全額がその人に渡る）。
+  const enough = rows.length >= 2 || (rows.length === 1 && cpId !== null && rows[0]!.partyId !== cpId);
+  const ok = enough && total === TOTAL;
+  const viaNames = distribution === "direct" ? rows.filter((r) => r.via && r.partyId !== cpId).map((r) => r.name) : [];
 
   async function save(clear = false) {
     setBusy(true); setError(null);
     try {
       const r = await api.put<{ changed: Array<{ target: string; rows: number }> }>(`/conditions/${detail.id}/shares`, {
-        shares: clear ? [] : rows.map((r, i) => ({ partyId: r.partyId, sharePpm: ppm[i], note: r.note.trim() || null })),
+        shares: clear ? [] : rows.map((r, i) => ({ partyId: r.partyId, sharePpm: ppm[i], note: r.note.trim() || null,
+                                                    viaCounterparty: distribution === "direct" && r.via === true && r.partyId !== cpId })),
         distribution: clear ? null : distribution,
         applyToWork: Boolean(detail.work) && applyToWork
       });
@@ -155,7 +163,9 @@ export function ConditionShares(
             <tbody>
               {shares.map((s) => (
                 <tr key={s.partyId}>
-                  <td>{s.partyName}{s.partyKind === "individual" ? <span className="faint">（個人・源泉）</span> : ""}</td>
+                  <td>{s.partyName}{s.partyKind === "individual" ? <span className="faint">（個人・源泉）</span> : ""}
+                    {detail.distribution !== "representative" && s.viaCounterparty
+                      ? <span className="chip" style={{ marginLeft: 4 }}>許諾者経由</span> : null}</td>
                   <td className="num">{whole === null ? "—" : `${fmtRate(s.sharePpm, whole)}%`}</td>
                   <td className="num faint">{fmt(s.sharePpm)}%</td>
                   <td className="num">{exampleYen(s.sharePpm, whole)}</td>
@@ -180,12 +190,12 @@ export function ConditionShares(
               代表（{detail.counterparty?.name ?? "相手先"}）が受け取って分ける
             </button>
             {distribution === "representative" && !representativeIn && (
-              <span className="bad">代表（{detail.counterparty?.name}）を取り分の中に入れてください</span>
+              <span className="faint">代表（{detail.counterparty?.name}）を入れていないので、代表は全額を受け取り、全額を分配します（条件書に代表の取り分は書きません）</span>
             )}
           </div>
           <small className="faint">
             {distribution === "direct"
-              ? "当社が受取人ごとに計算書を出し、受取人ごとに支払います（源泉も受取人ごと）"
+              ? `当社が受取人ごとに計算書を出し、受取人ごとに支払います（源泉も受取人ごと）。「許諾者経由」に印を付けた人の分は、${detail.counterparty?.name ?? "相手先"} の計算書・支払に乗せます（${detail.counterparty?.name ?? "相手先"} が分配）`
               : `${detail.counterparty?.name ?? "相手先"} が全額を受け取って自分で分けます。当社の計算書と支払は ${detail.counterparty?.name ?? "相手先"} 1 件で、下の取り分は契約の記録として持ちます`}
           </small>
           <b>② 誰に・どれだけ</b>
@@ -199,7 +209,8 @@ export function ConditionShares(
                     title="全体額を何対何で分けるか。75% / 25% のように">割合（例：60%・40%。合計 100%）</button>
           </div>
           <table>
-            <thead><tr><th>受取人</th><th className="num">{mode === "rate" ? "料率（%）" : "割合（%）"}</th><th className="num">例：売上 ¥{EXAMPLE_SALES.toLocaleString("ja-JP")} のとき</th><th>備考</th><th></th></tr></thead>
+            <thead><tr><th>受取人</th><th className="num">{mode === "rate" ? "料率（%）" : "割合（%）"}</th><th className="num">例：売上 ¥{EXAMPLE_SALES.toLocaleString("ja-JP")} のとき</th><th>備考</th>
+              {distribution === "direct" && <th title="当社から払わず、相手先（許諾者）が受け取って分配する">許諾者経由</th>}<th></th></tr></thead>
             <tbody>
               {rows.map((r, i) => (
                 <tr key={r.partyId}>
@@ -215,6 +226,11 @@ export function ConditionShares(
                     <input value={r.note} placeholder="契約書の条項など"
                            onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, note: e.target.value } : x))} />
                   </td>
+                  {distribution === "direct" && (
+                    <td style={{ textAlign: "center" }}>{r.partyId === cpId ? <span className="faint">—</span>
+                      : <input type="checkbox" checked={Boolean(r.via)} aria-label={`${r.name} を許諾者経由で払う`}
+                               onChange={(e) => setRows(rows.map((x, j) => j === i ? { ...x, via: e.target.checked } : x))} />}</td>
+                  )}
                   <td><button className="btn btn-sm" onClick={() => setRows(rows.filter((_, j) => j !== i))}>外す</button></td>
                 </tr>
               ))}
@@ -224,7 +240,7 @@ export function ConditionShares(
                   {mode === "rate" ? `${Math.round(rateSum * 10000) / 10000}%` : `${total / 10000}%`}
                 </td>
                 <td className="num faint">{total === TOTAL ? exampleYen(TOTAL, whole) : ""}</td>
-                <td colSpan={2} className="faint">
+                <td colSpan={distribution === "direct" ? 3 : 2} className="faint">
                   {ok ? "" : mode === "rate"
                     ? `全体の料率 ${whole === null ? "—" : `${whole / 10000}%`} と同じにしてください`
                     : "100% にしてください"}
@@ -242,6 +258,10 @@ export function ConditionShares(
               ))}
               {!parties.length && <span className="faint">見つかりません</span>}
             </div>
+          )}
+          {viaNames.length > 0 && (
+            <div className="note">{viaNames.join("・")} の分は、当社から払わず {detail.counterparty?.name ?? "相手先"} の計算書・支払に乗せます。
+              条件書の備考は「分配：{viaNames.join("・")}分は許諾者から、ほかは被許諾者から直接分配」</div>
           )}
           {detail.work && <b>③ ほかの条件にも</b>}
           {detail.work && (
