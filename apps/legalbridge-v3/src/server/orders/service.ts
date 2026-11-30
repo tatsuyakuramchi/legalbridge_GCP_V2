@@ -353,79 +353,102 @@ export class OrdersService {
    *   ・blank：任意の欄を空のまま出す
    * 発行済みの台帳では、未定 → 値ありを「確定」、未定の予定日の変更を「延長」として経過にも残す。
    */
-  async setField(id: number, input: {
-    conditionId?: number | null; key: string; state: FieldState; value?: unknown;
-    reason?: string | null; dueOn?: string | null; basis?: string | null;
-  }, actor: string) {
-    const conditionId = input.conditionId ?? null;
-    const def = conditionId === null ? orderFieldOf(input.key) : lineFieldOf(input.key);
-    if (!def) throw new DomainError("VALIDATION", `欄 ${input.key} はありません`);
-    const reason = str(input.reason);
-    const dueOn = str(input.dueOn);
-    if (input.state === "open") {
-      if (def.cls !== "deferrable") throw new DomainError("VALIDATION", `${def.label}は未定にできません`);
-      if (!reason || !dueOn) throw new DomainError("VALIDATION", "未定にするときは理由と予定日を入れてください（取適法 4 条）");
-      if (!isDate(dueOn)) throw new DomainError("VALIDATION", `予定日は 2027-01-31 の形で入れてください（${dueOn}）`);
-    }
-    if (input.state === "blank" && def.cls !== "optional") {
-      throw new DomainError("VALIDATION", `${def.label}は空のままにできません`);
-    }
+  async setField(id: number, input: FieldInput, actor: string) {
+    checkField(input);
     try {
       return await inTransaction(this.database, async (client) => {
         const order = await this.lockOrder(client, id);
-        if (input.state === "open" && order.style === "fixed") {
-          throw new DomainError("VALIDATION", "仕様が決まっている発注には未定の欄を置けません。台帳の種類を変えてから");
-        }
-        if (conditionId !== null) {
-          const on = await client.query("SELECT 1 FROM order_lines WHERE order_id = $1 AND condition_id = $2", [id, conditionId]);
-          if (!on.rows[0]) throw new DomainError("VALIDATION", `この台帳の明細に条件 ${conditionId} はありません`);
-        }
-        const prevR = await client.query(
-          `SELECT state, due_on, reason, extended_count FROM order_fields
-            WHERE order_id = $1 AND COALESCE(condition_id, 0) = COALESCE($2::bigint, 0) AND field_key = $3`,
-          [id, conditionId, input.key]);
-        const prev = prevR.rows[0] as Row | undefined;
-        const issued = order.state === "active";
-        const prevDue = dateOnly(prev?.due_on);
-        const extending = issued && prev?.state === "open" && input.state === "open" && prevDue !== dueOn;
-        const confirming = issued && prev?.state === "open" && input.state === "set";
-        const value = input.state === "set" ? normalizeValue(input.value) : null;
-        await client.query(
-          `INSERT INTO order_fields (order_id, condition_id, field_key, state, value, source, reason, due_on,
-                                     extended_count, extension_log, confirm_basis, updated_at, updated_by)
-           VALUES ($1, $2, $3, $4, $5::jsonb, 'manual', $6, $7::date, $8, $9::jsonb, $10::jsonb, now(), $11)
-           ON CONFLICT (order_id, (COALESCE(condition_id, 0)), field_key) DO UPDATE SET
-             state = EXCLUDED.state, value = EXCLUDED.value, source = 'manual',
-             reason = EXCLUDED.reason, due_on = EXCLUDED.due_on,
-             extended_count = order_fields.extended_count + $12,
-             extension_log = order_fields.extension_log || EXCLUDED.extension_log,
-             confirm_basis = COALESCE(EXCLUDED.confirm_basis, order_fields.confirm_basis),
-             updated_at = now(), updated_by = EXCLUDED.updated_by`,
-          [id, conditionId, input.key, input.state, value === null ? null : JSON.stringify(value),
-           input.state === "open" ? reason : null, input.state === "open" ? dueOn : null,
-           extending ? 1 : 0,
-           JSON.stringify(extending ? [{ from: prevDue, to: dueOn, reason, at: new Date().toISOString(), by: actor }] : []),
-           confirming && str(input.basis) ? JSON.stringify({ basis: str(input.basis), at: new Date().toISOString() }) : null,
-           actor, extending ? 1 : 0]);
-        if (extending || confirming) {
-          await client.query(
-            `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, detail)
-             VALUES ($1, $2, $3, (now() AT TIME ZONE 'Asia/Tokyo')::date, $4, 'legal', $5::jsonb)`,
-            [id, conditionId, extending ? "extend" : "confirm", actor,
-             JSON.stringify(extending ? { key: input.key, from: prevDue, to: dueOn, reason }
-                                      : { key: input.key, value, basis: str(input.basis) })]);
-        }
+        const r = await this.applyField(client, id, order, input, actor);
         await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
-        await recordAudit(client, { actor, action: "order.field", targetType: "order", targetId: id,
-          detail: { conditionId, key: input.key, state: input.state, ...(extending ? { extend: { from: prevDue, to: dueOn } } : {}),
-                    ...(confirming ? { confirm: true } : {}) } });
-        const extendedCount = Number(prev?.extended_count ?? 0) + (extending ? 1 : 0);
-        return { key: input.key, conditionId, state: input.state, extended: extending, confirmed: confirming,
-                 // D13：延長は 1 回まで。2 回目は法務の判断（品目を外して別に発注するか）。
-                 warning: extending && extendedCount >= 2
-                   ? `${def.label}の延長は ${extendedCount} 回目です。品目を外して別に発注するかを判断してください` : null };
+        return r;
       });
     } catch (error) { throw translate(error); }
+  }
+
+  /**
+   * 表（明細のマトリックス）で直した欄をまとめて入れる。1 つのトランザクションで当て、どれかが通らなければ何も変えない。
+   * 確定の根拠（basis）は、確定にあたる欄にだけ使う。
+   */
+  async setFields(id: number, inputs: FieldInput[], basis: string | null, actor: string) {
+    if (!inputs.length) throw new DomainError("VALIDATION", "直した欄がありません");
+    inputs.forEach((input, i) => {
+      try { checkField(input); }
+      catch (error) { throw new DomainError("VALIDATION", `${i + 1} 件目：${(error as Error).message}`); }
+    });
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const order = await this.lockOrder(client, id);
+        const results = [];
+        for (const input of inputs) {
+          results.push(await this.applyField(client, id, order, { ...input, basis: input.basis ?? basis }, actor));
+        }
+        await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
+        const warnings = results.map((r) => r.warning).filter((w): w is string => Boolean(w));
+        return {
+          count: results.length,
+          extended: results.filter((r) => r.extended).length,
+          confirmed: results.filter((r) => r.confirmed).length,
+          warning: warnings.length ? warnings.join("。") : null
+        };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  private async applyField(client: Queryable, id: number, order: Row, input: FieldInput, actor: string) {
+    const conditionId = input.conditionId ?? null;
+    const def = (conditionId === null ? orderFieldOf(input.key) : lineFieldOf(input.key))!;
+    const reason = str(input.reason);
+    const dueOn = str(input.dueOn);
+    if (input.state === "open" && order.style === "fixed") {
+      throw new DomainError("VALIDATION", "仕様が決まっている発注には未定の欄を置けません。台帳の種類を変えてから");
+    }
+    if (conditionId !== null) {
+      const on = await client.query("SELECT 1 FROM order_lines WHERE order_id = $1 AND condition_id = $2", [id, conditionId]);
+      if (!on.rows[0]) throw new DomainError("VALIDATION", `この台帳の明細に条件 ${conditionId} はありません`);
+    }
+    const prevR = await client.query(
+      `SELECT state, due_on, reason, extended_count FROM order_fields
+        WHERE order_id = $1 AND COALESCE(condition_id, 0) = COALESCE($2::bigint, 0) AND field_key = $3`,
+      [id, conditionId, input.key]);
+    const prev = prevR.rows[0] as Row | undefined;
+    const issued = order.state === "active";
+    const prevDue = dateOnly(prev?.due_on);
+    const extending = issued && prev?.state === "open" && input.state === "open" && prevDue !== dueOn;
+    const confirming = issued && prev?.state === "open" && input.state === "set";
+    const value = input.state === "set" ? normalizeValue(input.value) : null;
+    await client.query(
+      `INSERT INTO order_fields (order_id, condition_id, field_key, state, value, source, reason, due_on,
+                                 extended_count, extension_log, confirm_basis, updated_at, updated_by)
+       VALUES ($1, $2, $3, $4, $5::jsonb, 'manual', $6, $7::date, $8, $9::jsonb, $10::jsonb, now(), $11)
+       ON CONFLICT (order_id, (COALESCE(condition_id, 0)), field_key) DO UPDATE SET
+         state = EXCLUDED.state, value = EXCLUDED.value, source = 'manual',
+         reason = EXCLUDED.reason, due_on = EXCLUDED.due_on,
+         extended_count = order_fields.extended_count + $12,
+         extension_log = order_fields.extension_log || EXCLUDED.extension_log,
+         confirm_basis = COALESCE(EXCLUDED.confirm_basis, order_fields.confirm_basis),
+         updated_at = now(), updated_by = EXCLUDED.updated_by`,
+      [id, conditionId, input.key, input.state, value === null ? null : JSON.stringify(value),
+       input.state === "open" ? reason : null, input.state === "open" ? dueOn : null,
+       extending ? 1 : 0,
+       JSON.stringify(extending ? [{ from: prevDue, to: dueOn, reason, at: new Date().toISOString(), by: actor }] : []),
+       confirming && str(input.basis) ? JSON.stringify({ basis: str(input.basis), at: new Date().toISOString() }) : null,
+       actor, extending ? 1 : 0]);
+    if (extending || confirming) {
+      await client.query(
+        `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, detail)
+         VALUES ($1, $2, $3, (now() AT TIME ZONE 'Asia/Tokyo')::date, $4, 'legal', $5::jsonb)`,
+        [id, conditionId, extending ? "extend" : "confirm", actor,
+         JSON.stringify(extending ? { key: input.key, from: prevDue, to: dueOn, reason }
+                                  : { key: input.key, value, basis: str(input.basis) })]);
+    }
+    await recordAudit(client, { actor, action: "order.field", targetType: "order", targetId: id,
+      detail: { conditionId, key: input.key, state: input.state, ...(extending ? { extend: { from: prevDue, to: dueOn } } : {}),
+                ...(confirming ? { confirm: true } : {}) } });
+    const extendedCount = Number(prev?.extended_count ?? 0) + (extending ? 1 : 0);
+    return { key: input.key, conditionId, state: input.state, extended: extending, confirmed: confirming,
+             // D13：延長は 1 回まで。2 回目は法務の判断（品目を外して別に発注するか）。
+             warning: extending && extendedCount >= 2
+               ? `${def.label}の延長は ${extendedCount} 回目です。品目を外して別に発注するかを判断してください` : null };
   }
 
   /** 経過を手で入れる（提出・変更の求め・協議の申出・校了の通知・記録）。 */
@@ -584,4 +607,26 @@ function normalizeValue(value: unknown): unknown {
   if (value === undefined || value === null) return null;
   if (typeof value === "string") return value.trim() === "" ? null : value.trim();
   return value;
+}
+
+export interface FieldInput {
+  conditionId?: number | null; key: string; state: FieldState; value?: unknown;
+  reason?: string | null; dueOn?: string | null; basis?: string | null;
+}
+
+/** 欄の入力の検め（DB を見ないぶん）。 */
+function checkField(input: FieldInput): void {
+  const conditionId = input.conditionId ?? null;
+  const def = conditionId === null ? orderFieldOf(input.key) : lineFieldOf(input.key);
+  if (!def) throw new DomainError("VALIDATION", `欄 ${input.key} はありません`);
+  const reason = str(input.reason);
+  const dueOn = str(input.dueOn);
+  if (input.state === "open") {
+    if (def.cls !== "deferrable") throw new DomainError("VALIDATION", `${def.label}は未定にできません`);
+    if (!reason || !dueOn) throw new DomainError("VALIDATION", "未定にするときは理由と予定日を入れてください（取適法 4 条）");
+    if (!isDate(dueOn)) throw new DomainError("VALIDATION", `予定日は 2027-01-31 の形で入れてください（${dueOn}）`);
+  }
+  if (input.state === "blank" && def.cls !== "optional") {
+    throw new DomainError("VALIDATION", `${def.label}は空のままにできません`);
+  }
 }

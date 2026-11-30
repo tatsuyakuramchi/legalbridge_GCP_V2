@@ -198,7 +198,10 @@ function OrderLedger({ id, onBack, onOpenDocument }: { id: number; onBack: () =>
       </div>
       {error && <div className="alert">{error}</div>}
       {notice && <div className="note ok">{notice}</div>}
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) 340px", gap: 12, alignItems: "start" }}>
+      {/* 明細（表）は横に広いので、右の欄を上の帯にして表に幅を渡す。 */}
+      {tab === "lines" && <OutlookStrip outlook={outlook} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
+        onIssue={() => run(() => api.post(`/orders/${id}/issue`), "発行しました。版のタブに出ます")} />}
+      <div style={{ display: "grid", gridTemplateColumns: tab === "lines" ? "minmax(0, 1fr)" : "minmax(0, 1fr) 340px", gap: 12, alignItems: "start" }}>
         <div className="panel">
           <div className="panel-bd">
             <div className="tabs" role="tablist">
@@ -210,7 +213,13 @@ function OrderLedger({ id, onBack, onOpenDocument }: { id: number; onBack: () =>
             </div>
             {tab === "content" && <ContentTab order={order} locked={locked} busy={busy} setField={setField}
               onUpdate={(body) => run(() => api.patch(`/orders/${id}`, body), "保存しました")} />}
-            {tab === "lines" && <LinesTab order={order} outlook={outlook} locked={locked} busy={busy} setField={setField}
+            {tab === "lines" && <LinesTab order={order} outlook={outlook} locked={locked} busy={busy}
+              onSaveAll={async (fields, basis) => {
+                let ok = false;
+                await run(async () => { const r = await api.post(`/orders/${id}/fields/batch`, { fields, basis }); ok = true; return r; },
+                  `まとめて保存しました（${fields.length} か所）`);
+                return ok;
+              }}
               onAdd={(ids) => run(() => api.post(`/orders/${id}/lines`, { conditionIds: ids }))}
               onRemove={(cid) => run(() => api.post(`/orders/${id}/lines/${cid}/remove`))} />}
             {tab === "open" && <OpenTab order={order} locked={locked} busy={busy} setField={setField} />}
@@ -220,9 +229,36 @@ function OrderLedger({ id, onBack, onOpenDocument }: { id: number; onBack: () =>
             {tab === "revisions" && <RevisionsTab order={order} onOpenDocument={onOpenDocument} />}
           </div>
         </div>
-        <OutlookPanel outlook={outlook} lines={order.lines} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
-          onIssue={() => run(() => api.post(`/orders/${id}/issue`), "発行しました。版のタブに出ます")} />
+        {tab !== "lines" && <OutlookPanel outlook={outlook} lines={order.lines} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
+          onIssue={() => run(() => api.post(`/orders/${id}/issue`), "発行しました。版のタブに出ます")} />}
       </div>
+    </div>
+  );
+}
+
+/** 明細（表）のときの「いま発行すると」：1 行の帯。止めている欄は数と先頭だけ、紙は下に開く。 */
+function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue }: {
+  outlook: OrderOutlook | null; busy: boolean; locked: boolean; showPaper: boolean;
+  setShowPaper: (v: boolean) => void; onIssue: () => void;
+}) {
+  if (!outlook) return null;
+  const stops = [...outlook.blockers.map((b) => b.message), ...outlook.missing.map((m) => `必須の欄が空：${m}`)];
+  return (
+    <div className="panel">
+      <div className="panel-bd row" style={{ gap: 12 }}>
+        <b>いま発行すると</b>
+        <span className="tag" style={{ background: KIND_TONE[outlook.kind], borderColor: "transparent", fontWeight: 700 }}>{outlook.kindLabel}</span>
+        <span className="faint code">{outlook.nextDocumentNo}</span>
+        {outlook.openCount > 0 && <span>未定 <b>{outlook.openCount}</b> 件（理由と予定日つきで紙に出ます）</span>}
+        {outlook.marks.length > 0 && <span className="faint">前回の版からの印 {outlook.marks.length} か所</span>}
+        {stops.length > 0 && <span style={{ color: "var(--out)" }} title={stops.join("\n")}>止めている欄 {stops.length}：{stops[0]}{stops.length > 1 ? " ほか" : ""}</span>}
+        {!stops.length && outlook.reason && <span className="faint">{outlook.reason}</span>}
+        <span style={{ flex: 1 }} />
+        <button className="btn btn-sm" disabled={!outlook.html} onClick={() => setShowPaper(!showPaper)}>{showPaper ? "紙を閉じる" : "紙を見る"}</button>
+        {!locked && <button className="btn btn-sm primary" disabled={busy || !outlook.canIssue} onClick={onIssue}>発行する</button>}
+      </div>
+      {showPaper && outlook.html && <div className="panel-bd" style={{ paddingTop: 0 }}>
+        <iframe className="preview" title="発注書のプレビュー" srcDoc={outlook.html} style={{ width: "100%", minHeight: 640 }} /></div>}
     </div>
   );
 }
@@ -341,12 +377,71 @@ function TextEditor({ value, onSave, disabled, multiline, placeholder }: {
   );
 }
 
-function LinesTab({ order, outlook, locked, busy, setField, onAdd, onRemove }: {
-  order: OrderDetail; outlook: OrderOutlook | null; locked: boolean; busy: boolean; setField: SetField;
+/** 表で直すときに保留している 1 か所（保存で /fields/batch にまとめて送る）。 */
+interface PendingCell { conditionId: number; key: LineKey; state: "set" | "open" | "blank"; value?: unknown; reason?: string; dueOn?: string }
+const cellKey = (conditionId: number, key: string) => `${conditionId}:${key}`;
+/** 原則と違うときだけ入れる欄。ふだんは列を畳む。 */
+const PRINCIPLE_KEYS: LineKey[] = ["recv", "place", "insp", "pay"];
+const COL_WIDTH: Partial<Record<LineKey, number>> = { form: 86, rights: 86, price: 110, qty: 96, due: 150, hand: 170, spec: 260 };
+const yenText = (raw: string) => (raw && Number.isFinite(Number(raw)) ? `¥ ${Number(raw).toLocaleString("ja-JP")}` : raw);
+
+/** 保留中の値の見え方（表のセルに出す文字）。 */
+function pendingText(p: PendingCell, seedText: string): string {
+  if (p.state === "open") return "";
+  if (p.state === "blank") return "（空のまま）";
+  const v = p.value;
+  if (v === null || v === undefined || v === "") return seedText;
+  if (p.key === "qty" && typeof v === "object") {
+    const q = v as { quantity?: number; unit?: string };
+    return [q.quantity, q.unit].filter((x) => x !== undefined && x !== "").join(" ");
+  }
+  if (p.key === "price") return yenText(String(v));
+  return String(v);
+}
+
+/**
+ * 明細を表（品目 × 欄）で直す。作品の「まとめて直す」と同じ作り：
+ *   セルを押して直す（何か所でも。保存はまだ）→ 直したところは「旧 → 新」→ 下の帯でまとめて保存。
+ *   未定は理由と予定日つき。同じ欄を全品目に入れることもできる。
+ */
+function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove }: {
+  order: OrderDetail; outlook: OrderOutlook | null; locked: boolean; busy: boolean;
+  onSaveAll: (fields: Array<Record<string, unknown>>, basis: string | null) => Promise<boolean>;
   onAdd: (ids: number[]) => Promise<void>; onRemove: (conditionId: number) => Promise<void>;
 }) {
   const [adding, setAdding] = useState("");
+  const [pending, setPending] = useState<Map<string, PendingCell>>(new Map());
+  const [cell, setCell] = useState<{ conditionId: number; key: LineKey } | null>(null);
+  const [showPrinciple, setShowPrinciple] = useState(false);
+  const [basis, setBasis] = useState("");
   const rows = useMemo(() => new Map((outlook?.lines ?? []).map((r) => [Number(r.condition_id), r])), [outlook]);
+  // 原則と違う欄は、どこかの品目に値・未定・保留があれば列を出す。
+  const principleUsed = PRINCIPLE_KEYS.filter((k) => order.lines.some((l) => {
+    const f = fieldOf(order, l.conditionId, k);
+    return pending.has(cellKey(l.conditionId, k)) || (f && (f.state === "open" || (f.state === "set" && f.value !== null && f.value !== "")));
+  }));
+  const cols = LINE_FIELDS.filter((d) => !PRINCIPLE_KEYS.includes(d.key) || showPrinciple || principleUsed.includes(d.key));
+  const hiddenCols = LINE_FIELDS.length - cols.length;
+
+  const put = (cells: PendingCell[]) => setPending((m) => {
+    const next = new Map(m);
+    for (const c of cells) next.set(cellKey(c.conditionId, c.key), c);
+    return next;
+  });
+  const undo = (conditionId: number, key: string) => setPending((m) => { const n = new Map(m); n.delete(cellKey(conditionId, key)); return n; });
+  // 確定にあたる保留（発行済みの台帳で、未定の欄に値を入れる）があれば根拠を聞く。
+  const confirms = order.state === "active" ? [...pending.values()].filter((p) => p.state === "set"
+    && fieldOf(order, p.conditionId, p.key)?.state === "open").length : 0;
+
+  async function save() {
+    const ok = await onSaveAll([...pending.values()].map((p) => ({
+      conditionId: p.conditionId, key: p.key, state: p.state,
+      ...(p.state === "set" ? { value: p.value ?? null } : {}),
+      ...(p.state === "open" ? { reason: p.reason, dueOn: p.dueOn } : {})
+    })), basis.trim() || null);
+    if (ok) { setPending(new Map()); setBasis(""); setCell(null); }
+  }
+
   return (
     <div className="stack">
       {!locked && (
@@ -357,130 +452,178 @@ function LinesTab({ order, outlook, locked, busy, setField, onAdd, onRemove }: {
           <button className="btn btn-sm" disabled={!adding || busy} onClick={() => { void onAdd([Number(adding)]); setAdding(""); }}>明細に足す</button>
         </div>
       )}
-      {!order.lines.length && <p className="faint">明細の行がありません。条件明細（業務委託）を足してください。</p>}
-      {order.lines.map((line, i) => (
-        <LineCard key={line.conditionId} no={i + 1} line={line} row={rows.get(line.conditionId) ?? null} order={order}
-          locked={locked} busy={busy} setField={setField} onRemove={() => onRemove(line.conditionId)} />
-      ))}
+      {!order.lines.length ? <p className="faint">明細の行がありません。条件明細（業務委託）を足してください。</p> : (
+        <div>
+          <table className="mx-table">
+            <thead>
+              <tr>
+                <th style={{ width: 36 }}>No.</th>
+                <th style={{ minWidth: 140 }}>品目</th>
+                {cols.map((d) => (
+                  <th key={d.key} style={{ minWidth: COL_WIDTH[d.key] ?? 130 }}>
+                    {d.label.replace(/（原則と違うとき）/, "")}
+                    <div className="faint" style={{ fontWeight: 400, fontSize: 10.5 }}>{CLASS_LABEL[d.cls]}{PRINCIPLE_KEYS.includes(d.key) ? "・原則と違うとき" : ""}</div>
+                  </th>
+                ))}
+                <th className="num" style={{ width: 110 }}>金額</th>
+                {!locked && <th style={{ width: 60 }} />}
+              </tr>
+            </thead>
+            <tbody>
+              {order.lines.map((line, i) => {
+                const row = rows.get(line.conditionId) ?? null;
+                const amountOpen = Boolean((row?.open as Record<string, unknown> | undefined)?.qty || (row?.open as Record<string, unknown> | undefined)?.price);
+                return (
+                  <tr key={line.conditionId}>
+                    <td>{i + 1}</td>
+                    <td><b>{line.name}</b><div className="faint code" style={{ fontSize: 11 }}>{line.conditionNo}</div></td>
+                    {cols.map((def) => {
+                      const f = fieldOf(order, line.conditionId, def.key);
+                      const p = pending.get(cellKey(line.conditionId, def.key));
+                      const raw = row ? lineText(row, def.key) : "";
+                      const savedText = def.key === "price" ? yenText(raw) : raw;
+                      const fromLedger = f?.state === "set" && f.value !== null && f.value !== "";
+                      const open = f?.state === "open";
+                      const isEditing = cell?.conditionId === line.conditionId && cell.key === def.key;
+                      return (
+                        <td key={def.key} style={{ position: "relative" }}>
+                          {isEditing ? (
+                            <CellEditor def={def} order={order}
+                              current={p ?? (open ? { conditionId: line.conditionId, key: def.key, state: "open", reason: f!.reason ?? "", dueOn: f!.dueOn ?? "" }
+                                : fromLedger ? { conditionId: line.conditionId, key: def.key, state: "set", value: f!.value } : null)}
+                              seedText={raw}
+                              onCancel={() => setCell(null)}
+                              onDone={(c, all) => {
+                                put((all ? order.lines.map((l) => l.conditionId) : [line.conditionId])
+                                  .map((cid) => ({ ...c, conditionId: cid, key: def.key })));
+                                setCell(null);
+                              }} />
+                          ) : (
+                            <span className={`mx-cell${p ? " mx-chg" : ""}`} role="button" tabIndex={locked ? -1 : 0}
+                              title={locked ? undefined : "押して直す"} style={{ whiteSpace: "pre-wrap", cursor: locked ? "default" : "pointer" }}
+                              onClick={() => { if (!locked) setCell({ conditionId: line.conditionId, key: def.key }); }}
+                              onKeyDown={(e) => { if (e.key === "Enter" && !locked) setCell({ conditionId: line.conditionId, key: def.key }); }}>
+                              {p && <span className="mx-old">{open ? `未定（${f!.dueOn}）` : savedText || "（空）"}</span>}
+                              {p ? (p.state === "open"
+                                    ? <OpenBadge reason={p.reason ?? ""} due={p.dueOn ?? ""} />
+                                    : pendingText(p, raw) || <span className="faint">（空）</span>)
+                                : open ? <OpenBadge reason={f!.reason ?? ""} due={f!.dueOn ?? ""} extended={f!.extendedCount} />
+                                : savedText ? <>{savedText}{!fromLedger && <span className="faint" style={{ fontSize: 10.5, marginLeft: 4 }}>条件</span>}</>
+                                : <span className="faint">（空）</span>}
+                              {p && <button type="button" className="linky mx-undo" title="元に戻す"
+                                onClick={(e) => { e.stopPropagation(); undo(line.conditionId, def.key); }}>×</button>}
+                            </span>
+                          )}
+                        </td>
+                      );
+                    })}
+                    <td className="num">{amountOpen ? <span className="faint">単価で算定</span>
+                      : row ? yenText(String(row.amount_ex_tax ?? "")) : ""}</td>
+                    {!locked && <td style={{ whiteSpace: "nowrap" }}><button className="btn btn-sm" disabled={busy || pending.size > 0}
+                      title={pending.size ? "保存してから外してください" : "明細から外す"}
+                      onClick={() => { if (confirm(`No.${i + 1} ${line.name} を明細から外しますか？`)) void onRemove(line.conditionId); }}>外す</button></td>}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {(hiddenCols > 0 || showPrinciple) && order.lines.length > 0 && (
+        <button className="linky faint" style={{ alignSelf: "flex-start" }} onClick={() => setShowPrinciple(!showPrinciple)}>
+          {showPrinciple ? "原則どおりの列を畳む" : `原則と違う受領・受領の場所・検査・支払期日の列を出す（${hiddenCols} 列）`}
+        </button>
+      )}
+      {pending.size > 0 && (
+        <div className="mx-bar">
+          <b>変更 {pending.size} か所</b>
+          <span className="faint">保存すると、右の「いま発行すると」に反映します</span>
+          {confirms > 0 && (
+            <label className="row" style={{ gap: 6 }}>確定の根拠（{confirms} か所）
+              <input value={basis} onChange={(e) => setBasis(e.target.value)} placeholder="1/20 のメールで確定 など" style={{ width: 240 }} />
+            </label>
+          )}
+          <span style={{ flex: 1 }} />
+          <button className="btn btn-sm" disabled={busy} onClick={() => { setPending(new Map()); setCell(null); }}>すべて元に戻す</button>
+          <button className="btn btn-sm primary" disabled={busy} onClick={() => void save()}>まとめて保存</button>
+        </div>
+      )}
     </div>
   );
 }
 
-function LineCard({ no, line, row, order, locked, busy, setField, onRemove }: {
-  no: number; line: OrderDetail["lines"][number]; row: Record<string, unknown> | null; order: OrderDetail;
-  locked: boolean; busy: boolean; setField: SetField; onRemove: () => Promise<void>;
-}) {
-  const [editing, setEditing] = useState<LineKey | null>(null);
-  const [showPrinciple, setShowPrinciple] = useState(false);
-  // 原則と違うときだけ入れる欄（受領・受領の場所・検査・支払期日）は、値・未定・編集中でなければ畳む。
-  const PRINCIPLE: LineKey[] = ["recv", "place", "insp", "pay"];
-  const visible = LINE_FIELDS.filter((def) => {
-    if (!PRINCIPLE.includes(def.key) || showPrinciple || editing === def.key) return true;
-    const f = fieldOf(order, line.conditionId, def.key);
-    return Boolean(f && (f.state === "open" || (f.state === "set" && f.value !== null && f.value !== "")));
-  });
-  const hidden = LINE_FIELDS.length - visible.length;
+function OpenBadge({ reason, due, extended }: { reason: string; due: string; extended?: number }) {
   return (
-    <div className="panel">
-      <div className="panel-hd">
-        <h2>No.{no}　{line.name}</h2>
-        <span className="faint code">{line.conditionNo}</span>
-        <span style={{ flex: 1 }} />
-        {!locked && <button className="btn btn-sm" disabled={busy} onClick={() => { if (confirm(`No.${no} を明細から外しますか？`)) void onRemove(); }}>外す</button>}
-      </div>
-      <div className="panel-bd">
-        <table>
-          <tbody>
-            {visible.map((def) => {
-              const f = fieldOf(order, line.conditionId, def.key);
-              const open = f?.state === "open";
-              const raw = row ? lineText(row, def.key) : "";
-              const text = def.key === "price" && raw && Number.isFinite(Number(raw)) ? `¥ ${Number(raw).toLocaleString("ja-JP")}` : raw;
-              const fromLedger = f?.state === "set" && f.value !== null && f.value !== "";
-              return (
-                <tr key={def.key}>
-                  <td style={{ width: 170 }}>{def.label}<div className="faint" style={{ fontSize: 11 }}>{CLASS_LABEL[def.cls]}</div></td>
-                  <td>
-                    {open
-                      ? <span><span className="tag" style={{ background: "var(--warn-soft)", borderColor: "transparent" }}>未定</span> {f!.reason}／{f!.dueOn} まで{f!.extendedCount ? `（延長 ${f!.extendedCount} 回）` : ""}</span>
-                      : text ? <span style={{ whiteSpace: "pre-wrap" }}>{text}</span> : <span className="faint">（空）</span>}
-                    {!open && text && <span className="faint" style={{ marginLeft: 6, fontSize: 11 }}>{fromLedger ? "台帳" : "条件"}</span>}
-                    {editing === def.key && (
-                      <LineFieldEditor def={def} current={fromLedger ? f!.value : null} canDefer={def.cls === "deferrable" && order.style === "evolving"}
-                        canBlank={def.cls === "optional"} open={open ? { reason: f!.reason ?? "", dueOn: f!.dueOn ?? "" } : null}
-                        onCancel={() => setEditing(null)}
-                        onSave={async (body) => { await setField({ conditionId: line.conditionId, key: def.key, ...body }); setEditing(null); }} />
-                    )}
-                  </td>
-                  <td style={{ width: 70, textAlign: "right" }}>
-                    {!locked && editing !== def.key && <button className="btn btn-sm" disabled={busy} onClick={() => setEditing(def.key)}>直す</button>}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-        {(hidden > 0 || showPrinciple) && (
-          <button className="linky faint" style={{ marginTop: 6 }} onClick={() => setShowPrinciple(!showPrinciple)}>
-            {showPrinciple ? "原則どおりの欄を畳む" : `原則と違う受領・受領の場所・検査・支払期日を入れる（${hidden} 欄）`}
-          </button>
-        )}
-      </div>
-    </div>
+    <span>
+      <span className="tag" style={{ background: "var(--warn-soft)", borderColor: "transparent" }}>未定</span>
+      <span style={{ fontSize: 11.5 }}> {reason}<br /><span className="faint">{due} まで{extended ? `・延長 ${extended} 回` : ""}</span></span>
+    </span>
   );
 }
 
-function LineFieldEditor({ def, current, canDefer, canBlank, open, onSave, onCancel }: {
-  def: (typeof LINE_FIELDS)[number]; current: unknown; canDefer: boolean; canBlank: boolean;
-  open: { reason: string; dueOn: string } | null;
-  onSave: (body: Record<string, unknown>) => Promise<void>; onCancel: () => void;
+/** セルの入力（ポップアップ）。値／未定／条件の値に戻す／空のまま と、同じ欄を全品目に入れる。 */
+function CellEditor({ def, order, current, seedText, onDone, onCancel }: {
+  def: (typeof LINE_FIELDS)[number]; order: OrderDetail; current: PendingCell | null; seedText: string;
+  onDone: (c: Omit<PendingCell, "conditionId" | "key">, all: boolean) => void; onCancel: () => void;
 }) {
-  const [mode, setMode] = useState<"set" | "open">(open ? "open" : "set");
-  const initial = current && typeof current === "object" ? current as { quantity?: number; unit?: string } : null;
-  const [text, setText] = useState(initial ? String(initial.quantity ?? "") : current === null || current === undefined ? "" : String(current));
-  const [unit, setUnit] = useState(initial?.unit ?? "");
-  const [reason, setReason] = useState(open?.reason ?? "");
-  const [dueOn, setDueOn] = useState(open?.dueOn ?? "");
-  const value = def.input === "qty" ? (text ? { quantity: Number(text), unit: unit || undefined } : "")
+  const canDefer = def.cls === "deferrable" && order.style === "evolving";
+  const canBlank = def.cls === "optional";
+  const [mode, setMode] = useState<"set" | "open">(current?.state === "open" ? "open" : "set");
+  const v = current?.state === "set" ? current.value : null;
+  const q = v && typeof v === "object" ? v as { quantity?: number; unit?: string } : null;
+  const [text, setText] = useState(q ? String(q.quantity ?? "") : v === null || v === undefined ? "" : String(v));
+  const [unit, setUnit] = useState(q?.unit ?? "");
+  const [reason, setReason] = useState(current?.state === "open" ? current.reason ?? "" : "");
+  const [dueOn, setDueOn] = useState(current?.state === "open" ? current.dueOn ?? "" : "");
+  const [all, setAll] = useState(false);
+  const value = def.input === "qty" ? (text ? { quantity: Number(text), ...(unit ? { unit } : {}) } : "")
     : def.input === "number" ? (text ? Number(text) : "") : text;
+  const ok = mode === "open" ? Boolean(reason.trim() && dueOn) : true;
+  const done = () => { if (ok) onDone(mode === "open" ? { state: "open", reason: reason.trim(), dueOn } : { state: "set", value }, all); };
+  const keys = (e: React.KeyboardEvent) => { if (e.key === "Escape") onCancel(); if (e.key === "Enter" && def.input !== "longtext") done(); };
   return (
-    <div className="stack" style={{ marginTop: 6, padding: 8, background: "var(--sunken)", borderRadius: 6 }}>
+    <span className="mx-edit mx-pop" style={{ position: "absolute", zIndex: 5, minWidth: 260, top: 2, left: 2 }}>
+      <b style={{ fontSize: 12 }}>{def.label}</b>
       {canDefer && (
         <span className="chips">
-          <button type="button" className="chip" aria-pressed={mode === "set"} onClick={() => setMode("set")}>値を入れる</button>
+          <button type="button" className="chip" aria-pressed={mode === "set"} onClick={() => setMode("set")}>値</button>
           <button type="button" className="chip" aria-pressed={mode === "open"} onClick={() => setMode("open")}>未定にする</button>
         </span>
       )}
       {mode === "set" ? (
         def.input === "choice" ? (
-          <select value={text} onChange={(e) => setText(e.target.value)}>
-            <option value="">（条件の値のまま）</option>
+          <select autoFocus value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keys}>
+            <option value="">（条件の値：{seedText || "空"}）</option>
             {(def.choices ?? []).map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         ) : def.input === "longtext" ? (
-          <textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} placeholder="空にすると条件の値に戻します" />
+          <textarea autoFocus rows={5} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keys} style={{ width: 300 }}
+            placeholder={seedText ? `空なら条件の値：${seedText}` : "複数行で書けます"} />
         ) : def.input === "qty" ? (
-          <div className="row"><input type="number" value={text} onChange={(e) => setText(e.target.value)} placeholder="数量" style={{ width: 120 }} />
-            <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="単位（点・案…）" style={{ width: 120 }} /></div>
+          <span className="row"><input autoFocus type="number" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keys} placeholder="数量" style={{ width: 90 }} />
+            <input value={unit} onChange={(e) => setUnit(e.target.value)} onKeyDown={keys} placeholder="単位" style={{ width: 70 }} /></span>
         ) : (
-          <input type={def.input === "number" ? "number" : "text"} value={text} onChange={(e) => setText(e.target.value)}
-            placeholder={def.input === "date_or_text" ? "2027-01-31 または「2027年1月〜3月」" : "空にすると条件の値に戻します"} />
+          <input autoFocus type={def.input === "number" ? "number" : "text"} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={keys}
+            style={{ width: 220 }} placeholder={def.input === "date_or_text" ? "2027-01-31 か「2027年1月〜3月」" : seedText ? `空なら条件の値：${seedText}` : ""} />
         )
       ) : (
-        <div className="row">
-          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="理由（仕様の検討中 など）" style={{ flex: 2 }} />
-          <input type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} style={{ flex: 1 }} />
-        </div>
+        <>
+          <input autoFocus value={reason} onChange={(e) => setReason(e.target.value)} onKeyDown={keys} placeholder="理由（仕様の検討中 など）" style={{ width: 240 }} />
+          <input type="date" value={dueOn} onChange={(e) => setDueOn(e.target.value)} onKeyDown={keys} />
+          <span className="faint" style={{ fontSize: 11 }}>未定には理由と予定日が要ります（取適法 4 条）</span>
+        </>
       )}
-      <div className="row">
-        {mode === "open" && <span className="faint">未定にするには理由と予定日が要ります（取適法 4 条）。</span>}
-        <span style={{ flex: 1 }} />
+      {order.lines.length > 1 && (
+        <label className="row" style={{ gap: 4, fontSize: 12 }}><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
+          全品目（{order.lines.length} 行）のこの欄に入れる</label>
+      )}
+      <span className="row" style={{ gap: 4 }}>
+        <button className="btn btn-sm primary" disabled={!ok} onClick={done}>入れる</button>
+        {mode === "set" && seedText && <button className="btn btn-sm" title="台帳の値を外して条件の値で出す" onClick={() => onDone({ state: "set", value: null }, all)}>条件の値に戻す</button>}
+        {canBlank && mode === "set" && <button className="btn btn-sm" onClick={() => onDone({ state: "blank" }, all)}>空のまま</button>}
         <button className="btn btn-sm" onClick={onCancel}>やめる</button>
-        {canBlank && mode === "set" && <button className="btn btn-sm" onClick={() => void onSave({ state: "blank" })}>空のまま出す</button>}
-        <button className="btn btn-sm primary" disabled={mode === "open" && (!reason.trim() || !dueOn)}
-          onClick={() => void onSave(mode === "open" ? { state: "open", reason, dueOn } : { state: "set", value })}>保存</button>
-      </div>
-    </div>
+      </span>
+    </span>
   );
 }
 

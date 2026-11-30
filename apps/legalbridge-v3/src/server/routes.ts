@@ -515,6 +515,19 @@ export function createRoutes(database: Transactable) {
     }).parse(req.body ?? {});
     res.json(await orders.setField(orderId(req), b, actor(res)));
   }));
+  router.post("/orders/:id/fields/batch", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const field = z.object({
+      conditionId: z.coerce.number().int().positive().optional().nullable(),
+      key: z.string().trim().min(1).max(60),
+      state: z.enum(["set", "open", "blank"]),
+      value: z.unknown().optional(),
+      reason: z.string().trim().max(500).optional().nullable(),
+      dueOn: z.string().trim().max(10).optional().nullable()
+    });
+    const b = z.object({ fields: z.array(field).min(1).max(500), basis: z.string().trim().max(500).optional().nullable() })
+      .parse(req.body ?? {});
+    res.json(await orders.setFields(orderId(req), b.fields, b.basis ?? null, actor(res)));
+  }));
   router.post("/orders/:id/events", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({
       type: z.enum(["submission", "change_request", "consult_request", "final_notice", "note"]),

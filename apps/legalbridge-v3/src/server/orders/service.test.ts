@@ -76,3 +76,22 @@ test("手で入れられる経過は提出・変更の求め・協議の申出�
   await assert.rejects(s.addEvent(1, { type: "deemed_receipt", occurredOn: "2027-01-10" }, "a"), /みなし受領は手で入れられません/);
   await assert.rejects(s.addEvent(1, { type: "submission", occurredOn: "1/10" }, "a"), /日付は/);
 });
+
+test("表でまとめて保存：1 つのトランザクションで当て、通らない欄があれば何件目かを示して何も書かない", async () => {
+  const bad = svc(head());
+  await assert.rejects(bad.s.setFields(1, [
+    { conditionId: 5, key: "spec", state: "set", value: "A4" },
+    { conditionId: 5, key: "rights", state: "open", reason: "x", dueOn: "2027-01-01" }
+  ], null, "a"), /2 件目：権利の帰属は未定にできません/);
+  assert.equal(bad.db.all("INSERT INTO order_fields").length, 0);
+  const ok = svc(head());
+  const r = await ok.s.setFields(1, [
+    { conditionId: 5, key: "spec", state: "set", value: "A4" },
+    { conditionId: 5, key: "qty", state: "open", reason: "検討中", dueOn: "2027-01-15" }
+  ], null, "a");
+  assert.equal(r.count, 2);
+  assert.equal(ok.db.all("INSERT INTO order_fields").length, 2);
+  assert.equal(ok.db.all("FOR UPDATE").length, 1, "台帳のロックは 1 回");
+  assert.ok(ok.db.find("BEGIN") && ok.db.find("COMMIT"));
+  await assert.rejects(ok.s.setFields(1, [], null, "a"), /直した欄がありません/);
+});
