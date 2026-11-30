@@ -156,6 +156,7 @@
     {{#if right}}<th>{{right.label}}</th><td>{{> r7field right}}</td>{{else}}<th></th><td></td>{{/if}}
   </tr>
   {{/each}}
+  {{#if spec}}<tr class="spec"><th>{{spec.label}}</th><td colspan="3">{{> r7field spec}}</td></tr>{{/if}}
 </table>
 {{/each}}
 <p class="r7-subtotal">{{po7.subtotal_label}}　<strong>{{po7.subtotal}}</strong>{{#if po7.has_open}}<span class="r7-sm">　未定の品目は補充の書面で確定</span>{{/if}}</p>
@@ -181,6 +182,14 @@
   <tr><td class="h" colspan="2">通知特約</td></tr>
   {{#each po7.notice_contacts}}<tr><th>{{label}}</th><td>{{name}}{{#if contact}}　{{contact}}{{/if}}</td></tr>{{/each}}
   {{#if po7.notice_note}}<tr><td colspan="2" style="white-space:pre-line;">{{po7.notice_note}}</td></tr>{{/if}}
+</table>
+{{/if}}
+
+{{#if SPECIAL_TERMS}}
+<!-- ===== 本件業務の特約（作成フォームで定型文を選ぶか、自由に書く） ===== -->
+<table class="r7-notice r7-special" cellspacing="0" cellpadding="0">
+  <tr><td class="h">本件業務の特約</td></tr>
+  <tr><td style="white-space:pre-wrap;">{{SPECIAL_TERMS}}</td></tr>
 </table>
 {{/if}}
 
@@ -285,12 +294,6 @@
 {{#if license_credit_notice}}<p style="margin-top:4px; font-size:8.5pt;"><strong>クレジット表記</strong>（成果物を利用するときの表示）：{{license_credit_notice}}</p>{{/if}}
 <p style="margin-top:4px; font-size:8.5pt; color:#555;">※ 料率型の許諾料は、発注の確定額（小計）には含まれず、別途、利用許諾料計算書により算定・支払われます。初版の利用許諾料を報酬として支払う発注では、初版分は明細の確定額で支払い、計算書の対象は2版目以降です（特約参照）。</p>
 {{/if}}
-{{/if}}
-
-<!-- ===== 特約事項 ===== -->
-{{#if SPECIAL_TERMS}}
-<p class="section-mark">■ 特約</p>
-<table class="box" cellspacing="0" cellpadding="0"><tr><td style="white-space:pre-wrap;">{{SPECIAL_TERMS}}</td></tr></table>
 {{/if}}
 
 <!-- ===== 備考 ===== -->

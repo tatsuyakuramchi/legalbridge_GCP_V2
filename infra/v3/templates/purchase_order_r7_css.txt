@@ -92,6 +92,10 @@
   table.r7-line td { border: 0; padding: 2px 7px; vertical-align: top; }
   table.r7-line tr:last-child th, table.r7-line tr:last-child td { border-bottom: 1px solid #cfcfcf; padding-bottom: 4px; }
   table.r7-line tr td:last-child { border-right: 1px solid #cfcfcf; }
+  /* 仕様は複数行になる。明細の幅いっぱいの 1 行で、改行をそのまま出す。 */
+  table.r7-line tr.spec th { border-top: 1px dotted #d9d9d9; padding-top: 4px; }
+  table.r7-line tr.spec td { border-top: 1px dotted #d9d9d9; padding-top: 4px; line-height: 1.55; }
+  table.r7-special td { border-top: 0; }
   p.r7-subtotal { text-align: right; font-size: 9.5pt; margin: 6px 0 0; }
   .r7-open { color: #9a3412; font-weight: 700; }
   .r7-why { color: #9a3412; font-size: 7.5pt; }

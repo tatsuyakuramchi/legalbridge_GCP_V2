@@ -25,7 +25,7 @@ const summary = {
 };
 
 const field = (sheet: ReturnType<typeof buildPoSheet>, line: number, label: string) =>
-  sheet.lines[line].rows.flatMap((r) => [r.left, r.right]).find((f) => f && f.label === label);
+  [...sheet.lines[line].rows.flatMap((r) => [r.left, r.right]), sheet.lines[line].spec].find((f) => f && f.label === label);
 
 test("契約形態：行に無ければ約款第2条の既定（成果物の納品は請負、役務は準委任）", () => {
   assert.equal(contractFormLabel({ payment_terms: "委任" }), "委任");
@@ -57,6 +57,14 @@ test("明細は品目 × 欄。全品目で同じ欄は共通の条件に寄せ�
   assert.equal(sheet.subtotal, "¥ 210,000");
 });
 
+test("欄の並び：契約形態 → 権利の帰属 → 単価 → 数量 → 納期、仕様は最後に幅いっぱいの 1 行", () => {
+  const sheet = buildPoSheet([{ ...card, deliverable_ownership: "受注者" }, { ...card, payment_terms: "委任" }], { payDay: "末日" });
+  const labels = sheet.lines[0].rows.flatMap((r) => [r.left, r.right]).filter(Boolean).map((f) => f!.label);
+  assert.deepEqual(labels, ["契約形態", "権利の帰属", "単価", "数量", "納期"]);
+  assert.equal(sheet.lines[0].spec?.label, "仕様");
+  assert.equal(sheet.lines[0].spec?.value, "63×88mm・4色");
+});
+
 test("行に別の定めがあれば、その品目だけ受領・支払期日を明細に出す", () => {
   const sheet = buildPoSheet([card, { ...card, item_name: "箱", payment_rule: "受領日から30日以内" }], { payDay: "末日" });
   assert.equal(field(sheet, 0, "支払期日"), undefined);
@@ -74,7 +82,7 @@ test("未定の欄は理由と予定日つき。数量が未定なら金額は�
   assert.equal(sheet.subtotal_label, "確定額 小計（税抜）");
   assert.equal(sheet.kind_label, "暫定版");
   // 理由と予定日が同じ欄は 1 行にまとめる
-  assert.deepEqual(sheet.open_summary, [{ items: "No.2 の仕様、No.2 の数量", reason: "テストプレイの結果で決まるため", due: "2027年8月31日" }]);
+  assert.deepEqual(sheet.open_summary, [{ items: "No.2 の数量、No.2 の仕様", reason: "テストプレイの結果で決まるため", due: "2027年8月31日" }]);
 });
 
 test("理由か予定日が欠けた未定は未定として扱わない（発行の側で止める）", () => {

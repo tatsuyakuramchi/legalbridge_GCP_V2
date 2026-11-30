@@ -34,8 +34,10 @@ export interface SheetLine {
   name: string;
   amount: string;
   amount_open: boolean;
-  /** 明細の 1 行に 2 欄ずつ並べる（表で組むため）。 */
+  /** 明細の 1 行に 2 欄ずつ並べる（表で組むため）。仕様は含めない。 */
   rows: Array<{ left: SheetField; right: SheetField | null }>;
+  /** 仕様（複数行）。明細の幅いっぱいの 1 行で出す。出すものが無ければ null。 */
+  spec: SheetField | null;
 }
 
 export interface PoSheet {
@@ -60,19 +62,22 @@ export interface PoSheet {
 export type FieldKey =
   | "form" | "spec" | "qty" | "unit" | "due" | "recv" | "place" | "insp" | "pay" | "rights" | "hand";
 
-/** 欄の並び（4 条の明示事項の順）。 */
+/**
+ * 欄の並び。契約形態 → 権利の帰属 → 単価 → 数量 → 納期（または役務提供期間）→（原則と違う受領・検査・支払期日、
+ * 受領の場所、発注者が渡すもの）→ 仕様。仕様は複数行になるので最後に置き、明細の幅いっぱいの 1 行で出す。
+ */
 export const SHEET_FIELDS: Array<{ key: FieldKey; label: string }> = [
   { key: "form", label: "契約形態" },
-  { key: "spec", label: "仕様" },
-  { key: "qty", label: "数量" },
+  { key: "rights", label: "権利の帰属" },
   { key: "unit", label: "単価" },
+  { key: "qty", label: "数量" },
   { key: "due", label: "納期" },
   { key: "recv", label: "受領" },
   { key: "place", label: "受領の場所" },
   { key: "insp", label: "検査" },
   { key: "pay", label: "支払期日" },
-  { key: "rights", label: "権利の帰属" },
-  { key: "hand", label: "発注者が渡すもの" }
+  { key: "hand", label: "発注者が渡すもの" },
+  { key: "spec", label: "仕様" }
 ];
 
 /** 共通の条件に寄せてよい欄。品目そのものを表す欄（仕様・数量・単価・納期・渡すもの）は寄せない。 */
@@ -218,8 +223,10 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
       if (PRINCIPLE.includes(f.key)) return f.value !== "";
       return f.value !== "";
     });
+    const spec = shown.find((f) => f.key === "spec") ?? null;
+    const paired = shown.filter((f) => f.key !== "spec");
     const pairs: SheetLine["rows"] = [];
-    for (let k = 0; k < shown.length; k += 2) pairs.push({ left: shown[k], right: shown[k + 1] ?? null });
+    for (let k = 0; k < paired.length; k += 2) pairs.push({ left: paired[k], right: paired[k + 1] ?? null });
     const qtyOpen = fields.some((f) => f.key === "qty" && f.open);
     const amount = amountOf(row, qtyOpen);
     return {
@@ -227,7 +234,8 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
       name: str(row.item_name ?? row.name),
       amount: amount.text,
       amount_open: amount.open,
-      rows: pairs
+      rows: pairs,
+      spec
     };
   });
 
