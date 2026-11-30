@@ -1,0 +1,123 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  blockersOf, classify, LINE_FIELDS, orderInputs, overlayLines, snapshotOf, withMarks, type FieldRow
+} from "./ledger.js";
+import { buildPoSheet } from "../documents/po-sheet.js";
+
+const seed = (over: Record<string, unknown> = {}) => ({
+  condition_id: 11, item_name: "キービジュアル", spec: "", quantity: 1, unit: null, unit_price: 300000,
+  payment_terms: "請負", delivery_kind: "DELIVERABLE", deliverable_ownership: "発注者",
+  delivery_date: "2027-01-31", amount_ex_tax: 300000, calc_method: "FIXED", ...over
+});
+const f = (key: string, state: FieldRow["state"], value: unknown = null, extra: Partial<FieldRow> = {}): FieldRow =>
+  ({ conditionId: 11, key, state, value, reason: null, dueOn: null, ...extra });
+
+test("欄の並びは r7 の明細と同じ（契約形態 → 権利 → 単価 → 数量 → 納期 → … → 仕様）", () => {
+  assert.deepEqual(LINE_FIELDS.map((d) => d.key),
+    ["form", "rights", "price", "qty", "due", "recv", "place", "insp", "pay", "hand", "spec"]);
+});
+
+test("台帳の値は条件の種を上書きし、数量・単価から金額を計算し直す", () => {
+  const [row] = overlayLines([seed()], [
+    f("qty", "set", { quantity: 12, unit: "点" }), f("price", "set", 30000), f("spec", "set", "A4 縦\nCMYK"),
+    f("form", "set", "準委任"), f("due", "set", "2027年1月〜3月の各月")
+  ]);
+  assert.equal(row.quantity, 12);
+  assert.equal(row.unit, "点");
+  assert.equal(row.amount_ex_tax, 360000);
+  assert.equal(row.spec, "A4 縦\nCMYK");
+  assert.equal(row.delivery_kind, "SERVICE");
+  assert.equal(row.period_text, "2027年1月〜3月の各月");
+});
+
+test("未定の欄は行の open に入り、r7 の明細に理由と予定日が出る", () => {
+  const lines = overlayLines([seed()], [f("spec", "open", null, { reason: "仕様の検討中", dueOn: "2027-01-15" })]);
+  assert.deepEqual(lines[0].open, { spec: { reason: "仕様の検討中", due: "2027-01-15" } });
+  const sheet = buildPoSheet(lines, { payDay: "末日" });
+  assert.equal(sheet.has_open, true);
+  assert.equal(sheet.lines[0].spec?.open?.reason, "仕様の検討中");
+  assert.match(sheet.open_summary[0].items, /No\.1 の仕様/);
+});
+
+test("別の条件の欄は重ねない", () => {
+  const [row] = overlayLines([seed()], [{ ...f("spec", "set", "別の品目"), conditionId: 99 }]);
+  assert.equal(row.spec, "");
+});
+
+test("発注全体の欄は値のあるものだけ手入力として渡す", () => {
+  assert.deepEqual(orderInputs([
+    { conditionId: null, key: "PAYMENT_DAY", state: "set", value: "20日", reason: null, dueOn: null },
+    { conditionId: null, key: "SPECIAL_TERMS", state: "blank", value: null, reason: null, dueOn: null },
+    { conditionId: null, key: "UNKNOWN", state: "set", value: "x", reason: null, dueOn: null },
+    f("spec", "set", "明細の欄は入れない")
+  ]), { PAYMENT_DAY: "20日" });
+});
+
+test("発行を止める：明細が無い・未定にできない欄の未定・理由や予定日の無い未定・仕様が決まっている発注の未定・必須の空", () => {
+  assert.match(blockersOf("evolving", [], [])[0].message, /明細の行/);
+  const rights = blockersOf("evolving", overlayLines([seed()], []), [f("rights", "open", null, { reason: "x", dueOn: "2027-01-01" })]);
+  assert.match(rights[0].message, /権利の帰属は未定にできません/);
+  const noDue = blockersOf("evolving", [seed()], [f("spec", "open", null, { reason: "検討中" })]);
+  assert.match(noDue[0].message, /理由と予定日がありません/);
+  const fixed = blockersOf("fixed", [seed()], [f("spec", "open", null, { reason: "検討中", dueOn: "2027-01-15" })]);
+  assert.match(fixed[0].message, /仕様が決まっている発注/);
+  const empty = blockersOf("evolving", [seed({ deliverable_ownership: null })], []);
+  assert.match(empty[0].message, /No\.1 の権利の帰属が空/);
+  assert.deepEqual(blockersOf("evolving", [seed()], [f("spec", "open", null, { reason: "検討中", dueOn: "2027-01-15" })]), []);
+});
+
+const snap = (fields: FieldRow[], order: Record<string, string> = {}, seeds = [seed()]) =>
+  snapshotOf(overlayLines(seeds, fields), order);
+const openSpec = f("spec", "open", null, { reason: "仕様の検討中", dueOn: "2027-01-15" });
+
+test("初回：未定があれば暫定版、なければ発注書", () => {
+  assert.equal(classify(null, snap([openSpec])).kind, "initial_provisional");
+  assert.equal(classify(null, snap([])).kind, "initial");
+});
+
+test("未定 → 値あり は補充（確定の印）。予定日が動いたら補充（延長の印・旧い予定日）", () => {
+  const prev = snap([openSpec]);
+  const conf = classify(prev, snap([f("spec", "set", "A4 縦")]));
+  assert.equal(conf.kind, "supplement");
+  assert.deepEqual(conf.marks, [{ conditionId: 11, key: "spec", mark: "conf", old: "" }]);
+  const ext = classify(prev, snap([{ ...openSpec, dueOn: "2027-02-15" }]));
+  assert.equal(ext.kind, "supplement");
+  assert.deepEqual(ext.marks, [{ conditionId: 11, key: "spec", mark: "ext", old: "2027-01-15" }]);
+});
+
+test("値あり → 違う値、行の増減、発注全体の欄の変更は変更。通知特約だけの変更は補充", () => {
+  const prev = snap([f("spec", "set", "A4 縦")], { PAYMENT_DAY: "末日" });
+  const chg = classify(prev, snap([f("spec", "set", "A3 横")], { PAYMENT_DAY: "末日" }));
+  assert.equal(chg.kind, "change");
+  assert.deepEqual(chg.marks, [{ conditionId: 11, key: "spec", mark: "chg", old: "A4 縦" }]);
+  const added = classify(prev, snap([f("spec", "set", "A4 縦")], { PAYMENT_DAY: "末日" },
+    [seed(), seed({ condition_id: 12, item_name: "ロゴ" })]));
+  assert.equal(added.kind, "change");
+  const pay = classify(prev, snap([f("spec", "set", "A4 縦")], { PAYMENT_DAY: "20日" }));
+  assert.equal(pay.kind, "change");
+  const notice = classify(prev, snap([f("spec", "set", "A4 縦")], { PAYMENT_DAY: "末日", NOTICE_TERMS: "CC に◯◯" }));
+  assert.equal(notice.kind, "supplement");
+  assert.equal(classify(prev, snap([f("spec", "set", "A4 縦")], { PAYMENT_DAY: "末日" })).kind, "none");
+});
+
+test("確定と変更が混ざれば分けて出す。決めた欄を未定に戻すのは変更", () => {
+  const two = [seed(), seed({ condition_id: 12, item_name: "ロゴ" })];
+  const prev = snap([openSpec, { ...f("spec", "set", "白黒"), conditionId: 12 }], {}, two);
+  const mixed = classify(prev, snap([f("spec", "set", "A4"), { ...f("spec", "set", "カラー"), conditionId: 12 }], {}, two));
+  assert.equal(mixed.kind, "split");
+  const reopen = classify(snap([f("spec", "set", "A4")]), snap([openSpec]));
+  assert.equal(reopen.kind, "change");
+});
+
+test("印は明細の行に付き、r7 の明細が確定・変更を出す", () => {
+  const prev = snap([openSpec, f("qty", "set", { quantity: 10 })]);
+  const lines = overlayLines([seed()], [f("spec", "set", "A4 縦"), f("qty", "set", { quantity: 12 })]);
+  const { marks } = classify(prev, snapshotOf(lines, {}));
+  const sheet = buildPoSheet(withMarks(lines, marks), { payDay: "末日" });
+  const all = [...sheet.lines[0].rows.flatMap((r) => [r.left, r.right]), sheet.lines[0].spec].filter(Boolean);
+  assert.equal(all.find((x) => x!.key === "spec")!.mark, "conf");
+  const qty = all.find((x) => x!.key === "qty")!;
+  assert.equal(qty.mark, "chg");
+  assert.equal(qty.old, "10");
+});

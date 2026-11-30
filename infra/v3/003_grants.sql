@@ -115,6 +115,16 @@ REVOKE DELETE, TRUNCATE ON v3.ringi_related_party FROM legalbridge_v3_runtime;
 REVOKE DELETE, TRUNCATE ON v3.officers FROM legalbridge_v3_runtime;
 REVOKE DELETE, TRUNCATE ON v3.requester_uploads FROM legalbridge_v3_runtime;
 
+-- 発注台帳は消さない（取引記録の保存。経過は void、台帳は state=void）。
+-- 未発行の台帳の明細の行（order_lines）は組み立て中に外せるので消せるままにする（226）。
+DO $orders$
+BEGIN
+  IF to_regclass('v3.orders') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON v3.orders, v3.order_fields, v3.order_events FROM legalbridge_v3_runtime;
+  END IF;
+END
+$orders$;
+
 -- テンプレート本文は読み取りのみ。改訂は管理者の運用でやる（互換境界）。
 REVOKE INSERT, UPDATE, DELETE ON v3.document_templates FROM legalbridge_v3_runtime;
 REVOKE INSERT, UPDATE, DELETE ON v3.document_template_versions FROM legalbridge_v3_runtime;

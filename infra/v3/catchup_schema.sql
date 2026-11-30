@@ -53,6 +53,7 @@
 \ir 221_share_via_counterparty.sql
 \ir 222_edition_media_cid.sql
 \ir 224_statement_fee_credit.sql
+\ir 226_order_ledger.sql
 
 \echo '== 3. 004_amend（もう一度） =='
 \ir 004_amend.sql
