@@ -62,6 +62,8 @@ const ADD_KINDS: Record<"in" | "out", Array<{ value: AddKind; label: string }>> 
 interface AddDraft {
   key: string; workId: number; direction: "in" | "out"; kind: AddKind;
   counterpartyId: number | null; counterpartyName: string | null;
+  /** 対象の許諾先（IN だけ。再許諾先・版元が決まっているとき）。空は一律。 */
+  targetPartyId: number | null; targetPartyName: string | null;
   amountKind: "rate" | "flat" | "unit"; amount: string;
   basis: "" | "list" | "supply" | "receipts";
   termStart: string; termEnd: string; autoRenew: boolean; exclusivity: "" | "exclusive" | "non_exclusive";
@@ -74,6 +76,7 @@ export function addPayload(d: AddDraft) {
   const amount = Number.isFinite(n) && String(d.amount).trim() !== "" ? n : null;
   return {
     key: d.key, workId: d.workId, direction: d.direction, usageType, media, counterpartyId: d.counterpartyId,
+    targetPartyId: d.direction === "in" ? d.targetPartyId : null,
     ratePpm: d.amountKind === "rate" && amount !== null ? Math.round(amount * 10_000) : null,
     flatAmount: d.amountKind === "flat" && amount !== null ? Math.round(amount) : null,
     unitAmount: d.amountKind === "unit" && amount !== null ? Math.round(amount) : null,
@@ -194,7 +197,8 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
   const total = counts.name + counts.rate + counts.shares + counts.other + counts.credit + adds.length + removes.size;
   const newAdd = (workId: number): AddDraft => ({
     key: `n${Date.now()}${Math.random().toString(36).slice(2, 6)}`, workId, direction: "in", kind: "pub_print",
-    counterpartyId: null, counterpartyName: null, amountKind: "rate", amount: "", basis: "", termStart: "", termEnd: "",
+    counterpartyId: null, counterpartyName: null, targetPartyId: null, targetPartyName: null,
+    amountKind: "rate", amount: "", basis: "", termStart: "", termEnd: "",
     autoRenew: false, exclusivity: ""
   });
   const setAdd = (key: string, patch: Partial<AddDraft>) => { setAdds((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x))); setPreview(null); };
@@ -247,10 +251,10 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
 
   async function run(dry: boolean) {
     // 足す条件は相手先と金額が要る（送る前に言う。サーバの入力の形の誤りより分かりやすく）。
-    const lacking = adds.find((a) => !a.counterpartyId || !String(a.amount).trim());
+    const lacking = adds.find((a) => !a.counterpartyId || !String(a.amount).trim() || a.targetPartyId === -1);
     if (lacking) {
       const title = workById.get(lacking.workId)?.title ?? "作品";
-      setError(`「${title}」に足す条件の${!lacking.counterpartyId ? "相手先" : "料率・金額"}を入れてください`);
+      setError(`「${title}」に足す条件の${!lacking.counterpartyId ? "相手先" : lacking.targetPartyId === -1 ? "対象の許諾先" : "料率・金額"}を入れてください`);
       return;
     }
     setBusy(true); setError(null); setNotice(null);
@@ -416,8 +420,9 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                               })}</td>
                               <td><span className={`tag ${c.direction === "in" ? "in" : "out"}`}>{c.direction === "in" ? "IN" : "OUT"}</span> {usageText(c, w.editions)}
                                 {c.counterpartyName && <div className="faint">{c.counterpartyName}</div>}
+                                {c.targetPartyName && <div className="faint" title="対象の許諾先（再許諾先・版元）。この相手の分だけに効く">→ {c.targetPartyName} 向け</div>}
                                 {c.direction === "in" && (() => {
-                                  const from = inSources(c.usageType, w.editions, w.conditions);
+                                  const from = inSources(c.usageType, w.editions, w.conditions, c.targetPartyName);
                                   return from.length ? <div className="faint mx-from">← {from.join("・")} から入る分</div> : null;
                                 })()}</td>
                               <td className="num">{rateEditable ? shown({
@@ -498,7 +503,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                           );
                         })}
                         {adds.filter((a) => a.workId === w.id).map((a) => (
-                          <AddRow key={a.key} draft={a} onChange={(patch) => setAdd(a.key, patch)}
+                          <AddRow key={a.key} draft={a} work={w} onChange={(patch) => setAdd(a.key, patch)}
                                   onCancel={() => { setAdds((xs) => xs.filter((x) => x.key !== a.key)); setPreview(null); }} />
                         ))}
                         <tr className="mx-addline"><td colSpan={10}>
@@ -771,8 +776,15 @@ export function SharesEditor({ cond, initial, conds, ratePpm, distribution, onDo
 }
 
 /** 足す条件の行（表の中の入力行）。 */
-function AddRow({ draft: d, onChange, onCancel }: { draft: AddDraft; onChange: (patch: Partial<AddDraft>) => void; onCancel: () => void }) {
+function AddRow({ draft: d, work, onChange, onCancel }: {
+  draft: AddDraft; work: MatrixWork; onChange: (patch: Partial<AddDraft>) => void; onCancel: () => void;
+}) {
   const pub = d.kind.startsWith("pub_") || d.kind.startsWith("out_pub_");
+  // 対象の許諾先の候補：この作品の刊行物の版元と、許諾先との条件（OUT）の相手先。
+  const known = new Map<number, string>();
+  for (const e of work.editions ?? []) if (e.publisherPartyId && e.publisherName) known.set(e.publisherPartyId, e.publisherName);
+  for (const c of work.conditions) if (c.direction === "out" && c.counterpartyId && c.counterpartyName) known.set(c.counterpartyId, c.counterpartyName);
+  const knownList = [...known.entries()];
   return (
     <tr className="mx-new">
       <td><span className="tag ok">追加</span><div><button className="linky" onClick={onCancel}>やめる</button></div></td>
@@ -792,6 +804,28 @@ function AddRow({ draft: d, onChange, onCancel }: { draft: AddDraft; onChange: (
                         placeholder={d.direction === "in" ? "作者・権利者を探す" : "許諾先・版元を探す"}
                         onChange={(v, o) => onChange({ counterpartyId: v ? Number(v) : null, counterpartyName: o?.label ?? null })} />
         </div>
+        {d.direction === "in" && (
+          <div className="mx-target" title="再許諾先・版元が決まっているとき。条件名に添い、その相手の分だけに効く。空は一律">
+            <span className="faint">対象の許諾先</span>
+            <select value={d.targetPartyId && known.has(d.targetPartyId) ? String(d.targetPartyId) : d.targetPartyId ? "other" : ""}
+                    aria-label="対象の許諾先"
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (!v) onChange({ targetPartyId: null, targetPartyName: null });
+                      else if (v !== "other") onChange({ targetPartyId: Number(v), targetPartyName: known.get(Number(v)) ?? null });
+                      else onChange({ targetPartyId: -1, targetPartyName: null });
+                    }}>
+              <option value="">（一律：決めない）</option>
+              {knownList.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              <option value="other">ほかの取引先を探す…</option>
+            </select>
+            {d.targetPartyId !== null && !known.has(d.targetPartyId) && (
+              <SearchSelect value={d.targetPartyId > 0 ? String(d.targetPartyId) : ""} valueLabel={d.targetPartyName} search={searchParties}
+                            placeholder="再許諾先・版元を探す"
+                            onChange={(v, o) => onChange({ targetPartyId: v ? Number(v) : -1, targetPartyName: o?.label ?? null })} />
+            )}
+          </div>
+        )}
       </td>
       <td className="num">
         <select value={d.amountKind} aria-label="金額の種類" onChange={(e) => onChange({ amountKind: e.target.value as AddDraft["amountKind"] })}>
@@ -852,7 +886,7 @@ function PubFlow({ work, onOpenCondition }: { work: MatrixWork; onOpenCondition?
         {" "}{c.counterpartyName ?? "—"}｜{usageText(c, work.editions ?? [])}
         <span className="faint">　{c.ratePpm !== null ? pct(c.ratePpm) : "—"}{c.priceBasis === "receipts" ? "（受領額）" : ""}</span>
         {c.direction === "in" && (() => {
-          const from = inSources(c.usageType, work.editions ?? [], work.conditions);
+          const from = inSources(c.usageType, work.editions ?? [], work.conditions, c.targetPartyName);
           return from.length ? <div className="faint mx-from">← {from.join("・")} から入る分</div> : null;
         })()}
       </div>

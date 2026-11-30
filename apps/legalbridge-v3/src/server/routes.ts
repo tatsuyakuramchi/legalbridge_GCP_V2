@@ -4083,6 +4083,7 @@ export function createRoutes(database: Transactable) {
       usageType: z.enum(["in_house", "sublicense", "oem", "pub_print", "pub_digital", "pub_sub_print", "pub_sub_digital"]),
       media: z.enum(["print", "digital"]).nullable().optional(),
       counterpartyId: z.coerce.number().int().positive(),
+      targetPartyId: z.coerce.number().int().positive().nullable().optional(),
       name: z.string().trim().max(300).nullable().optional(),
       ratePpm: z.coerce.number().int().min(0).max(1_000_000).nullable().optional(),
       flatAmount: z.coerce.number().int().min(0).nullable().optional(),

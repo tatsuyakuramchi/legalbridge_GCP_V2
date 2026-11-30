@@ -1335,6 +1335,7 @@ tr.ledger-sec.band td{background:var(--accent)}
 .mx-new td{background:#eef6ea}
 .mx-new select,.mx-new input{font:inherit;font-size:12px;margin:1px 2px}
 .mx-addline td{padding:2px 8px;border-bottom:none}
+.mx-target{display:flex;flex-direction:column;gap:2px;margin-top:3px}
 .mx-cell{cursor:pointer;border-radius:4px;padding:1px 4px;margin:-1px -4px;display:inline-block}
 .mx-cell:hover,.mx-cell:focus{background:var(--accent-soft);outline:1px dashed var(--accent)}
 .mx-cell.mono{font-family:var(--mono)}

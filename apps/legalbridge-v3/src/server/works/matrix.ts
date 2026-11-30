@@ -46,6 +46,8 @@ export interface MatrixCondition {
   autoRenew: boolean;
   status: string; effectiveFrom: string | null; termStart: string | null; termEnd: string | null;
   counterpartyId: number | null; counterpartyName: string | null;
+  /** 対象の許諾先（再許諾先・版元）。空は一律（その作品の許諾先すべて）。 */
+  targetPartyId?: number | null; targetPartyName?: string | null;
   distribution: string | null; shares: MatrixShare[];
   hasDocument: boolean; hasEvents: boolean; hasPayment: boolean;
   /** 規則どおりの名前（作品名｜取引モデル）。決められなければ null。 */
@@ -92,6 +94,8 @@ export interface MatrixConditionAdd {
   /** OUT の出版の許諾（再許諾）の媒体。紙・電子で条件を分ける。 */
   media?: "print" | "digital" | null;
   counterpartyId: number; name?: string | null;
+  /** 対象の許諾先（IN だけ。再許諾先・版元が決まっているとき。名前に添う）。 */
+  targetPartyId?: number | null;
   ratePpm?: number | null; flatAmount?: number | null; unitAmount?: number | null;
   priceBasis?: "list" | "supply" | "receipts" | null;
   termStart?: string | null; termEnd?: string | null; autoRenew?: boolean | null;
@@ -351,6 +355,7 @@ export class WorkMatrixService {
         : "");
       const made = await writes.create({
         name, direction: a.direction, kind: "license", counterpartyId: a.counterpartyId, workId: a.workId,
+        ...(a.direction === "in" && a.targetPartyId ? { targetPartyId: a.targetPartyId } : {}),
         usageType: a.usageType, pricingModel,
         ratePpm: pricingModel === "revenue_rate" ? a.ratePpm ?? null : null,
         flatAmount: pricingModel === "fixed" ? a.flatAmount ?? null : null,
@@ -551,6 +556,7 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
               c.flat_amount, c.price_basis, c.currency, c.status, c.effective_from, c.term_start, c.term_end,
               c.unit_amount, c.mg_amount, c.ag_amount, c.exclusivity, c.auto_renew,
               c.counterparty_id, p.name AS counterparty_name, c.distribution, c.sublicense_kind, wp.name AS part_name,
+              c.target_party_id, (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name,
               EXISTS (SELECT 1 FROM document_conditions dc JOIN documents d ON d.id = dc.document_id
                        WHERE dc.condition_id = c.id AND d.status IN ('issued', 'superseded')) AS has_document,
               EXISTS (SELECT 1 FROM condition_events e WHERE e.condition_id = c.id AND e.status = 'active') AS has_events,
@@ -590,6 +596,7 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
           autoRenew: c.auto_renew === true,
           status: String(c.status), effectiveFrom: dateStr(c.effective_from), termStart: dateStr(c.term_start), termEnd: dateStr(c.term_end),
           counterpartyId: int(c.counterparty_id), counterpartyName: str(c.counterparty_name),
+          ...(c.target_party_id ? { targetPartyId: int(c.target_party_id), targetPartyName: str(c.target_party_name) } : {}),
           distribution: str(c.distribution),
           shares: shares.filter((s) => Number(s.condition_id) === Number(c.id)).map((s) => ({
             partyId: Number(s.party_id), partyName: String(s.name), sharePpm: Number(s.share_ppm), note: str(s.note),
