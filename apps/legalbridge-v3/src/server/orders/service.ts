@@ -3,6 +3,8 @@ import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix } from "../documents/numbering.js";
 import type { DocumentIssueService, DraftInput, IssuedDocument } from "../documents/issue-service.js";
+import { ConditionEventService } from "../conditions/event-service.js";
+import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
 import {
   blockersOf, classify, KIND_LABEL, lineFieldOf, orderFieldOf, orderInputs, overlayLines, snapshotOf, withMarks,
   type Blocker, type Classification, type FieldRow, type FieldState, type OrderSnapshot
@@ -127,7 +129,10 @@ export const revisionDocumentNo = (orderNo: string, revisionNo: number): string 
   revisionNo <= 1 ? orderNo : `${orderNo}-v${revisionNo}`;
 
 export class OrdersService {
-  constructor(private readonly database: Transactable, private readonly documents: DocumentIssueService) {}
+  private readonly events: ConditionEventService;
+  constructor(private readonly database: Transactable, private readonly documents: DocumentIssueService) {
+    this.events = new ConditionEventService(database);
+  }
 
   async list(filter: { state?: OrderState | "open" | null; q?: string | null } = {}): Promise<OrderSummary[]> {
     const r = await this.database.query(
@@ -460,24 +465,91 @@ export class OrdersService {
     if (!isDate(str(input.occurredOn) ?? "")) throw new DomainError("VALIDATION", "日付は 2027-01-31 の形で入れてください");
     try {
       return await inTransaction(this.database, async (client) => {
-        await this.lockOrder(client, id);
+        const order = await this.lockOrder(client, id);
+        // 校了の通知は、その品目の受領日。条件の実績（納品）と支払期日を同じ取引で立てる（§7）。
+        let receipt: ReceiptResult | null = null;
+        if (input.type === "final_notice") {
+          if (!input.conditionId) throw new DomainError("VALIDATION", "校了の通知は品目を選んで記録してください（品目ごとの受領日になります）");
+          if (order.state === "drafting") throw new DomainError("VALIDATION", "発行前の台帳には校了の通知を記録できません。先に発注書を出してください");
+          receipt = await recordReceipt(client, this.events, { orderId: id, conditionId: input.conditionId, receiptOn: input.occurredOn, actor });
+        }
         const r = await client.query(
           `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, detail)
            VALUES ($1, $2, $3, $4::date, $5, 'legal', $6::jsonb) RETURNING id`,
-          [id, input.conditionId ?? null, input.type, input.occurredOn, actor, JSON.stringify(input.detail ?? {})]);
+          [id, input.conditionId ?? null, input.type, input.occurredOn, actor,
+           JSON.stringify({ ...(input.detail ?? {}), ...(receipt ?? {}) })]);
         await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
         const eventId = Number((r.rows[0] as Row).id);
         await recordAudit(client, { actor, action: "order.event", targetType: "order", targetId: id,
                                     detail: { eventId, type: input.type, conditionId: input.conditionId ?? null } });
-        return { id: eventId };
+        return { id: eventId, receipt,
+                 warning: receipt?.over60 ? `支払期日 ${receipt.payOn} は受領日から 60 日を超えます（月単位の締めの運用か確かめてください）` : null };
       });
     } catch (error) { throw translate(error); }
+  }
+
+  /**
+   * みなし受領（§7・D11）。最後に発行した版の校了予定日が来ていて、その品目に提出があり、校了の通知がまだの品目を、
+   * 校了予定日で受領にする（実績・支払期日まで）。提出の無い品目は「未提出のまま過ぎた」で返す（書かない）。
+   * orderId を渡せばその台帳だけ、渡さなければ進行中の台帳すべて（ジョブ）。
+   */
+  async deemReceipts(orderId: number | null, actor: string, today = tokyoToday()) {
+    const ids = orderId ? [orderId] : (await this.database.query(
+      "SELECT id FROM orders WHERE state = 'active' ORDER BY id")).rows.map((r) => Number((r as Row).id));
+    const deemed: Array<ReceiptResult & { orderId: number; name: string }> = [];
+    const missing: Array<{ orderId: number; conditionId: number; due: string; name: string }> = [];
+    const failed: Array<{ orderId: number; conditionId: number; message: string }> = [];
+    for (const oid of ids) {
+      const snapR = await this.database.query(
+        `SELECT order_snapshot FROM documents WHERE order_id = $1 AND status = 'issued'
+          ORDER BY revision_no DESC LIMIT 1`, [oid]);
+      const snapshot = ((snapR.rows[0] as Row | undefined)?.order_snapshot ?? null) as OrderSnapshot | null;
+      if (!snapshot) continue;
+      const evR = await this.database.query(
+        `SELECT condition_id, event_type FROM order_events
+          WHERE order_id = $1 AND status = 'active' AND condition_id IS NOT NULL
+            AND event_type IN ('submission', 'final_notice', 'deemed_receipt')`, [oid]);
+      const submitted = new Set<number>();
+      const received = new Set<number>();
+      for (const e of evR.rows as Row[]) {
+        (e.event_type === "submission" ? submitted : received).add(Number(e.condition_id));
+      }
+      const c = deemedCandidates(snapshot, today, submitted, received);
+      missing.push(...c.missing.map((m) => ({ orderId: oid, ...m })));
+      for (const d of c.deem) {
+        try {
+          const r = await inTransaction(this.database, async (client) => {
+            await this.lockOrder(client, oid);
+            const receipt = await recordReceipt(client, this.events,
+              { orderId: oid, conditionId: d.conditionId, receiptOn: d.due, actor, deemed: true });
+            await client.query(
+              `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, detail)
+               VALUES ($1, $2, 'deemed_receipt', $3::date, $4, 'job', $5::jsonb)`,
+              [oid, d.conditionId, d.due, actor, JSON.stringify({ ...receipt, note: "校了予定日に提出があり、校了の通知が無かったため" })]);
+            return receipt;
+          });
+          deemed.push({ ...r, orderId: oid, name: d.name });
+        } catch (error) {
+          failed.push({ orderId: oid, conditionId: d.conditionId, message: (translate(error) as Error).message });
+        }
+      }
+    }
+    return { deemed, missing, failed };
   }
 
   /** 誤記録の経過を無効にする（消さない）。 */
   async voidEvent(id: number, eventId: number, reason: string, actor: string) {
     if (!str(reason)) throw new DomainError("VALIDATION", "無効にする理由を入れてください");
     try {
+      // 受領（校了の通知・みなし受領）なら、立てた実績（納品）も取り消す。検収書・支払に繋がっていれば
+      // 実績の取り消しが断る（先に検収書・支払を直す）。
+      const ev = (await this.database.query(
+        "SELECT event_type, condition_id, detail FROM order_events WHERE id = $1 AND order_id = $2 AND status = 'active'",
+        [eventId, id])).rows[0] as Row | undefined;
+      const conditionEventId = int((ev?.detail as Row | undefined)?.conditionEventId);
+      if (ev && conditionEventId && (ev.event_type === "final_notice" || ev.event_type === "deemed_receipt")) {
+        await this.events.void(Number(ev.condition_id), conditionEventId, `発注台帳の受領を無効にした：${reason}`, actor);
+      }
       return await inTransaction(this.database, async (client) => {
         const r = await client.query(
           `UPDATE order_events SET status = 'void', detail = detail || jsonb_build_object('void_reason', $3::text, 'void_by', $4::text)
@@ -519,7 +591,8 @@ export class OrdersService {
     const maxR = await this.database.query(
       "SELECT COALESCE(max(revision_no), 0)::int AS n FROM documents WHERE order_id = $1 AND status <> 'void'", [id]);
     const nextRevisionNo = Number((maxR.rows[0] as Row | undefined)?.n ?? 0) + 1;
-    const inputs = { PROJECT_TITLE: order.title, title: order.title, ...orderInputs(fields) };
+    // _orderLedger：明細を条件そのもので組む（受領で立てた予定の回から組まない。documents/issue-service.ts の chosenRefs）。
+    const inputs = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...orderInputs(fields) };
     const base: DraftInput = {
       templateKey: "purchase_order", conditionIds,
       matterId: order.matterId, agreementId: order.agreementId, manualInputs: inputs
@@ -630,3 +703,6 @@ function checkField(input: FieldInput): void {
     throw new DomainError("VALIDATION", `${def.label}は空のままにできません`);
   }
 }
+
+const tokyoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+

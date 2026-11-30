@@ -50,6 +50,8 @@ export interface DocumentContextInput {
   royalty?: Record<string, unknown> | null;
   /** 消費税の端数処理（manual_inputs.tax_rounding。検収書で人が選ぶ）。無ければ切り上げ。 */
   taxRounding?: TaxRounding | null;
+  /** 予定の回を読まない（発注台帳の発注書。明細を条件そのもので組む）。 */
+  skipSchedules?: boolean;
 }
 
 const MINOR: Record<string, number> = { JPY: 1, KRW: 1, VND: 1 };
@@ -191,7 +193,7 @@ export class DocumentContextRepository {
       const company = await this.company(client);
       const events = input.eventIds?.length ? await this.events(client, input.eventIds) : [];
       // 予定明細。発注書の明細表はここから組む（これから何回いくら払うか）。
-      const schedules = conditions.length ? await this.schedules(client, conditions.map((c) => c.id)) : [];
+      const schedules = conditions.length && !input.skipSchedules ? await this.schedules(client, conditions.map((c) => c.id)) : [];
       // 取引先の担当者（署名者・請求先）と、案件の担当スタッフ。
       // 書類の宛名や検収者はここから引ける。
       const partyId = conditions[0]?.counterpartyId ?? null;

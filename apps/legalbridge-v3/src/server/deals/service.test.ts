@@ -41,3 +41,11 @@ test("一回きりで実績がまだ無ければ「次の回」が出る。実�
                                         () => new Date("2026-10-21T00:00:00Z")).list({}, "all")).rows;
   assert.deepEqual(paid.map((r) => r.rowKind), ["unplanned"], "済んだ実績の行だけ。次の回は残り 0 なので出ない");
 });
+
+test("発注台帳の検収・支払タブ：台帳の明細の条件だけに絞る（orderId）", async () => {
+  const fake = new FakeDatabase(() => []);
+  await new DealsService(fake, () => new Date("2026-10-21T00:00:00Z")).list({ orderId: 5 }, "all");
+  const q = fake.queries.find((x) => x.text.includes("order_lines ol"));
+  assert.ok(q, "台帳の明細で絞る");
+  assert.ok(q!.params.includes(5));
+});

@@ -75,6 +75,8 @@ export interface DealsScope {
   matterId?: number | null;
   workId?: number | null;
   conditionId?: number | null;
+  /** 発注台帳の明細の条件だけ（orders/service.ts）。 */
+  orderId?: number | null;
   kind?: "service" | "license" | null;
   q?: string | null;
 }
@@ -252,6 +254,7 @@ function narrowBy(scope: DealsScope, args: unknown[]): string {
   if (scope.partyId) { args.push(scope.partyId); parts.push(`c.counterparty_id = $${args.length}`); }
   if (scope.workId) { args.push(scope.workId); parts.push(`c.work_id = $${args.length}`); }
   if (scope.conditionId) { args.push(scope.conditionId); parts.push(`c.id = $${args.length}`); }
+  if (scope.orderId) { args.push(scope.orderId); parts.push(`c.id IN (SELECT ol.condition_id FROM order_lines ol WHERE ol.order_id = $${args.length})`); }
   if (scope.matterId) {
     args.push(scope.matterId);
     parts.push(`EXISTS (SELECT 1 FROM matter_links ml WHERE ml.matter_id = $${args.length}

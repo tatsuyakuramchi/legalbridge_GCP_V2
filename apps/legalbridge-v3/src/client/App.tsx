@@ -601,7 +601,7 @@ export function App() {
             onCountsChange={(c) => setDailyCount(c.open)} onSelectId={pickFor("daily")} />
         )}
         {view === "orders" && (
-          <OrdersWorkspace onOpenDocument={(id) => openDocumentAt(id)}
+          <OrdersWorkspace onOpenDocument={(id) => openDocumentAt(id)} onOpenCondition={openCondition} onIssueRound={issueRound}
             initialId={focus?.view === "orders" ? focus.id : null} />
         )}
         {view === "deals" && (

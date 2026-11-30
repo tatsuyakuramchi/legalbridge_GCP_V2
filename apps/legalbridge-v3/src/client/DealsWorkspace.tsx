@@ -31,7 +31,7 @@ export interface DealHandoff {
 export function DealsWorkspace(
   { scope, onOpenCondition, onOpenDocument, onIssueDocument, onOpenMatter }: {
     /** 案件・相手先・作品に絞って埋め込むとき。 */
-    scope?: { partyId?: number; matterId?: number; workId?: number; conditionId?: number };
+    scope?: { partyId?: number; matterId?: number; workId?: number; conditionId?: number; orderId?: number };
     onOpenCondition: (id: number) => void;
     onOpenDocument: (id: number) => void;
     /** 決済文書を作る：作業テーブルへ（この回を渡す）。 */
@@ -41,7 +41,7 @@ export function DealsWorkspace(
 ) {
   const readOnly = useReadOnly();
   // 条件 1 本を見るときは全部の回（進み具合の履歴として読む）。
-  const [view, setView] = useState<DealsView>(scope?.conditionId ? "all" : "due");
+  const [view, setView] = useState<DealsView>(scope?.conditionId || scope?.orderId ? "all" : "due");
   const [partyId, setPartyId] = useState<number | null>(scope?.partyId ?? null);
   const [partyLabel, setPartyLabel] = useState<string | null>(null);
   const [kind, setKind] = useState<"" | "service" | "license">("");
@@ -64,11 +64,12 @@ export function DealsWorkspace(
     if (scope?.matterId) p.set("matterId", String(scope.matterId));
     if (scope?.workId) p.set("workId", String(scope.workId));
     if (scope?.conditionId) p.set("conditionId", String(scope.conditionId));
+    if (scope?.orderId) p.set("orderId", String(scope.orderId));
     if (kind) p.set("kind", kind);
     if (q.trim()) p.set("q", q.trim());
     try { setData(await api.get<DealsList>(`/deals?${p}`)); setError(null); }
     catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
-  }, [view, partyId, scope?.matterId, scope?.workId, scope?.conditionId, kind, q]);
+  }, [view, partyId, scope?.matterId, scope?.workId, scope?.conditionId, scope?.orderId, kind, q]);
   useEffect(() => { void load(); }, [load]);
 
   const rowKey = (r: DealRow) => r.scheduleId ? `s${r.scheduleId}` : r.eventId ? `e${r.eventId}` : `c${r.conditionId}`;

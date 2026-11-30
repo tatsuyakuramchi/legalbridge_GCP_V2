@@ -1241,6 +1241,7 @@ export class DocumentIssueService {
       eventIds: input.eventIds ?? [],
       royalty: input.royalty ?? null,
       taxRounding: refs.taxRounding ?? null,
+      ...(refs.orderLedger ? { skipSchedules: true } : {}),
       issuedOn,
       documentNumber
     }, client);
@@ -1338,6 +1339,11 @@ export class DocumentIssueService {
 /** 文書フォームで人が選んだ番号（manual_inputs の内部の名前）。 */
 export interface ChosenRefs {
   parentPoNo?: string | null; termsNo?: string | null;
+  /**
+   * 発注台帳から作る文書（manual_inputs._orderLedger）。明細は条件そのもので組み、予定の回（condition_schedules）からは
+   * 組まない。台帳は受領のたびに回を立てるので、回から組むと発注書の明細が受領の回に化ける（orders/receipt.ts）。
+   */
+  orderLedger?: boolean;
   /** 共著の取り分（A-068）。計算書の受取人（manual_inputs._payeePartyId）。宛名・口座・源泉がこの人になる。 */
   payeePartyId?: number | null;
   /**
@@ -1361,5 +1367,6 @@ export function chosenRefs(manual: Record<string, unknown> | null | undefined): 
   return { parentPoNo: text(manual?._parentPoNo), termsNo: text(manual?._termsNo),
            payeePartyId: int(manual?._payeePartyId), partyId: int(manual?._partyId),
            refNoMode: manual?._refNoMode === undefined ? null : refNoModeOf(manual._refNoMode),
-           taxRounding: taxRoundingOf(manual?.[TAX_ROUNDING_INPUT]) };
+           taxRounding: taxRoundingOf(manual?.[TAX_ROUNDING_INPUT]),
+           ...(manual?._orderLedger === true ? { orderLedger: true } : {}) };
 }

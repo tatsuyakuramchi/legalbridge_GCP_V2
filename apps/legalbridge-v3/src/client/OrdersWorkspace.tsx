@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import { SearchSelect, searchParties, type SearchOption } from "./SearchSelect.js";
+import { DealsWorkspace, type DealHandoff } from "./DealsWorkspace.js";
 import { LINE_FIELDS, ORDER_FIELDS, lineText, type LineKey } from "../server/orders/ledger.js";
 import type { OrderDetail, OrderOutlook, OrderSummary } from "../server/orders/service.js";
 
@@ -39,13 +40,21 @@ const searchServiceConditions = async (q: string): Promise<SearchOption[]> => {
                                     hint: c.counterparty?.name ?? null }));
 };
 
-export function OrdersWorkspace({ onOpenDocument, initialId }: {
+/** 検収・支払のタブ（取引管理を台帳の明細に絞って埋め込む）から、ほかの画面へ渡すもの。 */
+interface SettleLinks {
+  onOpenCondition: (id: number) => void;
+  /** 検収書を作る：作業テーブルへ（この回の実績を渡す）。 */
+  onIssueRound: (h: DealHandoff) => void;
+}
+
+export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, onIssueRound }: {
   onOpenDocument: (id: number) => void;
   initialId?: number | null;
-}) {
+} & SettleLinks) {
   const [openId, setOpenId] = useState<number | null>(initialId ?? null);
   return openId
-    ? <OrderLedger id={openId} onBack={() => setOpenId(null)} onOpenDocument={onOpenDocument} />
+    ? <OrderLedger id={openId} onBack={() => setOpenId(null)} onOpenDocument={onOpenDocument}
+        links={{ onOpenCondition, onIssueRound }} />
     : <OrderList onOpen={setOpenId} />;
 }
 
@@ -145,13 +154,15 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
   );
 }
 
-type Tab = "content" | "lines" | "open" | "events" | "revisions";
+type Tab = "content" | "lines" | "open" | "events" | "settle" | "revisions";
 const TABS: Array<{ key: Tab; label: string }> = [
   { key: "content", label: "内容" }, { key: "lines", label: "明細" }, { key: "open", label: "未定事項" },
-  { key: "events", label: "経過" }, { key: "revisions", label: "版" }
+  { key: "events", label: "経過" }, { key: "settle", label: "検収・支払" }, { key: "revisions", label: "版" }
 ];
 
-function OrderLedger({ id, onBack, onOpenDocument }: { id: number; onBack: () => void; onOpenDocument: (id: number) => void }) {
+function OrderLedger({ id, onBack, onOpenDocument, links }: {
+  id: number; onBack: () => void; onOpenDocument: (id: number) => void; links: SettleLinks;
+}) {
   const readOnly = useReadOnly();
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [outlook, setOutlook] = useState<OrderOutlook | null>(null);
@@ -224,8 +235,26 @@ function OrderLedger({ id, onBack, onOpenDocument }: { id: number; onBack: () =>
               onRemove={(cid) => run(() => api.post(`/orders/${id}/lines/${cid}/remove`))} />}
             {tab === "open" && <OpenTab order={order} locked={locked} busy={busy} setField={setField} />}
             {tab === "events" && <EventsTab order={order} locked={locked} busy={busy}
-              onAdd={(body) => run(() => api.post(`/orders/${id}/events`, body), "経過を記録しました")}
+              onAdd={(body) => run(async () => {
+                const r = await api.post<{ receipt?: { receiptOn: string; payOn: string | null; amount: number } | null; warning?: string | null }>(
+                  `/orders/${id}/events`, body);
+                if (r.receipt && !r.warning) {
+                  return { warning: `受領にしました（受領日 ${r.receipt.receiptOn}・支払期日 ${r.receipt.payOn ?? "未定"}・¥ ${r.receipt.amount.toLocaleString("ja-JP")}）。検収・支払のタブで検収書を作れます` };
+                }
+                return r;
+              }, "経過を記録しました")}
+              onDeem={() => run(async () => {
+                const r = await api.post<{ deemed: Array<{ name: string; receiptOn: string; payOn: string | null }>;
+                                           missing: Array<{ name: string; due: string }>; failed: Array<{ message: string }> }>(`/orders/${id}/deemed-receipts`);
+                const parts = [
+                  r.deemed.length ? `みなし受領 ${r.deemed.length} 件（${r.deemed.map((d) => `${d.name} ${d.receiptOn}→支払 ${d.payOn ?? "未定"}`).join("、")}）` : "みなし受領にする品目はありません",
+                  r.missing.length ? `提出が無いまま校了予定日を過ぎた品目：${r.missing.map((m) => `${m.name}（${m.due}）`).join("、")}` : "",
+                  r.failed.length ? `受領にできなかった品目：${r.failed.map((f) => f.message).join("、")}` : ""
+                ].filter(Boolean);
+                return { warning: parts.join("。") };
+              })}
               onVoid={(eventId, reason) => run(() => api.post(`/orders/${id}/events/${eventId}/void`, { reason }))} />}
+            {tab === "settle" && <SettleTab order={order} links={links} onOpenDocument={onOpenDocument} />}
             {tab === "revisions" && <RevisionsTab order={order} onOpenDocument={onOpenDocument} />}
           </div>
         </div>
@@ -694,9 +723,10 @@ function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked
   );
 }
 
-function EventsTab({ order, locked, busy, onAdd, onVoid }: {
+function EventsTab({ order, locked, busy, onAdd, onVoid, onDeem }: {
   order: OrderDetail; locked: boolean; busy: boolean;
   onAdd: (body: Record<string, unknown>) => Promise<void>; onVoid: (eventId: number, reason: string) => Promise<void>;
+  onDeem: () => Promise<void>;
 }) {
   const [type, setType] = useState("submission");
   const [on, setOn] = useState(today());
@@ -717,8 +747,16 @@ function EventsTab({ order, locked, busy, onAdd, onVoid }: {
             <option value="">（発注全体）</option>
             {order.lines.map((l, i) => <option key={l.conditionId} value={l.conditionId}>No.{i + 1} {l.name}</option>)}</select></label>
           <label className="stack" style={{ flex: 1 }}>内容<input value={note} onChange={(e) => setNote(e.target.value)} placeholder="初校の提出（検討用）など" /></label>
-          <button className="btn btn-sm primary" disabled={busy || !on} onClick={() => void onAdd({
+          <button className="btn btn-sm primary" disabled={busy || !on || (type === "final_notice" && !cid)} onClick={() => void onAdd({
             type, occurredOn: on, conditionId: cid ? Number(cid) : null, detail: note ? { note } : {} }).then(() => setNote(""))}>記録</button>
+        </div>
+      )}
+      {!locked && (
+        <div className="row faint" style={{ fontSize: 12 }}>
+          <span>校了の通知は品目ごとの受領日です。記録すると、その品目の実績（納品）と支払期日を立てます。</span>
+          <span style={{ flex: 1 }} />
+          {order.state === "active" && <button className="btn btn-sm" disabled={busy} onClick={() => void onDeem()}
+            title="校了予定日に提出があり、校了の通知が無い品目を、校了予定日で受領にする">みなし受領を確かめる</button>}
         </div>
       )}
       <table>
@@ -747,10 +785,57 @@ function EventsTab({ order, locked, busy, onAdd, onVoid }: {
 
 function eventText(e: OrderDetail["events"][number]): string {
   const d = e.detail as Record<string, unknown>;
+  if ((e.type === "final_notice" || e.type === "deemed_receipt") && d.receiptOn) {
+    return `受領日 ${String(d.receiptOn)}・支払期日 ${String(d.payOn ?? "未定")}・¥ ${Number(d.amount ?? 0).toLocaleString("ja-JP")}${d.note ? `（${String(d.note)}）` : ""}`;
+  }
   if (e.type === "issue") return `${String(d.documentNo ?? "")}（第${String(d.revisionNo ?? "")}版）`;
   if (e.type === "extend") return `予定日 ${String(d.from ?? "")} → ${String(d.to ?? "")}`;
   if (e.type === "confirm") return `${String(d.key ?? "")} を確定${d.basis ? `（${String(d.basis)}）` : ""}`;
   return String(d.note ?? "");
+}
+
+/**
+ * 検収・支払（台帳の明細の条件だけ）。上に品目ごとの受領（校了の通知・みなし受領）と支払期日、
+ * 下は取引管理の表（予定 → 実績 → 検収書 → 支払）を台帳の明細に絞って出す。
+ */
+function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links: SettleLinks; onOpenDocument: (id: number) => void }) {
+  const receipts = new Map<number, OrderDetail["events"][number]>();
+  for (const e of order.events) {
+    if (e.status === "active" && e.conditionId && (e.type === "final_notice" || e.type === "deemed_receipt") && !receipts.has(e.conditionId)) {
+      receipts.set(e.conditionId, e);
+    }
+  }
+  const openOf = (cid: number) => order.fields.filter((f) => f.conditionId === cid && f.state === "open").length;
+  return (
+    <div className="stack">
+      <table className="mx-table">
+        <thead><tr><th style={{ width: 36 }}>No.</th><th>品目</th><th>受領</th><th>受領日</th><th>支払期日</th><th className="num">金額</th></tr></thead>
+        <tbody>
+          {order.lines.map((l, i) => {
+            const r = receipts.get(l.conditionId);
+            const d = (r?.detail ?? {}) as Record<string, unknown>;
+            const open = openOf(l.conditionId);
+            return (
+              <tr key={l.conditionId}>
+                <td>{i + 1}</td>
+                <td><b>{l.name}</b></td>
+                <td>{r ? <span className="tag ok">{r.type === "deemed_receipt" ? "みなし受領" : "校了の通知"}</span>
+                  : open ? <span className="tag warn">未定 {open} 件（受領にできません）</span>
+                  : <span className="faint">まだ（経過で校了の通知を記録）</span>}</td>
+                <td>{String(d.receiptOn ?? "") || <span className="faint">—</span>}</td>
+                <td>{String(d.payOn ?? "") || <span className="faint">—</span>}</td>
+                <td className="num">{d.amount !== undefined ? `¥ ${Number(d.amount).toLocaleString("ja-JP")}` : ""}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {order.state === "drafting"
+        ? <p className="faint">発注書を発行すると、ここで受領 → 検収書 → 支払を進められます。</p>
+        : <DealsWorkspace scope={{ orderId: order.id }} onOpenCondition={links.onOpenCondition}
+            onOpenDocument={onOpenDocument} onIssueDocument={links.onIssueRound} />}
+    </div>
+  );
 }
 
 function RevisionsTab({ order, onOpenDocument }: { order: OrderDetail; onOpenDocument: (id: number) => void }) {

@@ -422,11 +422,13 @@ export function createRoutes(database: Transactable) {
       matterId: z.coerce.number().int().positive().optional(),
       workId: z.coerce.number().int().positive().optional(),
       conditionId: z.coerce.number().int().positive().optional(),
+      orderId: z.coerce.number().int().positive().optional(),
       kind: z.enum(["service", "license"]).optional(),
       q: z.string().trim().max(100).optional()
     }).parse(req.query);
     res.json(await deals.list({ partyId: q.partyId ?? null, matterId: q.matterId ?? null, workId: q.workId ?? null,
-                                conditionId: q.conditionId ?? null, kind: q.kind ?? null, q: q.q ?? null }, q.view));
+                                conditionId: q.conditionId ?? null, orderId: q.orderId ?? null,
+                                kind: q.kind ?? null, q: q.q ?? null }, q.view));
   }));
   /**
    * 期間で決まる型の回を、周期と契約期間から並べる（A-071）。
@@ -543,6 +545,9 @@ export function createRoutes(database: Transactable) {
       const { reason } = z.object({ reason: z.string().trim().min(1).max(500) }).parse(req.body ?? {});
       res.json(await orders.voidEvent(orderId(req), eventId, reason, actor(res)));
     }));
+  router.post("/orders/:id/deemed-receipts", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    res.json(await orders.deemReceipts(orderId(req), actor(res)));
+  }));
   router.post("/orders/:id/void", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const { reason } = z.object({ reason: z.string().trim().min(1).max(500) }).parse(req.body ?? {});
     res.json(await orders.voidOrder(orderId(req), reason, actor(res)));
@@ -6975,6 +6980,8 @@ export function createWebhookRouter(database: Transactable) {
   });
   const jobs: Record<string, (body: any) => Promise<unknown>> = {
     "delivery-alert": () => deliveryAlerts(database, dispatch).run(),
+    // 発注台帳のみなし受領（校了予定日に提出があり、校了の通知が無い品目を受領にして支払期日を立てる）。
+    "order-deemed-receipt": () => new OrdersService(database, pdfServicesFor(database).issues).deemReceipts(null, "job:order-deemed-receipt"),
     "flow-notice": () => flowNoticeJob(database, dispatch,
       new MatterCommunicationService(database, dispatch), new MatterLinkService(database), intakeRequests).run(),
     "backlog-pull": (body) => new BacklogPullJob(database, buildBacklogReader(), () => ({
