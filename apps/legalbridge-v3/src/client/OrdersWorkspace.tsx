@@ -45,16 +45,18 @@ interface SettleLinks {
   onOpenCondition: (id: number) => void;
   /** 検収書を作る：作業テーブルへ（この回の実績を渡す）。 */
   onIssueRound: (h: DealHandoff) => void;
+  /** 選んだ実績（複数の条件）で検収書・役務提供完了通知書を 1 通作る：作業テーブルへ。 */
+  onComposeDocument: (conditionIds: number[], eventIds: number[], templateKey: string) => void;
 }
 
-export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, onIssueRound }: {
+export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, onIssueRound, onComposeDocument }: {
   onOpenDocument: (id: number) => void;
   initialId?: number | null;
 } & SettleLinks) {
   const [openId, setOpenId] = useState<number | null>(initialId ?? null);
   return openId
     ? <OrderLedger id={openId} onBack={() => setOpenId(null)} onOpenDocument={onOpenDocument}
-        links={{ onOpenCondition, onIssueRound }} />
+        links={{ onOpenCondition, onIssueRound, onComposeDocument }} />
     : <OrderList onOpen={setOpenId} />;
 }
 
@@ -833,7 +835,7 @@ function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links
       {order.state === "drafting"
         ? <p className="faint">発注書を発行すると、ここで受領 → 検収書 → 支払を進められます。</p>
         : <DealsWorkspace scope={{ orderId: order.id }} onOpenCondition={links.onOpenCondition}
-            onOpenDocument={onOpenDocument} onIssueDocument={links.onIssueRound} />}
+            onOpenDocument={onOpenDocument} onIssueDocument={links.onIssueRound} onComposeDocument={links.onComposeDocument} />}
     </div>
   );
 }

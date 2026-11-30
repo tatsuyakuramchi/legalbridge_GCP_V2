@@ -28,14 +28,42 @@ export interface DealHandoff {
   scheduleId: number | null; eventId: number | null; roundLabel: string; templateKey: string;
 }
 
+/**
+ * 決済文書をまとめて作る単位。検収書（請負）と役務提供完了通知書（準委任）は別の文書で、宛先は相手先ごとなので、
+ * 選んだ実績を 相手先 × ひな形 で分ける。1 つのまとまりが 1 通（条件をまたいで明細が並ぶ）。
+ */
+export interface ComposeGroup {
+  key: string; partyName: string; templateKey: string; documentLabel: string;
+  conditionIds: number[]; eventIds: number[]; rows: number;
+}
+export function composeGroups(rows: Array<Pick<DealRow, "eventId" | "conditionId" | "templateKey" | "documentLabel" | "party">>,
+                              picked: Set<number>): ComposeGroup[] {
+  const groups = new Map<string, ComposeGroup>();
+  for (const r of rows) {
+    if (r.eventId === null || !picked.has(r.eventId)) continue;
+    const key = `${r.party?.id ?? 0}|${r.templateKey}`;
+    if (!groups.has(key)) {
+      groups.set(key, { key, partyName: r.party?.name ?? "相手先なし", templateKey: r.templateKey,
+                        documentLabel: r.documentLabel, conditionIds: [], eventIds: [], rows: 0 });
+    }
+    const g = groups.get(key)!;
+    if (!g.conditionIds.includes(r.conditionId)) g.conditionIds.push(r.conditionId);
+    g.eventIds.push(r.eventId);
+    g.rows += 1;
+  }
+  return [...groups.values()];
+}
+
 export function DealsWorkspace(
-  { scope, onOpenCondition, onOpenDocument, onIssueDocument, onOpenMatter }: {
+  { scope, onOpenCondition, onOpenDocument, onIssueDocument, onComposeDocument, onOpenMatter }: {
     /** 案件・相手先・作品に絞って埋め込むとき。 */
     scope?: { partyId?: number; matterId?: number; workId?: number; conditionId?: number; orderId?: number };
     onOpenCondition: (id: number) => void;
     onOpenDocument: (id: number) => void;
     /** 決済文書を作る：作業テーブルへ（この回を渡す）。 */
     onIssueDocument: (h: DealHandoff) => void;
+    /** 選んだ実績（複数の条件）で決済文書を 1 通作る：作業テーブルへ。 */
+    onComposeDocument?: (conditionIds: number[], eventIds: number[], templateKey: string) => void;
     onOpenMatter?: (id: number) => void;
   }
 ) {
@@ -57,6 +85,8 @@ export function DealsWorkspace(
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [running, setRunning] = useState(false);
   const [recording, setRecording] = useState<DealRow | null>(null);
+  /** 決済文書をまとめて作るために選んだ実績（event id）。 */
+  const [picked, setPicked] = useState<Set<number>>(new Set());
 
   const load = useCallback(async () => {
     const p = new URLSearchParams({ view });
@@ -122,6 +152,9 @@ export function DealsWorkspace(
   const selectable = rows.filter((r) => r.scheduleId !== null && r.rowKind === "round" && r.step !== "done" && r.action !== "wait" && !r.skipped);
   const allOn = selectable.length > 0 && selectable.every((r) => selected.has(r.scheduleId!));
   const s = data?.summary;
+  // 選べるのは決済文書を作る段の行（実績があって、まだ決済文書が無い）だけ。表を読み直したら消えた行は外す。
+  const issuable = rows.filter((r) => r.action === "issue" && r.eventId !== null);
+  const groups = composeGroups(issuable, picked);
 
   return (
     <section className="stack">
@@ -210,6 +243,23 @@ export function DealsWorkspace(
                         title={`${recording.conditionName}　${recording.roundLabel}`}
                         onDone={() => { const r = recording; setRecording(null); setNotice(`${r.conditionName} ${r.roundLabel}：実績を入れました`); void load(); }}
                         onCancel={() => setRecording(null)} />
+      )}
+
+      {onComposeDocument && groups.length > 0 && (
+        <div className="panel">
+          <div className="panel-bd row" style={{ flexWrap: "wrap", gap: 8 }}>
+            <b>選んだ実績で決済文書を作る</b>
+            <span className="faint">相手先 × 文書の種類ごとに 1 通（条件をまたいで明細が並びます）。作業テーブルで確かめて決定します</span>
+            <span style={{ flex: 1 }} />
+            {groups.map((g) => (
+              <button key={g.key} className="btn btn-sm primary" disabled={readOnly}
+                onClick={() => { onComposeDocument(g.conditionIds, g.eventIds, g.templateKey); setPicked(new Set()); }}>
+                {g.documentLabel}を作る（{g.partyName}・{g.conditionIds.length} 条件・{g.rows} 件）
+              </button>
+            ))}
+            <button className="btn btn-sm" onClick={() => setPicked(new Set())}>選び直す</button>
+          </div>
+        </div>
       )}
 
       <div className="panel">
@@ -311,6 +361,14 @@ export function DealsWorkspace(
                     </td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <ActionButton row={r} busy={busy === key} readOnly={readOnly} onAct={(a) => void act(r, a)} />
+                      {onComposeDocument && r.action === "issue" && r.eventId !== null && !readOnly && (
+                        <label className="row faint" style={{ gap: 4, fontSize: 12, marginTop: 4 }}
+                               title="同じ相手先の実績をまとめて 1 通の検収書・役務提供完了通知書にする">
+                          <input type="checkbox" checked={picked.has(r.eventId)}
+                                 onChange={() => setPicked((x) => { const n = new Set(x); if (n.has(r.eventId!)) n.delete(r.eventId!); else n.add(r.eventId!); return n; })} />
+                          まとめて作る
+                        </label>
+                      )}
                       {(r.pricingModel === "revenue_rate" || r.rule.mode === "term_bound") && r.step === "event" && r.scheduleId && !r.skipped && r.action !== "wait" && (
                         <button className="linky" style={{ marginLeft: 8 }} disabled={readOnly || busy === key} onClick={() => void skip(r)}>今回は無し</button>
                       )}

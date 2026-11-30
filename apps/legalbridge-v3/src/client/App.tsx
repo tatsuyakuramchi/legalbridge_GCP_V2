@@ -602,13 +602,16 @@ export function App() {
         )}
         {view === "orders" && (
           <OrdersWorkspace onOpenDocument={(id) => openDocumentAt(id)} onOpenCondition={openCondition} onIssueRound={issueRound}
+            onComposeDocument={(conditionIds, eventIds, templateKey) => startCompose(conditionIds, eventIds, null, templateKey)}
             initialId={focus?.view === "orders" ? focus.id : null} />
         )}
         {view === "deals" && (
           <DealsWorkspace onOpenCondition={openCondition} onOpenDocument={openDocumentAt}
             onOpenMatter={(id) => openEntity("matter", id)}
             // 決済文書は作業テーブルで作る（この回の実績を渡す）。決定したら取引管理へ戻れる。
-            onIssueDocument={issueRound} />
+            onIssueDocument={issueRound}
+            // 選んだ実績（複数の条件）で 1 通。相手先 × 検収書／役務提供完了通知書 ごと。
+            onComposeDocument={(conditionIds, eventIds, templateKey) => startCompose(conditionIds, eventIds, null, templateKey)} />
         )}
         {view === "paydocs" && (
           <PayDocsWorkspace key={`pd${payTile ?? ""}${payPane ?? ""}${payOrder ? `${payOrder.kind}${payOrder.id}` : ""}`} initialTile={payTile} initialPane={payPane} initialSource={payOrder} onOpenCondition={openCondition} onOpenDocument={openDocumentAt}
