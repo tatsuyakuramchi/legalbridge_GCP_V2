@@ -278,6 +278,12 @@ export interface SalesGroup {
   message: string | null;
   /** via … cid: 覚えた CID、title: 題名の完全一致、partial: 題名の部分一致（登録の作品名が報告の題名を含む）。 */
   work: { id: number; title: string; workCode: string | null; via: "cid" | "title" | "partial" } | null;
+  /**
+   * CID が結ばれた刊行物（版元。222）。どの版元の電子書籍の売上か。作者の電子の条件が版元ごとにあるとき、
+   * 版元（条件の「対象の許諾先」）で選ぶ。実績の備考にも版元を残す。
+   */
+  edition: { id: number; publisherPartyId: number | null; publisherName: string | null; relation: string;
+             outConditionNo: string | null } | null;
   condition: { id: number; conditionNo: string | null; ratePpm: number | null;
                counterparty: string | null; shares: string[] } | null;
   /** 実績を付ける回（時限式の締め）。報告月の末日を集計期間に含む回。無ければ浮いた実績になる。 */
@@ -339,6 +345,28 @@ export function reportOfNote(note: string | null | undefined): string | null {
   return m ? m[1] : null;
 }
 
+/**
+ * 作者の電子の条件から、この売上を載せる条件を選ぶ（純粋関数）。
+ *   1 本だけ → それ
+ *   版元が分かる → 対象の許諾先がその版元の条件が 1 本ならそれ。無ければ対象の許諾先を限らない条件が 1 本ならそれ
+ *   それ以外 → 全部（呼ぶ側が「決められない」と言う）
+ */
+export function pickDigitalFor<T extends { target_party_id?: unknown }>(conditions: T[], publisherPartyId: number | null): T[] {
+  if (conditions.length <= 1 || !publisherPartyId) return conditions;
+  const target = (c: T) => (c.target_party_id === null || c.target_party_id === undefined ? null : Number(c.target_party_id));
+  const forPublisher = conditions.filter((c) => target(c) === publisherPartyId);
+  if (forPublisher.length === 1) return forPublisher;
+  const general = conditions.filter((c) => target(c) === null);
+  if (!forPublisher.length && general.length === 1) return general;
+  return conditions;
+}
+
+/** 取込の備考「…｜版元 KADOKAWA」から版元。無ければ null。 */
+export function publisherOfNote(note: string | null | undefined): string | null {
+  const m = String(note ?? "").match(/｜版元 ([^｜]+)/);
+  return m ? m[1].trim() : null;
+}
+
 /** 巻数が無いか 1 巻（1 冊だけの本も巻数 1 で来る）。 */
 const isFirstOrNoVolume = (volume: string | null) => !volume || volume === "1";
 
@@ -389,7 +417,8 @@ export class EbookSalesImportService {
             quantity: g.downloads, grossAmount: g.gross, amount: g.gross,
             // 「電子書籍売上取込 販売月｜書店｜報告月 YYYY-MM」。書店と報告月は登録済みの検査（同じ行を
             // 二度入れない。遅れて報告された同じ販売月の行は別の報告）と計算書の但し書きが読む。
-            note: `電子書籍売上取込 ${g.month}｜${g.store ?? ""}${g.reportMonth ? `｜報告月 ${g.reportMonth}` : ""}`,
+            note: `電子書籍売上取込 ${g.month}｜${g.store ?? ""}${g.reportMonth ? `｜報告月 ${g.reportMonth}` : ""}`
+              + (g.edition?.publisherName ? `｜版元 ${g.edition.publisherName}` : ""),
             unitAmount: g.listPrice, workId: g.work!.id,
             // 年 1 回の締め（回）に付ける。支払文書処理の「まとめて締める」がこの回を拾う。
             scheduleId: g.round?.id ?? null
@@ -476,7 +505,7 @@ export class EbookSalesImportService {
         key, cid: r.cid, title: r.title, volume: r.volume, authors: r.authors, month, reportMonth, salesMonths: [], store,
         listPrice: r.listPrice,
         downloads: 0, gross: 0, stores: [], lines: 0, status: "unresolved" as GroupStatus, message: null,
-        work: null, condition: null, round: null, royalty: null, royaltyInFile: null, candidates: []
+        work: null, edition: null, condition: null, round: null, royalty: null, royaltyInFile: null, candidates: []
       };
       if (!g.salesMonths.includes(r.month)) g.salesMonths.push(r.month);
       g.downloads += r.downloads;
@@ -491,9 +520,20 @@ export class EbookSalesImportService {
     // CID → 作品（覚えたもの）。
     const cids = [...new Set(list.map((g) => g.cid).filter((c): c is string => Boolean(c)))];
     const codeRows = cids.length ? (await client.query(
-      `SELECT c.cid, w.id, w.title, w.work_code FROM ebook_work_codes c JOIN works w ON w.id = c.work_id
+      `SELECT c.cid, w.id, w.title, w.work_code,
+              -- CID が結ばれた刊行物（222）。列が無い DB でも落ちないよう、行ごと JSON で読む。
+              e.id AS edition_id, e.publisher_party_id, ep.name AS publisher_name, e.relation, oc.condition_no AS out_no
+         FROM ebook_work_codes c JOIN works w ON w.id = c.work_id
+         LEFT JOIN work_editions e ON e.id = (to_jsonb(c) ->> 'edition_id')::bigint AND e.status = 'active'
+         LEFT JOIN parties ep ON ep.id = e.publisher_party_id
+         LEFT JOIN conditions oc ON oc.id = e.out_condition_id
         WHERE c.cid = ANY($1::text[])`, [cids])).rows as Array<Record<string, any>> : [];
     const byCid = new Map(codeRows.map((r) => [String(r.cid), { id: Number(r.id), title: String(r.title), workCode: str(r.work_code) }]));
+    const editionOfCid = new Map(codeRows.filter((r) => r.edition_id).map((r) => [String(r.cid), {
+      id: Number(r.edition_id), publisherPartyId: int(r.publisher_party_id), publisherName: str(r.publisher_name),
+      relation: String(r.relation ?? ""), outConditionNo: str(r.out_no)
+    }]));
+    for (const g of list) if (g.cid && editionOfCid.has(g.cid)) g.edition = editionOfCid.get(g.cid)!;
 
     // タイトル → 作品（完全一致。空白と全角半角の違いは無視）。作品は作品名 × 巻数で 1 件なので、
     // 巻数があれば「タイトル 3」「タイトル 第3巻」「タイトル（3）」を先に探す。
@@ -548,7 +588,7 @@ export class EbookSalesImportService {
     const workIds = [...new Set(list.map((g) => g.work?.id).filter((x): x is number => Boolean(x)))];
     const condRows = workIds.length ? (await client.query(
       `SELECT c.id, c.condition_no, c.work_id, c.usage_type, c.pricing_model, c.rate_ppm, c.status, c.effective_from,
-              p.name AS party_name,
+              p.name AS party_name, c.target_party_id,
               (SELECT string_agg(sp.name || ' ' || (s.share_ppm / 10000.0)::text || '%', '・' ORDER BY s.sort_order)
                  FROM condition_shares s JOIN parties sp ON sp.id = s.party_id WHERE s.condition_id = c.id) AS shares
          FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id
@@ -608,7 +648,10 @@ export class EbookSalesImportService {
       }
       if (!(g.downloads > 0) || !(g.listPrice > 0)) { g.status = "zero"; g.message = "DL 数か販売価格が 0"; continue; }
       const mine = condRows.filter((c) => Number(c.work_id) === g.work!.id);
-      const digital = mine.filter((c) => c.usage_type === "pub_digital" && c.pricing_model === "revenue_rate" && c.status === "active");
+      const all = mine.filter((c) => c.usage_type === "pub_digital" && c.pricing_model === "revenue_rate" && c.status === "active");
+      // 作者の電子の条件が何本かあるとき：CID の版元（刊行物）が分かれば、その版元向け（対象の許諾先）の条件、
+      // 無ければ版元を限らない条件が 1 本ならそれ。
+      const digital = pickDigitalFor(all, g.edition?.publisherPartyId ?? null);
       if (!digital.length) {
         g.status = mine.length ? "no_royalty" : "no_condition";
         g.message = mine.length
@@ -618,7 +661,8 @@ export class EbookSalesImportService {
       }
       if (digital.length > 1) {
         g.status = "no_condition";
-        g.message = `電子出版の料率条件が ${digital.length} 本あり、どれに載せるか決められません（${digital.map((c) => c.condition_no ?? `#${c.id}`).join("・")}）`;
+        g.message = `電子出版の料率条件が ${digital.length} 本あり、どれに載せるか決められません（${digital.map((c) => c.condition_no ?? `#${c.id}`).join("・")}）`
+          + (g.edition ? "" : "。CID を版元の電子の刊行物に結ぶと、版元向けの条件を選べます");
         continue;
       }
       const c = digital[0];

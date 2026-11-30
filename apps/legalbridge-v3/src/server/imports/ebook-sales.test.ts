@@ -409,3 +409,16 @@ test("登録済みの検査は基準によらず販売月で見る（報告月�
     assert.equal((await svc.preview(r, { basis })).groups[0].status, "duplicate", basis);
   }
 });
+
+import { pickDigitalFor, publisherOfNote } from "./ebook-sales.js";
+
+test("作者の電子の条件の選び方：版元が分かれば版元向けの条件、無ければ版元を限らない条件が 1 本ならそれ", () => {
+  const c = (id: number, target: number | null) => ({ id, target_party_id: target });
+  assert.deepEqual(pickDigitalFor([c(1, null)], 7).map((x) => x.id), [1]);
+  assert.deepEqual(pickDigitalFor([c(1, 7), c(2, 8)], 7).map((x) => x.id), [1], "KADOKAWA 向け");
+  assert.deepEqual(pickDigitalFor([c(1, null), c(2, 8)], 7).map((x) => x.id), [1], "版元向けが無ければ一般の条件");
+  assert.deepEqual(pickDigitalFor([c(1, 7), c(2, 8)], null).map((x) => x.id), [1, 2], "版元が分からなければ決めない");
+  assert.deepEqual(pickDigitalFor([c(1, null), c(2, null)], 7).map((x) => x.id), [1, 2], "一般の条件が 2 本なら決めない");
+  assert.equal(publisherOfNote("電子書籍売上取込 2026-01｜Kindle｜報告月 2026-03｜版元 株式会社KADOKAWA"), "株式会社KADOKAWA");
+  assert.equal(publisherOfNote("電子書籍売上取込 2026-01｜Kindle"), null);
+});

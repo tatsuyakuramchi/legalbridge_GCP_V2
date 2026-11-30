@@ -20,6 +20,8 @@ interface Group {
   listPrice: number; downloads: number; gross: number; stores: string[]; lines: number;
   status: Status; message: string | null;
   work: { id: number; title: string; workCode: string | null; via: "cid" | "title" | "partial" } | null;
+  /** CID が結ばれた刊行物（版元）。 */
+  edition?: { id: number; publisherPartyId: number | null; publisherName: string | null; relation: string; outConditionNo: string | null } | null;
   condition: { id: number; conditionNo: string | null; ratePpm: number | null; counterparty: string | null; shares: string[] } | null;
   round: { id: number; label: string | null } | null;
   royalty: number | null; royaltyInFile: number | null;
@@ -260,6 +262,14 @@ export function EbookSalesImport() {
                         {g.work ? <>{g.work.title}
                           {g.work.via === "title" && <span className="faint">（題名で当てた）</span>}
                           {g.work.via === "partial" && <span className="tag" title="報告の題名を含む作品名に当てました。登録すると CID を覚えます">題名の一部で当てた</span>}
+                          {g.edition && (
+                            <div className="faint" style={{ fontSize: "0.85em" }}
+                                 title="CID が結ばれた電子の刊行物（作品の「刊行物」で CID を入れると結ばれる）">
+                              版元 {g.edition.publisherName ?? "当社"}
+                              {g.edition.relation === "group" ? "（グループ会社）" : g.edition.relation === "own" ? "（自社配信）" : ""}
+                              {g.edition.outConditionNo && <> · 版元との条件 {g.edition.outConditionNo}</>}
+                            </div>
+                          )}
                         </> : <span className="faint">—</span>}
                         {g.condition && (
                           <div className="faint" style={{ fontSize: "0.85em" }}>
