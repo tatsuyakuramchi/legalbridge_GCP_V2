@@ -5,6 +5,7 @@ import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { CONDITION_USAGE_TYPES } from "../server/core/condition-usage.js";
 import type { MatrixApplyResult, MatrixCondition, MatrixSearchHit, MatrixWork } from "../server/works/matrix.js";
 import { roundToMillion, sharePpmFromEffective } from "../server/works/share-math.js";
+import { buildFlow, inPubLabel, inSources, PUB_MEDIA_LABEL, type FlowEdition } from "../server/works/pub-flow.js";
 
 /**
  * 作品の条件をまとめて直す（作品の画面の「まとめて直す」）。サーバは works/matrix.ts。
@@ -317,6 +318,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                             </div>
                           </td>
                         </tr>
+                        {dir === "both" && <PubFlow work={w} onOpenCondition={onOpenCondition} />}
                         {!w.conditions.filter(dirOk).length && <tr><td colSpan={10} className="faint">{dir === "both" ? "ライセンスの条件明細がありません" : `${dir === "in" ? "IN" : "OUT"} の条件明細がありません`}</td></tr>}
                         {w.conditions.filter(dirOk).map((c) => {
                           const e = condEdits.get(c.id) ?? {};
@@ -337,8 +339,12 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                                 editor: () => <TextEditor initial={e.name ?? c.name} width={300}
                                   onDone={(v) => { if (v !== null && v.trim()) setCond(c.id, { name: v.trim() }); setCell(null); }} />
                               })}</td>
-                              <td><span className={`tag ${c.direction === "in" ? "in" : "out"}`}>{c.direction === "in" ? "IN" : "OUT"}</span> {USAGE_LABEL[c.usageType ?? ""] ?? "—"}
-                                {c.counterpartyName && <div className="faint">{c.counterpartyName}</div>}</td>
+                              <td><span className={`tag ${c.direction === "in" ? "in" : "out"}`}>{c.direction === "in" ? "IN" : "OUT"}</span> {usageText(c, w.editions)}
+                                {c.counterpartyName && <div className="faint">{c.counterpartyName}</div>}
+                                {c.direction === "in" && (() => {
+                                  const from = inSources(c.usageType, w.editions, w.conditions);
+                                  return from.length ? <div className="faint mx-from">← {from.join("・")} から入る分</div> : null;
+                                })()}</td>
                               <td className="num">{rateEditable ? shown({
                                 open: isOpen({ kind: "cond", id: c.id, field: "ratePpm" }), mono: true,
                                 changed: e.ratePpm !== undefined && e.ratePpm !== c.ratePpm, old: pct(c.ratePpm), now: pct(e.ratePpm ?? c.ratePpm),
@@ -673,6 +679,88 @@ export function SharesEditor({ cond, initial, conds, ratePpm, distribution, onDo
         <button className="btn btn-sm" onClick={() => onDone(null, [], dist)}>やめる</button>
       </div>
     </div>
+  );
+}
+
+/**
+ * 利用区分の呼び名。作者との条件（IN）の出版（紙・電子）は刊行物から「自社出版／出版の許諾」に呼び分け、
+ * 版元との出版の再許諾（OUT）は「出版の許諾（紙／電子）」と呼ぶ（works/pub-flow.ts）。
+ */
+function usageText(c: MatrixCondition, editions: FlowEdition[]): string {
+  if (c.direction === "in") return inPubLabel(c.usageType, editions) ?? USAGE_LABEL[c.usageType ?? ""] ?? "—";
+  if (c.pubMedia) return `出版の許諾（${PUB_MEDIA_LABEL[c.pubMedia]}）`;
+  return USAGE_LABEL[c.usageType ?? ""] ?? "—";
+}
+
+const RELATION_TEXT: Record<string, string> = { own: "自社", group: "グループ会社（料率なし）", sublicense: "許諾", oem: "他社販売" };
+
+/**
+ * 作品の出版の流れ（媒体ごとに 刊行物 → 許諾先との条件（OUT） → 作者との条件（IN））。
+ * 作者との条件だけを並べると「当社が出版している」ように見えるので、どこから入ってどこへ払うかを並べて見せる。
+ */
+function PubFlow({ work, onOpenCondition }: { work: MatrixWork; onOpenCondition?: (id: number) => void }) {
+  const [open, setOpen] = useState(true);
+  const lanes = buildFlow(work.editions ?? [], work.conditions);
+  if (!lanes.length) return null;
+  const byId = new Map(work.conditions.map((c) => [c.id, c]));
+  const cond = (id: number) => {
+    const c = byId.get(id);
+    if (!c) return null;
+    return (
+      <div key={id} className="mx-flow-cond">
+        <span className={`tag ${c.direction === "in" ? "in" : "out"}`}>{c.direction === "in" ? "IN" : "OUT"}</span>
+        {onOpenCondition ? <button className="linky code" onClick={() => onOpenCondition(c.id)}>{c.conditionNo ?? `#${c.id}`}</button> : <span className="code">{c.conditionNo}</span>}
+        {" "}{c.counterpartyName ?? "—"}｜{usageText(c, work.editions ?? [])}
+        <span className="faint">　{c.ratePpm !== null ? pct(c.ratePpm) : "—"}{c.priceBasis === "receipts" ? "（受領額）" : ""}</span>
+        {c.direction === "in" && (() => {
+          const from = inSources(c.usageType, work.editions ?? [], work.conditions);
+          return from.length ? <div className="faint mx-from">← {from.join("・")} から入る分</div> : null;
+        })()}
+      </div>
+    );
+  };
+  return (
+    <tr className="mx-flow">
+      <td colSpan={10}>
+        <button className="linky" onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} 出版の流れ（刊行物 → 許諾先との条件 → 作者との条件）</button>
+        {open && (
+          <table className="mx-flow-table">
+            <thead><tr><th style={{ width: 52 }}>媒体</th><th>刊行物（ISBN／CID）・版元</th><th>許諾先との条件（OUT・当社に入る）</th><th>作者との条件（IN・作者に払う）</th></tr></thead>
+            <tbody>
+              {lanes.map((lane) => (
+                <tr key={lane.media}>
+                  <td className="mx-flow-media">{PUB_MEDIA_LABEL[lane.media]}</td>
+                  <td>
+                    {lane.editions.map(({ edition: e }) => (
+                      <div key={e.id} className="mx-flow-ed">
+                        <span className="code">{e.media === "digital"
+                          ? (e.cids.length ? `CID ${e.cids.map((c) => `${c.cid}${c.store ? `（${c.store}）` : ""}`).join("・")}` : e.isbn ? `ISBN ${e.isbn}` : "CID なし")
+                          : e.isbn ? `ISBN ${e.isbn}` : "ISBN なし"}</span>
+                        <div>{e.publisherName ?? "当社"}{e.publishedOn ? ` ${e.publishedOn}` : ""} <span className="tag">{RELATION_TEXT[e.relation] ?? e.relation}</span></div>
+                        {e.notes && <div className="faint">{e.notes}</div>}
+                      </div>
+                    ))}
+                    {!lane.editions.length && <span className="faint">刊行物なし</span>}
+                  </td>
+                  <td>
+                    {lane.editions.map(({ edition: e, outId, missingOut }) => (
+                      <div key={e.id} className="mx-flow-ed">
+                        {outId ? cond(outId)
+                          : missingOut ? <span className="bad">条件なし（{e.publisherName ?? "版元"}との許諾の条件を入れてください）</span>
+                          : <span className="faint">{e.relation === "own" ? "—（当社が出す）" : "—（料率の取り決めなし）"}</span>}
+                      </div>
+                    ))}
+                    {lane.looseOuts.map((id) => cond(id))}
+                    {!lane.editions.length && !lane.looseOuts.length && <span className="faint">—</span>}
+                  </td>
+                  <td>{lane.ins.length ? lane.ins.map((id) => cond(id)) : <span className="bad">作者との条件なし</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </td>
+    </tr>
   );
 }
 

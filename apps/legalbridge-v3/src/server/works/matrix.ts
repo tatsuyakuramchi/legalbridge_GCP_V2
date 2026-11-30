@@ -25,6 +25,8 @@ import { ConditionWriteService } from "../conditions/write-service.js";
 import { conditionNameFor, NAME_SEPARATOR, USAGE_NAME_LABEL } from "../conditions/naming.js";
 import { readSublicenseKind, type ConditionUsageType } from "../core/condition-usage.js";
 import { upsertCredit } from "./credits.js";
+import { editionsOfWorks, publicationOuts } from "./editions.js";
+import type { FlowEdition, PubMedia } from "./pub-flow.js";
 export { roundToMillion, sharePpmFromEffective } from "./share-math.js";
 
 export interface MatrixShare { partyId: number; partyName: string; sharePpm: number; note: string | null;
@@ -47,6 +49,8 @@ export interface MatrixCondition {
   hasDocument: boolean; hasEvents: boolean; hasPayment: boolean;
   /** 規則どおりの名前（作品名｜取引モデル）。決められなければ null。 */
   suggestedName: string | null;
+  /** OUT の出版の再許諾なら媒体（出版の流れ。works/pub-flow.ts）。 */
+  pubMedia?: PubMedia | null;
 }
 
 export interface MatrixWork {
@@ -55,6 +59,8 @@ export interface MatrixWork {
   /** 適用開始日が先の表記の行（予約）。 */
   pendingCredit: { effectiveFrom: string; copyrightNotice: string; thirdPartyRights: string | null } | null;
   conditions: MatrixCondition[];
+  /** 刊行物（紙・電子。出版の流れの左の列）。 */
+  editions: FlowEdition[];
 }
 
 export interface MatrixSearchHit { id: number; workCode: string | null; title: string; authors: string[]; conditionCount: number }
@@ -442,6 +448,9 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
          FROM condition_shares s JOIN parties p ON p.id = s.party_id
         WHERE s.condition_id = ANY($1::bigint[]) ORDER BY s.condition_id, s.sort_order, s.id`,
       [conds.map((c) => Number(c.id))])).rows as any[] : [];
+    // 出版の流れ：刊行物と、出版の再許諾（OUT）の媒体。
+    const editions = await editionsOfWorks(db, ids);
+    const pubOuts = await publicationOuts(db, ids);
     const byWork = new Map(works.map((w) => [Number(w.id), w]));
     return ids.filter((id) => byWork.has(id)).map((id) => {
       const w = byWork.get(id)!;
@@ -468,7 +477,13 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
           })),
           hasDocument: c.has_document === true, hasEvents: c.has_events === true, hasPayment: c.has_payment === true,
           suggestedName: matrixSuggestedName(String(c.name ?? ""), title, str(c.usage_type), str(c.part_name),
-                                             readSublicenseKind(c.sublicense_kind))
+                                             readSublicenseKind(c.sublicense_kind)),
+          ...(pubOuts.has(Number(c.id)) ? { pubMedia: pubOuts.get(Number(c.id))! } : {})
+        })),
+        editions: editions.filter((e) => e.workId === id).map((e) => ({
+          id: e.id, media: e.media, relation: e.relation, publisherPartyId: e.publisherPartyId, publisherName: e.publisherName,
+          isbn: e.isbn, cids: e.cids, editionTitle: e.editionTitle, publishedOn: e.publishedOn,
+          outConditionId: e.outConditionId, notes: e.notes
         }))
       };
     });

@@ -3654,6 +3654,10 @@ export function createRoutes(database: Transactable) {
   // 作品の刊行物（版元・ISBN・刊行日・本体価格。docs/work-editions.md、infra/v3/193）。
   const workEditions = new WorkEditionService(database);
   const editionBody = z.object({
+    // 紙／電子（222）。空は紙。
+    media: z.enum(["print", "digital"]).nullable().optional(),
+    // 電子の CID（書店ごと）。渡せばこの組に入れ直す。
+    cids: z.array(z.object({ cid: z.string().trim().min(1).max(100), store: z.string().trim().max(100).nullable().optional() })).max(50).nullable().optional(),
     publisherPartyId: z.coerce.number().int().positive().nullable().optional(),
     relation: z.enum(EDITION_RELATIONS as [EditionRelation, ...EditionRelation[]]).optional(),
     isbn: z.string().max(40).nullable().optional(),

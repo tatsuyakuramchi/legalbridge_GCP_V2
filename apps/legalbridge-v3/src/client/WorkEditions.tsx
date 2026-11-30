@@ -28,8 +28,11 @@ export function editionFamilyOf(businessLine: string | null | undefined, usageTy
   if (usageTypes.some((u) => u === "in_house" || u === "oem")) return "game";
   return "neutral";
 }
+type Media = "print" | "digital";
 interface Edition {
   id: number; workId: number; publisherPartyId: number | null; publisherName: string | null;
+  /** 紙／電子（222）。電子は CID（書店ごと）で売上を当てる。 */
+  media?: Media; cids?: Array<{ cid: string; store: string | null }>;
   relation: Relation; relationLabel: string; isbn: string | null; editionTitle: string | null;
   publishedOn: string | null; listPrice: number | null;
   outConditionId: number | null; outConditionNo: string | null; outRatePct: number | null;
@@ -46,9 +49,22 @@ const relationsFor = (f: EditionFamily): Array<{ value: Relation; label: string;
 };
 const OUT_USAGE: Partial<Record<Relation, string>> = { sublicense: "sublicense", oem: "oem" };
 interface Draft { publisherPartyId: string; publisherName: string | null; relation: Relation; isbn: string; publishedOn: string;
-                  listPrice: string; outConditionId: string; editionTitle: string; notes: string }
+                  listPrice: string; outConditionId: string; editionTitle: string; notes: string;
+                  media: Media; cids: string }
 const EMPTY: Draft = { publisherPartyId: "", publisherName: null, relation: "sublicense", isbn: "", publishedOn: "",
-                       listPrice: "", outConditionId: "", editionTitle: "", notes: "" };
+                       listPrice: "", outConditionId: "", editionTitle: "", notes: "", media: "print", cids: "" };
+/**
+ * CID の入力（1 行に 1 つ。「書店：CID」か CID だけ）→ 送る形（純粋関数）。
+ * 例：「Kindle：B0ABCDEF12」「BOOK☆WALKER: 100123456」「100123456」
+ */
+export function parseCids(text: string): Array<{ cid: string; store: string | null }> {
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const m = line.match(/^(.+?)\s*[:：]\s*(\S+)$/);
+    return m ? { cid: m[2]!, store: m[1]!.trim() } : { cid: line.replace(/\s+/g, ""), store: null };
+  });
+}
+const cidsText = (cids: Array<{ cid: string; store: string | null }> | undefined) =>
+  (cids ?? []).map((c) => (c.store ? `${c.store}：${c.cid}` : c.cid)).join("\n");
 
 export function WorkEditions({ workId, editable, conditions, onOpenCondition, family = "neutral" }: {
   workId: number; editable: boolean; conditions: ConditionSummary[]; onOpenCondition?: (id: number) => void; family?: EditionFamily;
@@ -78,7 +94,8 @@ export function WorkEditions({ workId, editable, conditions, onOpenCondition, fa
       isbn: draft.isbn.trim() || null, publishedOn: draft.publishedOn || null,
       listPrice: draft.listPrice.trim() ? Number(draft.listPrice.replace(/[,，円]/g, "")) : null,
       outConditionId: OUT_USAGE[draft.relation] && draft.outConditionId ? Number(draft.outConditionId) : null,
-      editionTitle: draft.editionTitle.trim() || null, notes: draft.notes.trim() || null
+      editionTitle: draft.editionTitle.trim() || null, notes: draft.notes.trim() || null,
+      ...(family === "game" ? {} : { media: draft.media, cids: draft.media === "digital" ? parseCids(draft.cids) : [] })
     };
     try {
       if (editingId) await api.put(`/work-editions/${editingId}`, body);
@@ -97,7 +114,8 @@ export function WorkEditions({ workId, editable, conditions, onOpenCondition, fa
     setDraft({ publisherPartyId: e.publisherPartyId ? String(e.publisherPartyId) : "", publisherName: e.publisherName,
                relation: e.relation, isbn: e.isbn ?? "", publishedOn: e.publishedOn ?? "",
                listPrice: e.listPrice === null ? "" : String(e.listPrice), outConditionId: e.outConditionId ? String(e.outConditionId) : "",
-               editionTitle: e.editionTitle ?? "", notes: e.notes ?? "" });
+               editionTitle: e.editionTitle ?? "", notes: e.notes ?? "",
+               media: e.media === "digital" ? "digital" : "print", cids: cidsText(e.cids) });
   };
   const set = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
 
@@ -115,12 +133,18 @@ export function WorkEditions({ workId, editable, conditions, onOpenCondition, fa
         {data && !data.available && <span className="faint">{w.thing}の台帳がまだありません（infra/v3/193 を当てると使えます）</span>}
         {data?.available && (data.editions.length ? (
           <div className="tablewrap"><table>
-            <thead><tr><th>{w.partner}</th><th>関係</th><th>{w.code}</th><th>{w.date}</th><th className="num">{w.price}</th><th>{w.partner}との条件</th><th /></tr></thead>
+            <thead><tr><th>{w.partner}</th>{family !== "game" && <th>媒体</th>}<th>関係</th><th>{w.code}{family !== "game" && "／CID"}</th><th>{w.date}</th><th className="num">{w.price}</th><th>{w.partner}との条件</th><th /></tr></thead>
             <tbody>{data.editions.map((e) => (
               <tr key={e.id}>
                 <td>{e.publisherName ?? "当社"}{e.editionTitle && <div className="faint">{e.editionTitle}</div>}</td>
+                {family !== "game" && <td>{e.media === "digital" ? "電子" : "紙"}</td>}
                 <td>{relLabel(e)}</td>
-                <td className="code">{e.isbn ?? <span className="tag warn">なし</span>}</td>
+                <td className="code">
+                  {e.isbn ?? (e.media === "digital" ? null : <span className="tag warn">なし</span>)}
+                  {e.media === "digital" && ((e.cids ?? []).length
+                    ? (e.cids ?? []).map((c) => <div key={c.cid}>{c.store ? <span className="faint">{c.store} </span> : null}{c.cid}</div>)
+                    : !e.isbn && <span className="tag warn">CID なし</span>)}
+                </td>
                 <td>{e.publishedOn ?? "—"}</td>
                 <td className="num">{e.listPrice === null ? "—" : `¥${e.listPrice.toLocaleString()}`}</td>
                 <td>
@@ -152,16 +176,29 @@ export function WorkEditions({ workId, editable, conditions, onOpenCondition, fa
               ))}
             </div>
             <span className="faint">{RELATIONS.find((r) => r.value === draft.relation)?.hint}</span>
+            {family !== "game" && (
+              <div role="radiogroup" aria-label="媒体" className="row" style={{ gap: 12 }}>
+                <label><input type="radio" name="edition-media" checked={draft.media === "print"} onChange={() => set({ media: "print", outConditionId: "" })} /> 紙（ISBN）</label>
+                <label><input type="radio" name="edition-media" checked={draft.media === "digital"} onChange={() => set({ media: "digital", outConditionId: "" })} /> 電子（CID。書店ごと）</label>
+              </div>
+            )}
             <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
               <label>{w.partner}{draft.relation === "own" ? "（空なら当社）" : ""}
                 <SearchSelect value={draft.publisherPartyId} valueLabel={draft.publisherName} search={searchParties}
                               placeholder="取引先を探す" emptyLabel={draft.relation === "own" ? "当社" : undefined}
                               onChange={(v, o) => set({ publisherPartyId: v, publisherName: o?.label ?? null, outConditionId: "" })} />
               </label>
-              <label>{w.code}<input value={draft.isbn} placeholder={w.codeHint} onChange={(e) => set({ isbn: e.target.value })} /></label>
+              <label>{w.code}{draft.media === "digital" ? "（あれば）" : ""}<input value={draft.isbn} placeholder={w.codeHint} onChange={(e) => set({ isbn: e.target.value })} /></label>
               <label>{w.date}<input type="date" value={draft.publishedOn} onChange={(e) => set({ publishedOn: e.target.value })} /></label>
               <label>{w.price}（円）<input value={draft.listPrice} inputMode="numeric" style={{ width: 110 }} onChange={(e) => set({ listPrice: e.target.value })} /></label>
             </div>
+            {draft.media === "digital" && family !== "game" && (
+              <label>CID（1 行に 1 つ。「書店：CID」）
+                <textarea value={draft.cids} rows={3} style={{ width: 360 }} placeholder={"Kindle：B0ABCDEF12\nBOOK☆WALKER：100123456"}
+                          onChange={(e) => set({ cids: e.target.value })} />
+                <span className="faint">電子書籍の売上の取込は CID で作品とこの刊行物（{w.partner}）に当てます</span>
+              </label>
+            )}
             {OUT_USAGE[draft.relation] && (
               <label>{w.partner}との条件（OUT）
                 <select value={draft.outConditionId} onChange={(e) => set({ outConditionId: e.target.value })}>
