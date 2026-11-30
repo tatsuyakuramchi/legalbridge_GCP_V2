@@ -1275,7 +1275,10 @@ test("A-118：検収書の件名は宣言に無くても項目として出る（
   const vars = withImpliedVariables("inspection_certificate", [{ name: "DELIVERY_DATE" }]);
   assert.ok(vars.some((v) => v.name === "PROJECT_TITLE"));
   assert.equal(withImpliedVariables("inspection_certificate", [{ name: "PROJECT_TITLE", label: "件名" }]).filter((v) => v.name === "PROJECT_TITLE").length, 1, "宣言にあれば足さない");
-  assert.equal(withImpliedVariables("purchase_order", []).length, 0, "発注書には足さない（宣言がある）");
+  // 発注書は、発注台帳が件名・特約・備考を手入力で渡すので、宣言の無い版でも束縛されるよう足す（宣言にあれば足さない）。
+  assert.deepEqual(withImpliedVariables("purchase_order", []).map((v) => v.name), ["PROJECT_TITLE", "SPECIAL_TERMS", "REMARKS"]);
+  assert.equal(withImpliedVariables("purchase_order",
+    [{ name: "PROJECT_TITLE" }, { name: "SPECIAL_TERMS" }, { name: "REMARKS" }]).length, 3, "宣言にあれば足さない");
 });
 
 

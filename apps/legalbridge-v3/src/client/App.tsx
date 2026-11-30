@@ -23,6 +23,7 @@ import { IntakeWorkspace } from "./IntakeWorkspace.js";
 import { DailyTasksWorkspace, type TaskCtx } from "./DailyTasksWorkspace.js";
 import { WorkbenchWorkspace, WORKBENCH_STEPS, newWorkbenchState, loadWorkbenchState, type BulkMode, type WorkbenchEntry, type WorkbenchState } from "./WorkbenchWorkspace.js";
 import { DealsWorkspace } from "./DealsWorkspace.js";
+import { OrdersWorkspace } from "./OrdersWorkspace.js";
 import { PayDocsWorkspace, type AuthorTarget, type PayDocsPane } from "./PayDocsWorkspace.js";
 import type { PayDocTile } from "../server/paydocs/rows.js";
 import { RingiWorkspace } from "./RingiWorkspace.js";
@@ -598,6 +599,10 @@ export function App() {
               startWorkbench({ kind: "task", taskId: ctx.taskId, requestId: ctx.requestId });
             }}
             onCountsChange={(c) => setDailyCount(c.open)} onSelectId={pickFor("daily")} />
+        )}
+        {view === "orders" && (
+          <OrdersWorkspace onOpenDocument={(id) => openDocumentAt(id)}
+            initialId={focus?.view === "orders" ? focus.id : null} />
         )}
         {view === "deals" && (
           <DealsWorkspace onOpenCondition={openCondition} onOpenDocument={openDocumentAt}

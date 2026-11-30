@@ -14,7 +14,7 @@
 
 export type NavView = "home" | "desk" | "intake" | "daily" | "matters" | "workbench" | "paydocs" | "deals" | "agreements"
   | "agreement-map" | "conditions" | "works" | "parties" | "documents" | "ringi" | "rpt" | "closing" | "money" | "drift"
-  | "flows" | "ops" | "condition-check";
+  | "flows" | "ops" | "condition-check" | "orders";
 
 /**
  * 開く先。運用（ops）はタブ（sub）まで指す。取引開始作業（workbench）の sub は一括のモード
@@ -62,6 +62,8 @@ export const NAV: NavSection[] = [
       { label: "稟議", to: { view: "ringi" }, group: "台帳" },
       // 文書を作る・登録する・繋ぐのはこの 1 枚だけ（作業テーブル）。
       { label: "取引開始作業", to: { view: "workbench" }, group: "作業" },
+      // 仕様を固めながら進める業務委託の発注（docs/v3-outsourcing-orders.md）。欄と未定事項を積み、いつでも発行する。
+      { label: "発注台帳", to: { view: "orders" }, group: "作業" },
       { label: "入金（取引管理）", to: { view: "deals" }, group: "作業" },
       { label: "支払・お金", to: { view: "money" }, group: "作業" }
     ] },

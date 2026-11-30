@@ -9,7 +9,7 @@ test("メニューは ホーム／作業台／一括処理／監査・設定 の
 
 test("今ある画面はすべてどこかの項目から開ける（古い URL・ほかの画面からの飛び先が生きる。旧 回の一覧は App が支払文書へ転送）", () => {
   for (const v of ["home", "desk", "intake", "daily", "matters", "workbench", "paydocs", "deals", "agreements", "agreement-map",
-                   "conditions", "works", "parties", "documents", "ringi", "rpt", "closing", "money", "drift", "flows", "ops", "condition-check"]) {
+                   "conditions", "works", "parties", "documents", "ringi", "rpt", "closing", "money", "drift", "flows", "ops", "condition-check", "orders"]) {
     assert.ok(NAV_VIEWS.has(v), v);
   }
   const opsTabs = ALL_HUBS.flatMap((h) => h.tabs).filter((t) => t.to.view === "ops").map((t) => t.to.sub).sort();
@@ -26,7 +26,7 @@ test("同じタブは 2 回並べない（まとめて締めるは一括処理�
 test("光らせる項目：受付はホーム、台帳と日々の作業は作業台、運用はタブまで見る", () => {
   assert.equal(activeHub("intake", null, null)?.key, "home");
   assert.equal(activeHub("daily", null, null)?.key, "home");
-  for (const v of ["desk", "matters", "parties", "works", "agreements", "agreement-map", "conditions", "documents", "ringi", "deals", "money"]) {
+  for (const v of ["desk", "matters", "parties", "works", "agreements", "agreement-map", "conditions", "documents", "ringi", "deals", "money", "orders"]) {
     assert.equal(activeHub(v, null, null)?.key, "desk", v);
   }
   assert.equal(activeHub("paydocs", null, null)?.key, "bulk");
