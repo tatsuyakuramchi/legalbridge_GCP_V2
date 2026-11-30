@@ -199,7 +199,12 @@ test("業績連動：初版の利用許諾料を兼ねる制作報酬は 60 日�
   assert.equal(sheet.lines[0].amount, "¥ 300,000（見込み）");
   assert.equal(sheet.subtotal, "¥ 300,000");
   assert.deepEqual(sheet.blocks, []);
-  assert.ok(sheet.pay_lines.some((l) => l.text === IN_LIEU_PAYMENT_RULE));
+  // 支払は制作報酬として受領日（納期が上限）から。利用許諾料の支払日には結び付けない
+  assert.doesNotMatch(IN_LIEU_PAYMENT_RULE, /利用許諾料の支払期日/);
+  assert.match(IN_LIEU_PAYMENT_RULE, /受領日（合意した納期に発注者の管理下にあるものは納期）から60日以内/);
+  // 帯：制作報酬は受領月の翌月、2版目以降の利用許諾料は計算の契機ごと
+  assert.deepEqual(sheet.pay_lines.map((l) => l.tag), ["制作報酬", "業績連動"]);
+  assert.equal(sheet.pay_lines[0].text, "上記の完成の条件により受領した日の属する月の翌月末日");
   assert.equal(sheet.licenses[0].no, "L-1");
 });
 
@@ -227,7 +232,7 @@ test("r7 の本文：利用許諾条件はカード、対価の型の札、支�
   assert.match(html, /<strong>L-1<\/strong>/);
   assert.match(html, /<th>クレジット表記<\/th><td colspan="3">著：星野 ゆい<\/td>/);
   assert.match(html, /<span class="r7-ptag">業績連動<\/span>/);
-  assert.match(html, /<span class="r7-ptag">初版の利用許諾料を兼ねる制作報酬<\/span>/);
+  assert.match(html, /<span class="r7-ptag">制作報酬<\/span>上記の完成の条件により受領した日の属する月の翌月末日/);
   assert.doesNotMatch(html, /<th class="l" style="width:22%;">利用形態<\/th>/);
 });
 

@@ -127,8 +127,11 @@ export const DEFAULT_INSPECTION_RULE = "受領日から10営業日以内に検�
 export const DEFAULT_AI_POLICY = "成果物に生成AIの出力を含めるときは、事前に発注者の承諾が必要（約款第9条）";
 export const LAW_TORITEKI = "中小受託取引適正化法";
 export const LAW_FREELANCE = "特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）";
-/** 初版の利用許諾料を兼ねる制作報酬の支払期日（受領日から 60 日の上限を外さない）。 */
-export const IN_LIEU_PAYMENT_RULE = "利用許諾料の支払期日と、受領日から60日以内のいずれか早い日";
+/**
+ * 初版の利用許諾料を兼ねる制作報酬の支払期日。制作報酬なので、ほかの制作報酬と同じく受領日（合意した納期に
+ * 発注者の管理下にあるものは納期）から 60 日以内。利用許諾料の支払日には結び付けない（売れ行きで支払が遅れない）。
+ */
+export const IN_LIEU_PAYMENT_RULE = "受領日（合意した納期に発注者の管理下にあるものは納期）から60日以内。共通の条件の支払方法による";
 
 const MARK_LABEL: Record<SheetMark, string> = { conf: "確定", ext: "延長", chg: "変更" };
 
@@ -404,12 +407,16 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
 
   // 支払方法の帯：発注に含まれる型の行だけ。
   const types = new Set(items.map(priceTypeOf));
-  const hasFee = items.some((r) => priceTypeOf(r) === "unit" || (priceTypeOf(r) === "royalty" && !r.provisional && amountNum(r) > 0));
+  // 制作報酬（単価×数量、業績連動の品目の制作報酬、初版の利用許諾料を兼ねる制作報酬）はどれも、
+  // 完成の条件により受領した日（合意した納期が上限）を起点に払う。
   const hasInLieu = items.some((r) => priceTypeOf(r) === "royalty" && r.provisional);
+  const hasFee = hasInLieu || items.some((r) => priceTypeOf(r) === "unit" || (priceTypeOf(r) === "royalty" && amountNum(r) > 0));
   const lines4pay: Array<{ tag: string; text: string }> = [];
-  if (hasFee || !items.length) lines4pay.push({ tag: PRICE_TAG.unit, text: `上記の完成の条件により受領した日の属する月の翌月${payDay}` });
+  if (hasFee || !items.length) {
+    lines4pay.push({ tag: hasInLieu || items.some((r) => priceTypeOf(r) === "royalty") ? "制作報酬" : PRICE_TAG.unit,
+                     text: `上記の完成の条件により受領した日の属する月の翌月${payDay}` });
+  }
   if (types.has("periodic")) lines4pay.push({ tag: PRICE_TAG.periodic, text: `各回の役務提供月の翌月${payDay}` });
-  if (hasInLieu) lines4pay.push({ tag: "初版の利用許諾料を兼ねる制作報酬", text: IN_LIEU_PAYMENT_RULE });
   if (types.has("royalty") && (licenseIn.length || items.some((r) => priceTypeOf(r) === "royalty" && !r.provisional))) {
     lines4pay.push({ tag: PRICE_TAG.royalty, text: `利用許諾条件の計算の契機（イベント式・時限式）ごとに計算書を発行し、発行した月の翌月${payDay}` });
   }
