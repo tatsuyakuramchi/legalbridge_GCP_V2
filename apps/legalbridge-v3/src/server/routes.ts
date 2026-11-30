@@ -174,6 +174,12 @@ const asyncRoute =
   (handler: (req: Request, res: Response) => Promise<unknown>) =>
   (req: Request, res: Response, next: NextFunction) => { handler(req, res).catch(next); };
 
+/**
+ * 1 枚の文書に載せる実績の上限。出版の電子の計算書は 書店 × 月 × 作品 の行で実績が立ち、作品 18 点・1 年で
+ * 500 を超える（ARC-ROY-2026-1042 は 541）。200 で切っていたので、まとめて締めるで出した計算書の訂正版が作れなかった。
+ */
+const MAX_DOC_EVENTS = 5000;
+
 export function createRoutes(database: Transactable) {
   const router = Router();
 
@@ -4775,7 +4781,7 @@ export function createRoutes(database: Transactable) {
     eventType: z.enum(["manufacturing", "sales", "sublicense_receipt", "service_period", "adjustment"]).optional(),
     reported: reportedSchema,
     /** 実績の束。選んだ実績の根拠を合算して1回計算し、実績は新しく作らない。 */
-    eventIds: z.array(z.coerce.number().int().positive()).max(500).optional(),
+    eventIds: z.array(z.coerce.number().int().positive()).max(MAX_DOC_EVENTS).optional(),
     /** 共著の取り分（A-068）。条件に取り分があるとき、この計算書の受取人。 */
     payeePartyId: z.coerce.number().int().positive().nullable().optional()
   });
@@ -4791,7 +4797,7 @@ export function createRoutes(database: Transactable) {
     agreementId: z.coerce.number().int().positive().nullable().optional(),
     manualInputs: z.record(z.string(), z.unknown()).default({}),
     // 候補に出すための文脈。プレビューでは値を見せるだけで、保存はしない。
-    eventIds: z.array(z.coerce.number().int().positive()).max(200).default([]),
+    eventIds: z.array(z.coerce.number().int().positive()).max(MAX_DOC_EVENTS).default([]),
     royalty: z.record(z.string(), z.unknown()).nullable().optional()
   });
 
@@ -5079,7 +5085,7 @@ export function createRoutes(database: Transactable) {
 
   // 実績は下書きに保存していないので、発行のときに渡せるようにする。
   const issueSchema = z.object({
-    eventIds: z.array(z.coerce.number().int().positive()).max(200).default([]),
+    eventIds: z.array(z.coerce.number().int().positive()).max(MAX_DOC_EVENTS).default([]),
     /**
      * 決定日。遡って出す紙のためにある。
      *
@@ -5531,7 +5537,7 @@ export function createRoutes(database: Transactable) {
     templateKey: z.string().trim().min(1).max(120),
     // 出版の条件書は作品 80 点・条件 170 本で1通になる。
     conditionIds: z.array(z.coerce.number().int().positive()).max(500).default([]),
-    eventIds: z.array(z.coerce.number().int().positive()).max(200).default([]),
+    eventIds: z.array(z.coerce.number().int().positive()).max(MAX_DOC_EVENTS).default([]),
     matterId: z.coerce.number().int().positive().nullable().optional(),
     // デイリータスクから作るとき、その元の依頼（文書を依頼に繋ぐ。A-064）。
     requestId: z.coerce.number().int().positive().nullable().optional(),
