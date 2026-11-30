@@ -23,6 +23,8 @@ export interface FlowCondition {
   counterpartyId: number | null; counterpartyName: string | null;
   /** OUT の出版の再許諾なら媒体（サーバが publicationOuts で決める）。 */
   pubMedia?: PubMedia | null;
+  /** IN の対象の許諾先（版元・再許諾先）。あれば「どこから入る分か」はこの相手だけ。 */
+  targetPartyName?: string | null;
 }
 
 /** IN 条件の媒体（出版だけ）。 */
@@ -55,8 +57,12 @@ export function inPubLabel(usageType: string | null, editions: FlowEdition[]): s
   return `出版の許諾（${PUB_MEDIA_LABEL[media]}）`;
 }
 
-/** 作者との条件（IN）に「どこから入る分か」（版元の名前）。出版（紙／電子）だけ。 */
-export function inSources(usageType: string | null, editions: FlowEdition[], conditions: FlowCondition[]): string[] {
+/**
+ * 作者との条件（IN）に「どこから入る分か」（版元の名前）。出版（紙／電子）だけ。
+ * 対象の許諾先が決まっている条件は、その相手だけ（target に渡す）。
+ */
+export function inSources(usageType: string | null, editions: FlowEdition[], conditions: FlowCondition[], target?: string | null): string[] {
+  if (target && (usageType === "pub_print" || usageType === "pub_digital")) return [target];
   const media = usageType === "pub_print" ? "print" : usageType === "pub_digital" ? "digital" : null;
   if (!media) return [];
   const fromEditions = editions.filter((e) => e.media === media && e.relation !== "own").map((e) => e.publisherName ?? "");

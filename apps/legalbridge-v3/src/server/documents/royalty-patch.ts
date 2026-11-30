@@ -420,6 +420,8 @@ export interface BundleLine {
   sharePct?: number | null;
   /** 受取人の名前（取り分の説明に出す）。 */
   payeeName?: string | null;
+  /** 版元（出版の計算書の作品欄・別紙に出す）。どの版元の本・電子書籍の分か。 */
+  publisher?: string | null;
   /**
    * 受取人（許諾者）が預かって分配する分（221 許諾者経由）。「合同会社ハーベストバレー 6.25%」。
    * sharePct にはこの分も入っている。備考に「うち … は許諾者から分配」と出す。
@@ -440,6 +442,7 @@ export function bundleLinesFrom(source: Data): BundleLine[] {
     sharePct: row.sharePct === undefined || row.sharePct === null || row.sharePct === "" ? null : num(row.sharePct),
     payeeName: row.payeeName === undefined || row.payeeName === null ? null : String(row.payeeName),
     viaNote: row.viaNote === undefined || row.viaNote === null || row.viaNote === "" ? null : String(row.viaNote),
+    publisher: row.publisher === undefined || row.publisher === null || row.publisher === "" ? null : String(row.publisher),
     paymentJpy: num(row.paymentJpy),
     basisNote: String(row.basisNote ?? ""),
     payerName: String(row.payerName ?? ""),
@@ -866,8 +869,14 @@ export function publishingStatementPatch(
   const rates = (ls: BundleLine[]) => [...new Set(ls.map(rateText))].join("・");
   const numbersOf = (ls: BundleLine[]) => [...new Set(ls.map((l) => String(l.contractNumber ?? "").trim()).filter(Boolean))];
 
+  // 版元（どの版元の本・電子書籍の分か）。作品欄に「（○○ 版）」。版元が 2 社以上の作品は、別紙の行にも版元を出す。
+  const publishersOf = (ls: BundleLine[]) => [...new Set(ls.map((l) => String(l.publisher ?? "").trim()).filter(Boolean))];
+  const titleOf = (g: { title: string; lines: BundleLine[] }) => {
+    const pubs = publishersOf(g.lines);
+    return pubs.length ? `${g.title}（${pubs.join("・")} 版）` : g.title;
+  };
   const works = groups.map((g, i) => ({
-    no: i + 1, title: g.title, media: g.media,
+    no: i + 1, title: titleOf(g), media: g.media,
     period: periodOfLines(g.lines),
     contractNumber: numbersOf(g.lines).join("・"),
     quantityStr: fmtYen(sum(g.lines, qty)),
@@ -880,14 +889,17 @@ export function publishingStatementPatch(
   const annex = groups.map((g) => {
     const rows = [...g.lines].sort((a, b) => monthKey(a) - monthKey(b)
       || String(a.store ?? "").localeCompare(String(b.store ?? ""), "ja"));
+    const manyPublishers = publishersOf(g.lines).length > 1;
     return {
-      title: g.title, media: g.media,
+      title: titleOf(g), media: g.media,
       contractNumber: numbersOf(g.lines).join("・"),
       rows: rows.map((l, i) => ({
         first: i === 0,
         period: String(l.period ?? "") || (l.occurredOn ? String(l.occurredOn).slice(0, 10) : ""),
         // 電子は書店、紙は但し書き（刷・版など）。
-        detail: String(l.store ?? "") || (l.media === "紙" ? String(l.basisNote ?? "").replace(/^対象期間 [^・]*・?/, "") : ""),
+        detail: [manyPublishers ? String(l.publisher ?? "").trim() : "",
+                 String(l.store ?? "") || (l.media === "紙" ? String(l.basisNote ?? "").replace(/^対象期間 [^・]*・?/, "") : "")]
+          .filter(Boolean).join("／"),
         unitPriceStr: l.unitPrice === null || l.unitPrice === undefined ? "" : fmtYen(l.unitPrice),
         quantityStr: l.quantity ? fmtYen(qty(l)) : "",
         salesStr: fmtYen(l.salesJpy),

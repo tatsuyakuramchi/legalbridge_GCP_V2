@@ -87,6 +87,12 @@ export function bundleLinesFor(preview: CalculationPreview): BundleLine[] {
   return [bundleLineFrom(preview)];
 }
 
+/** 実績の備考「…｜版元 ○○」から版元（電子書籍売上の取込が付ける）。無ければ null。 */
+const publisherOfEventNote = (note: string | null | undefined): string | null => {
+  const m = String(note ?? "").match(/｜版元 ([^｜]+)/);
+  return m ? m[1]!.trim() : null;
+};
+
 /** 実績ごとに額の出ている計算（出版の印税）を、実績 1 件 1 行にする。 */
 export function eventBundleLines(preview: CalculationPreview): BundleLine[] {
   const c = preview.condition;
@@ -112,6 +118,8 @@ export function eventBundleLines(preview: CalculationPreview): BundleLine[] {
     media: mediaLabel(e.conditionUsageType),
     unitPrice: e.unitAmount === null || e.unitAmount === undefined ? null : toMajor(e.unitAmount, currency),
     store: storeOfNote(e.note) || null,
+    // 版元：取込の備考（電子書籍の売上）→ 条件の対象の許諾先 → 刊行物の版元が 1 社ならそれ。
+    publisher: publisherOfEventNote(e.note) ?? c.publisher ?? null,
     period: e.period ?? null
   }));
 }
@@ -156,6 +164,7 @@ export function bundleLineFrom(preview: CalculationPreview): BundleLine {
     quantity: Number(preview.reported.quantity ?? 0) > 0
       ? Math.max(0, Number(preview.reported.quantity ?? 0)
                   - Number(preview.reported.sampleQuantity ?? 0)) : null,
+    publisher: c.publisher ?? null,
     // 出版の計算書（royalty_statement_pub）の要約・別紙に使う。条件 1 本で 1 行にまとめた行にも持たせる
     // （単価 × 部数の紙出版など、実績ごとの行にならない条件。持たせないと出版の計算書の本文が空になる）。
     ...pubFieldsOf(preview)

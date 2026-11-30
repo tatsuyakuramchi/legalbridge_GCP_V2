@@ -118,6 +118,8 @@ export interface CalculationPreview {
     /** 印字用の条件そのものの値（主単位・%）。 */
     ratePct: number; unitAmount: number; mgAmount: number; agAmount: number;
     taxRatePct: number;
+    /** 版元（出版の計算書の作品欄・別紙に出す）。対象の許諾先、無ければ刊行物の版元が 1 社ならそれ。 */
+    publisher?: string | null;
   };
   /** エンジンの結果（主単位）。画面はこれをそのまま表示できる。 */
   fee: FeeResult;
@@ -185,6 +187,13 @@ export function settleToTotal(amounts: number[], total: number): number[] {
   const sum = out.reduce((a, b) => a + b, 0);
   out[out.length - 1] += total - sum;
   return out;
+}
+
+/** 条件の版元（純粋関数）：対象の許諾先、無ければ刊行物の版元が 1 社ならそれ。 */
+export function publisherOfCondition(targetPartyName: string | null, editionPublishers: unknown[]): string | null {
+  if (targetPartyName) return targetPartyName;
+  const names = [...new Set(editionPublishers.map((x) => String(x ?? "").trim()).filter(Boolean))];
+  return names.length === 1 ? names[0]! : null;
 }
 
 export class RoyaltyStatementService {
@@ -786,6 +795,7 @@ export class RoyaltyStatementService {
         counterpartyId: condition.counterpartyId,
         agreementTitle: condition.agreementTitle, agreementNo: condition.agreementNo,
         ratePct: ppmToPct(condition.ratePpm),
+        publisher: condition.publisher,
         unitAmount: toMajor(condition.unitAmount, currency),
         mgAmount: toMajor(condition.mgAmount, currency),
         agAmount: toMajor(condition.agAmount, currency),
@@ -917,7 +927,14 @@ export class RoyaltyStatementService {
               c.tax_category, c.status,
               a.title AS agreement_title, a.agreement_no,
               p.withholding, p.kind AS party_kind,
-              p.residency, p.treaty_rate_pct, p.treaty_docs_received_on
+              p.residency, p.treaty_rate_pct, p.treaty_docs_received_on,
+              -- 版元（出版の計算書に出す）：対象の許諾先、無ければその作品・媒体の刊行物の版元（自社を除く）。
+              (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name,
+              (SELECT array_agg(DISTINCT ep.name) FROM work_editions e JOIN parties ep ON ep.id = e.publisher_party_id
+                WHERE c.usage_type IN ('pub_print', 'pub_digital') AND e.work_id = c.work_id AND e.status = 'active'
+                  AND e.relation <> 'own'
+                  AND COALESCE(to_jsonb(e) ->> 'media', 'print') = CASE c.usage_type WHEN 'pub_digital' THEN 'digital' ELSE 'print' END
+              ) AS edition_publishers
          FROM conditions c
          LEFT JOIN parties p ON p.id = c.counterparty_id
          ${rootAgreementJoin("c", "a")}
@@ -957,7 +974,9 @@ export class RoyaltyStatementService {
       /** 価格の基準（list / supply / receipts）。receipts は部数を掛けないので非加算も効かない。 */
       priceBasis: row.price_basis ? String(row.price_basis) : null,
       agreementTitle: row.agreement_title ? String(row.agreement_title) : null,
-      agreementNo: row.agreement_no ? String(row.agreement_no) : null
+      agreementNo: row.agreement_no ? String(row.agreement_no) : null,
+      /** 版元（出版の計算書に出す）。対象の許諾先、無ければ刊行物の版元が 1 社ならそれ。 */
+      publisher: publisherOfCondition(str(row.target_party_name), Array.isArray(row.edition_publishers) ? row.edition_publishers : [])
     };
   }
 

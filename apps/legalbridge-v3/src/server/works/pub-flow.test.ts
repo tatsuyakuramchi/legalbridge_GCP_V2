@@ -53,3 +53,9 @@ test("流れ：媒体ごとに刊行物 → 許諾先との条件 → 作者と�
   assert.deepEqual(digital.ins, [21]);
   assert.deepEqual(buildFlow([], [cond({ usageType: "in_house" })]), [], "出版でなければ出さない");
 });
+
+test("対象の許諾先が決まっている作者の条件は、その相手からだけ入る", () => {
+  const eds = [ed({ media: "digital", publisherName: "KADOKAWA" }), ed({ id: 2, media: "digital", publisherName: "SB" })];
+  assert.deepEqual(inSources("pub_digital", eds, [], "SB"), ["SB"]);
+  assert.deepEqual(inSources("pub_digital", eds, []), ["KADOKAWA", "SB"]);
+});

@@ -244,3 +244,26 @@ test("許諾者経由（221）：計算書の備考に「許諾者から分配�
   assert.match(both, /共著の取り分（DucQrews 様 53\.125%）/);
   assert.match(both, /ハーベストバレー 6\.25%/);
 });
+
+test("出版の計算書に版元：作品欄に「（○○ 版）」。版元が 2 社以上の作品は別紙の行にも版元", async () => {
+  const { publisherOfCondition } = await import("./statement-service.js");
+  assert.equal(publisherOfCondition("SB", ["KADOKAWA"]), "SB", "対象の許諾先が先");
+  assert.equal(publisherOfCondition(null, ["KADOKAWA", "KADOKAWA"]), "KADOKAWA");
+  assert.equal(publisherOfCondition(null, ["KADOKAWA", "SB"]), null, "刊行物の版元が 2 社なら決めない");
+  const base = { conditionId: 1, contractTitle: "", contractNumber: "C-1", conditionName: "", methodLabel: "", ratePct: 15,
+                 basisNote: "", payerName: "", intakeCurrency: "", media: "電子", workTitle: "ミリタリー事典", period: "2026年1月分" };
+  const one = publishingStatementPatch([
+    { ...base, eventId: 1, salesJpy: 1000, paymentJpy: 150, store: "Kindle", publisher: "SBクリエイティブ株式会社" } as unknown as BundleLine
+  ], { tax: 15, withholding: 0, netTransfer: 165 }) as any;
+  assert.equal(one.pubWorks[0].title, "ミリタリー事典（SBクリエイティブ株式会社 版）");
+  assert.equal(one.pubAnnex[0].rows[0].detail, "Kindle", "版元が 1 社なら行には繰り返さない");
+  const two = publishingStatementPatch([
+    { ...base, eventId: 1, salesJpy: 1000, paymentJpy: 150, store: "Kindle", publisher: "SB" },
+    { ...base, eventId: 2, salesJpy: 2000, paymentJpy: 300, store: "BookLive", publisher: "KADOKAWA" }
+  ] as unknown as BundleLine[], { tax: 45, withholding: 0, netTransfer: 495 }) as any;
+  assert.equal(two.pubWorks[0].title, "ミリタリー事典（SB・KADOKAWA 版）");
+  assert.deepEqual(two.pubAnnex[0].rows.map((r: any) => r.detail).sort(), ["KADOKAWA／BookLive", "SB／Kindle"]);
+  const none = publishingStatementPatch([{ ...base, eventId: 1, salesJpy: 1000, paymentJpy: 150, store: "Kindle" } as unknown as BundleLine],
+    { tax: 15, withholding: 0, netTransfer: 165 }) as any;
+  assert.equal(none.pubWorks[0].title, "ミリタリー事典", "版元が分からなければ今までどおり");
+});
