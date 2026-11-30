@@ -43,7 +43,9 @@ test("支払日の既定：個人は20日、法人は末日（規則で変えら
 
 test("明細は品目 × 欄。全品目で同じ欄は共通の条件に寄せ、原則どおりの受領・検査・支払期日は出さない", () => {
   const sheet = buildPoSheet([study, card], { payDay: "末日" });
-  assert.deepEqual(sheet.common.map((c) => c.label), ["受領の場所", "権利の帰属"]);
+  assert.deepEqual(sheet.common.map((c) => c.label), ["受領の場所"]);
+  // 権利の帰属は全品目で同じでも品目のカードに出す
+  assert.equal(field(sheet, 0, "権利の帰属")?.value, "発注者に移転（譲渡型。対価は報酬に含む）");
   // 契約形態は品目で違うので明細に残る
   assert.equal(field(sheet, 0, "契約形態")?.value, "準委任");
   assert.equal(field(sheet, 1, "契約形態")?.value, "請負");
