@@ -146,6 +146,8 @@ import { IntakeRepository, type IntakeTab } from "./intake/repository.js";
 import { intakeViewHtml } from "./intake/view-page.js";
 import { WorkbenchPlanService } from "./workbench/plan-service.js";
 import { DealsService } from "./deals/service.js";
+import { MANUAL_EVENT_TYPES, OrdersService } from "./orders/service.js";
+import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
 import { PayDocsService } from "./paydocs/service.js";
 import { periodicLines } from "./conditions/write-service.js";
 import { payDateFromTerms } from "./conditions/payment-terms.js";
@@ -453,6 +455,89 @@ export function createRoutes(database: Transactable) {
       const result = await conditionSchedules.replace(conditionId, lines, actor(res));
       res.status(201).json({ lines: lines.length, result });
     }));
+  // 発注台帳（docs/v3-outsourcing-orders.md）：台帳に欄・未定事項・経過を積み、いつでもその時点で発注書を出す。
+  // 発行は文書の決定と同じもの（PDF の作り置きも同じ）を使う。
+  const orders = new OrdersService(database, pdfServicesFor(database).issues);
+  const orderId = (req: Request) => z.coerce.number().int().positive().parse(req.params.id);
+  router.get("/orders/catalog", (_req, res) => {
+    res.json({ lineFields: LINE_FIELDS, orderFields: ORDER_FIELDS, manualEventTypes: MANUAL_EVENT_TYPES });
+  });
+  router.get("/orders", asyncRoute(async (req, res) => {
+    const q = z.object({
+      state: z.enum(["open", "drafting", "active", "closed", "void"]).optional(),
+      q: z.string().trim().max(100).optional()
+    }).parse(req.query);
+    res.json(await orders.list({ state: q.state ?? null, q: q.q ?? null }));
+  }));
+  router.post("/orders", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      title: z.string().trim().min(1).max(200),
+      style: z.enum(["evolving", "fixed"]).optional(),
+      counterpartyId: z.coerce.number().int().positive().optional().nullable(),
+      matterId: z.coerce.number().int().positive().optional().nullable(),
+      agreementId: z.coerce.number().int().positive().optional().nullable(),
+      contactEmail: z.string().trim().max(200).optional().nullable(),
+      conditionIds: z.array(z.coerce.number().int().positive()).max(100).optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await orders.create(b, actor(res)));
+  }));
+  router.get("/orders/:id", asyncRoute(async (req, res) => { res.json(await orders.get(orderId(req))); }));
+  router.patch("/orders/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      title: z.string().trim().max(200).optional(),
+      style: z.enum(["evolving", "fixed"]).optional(),
+      contactEmail: z.string().trim().max(200).optional().nullable(),
+      directorRule: z.string().trim().max(2000).optional().nullable(),
+      counterpartyId: z.coerce.number().int().positive().optional().nullable(),
+      matterId: z.coerce.number().int().positive().optional().nullable(),
+      agreementId: z.coerce.number().int().positive().optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await orders.update(orderId(req), b, actor(res)));
+  }));
+  router.post("/orders/:id/lines", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({ conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(100) }).parse(req.body ?? {});
+    res.json(await orders.addLines(orderId(req), b.conditionIds, actor(res)));
+  }));
+  router.post("/orders/:id/lines/:conditionId/remove", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const conditionId = z.coerce.number().int().positive().parse(req.params.conditionId);
+      res.json(await orders.removeLine(orderId(req), conditionId, actor(res)));
+    }));
+  router.post("/orders/:id/fields", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      conditionId: z.coerce.number().int().positive().optional().nullable(),
+      key: z.string().trim().min(1).max(60),
+      state: z.enum(["set", "open", "blank"]),
+      value: z.unknown().optional(),
+      reason: z.string().trim().max(500).optional().nullable(),
+      dueOn: z.string().trim().max(10).optional().nullable(),
+      basis: z.string().trim().max(500).optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await orders.setField(orderId(req), b, actor(res)));
+  }));
+  router.post("/orders/:id/events", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      type: z.enum(["submission", "change_request", "consult_request", "final_notice", "note"]),
+      conditionId: z.coerce.number().int().positive().optional().nullable(),
+      occurredOn: z.string().trim().max(10),
+      detail: z.record(z.string(), z.unknown()).optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await orders.addEvent(orderId(req), b, actor(res)));
+  }));
+  router.post("/orders/:id/events/:eventId/void", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const eventId = z.coerce.number().int().positive().parse(req.params.eventId);
+      const { reason } = z.object({ reason: z.string().trim().min(1).max(500) }).parse(req.body ?? {});
+      res.json(await orders.voidEvent(orderId(req), eventId, reason, actor(res)));
+    }));
+  router.post("/orders/:id/void", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const { reason } = z.object({ reason: z.string().trim().min(1).max(500) }).parse(req.body ?? {});
+    res.json(await orders.voidOrder(orderId(req), reason, actor(res)));
+  }));
+  router.get("/orders/:id/outlook", asyncRoute(async (req, res) => { res.json(await orders.outlook(orderId(req))); }));
+  router.post("/orders/:id/issue", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    res.json(await orders.issue(orderId(req), actor(res)));
+  }));
   const taskWrites = new TaskWriteService(database,
     (requestId, text, actor) => intakeRequests.notifyRequester(requestId, text, actor));
   const backlogPull = new BacklogPullJob(database, buildBacklogReader(), () => ({

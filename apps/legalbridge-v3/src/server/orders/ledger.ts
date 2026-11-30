@@ -146,12 +146,12 @@ export function overlayLines(seeds: Row[], fields: FieldRow[]): Row[] {
     for (const f of mine) {
       const def = lineFieldOf(f.key);
       if (!def) continue;
-      if (f.state === "set") applyValue(row, def, f.value);
+      // 値の無い「値あり」は条件の値に戻したもの（台帳の欄は消さないので、戻すときは値を空にして残す）。
+      if (f.state === "set") { if (f.value !== null && f.value !== undefined && f.value !== "") applyValue(row, def, f.value); }
       else if (f.state === "open") open[def.key] = { reason: str(f.reason), due: str(f.dueOn) };
       else if (f.state === "blank") row[def.rowKey] = def.key === "due" ? null : "";
     }
     if (Object.keys(open).length) row.open = open;
-    // 単価が未定なら、金額は確定額に入れない（r7 は対価の欄が未定なら「単価で算定」と出す）。
     return row;
   });
 }

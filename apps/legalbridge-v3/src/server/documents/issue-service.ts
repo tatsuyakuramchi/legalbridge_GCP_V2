@@ -395,6 +395,12 @@ export class DocumentIssueService {
        * 「なぜ9月の紙が今日決定になっているのか」を誰も説明できない。
        */
       issuedOn?: string | null;
+      /**
+       * 発注台帳から出す版（orders/service.ts）。番号は台帳の発注番号（第 2 版からは枝番 -v2 …）を使い、
+       * 文書に台帳・版の番号・種別・台帳の写しを同じトランザクションで書く。訂正版とは併せない。
+       */
+      orderLink?: { orderId: number; documentNo: string; revisionNo: number;
+                    revisionKind: "initial" | "supplement" | "change"; snapshot: unknown } | null;
     } = {}
   ): Promise<IssuedDocument> {
     const issuedOn = readIssuedOn(extra.issuedOn);
@@ -510,7 +516,11 @@ export class DocumentIssueService {
         // 作品ごとに番号を持つ条件書は、改定でも紙の番号（PUBS）を新しく振る（元の条件書の番号は作品の番号として一覧に残る）。
         const multiTerms = template.templateKey === MULTI_TERMS_TEMPLATE_KEY;
         const supersedesNo = int(row.supersedes_id) && !multiTerms ? str(prior?.document_no) : null;
-        const documentNo = supersedesNo
+        if (extra.orderLink && row.supersedes_id) {
+          throw new DomainError("VALIDATION", "発注台帳の版は訂正版として出せません。誤記は台帳の版の訂正で直してください");
+        }
+        const documentNo = extra.orderLink ? extra.orderLink.documentNo
+          : supersedesNo
           ? await nextRevisionNumber(client, supersedesNo)
           : formatDocumentNumber(prefix, year, await nextSequence(client, prefix, year));
         // 紙に印字する番号は本体（枝番なし）。改訂の印「（改訂 n）」は訂正版ごとの選択で添える。
@@ -614,6 +624,13 @@ export class DocumentIssueService {
           [documentId, documentNo, JSON.stringify(frozen), actor, issuedOn]
         );
         if (!updated.rows[0]) throw new DomainError("CONFLICT", "発行中に他の操作と競合しました");
+        if (extra.orderLink) {
+          await client.query(
+            `UPDATE documents SET order_id = $2, revision_no = $3, revision_kind = $4, order_snapshot = $5::jsonb
+              WHERE id = $1`,
+            [documentId, extra.orderLink.orderId, extra.orderLink.revisionNo, extra.orderLink.revisionKind,
+             JSON.stringify(extra.orderLink.snapshot ?? null)]);
+        }
 
         // 訂正版なら、ここで元と入れ替える。作るときではなく発行の瞬間に退かせる
         // ので、下書きを捨てても元は有効なまま残る。人が2手に分けてやることでは
