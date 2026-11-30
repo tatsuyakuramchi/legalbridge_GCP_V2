@@ -102,6 +102,13 @@ export type Adjustments = {
   ag_amount?: number;
   /** これまでに消化済のAG累計。DB集計で渡す。 */
   ag_consumed_before?: number;
+
+  /**
+   * 制作報酬の充当（初版の利用許諾料を兼ねる制作報酬。A-077）。発注書で払った制作報酬（仮計算額）を、
+   * 初版の計算書 1 回だけ差し引く。AG と違って累積で持ち越さない（初版の利用許諾料が下回っても返還も繰越もしない）。
+   * 初版の計算書でないときは渡さない（0）。
+   */
+  fee_credit?: number;
 };
 
 export type FeeResult = {
@@ -123,6 +130,9 @@ export type FeeResult = {
   ag_offset_this_time: number;
   ag_remaining_after: number;
   ag_fully_consumed: boolean;
+
+  /** 制作報酬の充当（初版の計算書だけ）。充当が無いときは項目ごと無い。 */
+  fee_credit_offset_this_time?: number;
 
   actual_ex_tax: number; // ユーザに請求する税抜額
   tax_rate: number;
@@ -226,15 +236,20 @@ export function calculateFee(
   const mg_remaining_after = mgTotal;
   const mg_fully_consumed = false;
 
-  // 4. AG offset（累積消化型・前払保証金から差し引き）
+  // 4. 制作報酬の充当（初版の計算書 1 回だけ。持ち越さない）
+  const credit = Math.max(0, Number(adjustments.fee_credit) || 0);
+  const fee_credit_offset_this_time = Math.min(after_mg, credit);
+  const after_credit = after_mg - fee_credit_offset_this_time;
+
+  // 5. AG offset（累積消化型・前払保証金から差し引き）
   const agTotal = Number(adjustments.ag_amount) || 0;
   const agConsumedBefore = Number(adjustments.ag_consumed_before) || 0;
   const agRemainBefore = Math.max(0, agTotal - agConsumedBefore);
-  const ag_offset_this_time = Math.min(after_mg, agRemainBefore);
+  const ag_offset_this_time = Math.min(after_credit, agRemainBefore);
   const ag_remaining_after = agRemainBefore - ag_offset_this_time;
   const ag_fully_consumed =
     agTotal > 0 && agConsumedBefore + ag_offset_this_time >= agTotal;
-  const actual_ex_tax = after_mg - ag_offset_this_time;
+  const actual_ex_tax = after_credit - ag_offset_this_time;
 
   // 5. Tax（切り捨て）
   const safeTaxRate = Number(taxRate) || 0;
@@ -252,6 +267,7 @@ export function calculateFee(
     ag_offset_this_time,
     ag_remaining_after,
     ag_fully_consumed,
+    ...(credit > 0 ? { fee_credit_offset_this_time } : {}),
     actual_ex_tax,
     tax_rate: safeTaxRate,
     tax_amount,

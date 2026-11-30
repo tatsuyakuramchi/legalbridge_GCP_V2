@@ -138,3 +138,26 @@ test("formula_breakdown は非空で '=' を含む", () => {
   assert.ok(r.formula_breakdown.includes("="));
   assert.ok(r.formula_breakdown.includes("−")); // sample控除が式に現れる
 });
+
+// ── 制作報酬の充当（初版の利用許諾料を兼ねる制作報酬。初版の計算書 1 回だけ） ──
+
+test("制作報酬の充当：MG の後・AG の前に差し引き、計算書の額を上限にする", () => {
+  const perf: FeeTerms = { type: "performance", base_price: 1000, rate_pct: 10, quantity: 100 }; // gross 10000
+  const part = calculateFee(perf, { fee_credit: 4000 }, 0);
+  assert.equal(part.fee_credit_offset_this_time, 4000);
+  assert.equal(part.actual_ex_tax, 6000);
+
+  const over = calculateFee(perf, { fee_credit: 15000 }, 0);
+  assert.equal(over.fee_credit_offset_this_time, 10000, "差し引くのは計算書の額まで");
+  assert.equal(over.actual_ex_tax, 0);
+
+  const withAg = calculateFee(perf, { fee_credit: 4000, ag_amount: 3000 }, 0);
+  assert.equal(withAg.ag_offset_this_time, 3000, "AG は制作報酬を差し引いた残りに充てる");
+  assert.equal(withAg.actual_ex_tax, 3000);
+
+  const withMg = calculateFee(perf, { fee_credit: 4000, mg_amount: 20000 }, 0);
+  assert.equal(withMg.fee_credit_offset_this_time, 4000);
+  assert.equal(withMg.actual_ex_tax, 16000, "MG の下限を当ててから差し引く");
+
+  assert.equal("fee_credit_offset_this_time" in calculateFee(perf, {}, 0), false, "充当が無ければ項目ごと無い");
+});
