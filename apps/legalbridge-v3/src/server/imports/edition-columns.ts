@@ -4,6 +4,31 @@ import { DomainError } from "../core/errors.js";
 import { RELATION_LABEL, RELATION_OF, normalizeProductCode, type EditionInput, type EditionRelation } from "../works/editions.js";
 
 /**
+ * CID の列（「Kindle：B0ABCDEF12／BOOK☆WALKER：100123456」）を読む（純粋関数）。区切りは ／ / ; | ｜ , 、 と空白。
+ * 「書店：CID」（全角・半角のコロン）なら書店つき、CID だけなら書店なし。同じ CID は 1 回。
+ */
+export function parseCidList(value: string): Array<{ cid: string; store: string | null }> {
+  const out: Array<{ cid: string; store: string | null }> = [];
+  for (const token of String(value ?? "").split(/[／/;|｜,、\s]+/).map((t) => t.trim()).filter(Boolean)) {
+    const m = token.match(/^(.+?)[:：](.+)$/);
+    const cid = (m ? m[2]! : token).trim();
+    if (!cid || out.some((x) => x.cid === cid)) continue;
+    out.push({ cid, store: m ? m[1]!.trim() || null : null });
+  }
+  return out;
+}
+
+/** 媒体の列の値 → 刊行物の媒体（純粋関数）。空は null（既定に任せる）。 */
+export function parseEditionMedia(value: string, header = "媒体"): "print" | "digital" | "both" | null {
+  const v = String(value ?? "").normalize("NFKC").replace(/\s/g, "");
+  if (!v) return null;
+  if (/^(紙|書籍|本|print)$/i.test(v)) return "print";
+  if (/^(電子|電子書籍|digital|ebook)$/i.test(v)) return "digital";
+  if (/^(紙[・/,、＋+]?電子|電子[・/,、＋+]?紙|両方|both)$/i.test(v)) return "both";
+  throw new DomainError("VALIDATION", `${header}は「紙」「電子」「紙・電子」のどれかです（"${value.trim()}"）`);
+}
+
+/**
  * 一括登録の「刊行物（出版）／製品（ボードゲーム）」の列（docs/work-editions.md）。
  * 出版作品の取込（版元・ISBN・刊行日・本体価格・版元料率）と、ゲーム作品の取込
  * （販売元・JAN・発売日・希望小売価格・販売元料率）で、読み方と作り方を同じにする。
@@ -28,6 +53,9 @@ export interface EditionColumnNames {
   rateDigital?: string;
   /** 自社の言い方（自社刊行／自社製造・自社販売）。 */
   ownLabel: string;
+  /** 出版だけ：刊行物の媒体の列（紙／電子／紙・電子）と CID の列。電子の刊行物は CID（書店ごと）で当てる（222）。 */
+  media?: string;
+  cid?: string;
   /** 再許諾の条件を作るときの名前（作品名｜○○（相手））と備考・価格の基準・計算書の出し方。 */
   outName: string;
   outNotes: string;
@@ -38,6 +66,7 @@ export interface EditionColumnNames {
 export const PUB_EDITION_NAMES: EditionColumnNames = {
   thing: "刊行物", partner: "版元", partnerCode: "版元コード", relation: "版元との関係", code: "ISBN",
   date: "刊行日", dateSuffix: "刊", price: "本体価格", rate: "版元料率", rateDigital: "版元電子料率", ownLabel: "自社刊行",
+  media: "媒体", cid: "CID",
   outName: "出版の再許諾", outNotes: "出版作品の取込で作成（版元料率。本体価格に対して）", outPriceBasis: "list", outTiming: "event"
 };
 
@@ -48,7 +77,7 @@ export const GAME_EDITION_NAMES: EditionColumnNames = {
 };
 
 export const editionColumns = (n: EditionColumnNames) =>
-  [n.partner, n.partnerCode, n.relation, n.code, n.date, n.price, n.rate, ...(n.rateDigital ? [n.rateDigital] : [])];
+  [n.partner, n.partnerCode, n.relation, n.code, n.date, n.price, n.rate, ...(n.rateDigital ? [n.rateDigital] : []), ...(n.media ? [n.media] : [])];
 
 export interface EditionRow {
   publisher: { id: number; name: string } | null;
@@ -59,6 +88,13 @@ export interface EditionRow {
   outRatePct: number | null;
   /** 出版だけ：電子の料率（%）。版元との電子の再許諾の条件を作るか使う。 */
   outDigitalRatePct?: number | null;
+  /**
+   * 出版だけ：刊行物の媒体（222）。print＝紙の本（ISBN）だけ、digital＝電子だけ（ISBN は任意、CID で当てる）、
+   * both＝紙の本と電子（同じ版元の電子の刊行物を作るか使い、CID を結ぶ）。媒体の列が空なら、版元があって CID があれば both、無ければ print。
+   */
+  media?: "print" | "digital" | "both";
+  /** 電子の刊行物に結ぶ CID（書店ごと）。 */
+  cids?: Array<{ cid: string; store: string | null }>;
   /**
    * 同じ ISBN／JAN が別の作品に登録済みで、この行が新しい作品を作るとき：その刊行物を新しい作品へ付け替える。
    * （同じ題名の別版を 1 作品に畳んで取り込んだあと、別作品に分け直すとき。刊行物を二重に作らない）
@@ -149,7 +185,12 @@ export async function readEditionColumns(
       [sameWorkId, relation, publisher?.id ?? null, publishedOn]).catch(() => ({ rows: [] }));
     if (same.rows[0]) reuse = true;
   }
-  return { publisher, relation, isbn, publishedOn, listPrice, outRatePct, outDigitalRatePct, reuse, moveFrom };
+  // 媒体と CID（出版だけ）。
+  const cids = n.cid ? parseCidList(text(row, n.cid)) : [];
+  const mediaCol = n.media ? parseEditionMedia(text(row, n.media), n.media) : null;
+  const media = n.media ? (mediaCol ?? (publisher && cids.length ? "both" : "print")) : undefined;
+  return { publisher, relation, isbn, publishedOn, listPrice, outRatePct, outDigitalRatePct, reuse, moveFrom,
+           ...(media ? { media, cids } : {}) };
 }
 
 /** 読み上げ（「刊行物 KADOKAWA（再許諾 12%） ISBN 978… 2004-09-10 刊」）。 */
@@ -162,7 +203,10 @@ export function editionRowLabel(e: EditionRow, n: EditionColumnNames): string {
     : e.relation === "group" ? "グループ会社・料率なし"
     : e.relation === "own" ? n.ownLabel
     : `他社販売・${n.partner}との条件は既存の OEM を使う`;
-  return `${n.thing} ${who}（${rel}）${e.isbn ? ` ${n.code} ${e.isbn}` : ` ${n.code} なし`}${e.publishedOn ? ` ${e.publishedOn} ${n.dateSuffix}` : ""}`
+  const cidText = e.cids?.length ? `CID ${e.cids.map((c) => (c.store ? `${c.store}：${c.cid}` : c.cid)).join("・")}` : "CID なし";
+  const code = e.media === "digital" ? (e.isbn ? ` ${n.code} ${e.isbn}` : "") : e.isbn ? ` ${n.code} ${e.isbn}` : ` ${n.code} なし`;
+  const media = e.media === "digital" ? `・電子（${cidText}）` : e.media === "both" ? `・電子の${n.thing}も（${cidText}）` : "";
+  return `${n.thing} ${who}（${rel}）${code}${e.publishedOn ? ` ${e.publishedOn} ${n.dateSuffix}` : ""}${media}`
     + (e.moveFrom ? `（「${e.moveFrom.title}」に登録済みの${n.thing}をこの作品へ付け替える）` : "");
 }
 
@@ -173,7 +217,10 @@ export interface EditionWriteDeps {
     currency: string; notes?: string | null;
     scopes?: Array<{ scopeType: "media"; label: string; code: string }>;
   }, actor: string): Promise<{ id: number; conditionNo: string | null }>;
-  editions?: { create(workId: number, input: EditionInput, actor: string): Promise<{ id: number }> };
+  editions?: {
+    create(workId: number, input: EditionInput, actor: string): Promise<{ id: number }>;
+    update?(id: number, patch: EditionInput, actor: string): Promise<{ id: number }>;
+  };
 }
 
 /**
@@ -186,7 +233,8 @@ export async function writeEditionRow(
   q: Queryable, deps: EditionWriteDeps, workId: number, title: string, e: EditionRow & { reuse?: boolean },
   n: EditionColumnNames, actor: string
 ): Promise<string> {
-  if (e.reuse) return "";
+  const wantsDigital = e.media === "digital" || e.media === "both";
+  if (e.reuse && !wantsDigital) return "";
   if (!deps.editions) throw new DomainError("VALIDATION", `${n.thing}の台帳がありません（193 を当ててください）`);
   if (e.moveFrom) {
     // 別の作品に付いている刊行物を、この（新しい）作品へ付け替える。版元との条件（OUT）が付いていればそれも。
@@ -199,12 +247,50 @@ export async function writeEditionRow(
       detail: { editionId: e.moveFrom.editionId, fromWorkId: e.moveFrom.workId, isbn: e.isbn } });
     return `${n.thing} ${e.isbn ?? ""} を「${e.moveFrom.title}」から付け替えた`;
   }
-  const { outConditionId, made } = await ensurePartnerOuts(q, deps, workId, title, e, n, actor);
-  await deps.editions.create(workId, {
-    publisherPartyId: e.publisher?.id ?? null, relation: e.relation, isbn: e.isbn, publishedOn: e.publishedOn,
-    listPrice: e.listPrice, outConditionId
+  const { outConditionId, printOutId, digitalOutId, made } = await ensurePartnerOuts(q, deps, workId, title, e, n, actor);
+  // 紙の本（ISBN）。電子だけの行は作らない。同じ作品に同じ ISBN があれば足さない（reuse）。
+  if (!e.reuse && e.media !== "digital") {
+    await deps.editions.create(workId, {
+      publisherPartyId: e.publisher?.id ?? null, relation: e.relation, isbn: e.isbn, publishedOn: e.publishedOn,
+      listPrice: e.listPrice, outConditionId: e.media === "both" ? printOutId ?? null : outConditionId
+    }, actor);
+  }
+  // 電子の刊行物（222）。同じ作品・版元・関係の電子の刊行物があれば、そこに CID を足す。無ければ作る。
+  if (wantsDigital) made.push(await writeDigitalEdition(q, deps, workId, e, digitalOutId ?? (e.media === "digital" ? outConditionId : null), n, actor));
+  return made.filter(Boolean).join("・");
+}
+
+async function writeDigitalEdition(
+  q: Queryable, deps: EditionWriteDeps, workId: number, e: EditionRow, outId: number | null, n: EditionColumnNames, actor: string
+): Promise<string> {
+  const cids = e.cids ?? [];
+  const hit = (await q.query(
+    `SELECT e.id, (SELECT json_agg(json_build_object('cid', k.cid, 'store', to_jsonb(k) ->> 'store'))
+                     FROM ebook_work_codes k WHERE (to_jsonb(k) ->> 'edition_id')::bigint = e.id) AS cids,
+            e.out_condition_id
+       FROM work_editions e
+      WHERE e.work_id = $1 AND e.status = 'active' AND to_jsonb(e) ->> 'media' = 'digital'
+        AND e.publisher_party_id IS NOT DISTINCT FROM $2 AND e.relation = $3
+      ORDER BY e.id LIMIT 1`, [workId, e.publisher?.id ?? null, e.relation]).catch(() => ({ rows: [] }))).rows[0] as
+      { id: number; cids: Array<{ cid: string; store: string | null }> | null; out_condition_id: number | null } | undefined;
+  const who = e.publisher?.name ?? "当社";
+  if (hit) {
+    const have = hit.cids ?? [];
+    const add = cids.filter((c) => !have.some((h) => h.cid === c.cid));
+    const relink = outId && !hit.out_condition_id;
+    if (!add.length && !relink) return "";
+    if (!deps.editions!.update) throw new DomainError("VALIDATION", `電子の${n.thing}を直せません`);
+    await deps.editions!.update(Number(hit.id), {
+      ...(add.length ? { cids: [...have, ...add] } : {}), ...(relink ? { outConditionId: outId } : {})
+    }, actor);
+    return `電子の${n.thing}（${who}）${add.length ? `に CID ${add.length} 件を足す` : "に条件を結ぶ"}`;
+  }
+  await deps.editions!.create(workId, {
+    media: "digital", cids, publisherPartyId: e.publisher?.id ?? null, relation: e.relation,
+    isbn: e.media === "digital" ? e.isbn : null, publishedOn: e.media === "digital" ? e.publishedOn : null,
+    outConditionId: outId
   }, actor);
-  return made.join("・");
+  return `電子の${n.thing}（${who}${cids.length ? `・CID ${cids.length} 件` : ""}）を作る`;
 }
 
 /**
@@ -216,9 +302,11 @@ export async function writeEditionRow(
  */
 export async function ensurePartnerOuts(
   q: Queryable, deps: EditionWriteDeps, workId: number, title: string, e: EditionRow, n: EditionColumnNames, actor: string
-): Promise<{ outConditionId: number | null; made: string[] }> {
+): Promise<{ outConditionId: number | null; printOutId: number | null; digitalOutId: number | null; made: string[] }> {
   const made: string[] = [];
   let outConditionId: number | null = null;
+  let printOutId: number | null = null;
+  let digitalOutId: number | null = null;
   const pub = e.publisher;
   if (pub && e.relation === "oem") {
     const hit = await findOut(q, workId, pub.id, "oem", null);
@@ -259,10 +347,17 @@ export async function ensurePartnerOuts(
       }
       // 刊行物（本）が指すのは紙の条件。電子だけなら電子の条件。
       if (outConditionId === null || w.media === "print") outConditionId = id;
+      if (w.media === "print") printOutId = id;
+      if (w.media === "digital") digitalOutId = id;
       made.push(`${n.partner}との${w.label ? `${w.label}の` : ""}条件 ${no ?? `#${id}`}`);
     }
   }
-  return { outConditionId, made };
+  // 料率の列が無くても、版元との電子の条件が 1 本だけあれば電子の刊行物に結ぶ（後から CID だけ足す行）。
+  if (pub && e.relation === "sublicense" && digitalOutId === null && (e.media === "digital" || e.media === "both")) {
+    const hit = await findOut(q, workId, pub.id, "sublicense", "digital");
+    if (hit.length === 1) digitalOutId = hit[0]!.id;
+  }
+  return { outConditionId, printOutId, digitalOutId, made };
 }
 
 /**
