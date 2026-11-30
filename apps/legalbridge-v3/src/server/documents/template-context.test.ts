@@ -1078,14 +1078,14 @@ test("発注書：保証利用許諾料に代える（A-075）。利用許諾条
   assert.equal(items[0].reward_label, "初版利用許諾料", "条件の報酬名の上書きが行に出る");
   assert.equal(items[0].provisional, true, "対象の行は仮計算の印");
   assert.equal(items[0].payment_date, "2026-12-25");
-  assert.equal(c.provisional_note, "「仮計算額」と記した行は見込みの額です。納品後に特約のとおり確定し、見込みの額より少なくなることはありません（減額しません）。");
+  assert.equal(c.provisional_note, "「仮計算額」と記した行の制作報酬は、見込みの額で確定し、減額しません。初版の利用許諾料が上回ったときは、その差額を利用許諾料として初版の計算書で支払います。");
   const rows = c.license_terms as Array<Record<string, string>>;
   assert.equal(rows.length, 2);
   assert.equal(rows[0].usage, "原稿（コアロジック）｜出版（紙）（非独占）", "パートがあれば利用形態の前に添える");
-  assert.equal(rows[0].fee, "10 %（2版目以降）");
+  assert.equal(rows[0].fee, "10 %（初版は制作報酬に充当）");
   assert.equal(rows[0].guarantee, "—", "AG・MG は持たない");
   assert.equal(rows[0].covers, "対象：No.1 原稿、No.2 イラスト");
-  assert.equal(rows[0].note, "初版は明細の制作報酬で支払済み／2版以降は発行部数の1%を非加算／再許諾：可（都度合意）", "対象が 2 行なので「制作報酬」");
+  assert.equal(rows[0].note, "初版は明細の制作報酬に充当し、上回った差額を初版の計算書で支払う／2版以降は発行部数の1%を非加算／再許諾：可（都度合意）", "対象が 2 行なので「制作報酬」");
   assert.equal(rows[0].contract, "AGR-2026-0088 出版基本契約 の個別契約");
   assert.equal(rows[0].credit, "© 2026 山田太郎／イラスト：山田太郎");
   assert.equal(rows[1].guarantee, "—"); assert.equal(rows[1].note, "配信開始から適用");
@@ -1101,7 +1101,7 @@ test("発注書：保証利用許諾料に代える（A-075）。利用許諾条
   assert.match(s.SPECIAL_TERMS, /同契約の個別契約として取り扱い/);
   assert.match(s.SPECIAL_TERMS, /算定方法は、本体価格（税抜）× 初版発行部数 × 10％ とする。本発注書記載の金額（金300,000円。以下「仮計算額」）は、本体価格1,000円・初版3,000部の見込みによる仮計算である（内訳：原稿 金250,000円、イラスト 金50,000円）。/);
   assert.match(s.SPECIAL_TERMS, /受領した日から45日以内に/);
-  assert.match(s.SPECIAL_TERMS, /60日以内である2026年12月25日までに、前項の支払額を支払う/);
+  assert.match(s.SPECIAL_TERMS, /60日以内である2026年12月25日までに、制作報酬（仮計算額）を支払う/);
   assert.match(s.SPECIAL_TERMS, /紙版：本体価格 ×（発行部数 − 発行部数の1％にあたる献本等の非加算部数）× 10％、電子版：発注者の受領額 × 15％/);
   // 人が欄に書いていればそちら。in_lieu が無ければ特約は立てない。
   assert.equal((suggestionsFor("purchase_order", context, { SPECIAL_TERMS: "自前" }) as Record<string, unknown>).SPECIAL_TERMS, undefined);

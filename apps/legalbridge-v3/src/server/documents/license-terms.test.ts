@@ -454,7 +454,7 @@ test("A-089：初版分を発注書の報酬で払った構成要素があれば
   ] });
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.seId, "1");
-  assert.match(String(rows[0]!.seText), /^作品A：初版の出版に係る利用許諾料は、発注書の制作報酬（初版利用許諾料）として支払済み（算定：本体価格 1,000円（税抜）× 初版 3,000部 × 10%）。/);
+  assert.match(String(rows[0]!.seText), /^作品A：初版の出版に係る利用許諾料は、発注書の制作報酬（仮計算額）に充当し、上回った差額を利用許諾料として初版の計算書で支払う（算定：本体価格 1,000円（税抜）× 初版 3,000部 × 10%）。/);
   assert.deepEqual(inLieuSpecialExtras({ conditions: [] }), []);
 });
 

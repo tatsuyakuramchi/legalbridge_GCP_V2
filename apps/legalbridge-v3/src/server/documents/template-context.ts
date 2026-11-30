@@ -1182,7 +1182,8 @@ export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: R
         ? (en ? `, on the supply price${String(t.targetPartyName ?? "").trim() ? ` to ${String(t.targetPartyName).trim()}` : ""}`
               : `・${priceBasisText("supply", t.targetPartyName).replace("・税抜", "")}基準`)
         : "";
-      fee = en ? `${t.ratePct} % (from the 2nd printing${basisTag})` : `${t.ratePct} %（2版目以降${basisTag}）`;
+      // 初版分は制作報酬に充当し、上回った差額を初版の計算書で払う（2 版目以降はこの料率のとおり）。
+      fee = en ? `${t.ratePct} % (first printing credited against the production fee${basisTag})` : `${t.ratePct} %（初版は制作報酬に充当${basisTag}）`;
     } else if (t.ratePct !== null && t.ratePct !== undefined && String(t.pricingModel) === "revenue_rate") {
       fee = `${t.ratePct} %`;
     } else if (String(t.pricingModel) === "unit_rate" && t.unitAmount !== null && t.unitAmount !== undefined) {
@@ -1402,8 +1403,8 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
     .flatMap((t) => ((t.covers ?? []) as unknown[]).map(Number)));
   for (const r of items) if (provisionalIds.has(Number(r.condition_id))) r.provisional = true;
   const provisionalNote = items.some((r) => r.provisional)
-    ? (intl ? "Rows marked “provisional” are estimated amounts. They are finalized after delivery per the Special Terms, and the estimated amount is the minimum: it will not be reduced. "
-            : "「仮計算額」と記した行は見込みの額です。納品後に特約のとおり確定し、見込みの額より少なくなることはありません（減額しません）。")
+    ? (intl ? "Rows marked “provisional” are production fees fixed at the estimated amount and will not be reduced. If the first-printing license fee turns out higher, the difference is paid as a license fee on the first-printing royalty statement. "
+            : "「仮計算額」と記した行の制作報酬は、見込みの額で確定し、減額しません。初版の利用許諾料が上回ったときは、その差額を利用許諾料として初版の計算書で支払います。")
     : "";
   const paymentTermsSummary = distinctJoin(((context.conditions ?? []) as Ctx[])
     .filter((c) => !isSettlementKind(c.kind)).map((c) => c.paymentTerms));

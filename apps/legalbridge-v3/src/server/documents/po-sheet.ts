@@ -234,9 +234,9 @@ function priceOf(row: Row, licenseRef: string, hasUpfront: boolean): {
       // 初版の利用許諾料を兼ねる制作報酬（A-077）。計算方法は料率だが、実質は制作報酬として受領日から 60 日以内に払う。
       return {
         tag: PRICE_TAG.royalty,
-        text: `制作報酬：初版の利用許諾料の算定方法（${licenseRef}）で算定。見込み ${yen(amount)}（この額より減額しない）\n`
-          + `初版の利用許諾料はこの制作報酬に含む。2版目以降は${licenseRef}に従い利用許諾料を支払う`,
-        amount: `${yen(amount)}（見込み）`, pay: IN_LIEU_PAYMENT_RULE, block: ""
+        text: `制作報酬 ${yen(amount)}：初版の利用許諾料の算定方法（${licenseRef}）で見込んだ額で確定（減額しない）\n`
+          + `初版の利用許諾料はこの制作報酬に充当し、上回った差額は利用許諾料として初版の計算書で支払う。2版目以降は${licenseRef}に従い利用許諾料を支払う`,
+        amount: yen(amount), pay: IN_LIEU_PAYMENT_RULE, block: ""
       };
     }
     if (isContractorOwned(row)) {
@@ -422,6 +422,9 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
   }
   const payLines = lines4pay.length === 1 ? [{ tag: "", text: lines4pay[0].text }] : lines4pay;
 
+  const inLieuNos = (ids: number[]) => built
+    .filter((b) => b.row.provisional && ids.includes(Number(b.row.condition_id)))
+    .map((b) => `No.${str(b.row.line_no) || b.i + 1}`);
   const royaltyNos = built.filter((b) => priceTypeOf(b.row) === "royalty").map((b) => `No.${str(b.row.line_no) || b.i + 1}`);
   const licenses: SheetLicense[] = licenseIn.map((l) => ({
     no: l.no,
@@ -430,7 +433,8 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
     contract: str(l.src.contract),
     scope: str(l.src.scope),
     term: str(l.src.term),
-    fee: str(l.src.fee),
+    fee: str(l.src.fee) + (inLieuNos(l.coverIds).length
+      ? `\n初版分は ${inLieuNos(l.coverIds).join("・")} の制作報酬に充当し、上回った差額を初版の計算書で支払う` : ""),
     guarantee: str(l.src.guarantee) || "—",
     note: str(l.src.note),
     credit: str(l.src.credit),

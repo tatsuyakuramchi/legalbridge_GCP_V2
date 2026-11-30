@@ -428,7 +428,7 @@ test("A-109：一覧の行を直していても、備考の「初版分は支払
   const edited = [{ ...seeds[0]!, note: "初版の出版に係る利用許諾料は、発注書の制作報酬（初版利用許諾料）として支払済み（算定：本体価格 4,000円（税抜）× （初版 3,000部 − 献本等 1,000部） × 7.1%）。本条件書の料率は第2版以降の出版および電子版に適用する。／手書きの備考" }];
   const patch = pubTermsPatch(ctx, { [PUB_TITLES_FIELD]: edited });
   const row = (patch.titles as Array<Record<string, unknown>>)[0]!;
-  assert.match(String(row.note), /^初版の出版に係る利用許諾料は、発注書の制作報酬（初版利用許諾料）として支払済み（算定：本体価格 4,500円（税抜）× （初版 2,500部 − 献本等 100部） × 8%）/);
+  assert.match(String(row.note), /^初版の出版に係る利用許諾料は、発注書の制作報酬（仮計算額）に充当し、上回った差額を利用許諾料として初版の計算書で支払う（算定：本体価格 4,500円（税抜）× （初版 2,500部 − 献本等 100部） × 8%）/);
   assert.match(String(row.note), /／手書きの備考$/);
 });
 

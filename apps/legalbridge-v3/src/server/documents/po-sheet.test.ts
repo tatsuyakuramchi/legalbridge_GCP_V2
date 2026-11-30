@@ -189,14 +189,15 @@ test("業績連動：初版の利用許諾料を兼ねる制作報酬は 60 日�
   const manuscript = { item_name: "原稿", payment_terms: "請負", calc_method: "ROYALTY", provisional: true, condition_id: 7,
     deliverable_ownership: "受注者", amount_ex_tax: 300000, quantity: 1, delivery_date: "2027-09-30" };
   const sheet = buildPoSheet([manuscript], { payDay: "末日",
-    licenses: [{ usage: "出版（紙）（独占）", fee: "8 %（2版目以降）", guarantee: "—", cover_ids: [7], scope: "日本 ／ 日本語", term: "期間の定めなし" }] });
+    licenses: [{ usage: "出版（紙）（独占）", fee: "8 %（初版は制作報酬に充当）", guarantee: "—", cover_ids: [7], scope: "日本 ／ 日本語", term: "期間の定めなし" }] });
   const price = field(sheet, 0, "対価の計算");
   assert.equal(price?.tag, "業績連動");
-  assert.match(price!.value, /初版の利用許諾料の算定方法（利用許諾条件 L-1）で算定。見込み ¥ 300,000（この額より減額しない）/);
-  assert.match(price!.value, /初版の利用許諾料はこの制作報酬に含む。2版目以降は利用許諾条件 L-1に従い利用許諾料を支払う/);
+  assert.match(price!.value, /制作報酬 ¥ 300,000：初版の利用許諾料の算定方法（利用許諾条件 L-1）で見込んだ額で確定（減額しない）/);
+  assert.match(price!.value, /初版の利用許諾料はこの制作報酬に充当し、上回った差額は利用許諾料として初版の計算書で支払う。2版目以降は利用許諾条件 L-1に従い利用許諾料を支払う/);
+  assert.match(sheet.licenses[0].fee, /初版分は No.1 の制作報酬に充当し、上回った差額を初版の計算書で支払う/);
   assert.equal(field(sheet, 0, "支払期日")?.value, IN_LIEU_PAYMENT_RULE);
   assert.equal(field(sheet, 0, "権利の帰属")?.value, "受注者に留保（利用許諾型。条件は利用許諾条件 L-1）");
-  assert.equal(sheet.lines[0].amount, "¥ 300,000（見込み）");
+  assert.equal(sheet.lines[0].amount, "¥ 300,000");
   assert.equal(sheet.subtotal, "¥ 300,000");
   assert.deepEqual(sheet.blocks, []);
   // 支払は制作報酬として受領日（納期が上限）から。利用許諾料の支払日には結び付けない
