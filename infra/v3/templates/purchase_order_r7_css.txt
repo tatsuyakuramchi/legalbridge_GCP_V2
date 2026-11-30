@@ -96,6 +96,15 @@
   table.r7-line tr.spec th { border-top: 1px dotted #d9d9d9; padding-top: 4px; }
   table.r7-line tr.spec td { border-top: 1px dotted #d9d9d9; padding-top: 4px; line-height: 1.55; }
   table.r7-special td { border-top: 0; }
+  /* 対価の型の札（単価×数量・定額定期・業績連動） */
+  .r7-ptag { display: inline-block; font-size: 7pt; font-weight: 700; border: 1px solid #555; border-radius: 2px; padding: 0 3px; margin-right: 4px; vertical-align: 1px; white-space: nowrap; }
+  /* 利用許諾条件のカード */
+  table.r7-lic { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 5px; border: 1.5px solid #222; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
+  table.r7-lic col.k { width: 14%; }
+  table.r7-lic col.v { width: 36%; }
+  table.r7-lic tr.lh td { background: #f1f1f1; border-bottom: 1px solid #cfcfcf; padding: 4px 7px; font-size: 9pt; }
+  table.r7-lic th { border: 0; padding: 2px 7px; text-align: left; font-weight: 600; color: #555; white-space: nowrap; vertical-align: top; }
+  table.r7-lic td { border: 0; padding: 2px 7px; vertical-align: top; }
   p.r7-subtotal { text-align: right; font-size: 9.5pt; margin: 6px 0 0; }
   .r7-open { color: #9a3412; font-weight: 700; }
   .r7-why { color: #9a3412; font-size: 7.5pt; }

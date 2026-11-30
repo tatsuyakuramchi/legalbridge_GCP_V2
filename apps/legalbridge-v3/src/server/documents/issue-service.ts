@@ -568,6 +568,13 @@ export class DocumentIssueService {
         const binding = bindVariables(withImpliedVariables(template.templateKey, template.variables), context, manual,
           { templateKey: template.templateKey, computed, suggested });
         assertComplete(binding);
+        // r7 の発注書（A-xxx）：業績連動だけで、前払保証も制作報酬も無い品目は発行しない
+        // （受領日から 60 日以内に払う額が無い。docs/v3-outsourcing-orders.md）。
+        const po7 = (computed as { po7?: { blocks?: string[] } }).po7;
+        if (template.templateKey === "purchase_order" && String(template.htmlSource ?? "").includes("po-v3-2026-12r7")
+            && po7?.blocks?.length) {
+          throw new DomainError("VALIDATION", `発行できません：${po7.blocks.join("。")}`);
+        }
 
         // 焼き付けるのは計算ブロックも含めた一式。本文は明細表も合計も
         // ここから差す。宣言のある変数だけを保存すると、あとで組み直した

@@ -146,6 +146,15 @@ DECLARE
   table.r7-line tr.spec th { border-top: 1px dotted #d9d9d9; padding-top: 4px; }
   table.r7-line tr.spec td { border-top: 1px dotted #d9d9d9; padding-top: 4px; line-height: 1.55; }
   table.r7-special td { border-top: 0; }
+  /* 対価の型の札（単価×数量・定額定期・業績連動） */
+  .r7-ptag { display: inline-block; font-size: 7pt; font-weight: 700; border: 1px solid #555; border-radius: 2px; padding: 0 3px; margin-right: 4px; vertical-align: 1px; white-space: nowrap; }
+  /* 利用許諾条件のカード */
+  table.r7-lic { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 5px; border: 1.5px solid #222; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
+  table.r7-lic col.k { width: 14%; }
+  table.r7-lic col.v { width: 36%; }
+  table.r7-lic tr.lh td { background: #f1f1f1; border-bottom: 1px solid #cfcfcf; padding: 4px 7px; font-size: 9pt; }
+  table.r7-lic th { border: 0; padding: 2px 7px; text-align: left; font-weight: 600; color: #555; white-space: nowrap; vertical-align: top; }
+  table.r7-lic td { border: 0; padding: 2px 7px; vertical-align: top; }
   p.r7-subtotal { text-align: right; font-size: 9.5pt; margin: 6px 0 0; }
   .r7-open { color: #9a3412; font-weight: 700; }
   .r7-why { color: #9a3412; font-size: 7.5pt; }
@@ -161,7 +170,7 @@ $q$;
      2 ページ目：明細（品目 × 欄。値はアプリが po7 として組む）→ 定まっていない欄の要約 → 手数料・経費・利用許諾条件・特約・備考 → 約款。
      署名欄はクラウドサインの入力枠を座標で置くので、1 ページ目の下端から動かさない（1 ページ目は高さ固定の表で組む）。
      Word に貼っても枠が再現できるよう、枠と罫線は表で組む。 --}}
-{{#*inline "r7field"}}{{#if open}}<span class="r7-open">未定</span><span class="r7-why">（{{open.reason}}／{{open.due}}まで{{#if open.hint}}。見込み {{open.hint}}{{/if}}）</span>{{else}}{{#if (eq mark "chg")}}<span class="r7-old">{{old}}</span> → {{/if}}<span style="white-space:pre-line;">{{value}}</span>{{/if}}{{#if mark}}<span class="r7-mk r7-mk-{{mark}}">{{mark_label}}</span>{{/if}}{{/inline}}
+{{#*inline "r7field"}}{{#if tag}}<span class="r7-ptag">{{tag}}</span>{{/if}}{{#if open}}<span class="r7-open">未定</span><span class="r7-why">（{{open.reason}}／{{open.due}}まで{{#if open.hint}}。見込み {{open.hint}}{{/if}}）</span>{{else}}{{#if (eq mark "chg")}}<span class="r7-old">{{old}}</span> → {{/if}}<span style="white-space:pre-line;">{{value}}</span>{{/if}}{{#if mark}}<span class="r7-mk r7-mk-{{mark}}">{{mark_label}}</span>{{/if}}{{/inline}}
 
 <table class="r7-p1" cellspacing="0" cellpadding="0">
 <tr><td class="r7-top">
@@ -207,14 +216,13 @@ $q$;
     <td>
       {{#if (gt grandTotalExTax 0)}}{{#if po7.has_open}}<strong class="total-amount">{{po7.subtotal}}</strong><strong>　＋ 未定分</strong>{{else}}<strong class="total-amount">¥ {{formatCurrency grandTotalExTax}}</strong>{{/if}}
       {{#if po7.has_open}}<div class="amount-note">確定した品目の額です。数量が未定の品目は明細の単価で算定します。{{#if other_fees_count}}その他手数料は別に加算します。{{/if}}</div>{{/if}}
-      {{#if provisional_note}}<div class="amount-note">※ {{provisional_note}}</div>{{/if}}
-      {{#if has_performance_incentive}}<div class="amount-note">※ 上記のほかインセンティブ報酬を加算します。計算方法は明細のとおり。</div>{{/if}}
+      {{#if po7.reward_note}}<div class="amount-note">＋ {{po7.reward_note}}</div>{{/if}}
       {{else}}{{#if has_performance_incentive}}<strong>報酬はインセンティブ報酬による</strong><span class="amount-note">／ 計算方法は明細のとおり</span>{{else}}<strong>報酬は利用許諾料に含む</strong><span class="amount-note">／ 算定方法は明細記載の計算方法のとおり</span>{{/if}}{{/if}}
     </td>
   </tr>
   <tr>
     <th>明細</th>
-    <td>業務 {{items_count}} 件{{#if other_fees_count}}・その他手数料 {{other_fees_count}} 件{{/if}}{{#if expenses_count}}・経費 {{expenses_count}} 件{{/if}}（次ページ）。品目ごとの契約形態・仕様・数量・納期・受領の場所・権利の帰属は明細のとおり</td>
+    <td>業務 {{items_count}} 件{{#if other_fees_count}}・その他手数料 {{other_fees_count}} 件{{/if}}{{#if expenses_count}}・経費 {{expenses_count}} 件{{/if}}（次ページ）。品目ごとの契約形態・権利の帰属・対価の計算・数量・納期・仕様は明細のとおり{{#if po7.has_licenses}}（利用許諾条件は明細の下）{{/if}}</td>
   </tr>
 </table>
 
@@ -223,7 +231,7 @@ $q$;
   <tr><td class="h" colspan="2">共通の条件<span>　明細で別に定めた品目を除き、全品目に適用</span></td></tr>
   <tr><th>検査</th><td>{{po7.inspection_rule}}</td></tr>
   <tr><th>完成の条件</th><td><strong>請負</strong>：成果物を納品し、発注者の担当者が校了（確認）を通知した時に完成・受領（納期に発注者の管理下にあるものは、その日に受領）<br><strong>役務提供（準委任）</strong>：役務の提供を終えた時に受領</td></tr>
-  <tr><th>支払方法</th><td>上記の完成の条件により受領した日の属する月の翌月{{po7.pay_day}}に、受注者の指定口座へ振込（振込手数料は{{#if TRANSFER_FEE_PAYER}}{{TRANSFER_FEE_PAYER}}{{else}}発注者{{/if}}負担）</td></tr>
+  <tr><th>支払方法</th><td>{{#each po7.pay_lines}}{{#if tag}}<span class="r7-ptag">{{tag}}</span>{{/if}}{{text}}<br>{{/each}}<span class="r7-sm">いずれも受注者の指定口座へ振込（振込手数料は{{#if TRANSFER_FEE_PAYER}}{{TRANSFER_FEE_PAYER}}{{else}}発注者{{/if}}負担）</span></td></tr>
   <tr><th>生成AIの利用</th><td>{{po7.ai_policy}}</td></tr>
   <tr><th>適用される法令</th><td>{{#if po7.applicable_law}}{{po7.applicable_law}}{{else}}—{{/if}}</td></tr>
 </table>
@@ -419,38 +427,23 @@ $q$;
 {{/if}}
 {{/if}}
 
-<!-- ===== 利用許諾条件（成果物を受注者に留保する品目があるとき） ===== -->
-{{#if has_contractor_owned}}
-<p class="section-mark">■ 利用許諾条件（成果物の権利を受注者に留保する品目）</p>
-<p style="margin:0 0 4px; font-size:8.5pt; color:#555;">権利の帰属が「受注者に留保」の品目については、その権利を受注者に留保し、発注者は下記の条件で利用許諾を受けます。</p>
-{{#if license_terms_missing}}
+<!-- ===== 利用許諾条件（権利を受注者に留保する品目があるとき。許諾ごとのカード L-1, L-2 …） ===== -->
+{{#if (or po7.has_licenses po7.license_missing)}}
+<p class="section-mark">■ 利用許諾条件（権利を受注者に留保する品目）</p>
+{{#if po7.license_missing}}
 <table class="box" cellspacing="0" cellpadding="0"><tr><td>利用許諾の条件は別途定める。</td></tr></table>
-{{else}}
-<table class="items">
-  <thead>
-    <tr>
-      <th class="l" style="width:22%;">利用形態</th>
-      <th class="l" style="width:22%;">料率／額</th>
-      <th class="l" style="width:14%;">MG／AG</th>
-      <th class="l" style="width:20%;">期間</th>
-      <th class="l" style="width:22%;">地域 ／ 言語</th>
-    </tr>
-  </thead>
-  <tbody>
-    {{#each license_terms}}
-    <tr>
-      <td class="l">{{usage}}{{#if condition_no}}<div style="font-size:7.5pt;color:#666;">{{condition_no}}</div>{{/if}}{{#if covers}}<div style="font-size:7.5pt;color:#666;">{{covers}}</div>{{/if}}{{#if contract}}<div style="font-size:7.5pt;color:#666;">{{contract}}</div>{{/if}}</td>
-      <td class="l">{{fee}}{{#if note}}<div style="font-size:7.5pt;color:#666;">{{note}}</div>{{/if}}</td>
-      <td class="l">{{guarantee}}</td>
-      <td class="l">{{term}}</td>
-      <td class="l">{{scope}}</td>
-    </tr>
-    {{/each}}
-  </tbody>
-</table>
-{{#if license_credit_notice}}<p style="margin-top:4px; font-size:8.5pt;"><strong>クレジット表記</strong>（成果物を利用するときの表示）：{{license_credit_notice}}</p>{{/if}}
-<p style="margin-top:4px; font-size:8.5pt; color:#555;">※ 料率型の許諾料は、発注の確定額（小計）には含まれず、別途、利用許諾料計算書により算定・支払われます。初版の利用許諾料を報酬として支払う発注では、初版分は明細の確定額で支払い、計算書の対象は2版目以降です（特約参照）。</p>
 {{/if}}
+{{#each po7.licenses}}
+<table class="r7-lic" cellspacing="0" cellpadding="0"><colgroup><col class="k"><col class="v"><col class="k"><col class="v"></colgroup>
+  <tr class="lh"><td colspan="4"><strong>{{no}}</strong>　{{usage}}{{#if covers}}　<span class="r7-sm">{{covers}}</span>{{/if}}{{#if contract}}　<span class="r7-sm">{{contract}}</span>{{/if}}</td></tr>
+  <tr><th>地域・言語</th><td>{{scope}}</td><th>期間</th><td>{{term}}</td></tr>
+  <tr><th>利用許諾料</th><td colspan="3">{{fee}}</td></tr>
+  <tr><th>計算と支払</th><td colspan="3">{{calc}}</td></tr>
+  <tr><th>前払・最低保証</th><td colspan="3">{{guarantee}}</td></tr>
+  {{#if note}}<tr><th>備考</th><td colspan="3">{{note}}</td></tr>{{/if}}
+  {{#if credit}}<tr><th>クレジット表記</th><td colspan="3">{{credit}}</td></tr>{{/if}}
+</table>
+{{/each}}
 {{/if}}
 
 <!-- ===== 備考 ===== -->

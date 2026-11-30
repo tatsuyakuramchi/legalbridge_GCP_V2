@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildPoSheet, contractFormLabel, defaultPayDay, LAW_FREELANCE, LAW_TORITEKI } from "./po-sheet.js";
+import { buildPoSheet, contractFormLabel, defaultPayDay, IN_LIEU_PAYMENT_RULE, LAW_FREELANCE, LAW_TORITEKI } from "./po-sheet.js";
 import { buildTemplateContext } from "./template-context.js";
 import { renderDocumentHtml } from "./render.js";
 
@@ -59,10 +59,10 @@ test("明細は品目 × 欄。全品目で同じ欄は共通の条件に寄せ�
   assert.equal(sheet.subtotal, "¥ 210,000");
 });
 
-test("欄の並び：契約形態 → 権利の帰属 → 単価 → 数量 → 納期、仕様は最後に幅いっぱいの 1 行", () => {
+test("欄の並び：契約形態 → 権利の帰属 → 対価の計算 → 数量 → 納期、仕様は最後に幅いっぱいの 1 行", () => {
   const sheet = buildPoSheet([{ ...card, deliverable_ownership: "受注者" }, { ...card, payment_terms: "委任" }], { payDay: "末日" });
   const labels = sheet.lines[0].rows.flatMap((r) => [r.left, r.right]).filter(Boolean).map((f) => f!.label);
-  assert.deepEqual(labels, ["契約形態", "権利の帰属", "単価", "数量", "納期"]);
+  assert.deepEqual(labels, ["契約形態", "権利の帰属", "対価の計算", "数量", "納期"]);
   assert.equal(sheet.lines[0].spec?.label, "仕様");
   assert.equal(sheet.lines[0].spec?.value, "63×88mm・4色");
 });
@@ -134,7 +134,7 @@ test("r7 の本文：1 ページ目は帯と支払情報と署名、2 ページ�
   const order = ["<th>検査</th>", "<th>完成の条件</th>", "<th>支払方法</th>", "<th>生成AIの利用</th>", "<th>適用される法令</th>"]
     .map((t) => html.indexOf(t));
   assert.ok(order.every((i) => i > 0) && order.every((v, i, a) => i === 0 || a[i - 1] < v), "帯の並び");
-  assert.match(html, /受領した日の属する月の翌月末日に/);
+  assert.match(html, /受領した日の属する月の翌月末日<br>/);
   // 支払情報：支払日は載せない。金融機関・名義の行は 2 行分の高さ
   assert.match(html, /<tr class="two"><th>金融機関・支店<\/th><td>みなと信用金庫　芝浦支店<\/td><\/tr>/);
   assert.doesNotMatch(html, /<th>支払日<\/th>/);
@@ -162,4 +162,71 @@ test("r7 の本文：未定が無ければ暫定版の札・宣言・要約は�
   assert.doesNotMatch(html, /定まっていない欄（明細から集めた要約）/);
   assert.doesNotMatch(html, /通知特約<\/td>/);
   assert.match(html, /（全品目に共通）/);
+});
+
+test("対価の型：単価×数量は「1面 ¥45,000 × 2面」、札は単価×数量", () => {
+  const sheet = buildPoSheet([card], { payDay: "末日" });
+  const price = field(sheet, 0, "対価の計算");
+  assert.equal(price?.tag, "単価×数量");
+  assert.equal(price?.value, "1面 ¥ 45,000 × 2面");
+  assert.equal(sheet.lines[0].amount, "¥ 90,000");
+  assert.deepEqual(sheet.pay_lines, [{ tag: "", text: "上記の完成の条件により受領した日の属する月の翌月末日" }]);
+});
+
+test("対価の型：定額定期は見出しが月額、回数・期間を出し、数量は出さない", () => {
+  const sns = { item_name: "SNS運用支援", payment_terms: "準委任", delivery_kind: "SERVICE", calc_method: "SUBSCRIPTION", cycle: "monthly",
+    unit_price: 50000, amount_ex_tax: 300000, quantity: 6, term_start: "2027-04-01", term_end: "2027-09-30", deliverable_ownership: "発注者" };
+  const sheet = buildPoSheet([card, sns], { payDay: "末日" });
+  assert.equal(sheet.lines[1].amount, "月額 ¥ 50,000");
+  assert.equal(field(sheet, 1, "対価の計算")?.value, "月額 ¥ 50,000 × 6回");
+  assert.equal(field(sheet, 1, "対価の計算")?.tag, "定額定期");
+  assert.equal(field(sheet, 1, "回数・期間")?.value, "2027年4月1日〜2027年9月30日（6回）");
+  assert.equal(field(sheet, 1, "数量"), undefined);
+  assert.deepEqual(sheet.pay_lines.map((l) => l.tag), ["単価×数量", "定額定期"]);
+});
+
+test("業績連動：初版の利用許諾料を兼ねる制作報酬は 60 日以内に払う額。初版はこの報酬に含み、2版目以降は利用許諾条件", () => {
+  const manuscript = { item_name: "原稿", payment_terms: "請負", calc_method: "ROYALTY", provisional: true, condition_id: 7,
+    deliverable_ownership: "受注者", amount_ex_tax: 300000, quantity: 1, delivery_date: "2027-09-30" };
+  const sheet = buildPoSheet([manuscript], { payDay: "末日",
+    licenses: [{ usage: "出版（紙）（独占）", fee: "8 %（2版目以降）", guarantee: "—", cover_ids: [7], scope: "日本 ／ 日本語", term: "期間の定めなし" }] });
+  const price = field(sheet, 0, "対価の計算");
+  assert.equal(price?.tag, "業績連動");
+  assert.match(price!.value, /初版の利用許諾料の算定方法（利用許諾条件 L-1）で算定。見込み ¥ 300,000（この額より減額しない）/);
+  assert.match(price!.value, /初版の利用許諾料はこの制作報酬に含む。2版目以降は利用許諾条件 L-1に従い利用許諾料を支払う/);
+  assert.equal(field(sheet, 0, "支払期日")?.value, IN_LIEU_PAYMENT_RULE);
+  assert.equal(field(sheet, 0, "権利の帰属")?.value, "受注者に留保（利用許諾型。条件は利用許諾条件 L-1）");
+  assert.equal(sheet.lines[0].amount, "¥ 300,000（見込み）");
+  assert.equal(sheet.subtotal, "¥ 300,000");
+  assert.deepEqual(sheet.blocks, []);
+  assert.ok(sheet.pay_lines.some((l) => l.text === IN_LIEU_PAYMENT_RULE));
+  assert.equal(sheet.licenses[0].no, "L-1");
+});
+
+test("業績連動だけ（前払保証も制作報酬も無い）は発行を止める。AG があれば止めない", () => {
+  const chara = { item_name: "キャラクターデザイン", calc_method: "ROYALTY", condition_id: 9, deliverable_ownership: "受注者", amount_ex_tax: 0 };
+  const lic = { usage: "製品化（独占）", fee: "3 %", guarantee: "—", cover_ids: [9] };
+  assert.equal(buildPoSheet([chara], { payDay: "末日", licenses: [lic] }).blocks.length, 1);
+  assert.equal(buildPoSheet([chara], { payDay: "末日", licenses: [{ ...lic, guarantee: "AG ¥ 100,000" }] }).blocks.length, 0);
+  const incentive = { item_name: "ゲームデザイン", calc_method: "ROYALTY", deliverable_ownership: "発注者", amount_ex_tax: 0, rate_pct: 2 };
+  assert.equal(buildPoSheet([incentive], { payDay: "末日" }).blocks.length, 1);
+  const withFee = buildPoSheet([{ ...incentive, amount_ex_tax: 200000 }], { payDay: "末日" });
+  assert.equal(withFee.blocks.length, 0);
+  assert.equal(field(withFee, 0, "対価の計算")?.value, "制作報酬 ¥ 200,000 ＋ インセンティブ報酬（料率 2%）");
+  assert.equal(withFee.reward_note, "業績連動の対価（No.1）は、明細と利用許諾条件の計算方法による");
+});
+
+test("r7 の本文：利用許諾条件はカード、対価の型の札、支払方法は型ごとの行", () => {
+  const manuscript = { item_name: "原稿", payment_terms: "請負", calc_method: "ROYALTY", provisional: true, condition_id: 7,
+    deliverable_ownership: "受注者", amount_ex_tax: 300000, quantity: 1, delivery_date: "2027-09-30" };
+  const ctx = buildTemplateContext("purchase_order", {
+    licenseTerms: [{ id: 1, usageType: "pub_print", exclusivity: "exclusive", licenseFeeBasis: "in_lieu", ratePct: 8, covers: [7], creditNotice: "著：星野 ゆい" }]
+  }, { items: [card, { ...manuscript, line_no: 2 }] });
+  const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0030" }, { terms_spot_2026: "" });
+  assert.match(html, /<table class="r7-lic"/);
+  assert.match(html, /<strong>L-1<\/strong>/);
+  assert.match(html, /<th>クレジット表記<\/th><td colspan="3">著：星野 ゆい<\/td>/);
+  assert.match(html, /<span class="r7-ptag">業績連動<\/span>/);
+  assert.match(html, /<span class="r7-ptag">初版の利用許諾料を兼ねる制作報酬<\/span>/);
+  assert.doesNotMatch(html, /<th class="l" style="width:22%;">利用形態<\/th>/);
 });

@@ -1080,6 +1080,8 @@ export interface LicenseTermRow {
   contract: string;
   /** クレジット表記（A-076）。作品の表記を引用する条件は文書の日付時点の作品の表記。無ければ空。 */
   credit: string;
+  /** この利用許諾料が対象とする明細の条件 id（covers の元）。r7 の明細が利用許諾条件の番号を指すのに使う。 */
+  cover_ids?: number[];
 }
 
 const compactDate = (value: unknown): string => {
@@ -1137,6 +1139,12 @@ const moneyOf = (amount: unknown, currency: string, lang: "ja" | "en" = "ja"): s
  * 料率・額は許諾料の扱い（A-048）で出し分ける。「業務委託報酬に含む」は
  * 追加の許諾料が 0 円という意味なので、率や額の代わりにその旨を書く。
  */
+/** 利用許諾条件が対象とする明細の条件 id。無ければ項目ごと出さない（行の形を変えない）。 */
+const coverIdsOf = (t: Ctx): { cover_ids?: number[] } => {
+  const ids = ((t.covers ?? []) as unknown[]).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  return ids.length ? { cover_ids: ids } : {};
+};
+
 export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: Row[] = []): LicenseTermRow[] {
   const en = lang === "en";
   // 並びは利用形態の定義順（自社製造・自社販売 → 再許諾 → … → 出版）。
@@ -1226,7 +1234,8 @@ export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: R
       ? (en ? `Individual contract under ${agreementRef}` : `${agreementRef} の個別契約`)
       : "";
     return { usage, fee, guarantee, term, scope, condition_no: String(t.conditionNo ?? ""),
-             covers: coversText(t), note, contract, credit: String(t.creditNotice ?? "").trim() };
+             covers: coversText(t), note, contract, credit: String(t.creditNotice ?? "").trim(),
+             ...coverIdsOf(t) };
   });
 }
 
@@ -1446,7 +1455,7 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
     ...(items.length || otherFees.length ? { grandTotalExTax: totals.grandTotalExTax } : {}),
     // r7 の紙の組み立て（明細＝品目×欄、共通の条件、未定の欄の要約。docs/v3-outsourcing-orders.md §6.1）。
     // 国内版だけ。r6 以前の本文は使わない（差しても害はない）。
-    ...(intl ? {} : { po7: po7For(items, context, manual) }),
+    ...(intl ? {} : { po7: po7For(items, context, manual, licenseTerms) }),
     expensesTotalIncTax,
     expensesTotalIncTaxStr: yen(expensesTotalIncTax),
     itemsSubtotalExTaxStr: yen(totals.itemsSubtotalExTax),
@@ -1465,7 +1474,7 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
  * （個人は翌月20日、法人は翌月末日）。適用される法令も手入力が先で、無ければ個人はフリーランス法、
  * 法人は中小受託取引適正化法を仮に置く（相手の資本金・従業員数は台帳に無いので、法務が確かめて直す）。
  */
-function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>) {
+function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>, licenses: LicenseTermRow[] = []) {
   const kind = context.condition?.counterparty?.kind;
   const text = (v: unknown) => String(v ?? "").trim();
   return buildPoSheet(items, {
@@ -1476,7 +1485,8 @@ function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>) {
     applicableLaw: text(manual.APPLICABLE_LAW) || (text(kind) === "individual" ? LAW_FREELANCE : LAW_TORITEKI),
     noticeNote: text(manual.NOTICE_TERMS),
     noticeContacts: rows(manual.notice_contacts),
-    kind: text(manual.ORDER_KIND)
+    kind: text(manual.ORDER_KIND),
+    licenses
   });
 }
 

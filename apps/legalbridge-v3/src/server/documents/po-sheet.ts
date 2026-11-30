@@ -1,12 +1,15 @@
 /**
  * 発注書 r7 の紙の組み立て（docs/v3-outsourcing-orders.md §6.1）。
  *
- * 明細は「品目 × 欄」をそのまま描く。欄の並びは中小受託取引適正化法 4 条の明示事項の順に固定し、
- * どの品目にも同じ欄を出す。値が無い欄は、理由と予定日があれば「未定」として出す（暫定版）。
+ * 明細は「品目 × 欄」をそのまま描く。欄の並びは固定し、どの品目にも同じ欄を出す。
+ * 値が無い欄は、理由と予定日があれば「未定」として出す（暫定版）。
  *
  *   ・全品目で同じ値の欄（契約形態・受領の場所）は、明細の上の「共通の条件」に 1 回だけ出す。権利の帰属は品目のカードに出す。
  *   ・受領・検査・支払期日は、1 ページ目の帯の原則どおりなら明細に出さない。行に別の定めがあるときだけ出す。
  *   ・未定の欄は、理由と予定日が同じものごとに 1 行へ集めた要約を明細の下に出す（正本は明細）。
+ *   ・対価は 3 つの型で書く（単価×数量・定額定期・業績連動）。業績連動のうち、初版の利用許諾料を兼ねる制作報酬は
+ *     受領日から 60 日以内に払う額として出す。前払保証も制作報酬も無い業績連動だけの品目は発行を止める（blocks）。
+ *   ・権利を受注者に留保する品目は、利用許諾条件のカード（L-1, L-2 …）を番号で指す。
  *
  * 台帳（v3.orders）ができるまでは、明細の行（manual.items / 条件から組んだ行）が持つ値から組む。
  * 行に `open`（欄名 → { reason, due, hint }）と `marks`（欄名 → { mark, old }）があればそれを使う。
@@ -23,6 +26,8 @@ export interface SheetField {
   key: FieldKey;
   label: string;
   value: string;
+  /** 対価の型の札（単価×数量・定額定期・業績連動）。対価の計算の欄だけ。 */
+  tag: string;
   open: SheetOpen | null;
   mark: SheetMark | null;
   mark_label: string;
@@ -40,6 +45,21 @@ export interface SheetLine {
   spec: SheetField | null;
 }
 
+/** 利用許諾条件のカード 1 枚。 */
+export interface SheetLicense {
+  no: string;
+  usage: string;
+  covers: string;
+  contract: string;
+  scope: string;
+  term: string;
+  fee: string;
+  guarantee: string;
+  note: string;
+  credit: string;
+  calc: string;
+}
+
 export interface PoSheet {
   lines: SheetLine[];
   common: Array<{ label: string; value: string }>;
@@ -48,9 +68,19 @@ export interface PoSheet {
   open_count: number;
   kind_label: string;
   pay_day: string;
+  /** 共通の条件の帯の「支払方法」。発注に含まれる対価の型の行だけ。型が 1 つなら札なし。 */
+  pay_lines: Array<{ tag: string; text: string }>;
   inspection_rule: string;
   ai_policy: string;
   applicable_law: string;
+  /** 1 ページ目の報酬の注記（業績連動の対価がある品目）。無ければ空。 */
+  reward_note: string;
+  licenses: SheetLicense[];
+  has_licenses: boolean;
+  /** 権利を受注者に留保する品目があるのに利用許諾条件が無い。 */
+  license_missing: boolean;
+  /** 発行を止める理由（r7 の発行で検める）。 */
+  blocks: string[];
   /** 通知特約（明細ページの「定まっていない欄」の下のカード）。 */
   notice_note: string;
   notice_contacts: Array<{ label: string; name: string; contact: string }>;
@@ -60,17 +90,19 @@ export interface PoSheet {
 }
 
 export type FieldKey =
-  | "form" | "spec" | "qty" | "unit" | "due" | "recv" | "place" | "insp" | "pay" | "rights" | "hand";
+  | "form" | "rights" | "price" | "qty" | "term" | "due" | "recv" | "place" | "insp" | "pay" | "hand" | "spec";
 
 /**
- * 欄の並び。契約形態 → 権利の帰属 → 単価 → 数量 → 納期（または役務提供期間）→（原則と違う受領・検査・支払期日、
- * 受領の場所、発注者が渡すもの）→ 仕様。仕様は複数行になるので最後に置き、明細の幅いっぱいの 1 行で出す。
+ * 欄の並び。契約形態 → 権利の帰属 → 対価の計算 → 数量 →（定額定期の回数・期間）→ 納期（または役務提供期間）→
+ * （原則と違う受領・検査・支払期日、受領の場所、発注者が渡すもの）→ 仕様。
+ * 仕様は複数行になるので最後に置き、明細の幅いっぱいの 1 行で出す。
  */
 export const SHEET_FIELDS: Array<{ key: FieldKey; label: string }> = [
   { key: "form", label: "契約形態" },
   { key: "rights", label: "権利の帰属" },
-  { key: "unit", label: "単価" },
+  { key: "price", label: "対価の計算" },
   { key: "qty", label: "数量" },
+  { key: "term", label: "回数・期間" },
   { key: "due", label: "納期" },
   { key: "recv", label: "受領" },
   { key: "place", label: "受領の場所" },
@@ -81,7 +113,7 @@ export const SHEET_FIELDS: Array<{ key: FieldKey; label: string }> = [
 ];
 
 /**
- * 共通の条件に寄せてよい欄。品目そのものを表す欄（仕様・数量・単価・納期・渡すもの）と、品目によって変わる
+ * 共通の条件に寄せてよい欄。品目そのものを表す欄（仕様・数量・対価・納期・渡すもの）と、品目によって変わる
  * 権利の帰属は寄せない（全品目で同じでも品目のカードに出す）。
  */
 const COMMONABLE: FieldKey[] = ["form", "place"];
@@ -93,8 +125,13 @@ export const DEFAULT_INSPECTION_RULE = "受領日から10営業日以内に検�
 export const DEFAULT_AI_POLICY = "成果物に生成AIの出力を含めるときは、事前に発注者の承諾が必要（約款第9条）";
 export const LAW_TORITEKI = "中小受託取引適正化法";
 export const LAW_FREELANCE = "特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）";
+/** 初版の利用許諾料を兼ねる制作報酬の支払期日（受領日から 60 日の上限を外さない）。 */
+export const IN_LIEU_PAYMENT_RULE = "利用許諾料の支払期日と、受領日から60日以内のいずれか早い日";
 
 const MARK_LABEL: Record<SheetMark, string> = { conf: "確定", ext: "延長", chg: "変更" };
+
+export type PriceType = "unit" | "periodic" | "royalty";
+export const PRICE_TAG: Record<PriceType, string> = { unit: "単価×数量", periodic: "定額定期", royalty: "業績連動" };
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v)).trim();
 
@@ -118,11 +155,37 @@ export function contractFormLabel(row: Row): string {
 }
 
 const isUkeoi = (form: string) => /請負|売買/.test(form);
-
-function rightsOf(row: Row): string {
+const isContractorOwned = (row: Row) => {
   const o = str(row.deliverable_ownership);
-  if (o === "受注者" || o === "contractor") return "受注者に留保（利用許諾型。条件は「利用許諾条件」のとおり）";
-  return "発注者に移転（譲渡型。対価は報酬に含む）";
+  return o === "受注者" || o === "contractor";
+};
+
+/** 対価の型。定期払い（SUBSCRIPTION）→ 定額定期、料率（ROYALTY）→ 業績連動、ほかは単価×数量。 */
+export function priceTypeOf(row: Row): PriceType {
+  const m = str(row.calc_method);
+  if (m === "SUBSCRIPTION") return "periodic";
+  if (m === "ROYALTY") return "royalty";
+  return "unit";
+}
+
+const amountNum = (row: Row) => {
+  const n = Number(row.amount_ex_tax ?? row.amount);
+  return Number.isFinite(n) ? n : 0;
+};
+
+/** 周期の呼び方（月額・年額 …）。分からなければ「1回」。 */
+function perLabel(row: Row): string {
+  const c = str(row.cycle).toLowerCase();
+  if (!c || /month|月/.test(c)) return "月額";
+  if (/quarter|四半期/.test(c)) return "四半期ごと";
+  if (/year|annual|年/.test(c)) return "年額";
+  return "1回";
+}
+
+function periodicCount(row: Row): number {
+  const per = Number(row.unit_price ?? row.unitPrice);
+  const total = amountNum(row);
+  return per > 0 && total > 0 ? Math.round(total / per) : 0;
 }
 
 function dueOf(row: Row): { label: string; value: string } {
@@ -132,25 +195,69 @@ function dueOf(row: Row): { label: string; value: string } {
 }
 
 function qtyOf(row: Row): string {
+  if (priceTypeOf(row) === "periodic") return "";
   const q = str(row.quantity ?? row.qty);
   if (!q) return "";
   return `${q}${str(row.unit) ? ` ${str(row.unit)}` : ""}`;
 }
 
-function unitOf(row: Row): string {
-  const price = row.unit_price ?? row.unitPrice;
-  if (str(row.calc_method) === "ROYALTY" && !(Number(row.amount_ex_tax ?? row.amount) > 0)) return "—";
-  return price === null || price === undefined || price === "" ? "" : yen(price);
+/** 利用許諾条件の番号（L-1 …）。この品目を対象に持つ条件。無ければ、受注者帰属の品目は全部の条件を指す。 */
+function licenseRefOf(row: Row, licenses: Array<{ no: string; coverIds: number[] }>): string {
+  const id = Number(row.condition_id);
+  const mine = licenses.filter((l) => Number.isFinite(id) && l.coverIds.includes(id));
+  const target = mine.length ? mine : (isContractorOwned(row) ? licenses : []);
+  if (!target.length) return "利用許諾条件（別途定める）";
+  return `利用許諾条件 ${target.map((l) => l.no).join("・")}`;
 }
 
-function amountOf(row: Row, qtyOpen: boolean): { text: string; open: boolean } {
-  if (qtyOpen) return { text: "単価で算定", open: true };
-  const amount = Number(row.amount_ex_tax ?? row.amount);
-  if (str(row.calc_method) === "ROYALTY" && !(amount > 0)) {
-    const own = str(row.deliverable_ownership);
-    return { text: own === "受注者" || own === "contractor" ? "利用許諾料による" : "インセンティブ報酬による", open: false };
+/** 対価の計算の欄（札と文）、見出しの金額、行に固有の支払期日、発行を止める理由。 */
+function priceOf(row: Row, licenseRef: string, hasUpfront: boolean): {
+  tag: string; text: string; amount: string; pay: string; block: string;
+} {
+  const type = priceTypeOf(row);
+  const amount = amountNum(row);
+  if (type === "periodic") {
+    const per = Number(row.unit_price ?? row.unitPrice);
+    const n = periodicCount(row);
+    const label = perLabel(row);
+    return { tag: PRICE_TAG.periodic, text: `${label} ${yen(per)}${n ? ` × ${n}回` : ""}`,
+             amount: `${label} ${yen(per)}`, pay: "", block: "" };
   }
-  return { text: yen(Number.isFinite(amount) ? amount : 0), open: false };
+  if (type === "royalty") {
+    const name = str(row.item_name ?? row.name);
+    if (row.provisional) {
+      // 初版の利用許諾料を兼ねる制作報酬（A-077）。計算方法は料率だが、実質は制作報酬として受領日から 60 日以内に払う。
+      return {
+        tag: PRICE_TAG.royalty,
+        text: `制作報酬：初版の利用許諾料の算定方法（${licenseRef}）で算定。見込み ${yen(amount)}（この額より減額しない）\n`
+          + `初版の利用許諾料はこの制作報酬に含む。2版目以降は${licenseRef}に従い利用許諾料を支払う`,
+        amount: `${yen(amount)}（見込み）`, pay: IN_LIEU_PAYMENT_RULE, block: ""
+      };
+    }
+    if (isContractorOwned(row)) {
+      if (amount > 0) {
+        return { tag: PRICE_TAG.royalty, text: `制作報酬 ${yen(amount)} ＋ 利用許諾料（${licenseRef}）`,
+                 amount: `${yen(amount)} ＋ 利用許諾料`, pay: "", block: "" };
+      }
+      return { tag: PRICE_TAG.royalty, text: `利用許諾料（${licenseRef}）`, amount: "利用許諾料による", pay: "",
+               block: hasUpfront ? "" : `${name}：業績連動だけで、前払保証（AG）も制作報酬もありません。受領日から60日以内に払う額を立ててください` };
+    }
+    const calc = str(row.incentive_text) || (row.rate_pct !== undefined && row.rate_pct !== null && str(row.rate_pct) !== ""
+      ? `料率 ${str(row.rate_pct)}%` : "計算方法は本件業務の特約のとおり");
+    const label = str(row.reward_label) || "インセンティブ報酬";
+    if (amount > 0) {
+      return { tag: PRICE_TAG.royalty, text: `制作報酬 ${yen(amount)} ＋ ${label}（${calc}）`,
+               amount: `${yen(amount)} ＋ ${label}`, pay: "", block: "" };
+    }
+    return { tag: PRICE_TAG.royalty, text: `${label}（${calc}）`, amount: `${label}による`, pay: "",
+             block: `${name}：業績連動だけで、制作報酬がありません。受領日から60日以内に払う額を立ててください` };
+  }
+  const price = row.unit_price ?? row.unitPrice;
+  const unit = str(row.unit);
+  const q = str(row.quantity ?? row.qty);
+  const text = price === null || price === undefined || price === ""
+    ? "" : `${unit ? `1${unit} ` : ""}${yen(price)}${q ? ` × ${q}${unit}` : ""}`;
+  return { tag: PRICE_TAG.unit, text, amount: yen(amount), pay: "", block: "" };
 }
 
 function openOf(row: Row, key: FieldKey): SheetOpen | null {
@@ -163,26 +270,17 @@ function openOf(row: Row, key: FieldKey): SheetOpen | null {
 }
 
 function markOf(row: Row, key: FieldKey): { mark: SheetMark | null; old: string } {
-  const m = row.marks?.[key];
+  // 単価の印（旧い呼び方 unit）は対価の計算に付ける。
+  const m = row.marks?.[key] ?? (key === "price" ? row.marks?.unit : undefined);
   const mark = m?.mark === "conf" || m?.mark === "ext" || m?.mark === "chg" ? m.mark as SheetMark : null;
   return { mark, old: str(m?.old) };
 }
 
-/** 行の欄の値（原則どおりの欄は空を返す。行に別の定めがあればその値）。 */
-function rawValue(row: Row, key: FieldKey, place: string): string {
-  switch (key) {
-    case "form": return contractFormLabel(row);
-    case "spec": return str(row.spec);
-    case "qty": return qtyOf(row);
-    case "unit": return unitOf(row);
-    case "due": return dueOf(row).value;
-    case "recv": return str(row.receipt_rule);
-    case "place": return str(row.receipt_place) || place;
-    case "insp": return str(row.inspection_rule);
-    case "pay": return str(row.payment_rule);
-    case "rights": return rightsOf(row);
-    case "hand": return str(row.handoff);
-  }
+export interface PoSheetLicenseInput {
+  usage?: string; covers?: string; contract?: string; scope?: string; term?: string;
+  fee?: string; guarantee?: string; note?: string; credit?: string;
+  /** この条件が対象とする明細の条件 id（covers の元）。 */
+  cover_ids?: number[];
 }
 
 export interface PoSheetOptions {
@@ -197,20 +295,55 @@ export interface PoSheetOptions {
   noticeContacts?: Row[];
   /** 明示の種別（補充・変更）。空なら未定の欄の有無で 暫定版／通常 を決める。 */
   kind?: string;
+  /** 利用許諾条件（licenseTermRows の行）。 */
+  licenses?: PoSheetLicenseInput[];
 }
 
 export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
   const place = str(opts.receiptPlace) || DEFAULT_RECEIPT_PLACE;
+  const payDay = str(opts.payDay) || "末日";
+  const licenseIn = (opts.licenses ?? []).map((l, i) => ({
+    no: `L-${i + 1}`, coverIds: (l.cover_ids ?? []).map(Number).filter(Number.isFinite), src: l
+  }));
+
   // 品目ごとに、欄の並びどおりの値・未定・印を組む。
   const built = items.map((row, i) => {
+    const ref = licenseRefOf(row, licenseIn);
+    const linked = licenseIn.filter((l) => ref.includes(l.no));
+    const hasUpfront = linked.some((l) => /AG|MG/.test(str(l.src.guarantee)));
+    const price = priceOf(row, ref, hasUpfront);
+    const value = (key: FieldKey): string => {
+      switch (key) {
+        case "form": return contractFormLabel(row);
+        case "rights": return isContractorOwned(row)
+          ? `受注者に留保（利用許諾型。条件は${ref}）` : "発注者に移転（譲渡型。対価は報酬に含む）";
+        case "price": return price.text;
+        case "qty": return qtyOf(row);
+        case "term": {
+          if (priceTypeOf(row) !== "periodic") return "";
+          const n = periodicCount(row);
+          const span = [dateJa(row.term_start), dateJa(row.term_end)].filter(Boolean).join("〜");
+          return [span, n ? `${n}回` : ""].filter(Boolean).join("（") + (span && n ? "）" : "");
+        }
+        case "due": return dueOf(row).value;
+        case "recv": return str(row.receipt_rule);
+        case "place": return str(row.receipt_place) || place;
+        case "insp": return str(row.inspection_rule);
+        case "pay": return str(row.payment_rule) || price.pay;
+        case "hand": return str(row.handoff);
+        case "spec": return str(row.spec);
+      }
+    };
     const fields = SHEET_FIELDS.map(({ key, label }) => {
-      const open = openOf(row, key);
+      const open = openOf(row, key) ?? (key === "price" ? openOf(row, "unit" as FieldKey) : null);
       const { mark, old } = markOf(row, key);
       const lab = key === "due" ? dueOf(row).label : label;
-      const value = open ? "" : rawValue(row, key, place);
-      return { key, label: lab, value, open, mark, mark_label: mark ? MARK_LABEL[mark] : "", old } as SheetField;
+      return {
+        key, label: lab, value: open ? "" : value(key), tag: key === "price" && !open ? price.tag : "",
+        open, mark, mark_label: mark ? MARK_LABEL[mark] : "", old
+      } as SheetField;
     });
-    return { row, i, fields };
+    return { row, i, fields, price };
   });
 
   // 共通の条件：全品目で同じ値・未定でない・印が無い欄。品目が 2 つ以上のときだけ寄せる。
@@ -219,7 +352,7 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
     return vals.every((f) => f.value && !f.open && !f.mark) && new Set(vals.map((f) => f.value)).size === 1;
   }) : [];
 
-  const lines: SheetLine[] = built.map(({ row, i, fields }) => {
+  const lines: SheetLine[] = built.map(({ row, i, fields, price }) => {
     const shown = fields.filter((f) => {
       if (common.includes(f.key)) return false;
       if (f.open || f.mark) return true;
@@ -230,13 +363,12 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
     const paired = shown.filter((f) => f.key !== "spec");
     const pairs: SheetLine["rows"] = [];
     for (let k = 0; k < paired.length; k += 2) pairs.push({ left: paired[k], right: paired[k + 1] ?? null });
-    const qtyOpen = fields.some((f) => f.key === "qty" && f.open);
-    const amount = amountOf(row, qtyOpen);
+    const qtyOpen = fields.some((f) => (f.key === "qty" || f.key === "price") && f.open);
     return {
       no: `No.${str(row.line_no) || i + 1}`,
       name: str(row.item_name ?? row.name),
-      amount: amount.text,
-      amount_open: amount.open,
+      amount: qtyOpen ? "単価で算定" : price.amount,
+      amount_open: qtyOpen,
       rows: pairs,
       spec
     };
@@ -256,10 +388,37 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
   const openCount = built.reduce((n, b) => n + b.fields.filter((f) => f.open).length, 0);
 
   const fixedTotal = items.reduce((sum, row, i) => {
-    if (built[i].fields.some((f) => f.key === "qty" && f.open)) return sum;
-    const amount = Number(row.amount_ex_tax ?? row.amount);
-    return sum + (Number.isFinite(amount) ? amount : 0);
+    if (built[i].fields.some((f) => (f.key === "qty" || f.key === "price") && f.open)) return sum;
+    return sum + amountNum(row);
   }, 0);
+
+  // 支払方法の帯：発注に含まれる型の行だけ。
+  const types = new Set(items.map(priceTypeOf));
+  const hasFee = items.some((r) => priceTypeOf(r) === "unit" || (priceTypeOf(r) === "royalty" && !r.provisional && amountNum(r) > 0));
+  const hasInLieu = items.some((r) => priceTypeOf(r) === "royalty" && r.provisional);
+  const lines4pay: Array<{ tag: string; text: string }> = [];
+  if (hasFee || !items.length) lines4pay.push({ tag: PRICE_TAG.unit, text: `上記の完成の条件により受領した日の属する月の翌月${payDay}` });
+  if (types.has("periodic")) lines4pay.push({ tag: PRICE_TAG.periodic, text: `各回の役務提供月の翌月${payDay}` });
+  if (hasInLieu) lines4pay.push({ tag: "初版の利用許諾料を兼ねる制作報酬", text: IN_LIEU_PAYMENT_RULE });
+  if (types.has("royalty") && (licenseIn.length || items.some((r) => priceTypeOf(r) === "royalty" && !r.provisional))) {
+    lines4pay.push({ tag: PRICE_TAG.royalty, text: `計算期間ごとに計算書を発行し、発行した月の翌月${payDay}` });
+  }
+  const payLines = lines4pay.length === 1 ? [{ tag: "", text: lines4pay[0].text }] : lines4pay;
+
+  const royaltyNos = built.filter((b) => priceTypeOf(b.row) === "royalty").map((b) => `No.${str(b.row.line_no) || b.i + 1}`);
+  const licenses: SheetLicense[] = licenseIn.map((l) => ({
+    no: l.no,
+    usage: str(l.src.usage),
+    covers: str(l.src.covers),
+    contract: str(l.src.contract),
+    scope: str(l.src.scope),
+    term: str(l.src.term),
+    fee: str(l.src.fee),
+    guarantee: str(l.src.guarantee) || "—",
+    note: str(l.src.note),
+    credit: str(l.src.credit),
+    calc: `計算期間ごとに計算書を発行し、発行した月の翌月${payDay}に支払う`
+  }));
 
   const kind = str(opts.kind);
   const noticeContacts = (opts.noticeContacts ?? [])
@@ -275,10 +434,16 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
     has_open: openCount > 0,
     open_count: openCount,
     kind_label: kind || (openCount > 0 ? "暫定版" : ""),
-    pay_day: str(opts.payDay) || "末日",
+    pay_day: payDay,
+    pay_lines: payLines,
     inspection_rule: str(opts.inspectionRule) || DEFAULT_INSPECTION_RULE,
     ai_policy: str(opts.aiPolicy) || DEFAULT_AI_POLICY,
     applicable_law: str(opts.applicableLaw),
+    reward_note: royaltyNos.length ? `業績連動の対価（${royaltyNos.join("・")}）は、明細と利用許諾条件の計算方法による` : "",
+    licenses,
+    has_licenses: licenses.length > 0,
+    license_missing: items.some(isContractorOwned) && !licenses.length,
+    blocks: built.map((b) => b.price.block).filter(Boolean),
     notice_note: str(opts.noticeNote),
     notice_contacts: noticeContacts,
     has_notice_terms: Boolean(str(opts.noticeNote) || noticeContacts.length),
