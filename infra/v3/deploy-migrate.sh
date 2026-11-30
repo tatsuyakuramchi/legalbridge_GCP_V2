@@ -14,7 +14,8 @@
 # v3 の表は全部入れ替わるが、控えは消えない。
 # =====================================================================
 set -euo pipefail
-here="$(cd "$(dirname "$0")" && pwd)"
+# MIGRATE_DIR：SQL の置き場（既定はこのスクリプトの場所）。ops upgrade は改行を LF に直した写しを流すので、置き場を渡す。
+here="${MIGRATE_DIR:-$(cd "$(dirname "$0")" && pwd)}"
 export PGOPTIONS="${PGOPTIONS:--c lock_timeout=30s -c statement_timeout=15min}"
 
 echo "== 表の作りをそろえる（catchup_schema.sql）"

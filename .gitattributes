@@ -1,0 +1,2 @@
+# シェルスクリプトは Windows で取り出しても LF のまま（CRLF だと bash が止まる。ops upgrade など）。
+*.sh text eol=lf

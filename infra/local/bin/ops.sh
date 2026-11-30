@@ -353,7 +353,10 @@ upgrade() {
   # 本番のデプロイ（Cloud Build の migrate の段）と同じものを流す：表の作り（catchup_schema.sql）と、
   # 1 回だけ流す SQL（deploy-migrations.txt）。004_amend・番号付きの作りの変更・ビュー・権限を含む。
   log "表の作りをそろえる・1 回だけ流す SQL を当てる（deploy-migrate.sh）"
-  bash "$V3/deploy-migrate.sh" >/dev/null
+  # Windows で取り出すと改行が CRLF になり、bash が「set: pipefail: invalid option name」で止まる。
+  # 改行を LF に直した写しを流す（SQL の置き場は MIGRATE_DIR で元の場所を渡す。psql は CRLF のままで読める）。
+  tr -d '\r' < "$V3/deploy-migrate.sh" > /tmp/deploy-migrate.sh
+  MIGRATE_DIR="$V3" bash /tmp/deploy-migrate.sh >/dev/null
   apply_grants
   local rows
   rows=$(psql -Atq -c "SELECT count(*) FROM v3.matters" 2>/dev/null || echo '?')
