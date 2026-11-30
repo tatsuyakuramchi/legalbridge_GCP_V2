@@ -479,6 +479,7 @@ export function createRoutes(database: Transactable) {
       matterId: z.coerce.number().int().positive().optional().nullable(),
       agreementId: z.coerce.number().int().positive().optional().nullable(),
       contactEmail: z.string().trim().max(200).optional().nullable(),
+      contactStaffId: z.coerce.number().int().positive().optional().nullable(),
       conditionIds: z.array(z.coerce.number().int().positive()).max(100).optional()
     }).parse(req.body ?? {});
     res.status(201).json(await orders.create(b, actor(res)));
@@ -489,6 +490,7 @@ export function createRoutes(database: Transactable) {
       title: z.string().trim().max(200).optional(),
       style: z.enum(["evolving", "fixed"]).optional(),
       contactEmail: z.string().trim().max(200).optional().nullable(),
+      contactStaffId: z.coerce.number().int().positive().optional().nullable(),
       directorRule: z.string().trim().max(2000).optional().nullable(),
       counterpartyId: z.coerce.number().int().positive().optional().nullable(),
       matterId: z.coerce.number().int().positive().optional().nullable(),

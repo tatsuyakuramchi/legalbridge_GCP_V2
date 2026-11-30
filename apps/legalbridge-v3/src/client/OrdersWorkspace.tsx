@@ -3,6 +3,7 @@ import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import { SearchSelect, searchParties, type SearchOption } from "./SearchSelect.js";
 import { DealsWorkspace, type DealHandoff } from "./DealsWorkspace.js";
+import { searchMatters } from "./MatterAxis.js";
 import { LINE_FIELDS, ORDER_FIELDS, lineText, type LineKey } from "../server/orders/ledger.js";
 import type { OrderDetail, OrderOutlook, OrderSummary } from "../server/orders/service.js";
 
@@ -347,47 +348,115 @@ function fieldOf(order: OrderDetail, conditionId: number | null, key: string) {
   return order.fields.find((f) => (f.conditionId ?? null) === conditionId && f.key === key) ?? null;
 }
 
+interface StaffOption { id: number; name: string; department: string | null; email: string | null; status: string }
+
 function ContentTab({ order, locked, busy, setField, onUpdate }: {
   order: OrderDetail; locked: boolean; busy: boolean; setField: SetField; onUpdate: (body: Record<string, unknown>) => Promise<void>;
 }) {
   const [title, setTitle] = useState(order.title);
-  const [contact, setContact] = useState(order.contactEmail ?? "");
   const [partyId, setPartyId] = useState(order.counterparty ? String(order.counterparty.id) : "");
+  const [matterId, setMatterId] = useState(order.matter ? String(order.matter.id) : "");
+  const [staff, setStaff] = useState<StaffOption[]>([]);
+  useEffect(() => {
+    api.get<{ staff: StaffOption[] }>("/staff").then((r) => setStaff(r.staff.filter((s) => s.status === "active"))).catch(() => undefined);
+  }, []);
+  const issued = order.state === "active";
+  const valueOf = (key: string) => { const f = fieldOf(order, null, key); return f?.state === "set" ? f.value : null; };
+  const noticeDefs = ORDER_FIELDS.filter((d) => d.notice);
+  const termDefs = ORDER_FIELDS.filter((d) => !d.notice);
+  const row = (def: (typeof ORDER_FIELDS)[number]) => (
+    <tr key={def.key}>
+      <td style={{ width: 190 }}>{def.label}</td>
+      <td className="faint" style={{ width: 110 }}>{CLASS_LABEL[def.cls]}</td>
+      <td>{def.input === "contacts"
+        ? <ContactsEditor value={valueOf(def.key)} disabled={locked || busy}
+            onSave={(rows) => setField({ conditionId: null, key: def.key, state: "set", value: rows })} />
+        : <TextEditor multiline={def.input === "longtext"} value={String(valueOf(def.key) ?? "")}
+            placeholder={def.fallback ? `空なら：${def.fallback}` : ""} disabled={locked || busy}
+            onSave={(v) => setField({ conditionId: null, key: def.key, state: "set", value: v })} />}</td>
+    </tr>
+  );
   return (
     <div className="stack">
       <div className="row" style={{ alignItems: "end" }}>
         <label className="stack" style={{ flex: 2 }}>件名<input value={title} disabled={locked} onChange={(e) => setTitle(e.target.value)} /></label>
-        <label className="stack" style={{ flex: 2 }}>相手先
+        <label className="stack" style={{ flex: 2 }}>相手先（受注者）
           <SearchSelect value={partyId} valueLabel={order.counterparty?.name ?? null} disabled={locked}
             onChange={(v) => setPartyId(v)} search={searchParties} placeholder="取引先を探す" emptyLabel="未設定" />
         </label>
-        <label className="stack" style={{ flex: 2 }}>発注者の担当者（メール）<input value={contact} disabled={locked} onChange={(e) => setContact(e.target.value)} /></label>
+        <label className="stack" style={{ flex: 2 }}>案件
+          <SearchSelect value={matterId} valueLabel={order.matter ? `${order.matter.matterNo ?? ""} ${order.matter.title}`.trim() : null}
+            disabled={locked} onChange={(v) => setMatterId(v)} search={searchMatters([])} placeholder="案件を探す" emptyLabel="案件なし" />
+        </label>
         {!locked && <button className="btn btn-sm" disabled={busy} onClick={() => void onUpdate({
-          title, contactEmail: contact || null, counterpartyId: partyId ? Number(partyId) : null })}>保存</button>}
+          title, counterpartyId: partyId ? Number(partyId) : null, matterId: matterId ? Number(matterId) : null })}>保存</button>}
       </div>
       <div className="row">
         <span className="faint">種類：{STYLE_LABEL[order.style]}</span>
         {!locked && <button className="btn btn-sm" disabled={busy} onClick={() => void onUpdate({ style: order.style === "fixed" ? "evolving" : "fixed" })}>
           「{STYLE_LABEL[order.style === "fixed" ? "evolving" : "fixed"]}」にする</button>}
       </div>
+
+      <h3 style={{ margin: "8px 0 0", fontSize: 13 }}>担当者・通知先</h3>
+      <p className="faint" style={{ margin: 0 }}>
+        紙では当事者の欄の下に担当として出ます。通知特約と通知先の追加は、明細ページの「通知特約」のカードに出ます。
+        {issued && <b>発行後に変えると補充（受注者の承諾を要しない通知）になります。</b>}
+      </p>
       <table>
-        <thead><tr><th style={{ width: 180 }}>欄</th><th style={{ width: 110 }}>区分</th><th>値</th></tr></thead>
         <tbody>
-          {ORDER_FIELDS.map((def) => {
-            const f = fieldOf(order, null, def.key);
-            return (
-              <tr key={def.key}>
-                <td>{def.label}</td>
-                <td className="faint">{CLASS_LABEL[def.cls]}</td>
-                <td><TextEditor multiline={def.input === "longtext"} value={f?.state === "set" ? String(f.value ?? "") : ""}
-                  placeholder={def.fallback ? `空なら：${def.fallback}` : ""} disabled={locked || busy}
-                  onSave={(v) => setField({ conditionId: null, key: def.key, state: "set", value: v })} /></td>
-              </tr>
-            );
-          })}
+          <tr>
+            <td style={{ width: 190 }}>発注者の担当者</td>
+            <td className="faint" style={{ width: 110 }}>{CLASS_LABEL.required}</td>
+            <td>
+              <select value={order.contactStaff?.id ?? ""} disabled={locked || busy}
+                onChange={(e) => void onUpdate({ contactStaffId: e.target.value ? Number(e.target.value) : null })}>
+                <option value="">（案件の担当者）</option>
+                {staff.map((s) => <option key={s.id} value={s.id}>{[s.department, s.name].filter(Boolean).join("　")}</option>)}
+              </select>
+              <span className="faint" style={{ marginLeft: 8, fontSize: 12 }}>仕様の確定と校了の通知はこの人が行います</span>
+            </td>
+          </tr>
+          {noticeDefs.map(row)}
         </tbody>
       </table>
+
+      <h3 style={{ margin: "8px 0 0", fontSize: 13 }}>取引条件・特約</h3>
+      <table>
+        <tbody>{termDefs.map(row)}</tbody>
+      </table>
       <p className="faint">修正と変更の扱いは約款第3条によります（固定文言）。報酬に含む修正の回数を入れると、発注書に括弧書きで添えます。</p>
+    </div>
+  );
+}
+
+/** 通知先の追加（役割・氏名・連絡先の行）。外部ディレクター・CC 先など。 */
+function ContactsEditor({ value, disabled, onSave }: {
+  value: unknown; disabled?: boolean; onSave: (rows: Array<{ label: string; name: string; contact: string }>) => Promise<void> | void;
+}) {
+  const initial = useMemo(() => (Array.isArray(value) ? value as Array<Record<string, unknown>> : [])
+    .map((r) => ({ label: String(r.label ?? ""), name: String(r.name ?? ""), contact: String(r.contact ?? "") })), [value]);
+  const [rows, setRows] = useState(initial);
+  useEffect(() => { setRows(initial); }, [initial]);
+  const dirty = JSON.stringify(rows) !== JSON.stringify(initial);
+  const set = (i: number, k: "label" | "name" | "contact", v: string) =>
+    setRows((x) => x.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      {rows.map((r, i) => (
+        <div key={i} className="row" style={{ gap: 4 }}>
+          <input value={r.label} disabled={disabled} placeholder="役割（外部ディレクター・CC など）" style={{ width: 200 }} onChange={(e) => set(i, "label", e.target.value)} />
+          <input value={r.name} disabled={disabled} placeholder="氏名・会社" style={{ flex: 1 }} onChange={(e) => set(i, "name", e.target.value)} />
+          <input value={r.contact} disabled={disabled} placeholder="メール・電話" style={{ flex: 1 }} onChange={(e) => set(i, "contact", e.target.value)} />
+          {!disabled && <button className="btn btn-sm" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>外す</button>}
+        </div>
+      ))}
+      {!disabled && (
+        <div className="row">
+          <button className="btn btn-sm" onClick={() => setRows((x) => [...x, { label: "", name: "", contact: "" }])}>行を足す</button>
+          {dirty && <button className="btn btn-sm primary" onClick={() => void onSave(rows.filter((r) => r.name.trim() || r.contact.trim()))}>保存</button>}
+        </div>
+      )}
+      {!rows.length && disabled && <span className="faint">（なし）</span>}
     </div>
   );
 }

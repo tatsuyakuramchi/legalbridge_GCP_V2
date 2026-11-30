@@ -43,7 +43,9 @@ export interface OrderFieldDef {
   key: string;
   label: string;
   cls: FieldClass;
-  input: "text" | "longtext";
+  input: "text" | "longtext" | "contacts";
+  /** 担当者・通知先の欄（変えると補充。受注者の承諾を要しない通知。§3）。 */
+  notice?: boolean;
   /** 空のとき紙に出る既定（説明用。値はテンプレートの文脈が決める）。 */
   fallback?: string;
 }
@@ -58,7 +60,13 @@ export const ORDER_FIELDS: OrderFieldDef[] = [
   { key: "AI_POLICY", label: "生成AIの利用", cls: "required", input: "text", fallback: "事前に発注者の承諾が必要（約款第9条）" },
   { key: "INSPECTION_RULE", label: "検査", cls: "required", input: "text", fallback: "受領日から10営業日以内（約款第4条）" },
   { key: "RECEIPT_PLACE", label: "受領の場所", cls: "required", input: "text", fallback: "発注者が指定する場所" },
-  { key: "NOTICE_TERMS", label: "通知特約", cls: "optional", input: "longtext" },
+  // 受注者の担当者（紙の受注者欄の「担当」）。取引先の担当者マスタからは自動で入れない（書類ごとに宛てる人が違う）。
+  { key: "VENDOR_CONTACT_NAME", label: "受注者の担当者", cls: "optional", input: "text", notice: true },
+  { key: "VENDOR_EMAIL", label: "受注者の担当者のメール", cls: "optional", input: "text", notice: true },
+  { key: "VENDOR_CONTACT_PHONE", label: "受注者の担当者の電話", cls: "optional", input: "text", notice: true },
+  { key: "NOTICE_TERMS", label: "通知特約", cls: "optional", input: "longtext", notice: true },
+  // 通知先の追加（外部ディレクター・CC 先など）。明細ページの通知特約のカードに出る。
+  { key: "notice_contacts", label: "通知先の追加", cls: "optional", input: "contacts", notice: true },
   { key: "REVISION_COUNT_INCLUDED", label: "報酬に含む修正の回数", cls: "optional", input: "text" },
   { key: "SPECIAL_TERMS", label: "本件業務の特約", cls: "optional", input: "longtext" },
   { key: "REMARKS", label: "備考", cls: "optional", input: "longtext" }
@@ -156,16 +164,48 @@ export function overlayLines(seeds: Row[], fields: FieldRow[]): Row[] {
   });
 }
 
-/** 発注全体の欄を、テンプレートへ渡す手入力にする（値ありのものだけ）。 */
-export function orderInputs(fields: FieldRow[]): Record<string, string> {
-  const out: Record<string, string> = {};
+export interface NoticeContact { label: string; name: string; contact: string }
+
+/** 通知先の追加の行をそろえる（氏名か連絡先のある行だけ）。 */
+export function noticeContactsOf(value: unknown): NoticeContact[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((r) => (r && typeof r === "object" ? r as Record<string, unknown> : {}))
+    .map((r) => ({ label: str(r.label), name: str(r.name), contact: str(r.contact) }))
+    .filter((r) => r.name || r.contact);
+}
+
+/** 発注全体の欄を、テンプレートへ渡す手入力にする（値ありのものだけ）。通知先の追加は行の配列のまま。 */
+export function orderInputs(fields: FieldRow[]): Record<string, string | NoticeContact[]> {
+  const out: Record<string, string | NoticeContact[]> = {};
   for (const f of fields) {
-    if (f.conditionId !== null || f.state !== "set" || !orderFieldOf(f.key)) continue;
+    const def = f.conditionId === null ? orderFieldOf(f.key) : undefined;
+    if (!def || f.state !== "set") continue;
+    if (def.input === "contacts") {
+      const rows = noticeContactsOf(f.value);
+      if (rows.length) out[f.key] = rows;
+      continue;
+    }
     const v = str(f.value);
     if (v) out[f.key] = v;
   }
   return out;
 }
+
+/** 写しに残す発注全体の値（比べるので文字にする）。 */
+export function orderSnapshotValues(inputs: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(inputs)) {
+    if (v === null || v === undefined || v === "") continue;
+    out[k] = typeof v === "string" ? v : JSON.stringify(v);
+  }
+  return out;
+}
+
+/** 変えても補充（通知）で足りる発注全体の値：担当者・通知先・通知特約。 */
+export const NOTICE_KEYS = new Set<string>([
+  ...ORDER_FIELDS.filter((f) => f.notice).map((f) => f.key), "_ownerStaffId"
+]);
 
 export interface Blocker { conditionId: number | null; key: string; label: string; message: string }
 
@@ -295,7 +335,7 @@ export function classify(prev: OrderSnapshot | null, cur: OrderSnapshot): Classi
   for (const k of orderKeys) {
     if (str(prev.order[k]) === str(cur.order[k])) continue;
     // 担当者・通知先の変更は受注者の承諾を要しない通知（補充に数える）。
-    if (k === "NOTICE_TERMS") { noticeChanged = true; continue; }
+    if (NOTICE_KEYS.has(k)) { noticeChanged = true; continue; }
     changes.push({ conditionId: 0, key: k as LineKey, mark: "chg", old: str(prev.order[k]) });
   }
   const hasSup = supplements.length > 0 || noticeChanged;

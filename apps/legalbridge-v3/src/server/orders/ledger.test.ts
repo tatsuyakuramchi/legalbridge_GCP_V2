@@ -121,3 +121,20 @@ test("印は明細の行に付き、r7 の明細が確定・変更を出す", ()
   assert.equal(qty.mark, "chg");
   assert.equal(qty.old, "10");
 });
+
+test("担当者・通知先の変更は補充（受注者の承諾を要しない通知）。通知先の追加は行の配列のまま渡す", async () => {
+  const { orderSnapshotValues, NOTICE_KEYS } = await import("./ledger.js");
+  const contacts = [{ label: "外部ディレクター", name: "◯◯", contact: "d@example.test" }, { label: "", name: "", contact: "" }];
+  const inputs = orderInputs([{ conditionId: null, key: "notice_contacts", state: "set", value: contacts, reason: null, dueOn: null }]);
+  assert.deepEqual(inputs.notice_contacts, [contacts[0]], "空の行は落とす");
+  for (const k of ["_ownerStaffId", "VENDOR_CONTACT_NAME", "VENDOR_EMAIL", "VENDOR_CONTACT_PHONE", "NOTICE_TERMS", "notice_contacts"]) {
+    assert.ok(NOTICE_KEYS.has(k), k);
+  }
+  const prev = snapshotOf([seed()], orderSnapshotValues({ _ownerStaffId: 1, PAYMENT_DAY: "末日" }));
+  const staff = classify(prev, snapshotOf([seed()], orderSnapshotValues({ _ownerStaffId: 2, PAYMENT_DAY: "末日" })));
+  assert.equal(staff.kind, "supplement");
+  const more = classify(prev, snapshotOf([seed()], orderSnapshotValues({ _ownerStaffId: 1, PAYMENT_DAY: "末日", notice_contacts: [contacts[0]] })));
+  assert.equal(more.kind, "supplement");
+  const pay = classify(prev, snapshotOf([seed()], orderSnapshotValues({ _ownerStaffId: 2, PAYMENT_DAY: "20日" })));
+  assert.equal(pay.kind, "split", "支払日の変更は変更、担当者の変更は補充");
+});

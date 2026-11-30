@@ -6,7 +6,7 @@ import type { DocumentIssueService, DraftInput, IssuedDocument } from "../docume
 import { ConditionEventService } from "../conditions/event-service.js";
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
 import {
-  blockersOf, classify, KIND_LABEL, lineFieldOf, orderFieldOf, orderInputs, overlayLines, snapshotOf, withMarks,
+  blockersOf, classify, KIND_LABEL, lineFieldOf, orderFieldOf, orderInputs, orderSnapshotValues, overlayLines, snapshotOf, withMarks,
   type Blocker, type Classification, type FieldRow, type FieldState, type OrderSnapshot
 } from "./ledger.js";
 
@@ -84,6 +84,9 @@ export interface OrderRevision {
 export interface OrderDetail extends OrderSummary {
   agreementId: number | null;
   contactEmail: string | null;
+  matter: { id: number; title: string; matterNo: string | null } | null;
+  /** 発注者の担当者（社員）。紙の発注者欄の担当。 */
+  contactStaff: { id: number; name: string; email: string | null; department: string | null } | null;
   directorRule: string | null;
   createdAt: string;
   createdBy: string | null;
@@ -169,7 +172,7 @@ export class OrdersService {
    */
   async create(input: {
     title: string; style?: OrderStyle; counterpartyId?: number | null; matterId?: number | null;
-    agreementId?: number | null; contactEmail?: string | null; conditionIds?: number[];
+    agreementId?: number | null; contactEmail?: string | null; contactStaffId?: number | null; conditionIds?: number[];
   }, actor: string): Promise<{ id: number; orderNo: string }> {
     const title = str(input.title);
     if (!title) throw new DomainError("VALIDATION", "件名を入れてください");
@@ -179,10 +182,10 @@ export class OrdersService {
         const year = currentYearInTokyo();
         const orderNo = formatDocumentNumber(prefix, year, await nextSequence(client, prefix, year));
         const inserted = await client.query(
-          `INSERT INTO orders (order_no, title, style, counterparty_id, matter_id, agreement_id, contact_email, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+          `INSERT INTO orders (order_no, title, style, counterparty_id, matter_id, agreement_id, contact_email, contact_staff_id, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
           [orderNo, title, input.style ?? "evolving", input.counterpartyId ?? null, input.matterId ?? null,
-           input.agreementId ?? null, str(input.contactEmail), actor]);
+           input.agreementId ?? null, str(input.contactEmail), input.contactStaffId ?? null, actor]);
         const id = Number((inserted.rows[0] as { id: number }).id);
         if (input.conditionIds?.length) await this.insertLines(client, id, input.conditionIds, actor);
         await recordAudit(client, { actor, action: "order.create", targetType: "order", targetId: id,
@@ -202,11 +205,15 @@ export class OrdersService {
   async get(id: number): Promise<OrderDetail> {
     const head = await this.database.query(
       `SELECT o.*, p.id AS party_id, p.name AS party_name,
+              s.name AS staff_name, s.email AS staff_email, s.department AS staff_department,
+              m.title AS matter_title, m.matter_no,
               (SELECT count(*) FROM order_lines l WHERE l.order_id = o.id)::int AS line_count,
               (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open')::int AS open_count,
               (SELECT min(f.due_on) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open') AS next_due,
               (SELECT count(*) FROM documents d WHERE d.order_id = o.id AND d.status <> 'void')::int AS revisions
          FROM orders o LEFT JOIN parties p ON p.id = o.counterparty_id
+         LEFT JOIN staff s ON s.id = o.contact_staff_id
+         LEFT JOIN matters m ON m.id = o.matter_id
         WHERE o.id = $1`, [id]);
     const row = head.rows[0] as Row | undefined;
     if (!row) throw new DomainError("NOT_FOUND", `発注台帳 ${id} が見つかりません`);
@@ -226,6 +233,9 @@ export class OrdersService {
     return {
       ...this.summary(row),
       agreementId: int(row.agreement_id), contactEmail: str(row.contact_email), directorRule: str(row.director_rule),
+      contactStaff: row.contact_staff_id ? { id: Number(row.contact_staff_id), name: String(row.staff_name ?? ""),
+                                             email: str(row.staff_email), department: str(row.staff_department) } : null,
+      matter: row.matter_id ? { id: Number(row.matter_id), title: String(row.matter_title ?? ""), matterNo: str(row.matter_no) } : null,
       createdAt: iso(row.created_at), createdBy: str(row.created_by),
       lines: lines.rows.map((l) => ({
         conditionId: Number((l as Row).condition_id), lineNo: Number((l as Row).line_no),
@@ -271,7 +281,7 @@ export class OrdersService {
     return row;
   }
 
-  async update(id: number, input: { title?: string; style?: OrderStyle; contactEmail?: string | null;
+  async update(id: number, input: { title?: string; style?: OrderStyle; contactEmail?: string | null; contactStaffId?: number | null;
                                      directorRule?: string | null; counterpartyId?: number | null;
                                      matterId?: number | null; agreementId?: number | null }, actor: string) {
     try {
@@ -292,6 +302,7 @@ export class OrdersService {
               counterparty_id = CASE WHEN $8::boolean THEN $9 ELSE counterparty_id END,
               matter_id = CASE WHEN $10::boolean THEN $11 ELSE matter_id END,
               agreement_id = CASE WHEN $12::boolean THEN $13 ELSE agreement_id END,
+              contact_staff_id = CASE WHEN $14::boolean THEN $15 ELSE contact_staff_id END,
               updated_at = now()
             WHERE id = $1`,
           [id, str(input.title), input.style ?? null,
@@ -299,7 +310,8 @@ export class OrdersService {
            input.directorRule !== undefined, str(input.directorRule),
            input.counterpartyId !== undefined, input.counterpartyId ?? null,
            input.matterId !== undefined, input.matterId ?? null,
-           input.agreementId !== undefined, input.agreementId ?? null]);
+           input.agreementId !== undefined, input.agreementId ?? null,
+           input.contactStaffId !== undefined, input.contactStaffId ?? null]);
         await recordAudit(client, { actor, action: "order.update", targetType: "order", targetId: id, detail: input });
         return { id };
       });
@@ -592,7 +604,9 @@ export class OrdersService {
       "SELECT COALESCE(max(revision_no), 0)::int AS n FROM documents WHERE order_id = $1 AND status <> 'void'", [id]);
     const nextRevisionNo = Number((maxR.rows[0] as Row | undefined)?.n ?? 0) + 1;
     // _orderLedger：明細を条件そのもので組む（受領で立てた予定の回から組まない。documents/issue-service.ts の chosenRefs）。
-    const inputs = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...orderInputs(fields) };
+    // 発注者の担当者（社員）は _ownerStaffId で渡す（文書の担当者の選び方と同じ。STAFF_* に出る）。
+    const ledgerInputs = { ...orderInputs(fields), ...(order.contactStaff ? { _ownerStaffId: order.contactStaff.id } : {}) };
+    const inputs = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs };
     const base: DraftInput = {
       templateKey: "purchase_order", conditionIds,
       matterId: order.matterId, agreementId: order.agreementId, manualInputs: inputs
@@ -601,7 +615,7 @@ export class OrdersService {
     const seeded = conditionIds.length ? await this.documents.preview(base) : null;
     const seeds = (seeded?.lines.find((l) => l.name === "items")?.rows ?? []) as Row[];
     const lines = overlayLines(seeds, fields);
-    const cur = snapshotOf(lines, orderInputs(fields));
+    const cur = snapshotOf(lines, orderSnapshotValues(ledgerInputs));
     const cls = classify(prevSnapshot, cur);
     const marked = withMarks(lines, cls.marks);
     const draft: DraftInput = { ...base, manualInputs: { ...inputs, items: marked } };
@@ -701,6 +715,10 @@ function checkField(input: FieldInput): void {
   }
   if (input.state === "blank" && def.cls !== "optional") {
     throw new DomainError("VALIDATION", `${def.label}は空のままにできません`);
+  }
+  if ("input" in def && def.input === "contacts" && input.state === "set"
+      && input.value !== null && input.value !== undefined && !Array.isArray(input.value)) {
+    throw new DomainError("VALIDATION", `${def.label}は行（役割・氏名・連絡先）の並びで入れてください`);
   }
 }
 

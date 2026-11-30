@@ -36,12 +36,15 @@ CREATE TABLE IF NOT EXISTS v3.orders (
   -- drafting 未発行／active 発行済み・進行中／closed 支払まで済み／void 無効
   state               text NOT NULL DEFAULT 'drafting' CHECK (state IN ('drafting', 'active', 'closed', 'void')),
   contact_email       text,
+  -- 発注者の担当者（社員）。紙の発注者欄の担当（STAFF_*）と、仕様の確定・校了の通知をする人。
+  contact_staff_id    bigint REFERENCES v3.staff(id),
   director_party_id   bigint REFERENCES v3.parties(id),
   director_rule       text,
   created_at          timestamptz NOT NULL DEFAULT now(),
   created_by          text,
   updated_at          timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE v3.orders ADD COLUMN IF NOT EXISTS contact_staff_id bigint REFERENCES v3.staff(id);
 COMMENT ON TABLE v3.orders IS
   '業務委託の発注台帳（226）。台帳が正本で、発注書はその時点の写し。docs/v3-outsourcing-orders.md §4.1';
 CREATE INDEX IF NOT EXISTS orders_matter_idx ON v3.orders (matter_id);

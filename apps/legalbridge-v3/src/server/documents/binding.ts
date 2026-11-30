@@ -192,6 +192,10 @@ export function withImpliedVariables(templateKey: string, variables: TemplateVar
                    helpText: "空なら案件の件名。発注台帳から出すときは台帳の件名が入る" });
     implied.push({ name: "SPECIAL_TERMS", label: "本件業務の特約", type: "textarea", group: "I. 発注概要" });
     implied.push({ name: "REMARKS", label: "備考", type: "textarea", group: "I. 発注概要" });
+    // 受注者の担当（紙の受注者欄）。担当者マスタからは自動で入れない（legacy-variables）。台帳から手入力で渡す。
+    implied.push({ name: "VENDOR_CONTACT_NAME", label: "受注者の担当者", group: "I. 発注概要" });
+    implied.push({ name: "VENDOR_EMAIL", label: "受注者の担当者のメール", group: "I. 発注概要" });
+    implied.push({ name: "VENDOR_CONTACT_PHONE", label: "受注者の担当者の電話", group: "I. 発注概要" });
   }
   // 計算書の支払予定日。自動は 実績に立つ支払の期日 → 納品日からの既定。入金から計算書は
   // 作者の支払条件から出した日をここに入れる（下書きにも入り、決定の支払はこの日になる）。

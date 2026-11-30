@@ -95,3 +95,11 @@ test("表でまとめて保存：1 つのトランザクションで当て、通
   assert.ok(ok.db.find("BEGIN") && ok.db.find("COMMIT"));
   await assert.rejects(ok.s.setFields(1, [], null, "a"), /直した欄がありません/);
 });
+
+test("通知先の追加は行の並びで入れる", async () => {
+  const { s } = svc(head());
+  await assert.rejects(s.setField(1, { conditionId: null, key: "notice_contacts", state: "set", value: "◯◯" }, "a"), /行（役割・氏名・連絡先）の並び/);
+  const ok = svc(head());
+  await ok.s.setField(1, { conditionId: null, key: "notice_contacts", state: "set", value: [{ label: "CC", name: "法務", contact: "x@y" }] }, "a");
+  assert.equal(ok.db.all("INSERT INTO order_fields").length, 1);
+});
