@@ -41,6 +41,7 @@ import { isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } from "./settlement-docs
 import { hoursText, isTimeSettled, settleHours, timeSettlementLabel, type TimeSettlementTerms } from "../conditions/time-settlement.js";
 import { addBusinessDays } from "../core/business-days.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, taxWithRounding, type TaxRounding } from "../core/rounding.js";
+import { buildPoSheet, defaultPayDay, LAW_FREELANCE, LAW_TORITEKI } from "./po-sheet.js";
 
 type Ctx = Record<string, any>;
 
@@ -1443,6 +1444,9 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
     // 明細も手数料も無い発注書は総額を手入力する運用が残っている。
     // 行があるときだけ計算値で上書きする。
     ...(items.length || otherFees.length ? { grandTotalExTax: totals.grandTotalExTax } : {}),
+    // r7 の紙の組み立て（明細＝品目×欄、共通の条件、未定の欄の要約。docs/v3-outsourcing-orders.md §6.1）。
+    // 国内版だけ。r6 以前の本文は使わない（差しても害はない）。
+    ...(intl ? {} : { po7: po7For(items, context, manual) }),
     expensesTotalIncTax,
     expensesTotalIncTaxStr: yen(expensesTotalIncTax),
     itemsSubtotalExTaxStr: yen(totals.itemsSubtotalExTax),
@@ -1454,6 +1458,26 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
     DELIVERY_DATE: deliveryDate,
     PAYMENT_DATE: paymentDate
   };
+}
+
+/**
+ * 発注書 r7 の po7。支払日は手入力（PAYMENT_DAY）が先、無ければ相手先の法人・個人で既定
+ * （個人は翌月20日、法人は翌月末日）。適用される法令も手入力が先で、無ければ個人はフリーランス法、
+ * 法人は中小受託取引適正化法を仮に置く（相手の資本金・従業員数は台帳に無いので、法務が確かめて直す）。
+ */
+function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>) {
+  const kind = context.condition?.counterparty?.kind;
+  const text = (v: unknown) => String(v ?? "").trim();
+  return buildPoSheet(items, {
+    payDay: text(manual.PAYMENT_DAY) || defaultPayDay(kind),
+    receiptPlace: text(manual.RECEIPT_PLACE),
+    inspectionRule: text(manual.INSPECTION_RULE),
+    aiPolicy: text(manual.AI_POLICY),
+    applicableLaw: text(manual.APPLICABLE_LAW) || (text(kind) === "individual" ? LAW_FREELANCE : LAW_TORITEKI),
+    noticeNote: text(manual.NOTICE_TERMS),
+    noticeContacts: rows(manual.notice_contacts),
+    kind: text(manual.ORDER_KIND)
+  });
 }
 
 /**

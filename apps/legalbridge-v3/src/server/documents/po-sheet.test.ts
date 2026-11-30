@@ -1,0 +1,155 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { buildPoSheet, contractFormLabel, defaultPayDay, LAW_FREELANCE, LAW_TORITEKI } from "./po-sheet.js";
+import { buildTemplateContext } from "./template-context.js";
+import { renderDocumentHtml } from "./render.js";
+
+const r7 = readFileSync(new URL("../../../../../infra/v3/templates/purchase_order_r7_body.html", import.meta.url), "utf8");
+
+const study = {
+  item_name: "検討作業", payment_terms: "準委任", delivery_kind: "SERVICE", quantity: 1, unit: "式",
+  unit_price: 120000, amount_ex_tax: 120000, calc_method: "FIXED", deliverable_ownership: "発注者",
+  period_label: "役務提供期間", period_text: "2027年7月1日〜8月31日"
+};
+const card = {
+  item_name: "数字カード 表・裏", payment_terms: "請負", delivery_kind: "DELIVERABLE", quantity: 2, unit: "面",
+  unit_price: 45000, amount_ex_tax: 90000, calc_method: "FIXED", deliverable_ownership: "発注者",
+  spec: "63×88mm・4色", delivery_date: "2027-10-18"
+};
+const summary = {
+  item_name: "サマリーカード", payment_terms: "請負", delivery_kind: "DELIVERABLE", quantity: 2, unit: "面",
+  unit_price: 45000, amount_ex_tax: 90000, calc_method: "FIXED", deliverable_ownership: "発注者",
+  open: { qty: { reason: "テストプレイの結果で決まるため", due: "2027-08-31", hint: "1〜2面" },
+          spec: { reason: "テストプレイの結果で決まるため", due: "2027-08-31" } }
+};
+
+const field = (sheet: ReturnType<typeof buildPoSheet>, line: number, label: string) =>
+  sheet.lines[line].rows.flatMap((r) => [r.left, r.right]).find((f) => f && f.label === label);
+
+test("契約形態：行に無ければ約款第2条の既定（成果物の納品は請負、役務は準委任）", () => {
+  assert.equal(contractFormLabel({ payment_terms: "委任" }), "委任");
+  assert.equal(contractFormLabel({ delivery_kind: "SERVICE" }), "準委任");
+  assert.equal(contractFormLabel({ delivery_kind: "DELIVERABLE" }), "請負");
+  assert.equal(contractFormLabel({}), "請負");
+});
+
+test("支払日の既定：個人は20日、法人は末日（規則で変えられる）", () => {
+  assert.equal(defaultPayDay("individual"), "20日");
+  assert.equal(defaultPayDay("corporation"), "末日");
+  assert.equal(defaultPayDay(null), "末日");
+  assert.equal(defaultPayDay("individual", { individual: "25日" }), "25日");
+});
+
+test("明細は品目 × 欄。全品目で同じ欄は共通の条件に寄せ、原則どおりの受領・検査・支払期日は出さない", () => {
+  const sheet = buildPoSheet([study, card], { payDay: "末日" });
+  assert.deepEqual(sheet.common.map((c) => c.label), ["受領の場所", "権利の帰属"]);
+  // 契約形態は品目で違うので明細に残る
+  assert.equal(field(sheet, 0, "契約形態")?.value, "準委任");
+  assert.equal(field(sheet, 1, "契約形態")?.value, "請負");
+  // 役務は期間、請負は納期
+  assert.equal(field(sheet, 0, "役務提供期間")?.value, "2027年7月1日〜8月31日");
+  assert.equal(field(sheet, 1, "納期")?.value, "2027年10月18日");
+  // 原則どおりの欄は出さない
+  for (const label of ["受領", "検査", "支払期日"]) assert.equal(field(sheet, 1, label), undefined);
+  assert.equal(sheet.has_open, false);
+  assert.equal(sheet.kind_label, "");
+  assert.equal(sheet.subtotal, "¥ 210,000");
+});
+
+test("行に別の定めがあれば、その品目だけ受領・支払期日を明細に出す", () => {
+  const sheet = buildPoSheet([card, { ...card, item_name: "箱", payment_rule: "受領日から30日以内" }], { payDay: "末日" });
+  assert.equal(field(sheet, 0, "支払期日"), undefined);
+  assert.equal(field(sheet, 1, "支払期日")?.value, "受領日から30日以内");
+});
+
+test("未定の欄は理由と予定日つき。数量が未定なら金額は単価で算定、小計から外し、暫定版になる", () => {
+  const sheet = buildPoSheet([card, summary], { payDay: "20日" });
+  const qty = field(sheet, 1, "数量");
+  assert.equal(qty?.value, "");
+  assert.deepEqual(qty?.open, { reason: "テストプレイの結果で決まるため", due: "2027年8月31日", hint: "1〜2面" });
+  assert.equal(sheet.lines[1].amount, "単価で算定");
+  assert.equal(sheet.lines[1].amount_open, true);
+  assert.equal(sheet.subtotal, "¥ 90,000");
+  assert.equal(sheet.subtotal_label, "確定額 小計（税抜）");
+  assert.equal(sheet.kind_label, "暫定版");
+  // 理由と予定日が同じ欄は 1 行にまとめる
+  assert.deepEqual(sheet.open_summary, [{ items: "No.2 の仕様、No.2 の数量", reason: "テストプレイの結果で決まるため", due: "2027年8月31日" }]);
+});
+
+test("理由か予定日が欠けた未定は未定として扱わない（発行の側で止める）", () => {
+  const sheet = buildPoSheet([{ ...card, open: { spec: { reason: "検討中", due: "" } } }], { payDay: "末日" });
+  assert.equal(sheet.has_open, false);
+  assert.equal(field(sheet, 0, "仕様")?.value, "63×88mm・4色");
+});
+
+test("補充・変更の印：確定と変更前の値を持つ", () => {
+  const sheet = buildPoSheet([{ ...card, marks: { spec: { mark: "conf" }, due: { mark: "chg", old: "2027年10月29日" } } }],
+    { payDay: "末日", kind: "変更" });
+  assert.equal(field(sheet, 0, "仕様")?.mark_label, "確定");
+  assert.equal(field(sheet, 0, "納期")?.old, "2027年10月29日");
+  assert.equal(sheet.kind_label, "変更");
+});
+
+test("通知特約：文か通知先の追加があるときだけ", () => {
+  assert.equal(buildPoSheet([card], { payDay: "末日" }).has_notice_terms, false);
+  const sheet = buildPoSheet([card], { payDay: "末日", noticeNote: "外部ディレクターの指示は担当者が了承したものに限る",
+    noticeContacts: [{ label: "外部ディレクター", name: "山辺 透", contact: "yamabe@example.jp" }, { name: "" }] });
+  assert.equal(sheet.has_notice_terms, true);
+  assert.deepEqual(sheet.notice_contacts, [{ label: "外部ディレクター", name: "山辺 透", contact: "yamabe@example.jp" }]);
+});
+
+test("発注書の文脈：支払日と法令は手入力が先、無ければ相手先の法人・個人で決める", () => {
+  const ind = buildTemplateContext("purchase_order", { condition: { counterparty: { kind: "individual" } } }, { items: [card] });
+  assert.equal((ind.po7 as any).pay_day, "20日");
+  assert.equal((ind.po7 as any).applicable_law, LAW_FREELANCE);
+  const corp = buildTemplateContext("purchase_order", { condition: { counterparty: { kind: "corporation" } } },
+    { items: [card], PAYMENT_DAY: "25日" });
+  assert.equal((corp.po7 as any).pay_day, "25日");
+  assert.equal((corp.po7 as any).applicable_law, LAW_TORITEKI);
+  // 海外版には差さない
+  assert.equal(buildTemplateContext("intl_purchase_order", {}, { items: [card] }).po7, undefined);
+});
+
+test("r7 の本文：1 ページ目は帯と支払情報と署名、2 ページ目は品目 × 欄・未定の要約・通知特約", () => {
+  const ctx = buildTemplateContext("purchase_order", { condition: { counterparty: { kind: "corporation" } } },
+    { items: [study, summary], NOTICE_TERMS: "提出の連絡は order@example.jp を CC に" });
+  const html = renderDocumentHtml(r7, { ...ctx, VENDOR_NAME: "有限会社しずくデザイン", VENDOR_ADDRESS: "東京都台東区蔵前3-1-1",
+    INVOICE_REGISTRATION_NUMBER: "T1234567890123", ORDER_NO: "ARC-PO-2027-0012", BANK_NAME: "みなと信用金庫", BRANCH_NAME: "芝浦支店",
+    ACCOUNT_TYPE: "普通", ACCOUNT_NUMBER: "1234567", ACCOUNT_HOLDER_KANA: "ユ）シズクデザイン" }, { terms_spot_2026: "" });
+  assert.match(html, /data-layout="po-v3-2026-12r7"/);
+  assert.match(html, /<span class="r7-kind">暫定版<\/span>/);
+  assert.match(html, /当初の発注/);
+  // 共通の条件の帯：検査 → 完成の条件 → 支払方法 → 生成AI → 法令の順
+  const order = ["<th>検査</th>", "<th>完成の条件</th>", "<th>支払方法</th>", "<th>生成AIの利用</th>", "<th>適用される法令</th>"]
+    .map((t) => html.indexOf(t));
+  assert.ok(order.every((i) => i > 0) && order.every((v, i, a) => i === 0 || a[i - 1] < v), "帯の並び");
+  assert.match(html, /受領した日の属する月の翌月末日に/);
+  // 支払情報：支払日は載せない。金融機関・名義の行は 2 行分の高さ
+  assert.match(html, /<tr class="two"><th>金融機関・支店<\/th><td>みなと信用金庫　芝浦支店<\/td><\/tr>/);
+  assert.doesNotMatch(html, /<th>支払日<\/th>/);
+  // 登録番号は住所と別の行
+  assert.match(html, /<div class="r7-addr">東京都台東区蔵前3-1-1<\/div>\s*<div class="r7-sm">登録番号 T1234567890123<\/div>/);
+  // 承諾：署名日、着手による承諾の文言なし、署名で成立
+  assert.match(html, /■ 発注内容の承諾/);
+  assert.match(html, /署名日/);
+  assert.doesNotMatch(html, /着手した場合/);
+  assert.match(html, /受注者が本発注書に署名した時に成立/);
+  // 2 ページ目：未定の欄・要約・通知特約
+  assert.match(html, /<span class="r7-open">未定<\/span><span class="r7-why">（テストプレイの結果で決まるため／2027年8月31日まで。見込み 1〜2面）<\/span>/);
+  assert.match(html, /■ 定まっていない欄（明細から集めた要約）/);
+  assert.match(html, /<td class="h" colspan="2">通知特約<\/td>/);
+  assert.ok(html.indexOf("定まっていない欄（明細から集めた要約）") < html.indexOf("通知特約</td>"), "通知特約は要約の下");
+  // 1 ページ目に通知特約の ※ は出さない
+  assert.ok(html.indexOf("通知特約</td>") > html.indexOf('class="page-break"'));
+});
+
+test("r7 の本文：未定が無ければ暫定版の札・宣言・要約は出ない", () => {
+  const ctx = buildTemplateContext("purchase_order", {}, { items: [study, card] });
+  const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0013" }, { terms_spot_2026: "" });
+  assert.doesNotMatch(html, /r7-kind/);
+  assert.doesNotMatch(html, /当初の発注/);
+  assert.doesNotMatch(html, /定まっていない欄（明細から集めた要約）/);
+  assert.doesNotMatch(html, /通知特約<\/td>/);
+  assert.match(html, /（全品目に共通）/);
+});
