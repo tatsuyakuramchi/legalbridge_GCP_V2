@@ -4101,6 +4101,11 @@ export function createRoutes(database: Transactable) {
     reason: z.string().trim().max(500)
   });
   // 試算（何も変えない）と確定。確定は 1 本のトランザクションで、1 つでも断られたら何も変えない。
+  // 重複の候補（置いた作品と題名が同じ作品）。統合は作品の統合（/works/:id/merge）で行う。
+  router.get("/work-matrix/duplicates", asyncRoute(async (req, res) => {
+    const ids = String(req.query.ids ?? "").split(",").map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);
+    res.json({ groups: await workMatrix.duplicates(ids) });
+  }));
   router.post("/work-matrix/preview", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
     const b = matrixSchema.parse(req.body ?? {});
     res.json(await workMatrix.apply({ ...b, effectiveFrom: b.effectiveFrom ?? null, creditFrom: b.creditFrom ?? null }, actor(res), { dryRun: true }));

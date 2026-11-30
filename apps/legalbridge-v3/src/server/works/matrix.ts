@@ -27,6 +27,7 @@ import { readSublicenseKind, type ConditionUsageType } from "../core/condition-u
 import { upsertCredit } from "./credits.js";
 import { editionsOfWorks, publicationOuts } from "./editions.js";
 import type { FlowEdition, PubMedia } from "./pub-flow.js";
+import { titleKey, titleKeySql, type DupGroup } from "./dedupe.js";
 export { roundToMillion, sharePpmFromEffective } from "./share-math.js";
 
 export interface MatrixShare { partyId: number; partyName: string; sharePpm: number; note: string | null;
@@ -205,6 +206,35 @@ export class WorkMatrixService {
       id: Number(x.id), workCode: str(x.work_code), title: String(x.title),
       authors: (x.authors as string[] | null) ?? [], conditionCount: Number(x.condition_count ?? 0)
     }));
+  }
+
+  /**
+   * 重複の候補：置いた作品と題名（比べる形。works/dedupe.ts）が同じ作品。統合済み・終了した作品は出さない。
+   * 置いた作品どうしの重複も、置いていない作品との重複も出す。2 点以上の組だけ。
+   */
+  async duplicates(workIds: number[]): Promise<DupGroup[]> {
+    const ids = [...new Set(workIds.map(Number))].filter((n) => n > 0);
+    if (!ids.length) return [];
+    const placed = (await this.database.query(
+      "SELECT id, title FROM works WHERE id = ANY($1::bigint[])", [ids])).rows as Array<{ id: number; title: string }>;
+    const keys = [...new Set(placed.map((w) => titleKey(w.title)).filter(Boolean))];
+    if (!keys.length) return [];
+    const r = await this.database.query(
+      `SELECT w.id, w.work_code, w.title, ${titleKeySql("w.title")} AS k,
+              (SELECT count(*)::int FROM conditions c WHERE c.work_id = w.id AND c.kind = 'license'
+                  AND c.status IN ('active', 'scheduled')) AS condition_count
+         FROM works w
+        WHERE w.status <> 'archived' AND w.merged_into_id IS NULL
+          AND ${titleKeySql("w.title")} = ANY($1::text[])
+        ORDER BY w.id`, [keys]);
+    const groups = new Map<string, DupGroup>();
+    for (const x of r.rows as any[]) {
+      const g = groups.get(String(x.k)) ?? { key: String(x.k), works: [] };
+      g.works.push({ id: Number(x.id), workCode: str(x.work_code), title: String(x.title),
+                     conditionCount: Number(x.condition_count ?? 0), placed: ids.includes(Number(x.id)) });
+      groups.set(String(x.k), g);
+    }
+    return [...groups.values()].filter((g) => g.works.length > 1);
   }
 
   /** 置いた作品の表。並びは渡した順。 */

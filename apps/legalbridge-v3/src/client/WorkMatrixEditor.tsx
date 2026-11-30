@@ -5,6 +5,7 @@ import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { CONDITION_USAGE_TYPES } from "../server/core/condition-usage.js";
 import type { MatrixApplyResult, MatrixCondition, MatrixSearchHit, MatrixWork } from "../server/works/matrix.js";
 import { roundToMillion, sharePpmFromEffective } from "../server/works/share-math.js";
+import { WorkDupMerge } from "./WorkDupMerge.js";
 import { buildFlow, inPubLabel, inSources, PUB_MEDIA_LABEL, type FlowEdition } from "../server/works/pub-flow.js";
 
 /**
@@ -329,6 +330,18 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
             </div>
           )}
         </section>
+
+        {/* 重複した作品をまとめる */}
+        {works.length > 0 && (
+          <WorkDupMerge placed={placed} works={works} version={version} onPlace={place}
+            onMerged={(fromIds, intoId, message) => {
+              setPlaced((p) => { const rest = p.filter((x) => !fromIds.includes(x)); return rest.includes(intoId) ? rest : [...rest, intoId]; });
+              setCondEdits((m) => { const n = new Map(m); for (const w of works) if (fromIds.includes(w.id)) for (const c of w.conditions) n.delete(c.id); return n; });
+              setWorkEdits((m) => { const n = new Map(m); for (const id of fromIds) n.delete(id); return n; });
+              setAdds((xs) => xs.filter((x) => !fromIds.includes(x.workId)));
+              setPreview(null); setNotice(message); setVersion((v) => v + 1);
+            }} />
+        )}
 
         {/* 2. 表 */}
         {works.length > 0 && (
