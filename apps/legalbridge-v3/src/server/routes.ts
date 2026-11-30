@@ -3654,6 +3654,10 @@ export function createRoutes(database: Transactable) {
   // 作品の刊行物（版元・ISBN・刊行日・本体価格。docs/work-editions.md、infra/v3/193）。
   const workEditions = new WorkEditionService(database);
   const editionBody = z.object({
+    // 紙／電子（222）。空は紙。
+    media: z.enum(["print", "digital"]).nullable().optional(),
+    // 電子の CID（書店ごと）。渡せばこの組に入れ直す。
+    cids: z.array(z.object({ cid: z.string().trim().min(1).max(100), store: z.string().trim().max(100).nullable().optional() })).max(50).nullable().optional(),
     publisherPartyId: z.coerce.number().int().positive().nullable().optional(),
     relation: z.enum(EDITION_RELATIONS as [EditionRelation, ...EditionRelation[]]).optional(),
     isbn: z.string().max(40).nullable().optional(),
@@ -4071,6 +4075,26 @@ export function createRoutes(database: Transactable) {
       copyrightNotice: z.string().trim().min(1).max(300).optional(),
       thirdPartyRights: z.string().trim().max(600).nullable().optional()
     })).max(100),
+    // 足す条件（作品ごと）。料率・定額・卸単価のどれか。名前は空なら規則で付ける。
+    adds: z.array(z.object({
+      key: z.string().trim().min(1).max(40),
+      workId: z.coerce.number().int().positive(),
+      direction: z.enum(["in", "out"]),
+      usageType: z.enum(["in_house", "sublicense", "oem", "pub_print", "pub_digital", "pub_sub_print", "pub_sub_digital"]),
+      media: z.enum(["print", "digital"]).nullable().optional(),
+      counterpartyId: z.coerce.number().int().positive(),
+      name: z.string().trim().max(300).nullable().optional(),
+      ratePpm: z.coerce.number().int().min(0).max(1_000_000).nullable().optional(),
+      flatAmount: z.coerce.number().int().min(0).nullable().optional(),
+      unitAmount: z.coerce.number().int().min(0).nullable().optional(),
+      priceBasis: z.enum(["list", "supply", "receipts"]).nullable().optional(),
+      termStart: z.string().date().nullable().optional(),
+      termEnd: z.string().date().nullable().optional(),
+      autoRenew: z.boolean().nullable().optional(),
+      exclusivity: z.enum(["exclusive", "non_exclusive"]).nullable().optional()
+    })).max(100).default([]),
+    // 消す条件（無効化。条件明細の画面から戻せる）。
+    removes: z.array(z.object({ id: z.coerce.number().int().positive() })).max(200).default([]),
     mode: z.enum(["revise", "correct"]),
     effectiveFrom: z.string().date().nullable().optional(),
     creditFrom: z.string().date().nullable().optional(),

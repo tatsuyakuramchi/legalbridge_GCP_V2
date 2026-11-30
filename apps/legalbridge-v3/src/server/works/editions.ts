@@ -30,8 +30,18 @@ export const RELATION_OF: Record<string, EditionRelation> = {
   他社販売: "oem", "自社製造・他社販売": "oem", OEM: "oem", oem: "oem"
 };
 
+/** 刊行物の媒体（222）。空は紙（ISBN の本）。 */
+export type EditionMedia = "print" | "digital";
+export const MEDIA_LABEL: Record<EditionMedia, string> = { print: "紙", digital: "電子" };
+/** 電子書籍の配信コード（CID）。書店ごとに違う。 */
+export interface EditionCid { cid: string; store: string | null }
+
 export interface Edition {
   id: number; workId: number;
+  /** 紙／電子（222）。列の無い DB や空は紙。 */
+  media: EditionMedia;
+  /** 電子の刊行物の CID（書店ごと）。 */
+  cids: EditionCid[];
   publisherPartyId: number | null; publisherName: string | null;
   relation: EditionRelation; relationLabel: string;
   isbn: string | null; editionTitle: string | null; publishedOn: string | null; listPrice: number | null;
@@ -42,6 +52,9 @@ export interface Edition {
 }
 
 export interface EditionInput {
+  media?: EditionMedia | null;
+  /** 渡せば、この刊行物の CID をこの組に入れ直す（電子のとき）。 */
+  cids?: Array<{ cid: string; store?: string | null }> | null;
   publisherPartyId?: number | null;
   relation?: EditionRelation;
   isbn?: string | null;
@@ -83,18 +96,25 @@ export function normalizeProductCode(value: string | null | undefined, what = "I
 }
 
 /** 刊行物の確かめてほしいこと（純粋関数）。 */
-export function editionWarnings(e: Pick<Edition, "relation" | "publisherPartyId" | "outConditionId" | "isbn">): string[] {
+export function editionWarnings(e: Pick<Edition, "relation" | "publisherPartyId" | "outConditionId" | "isbn"> & { media?: EditionMedia; cids?: EditionCid[] }): string[] {
   const out: string[] = [];
+  const digital = e.media === "digital";
   if (e.relation === "sublicense" && !e.outConditionId) out.push("再許諾なのに版元・販売元との条件（OUT）がありません。入金があっても作者への払いに繋がりません");
   if (e.relation === "oem" && !e.outConditionId) out.push("他社販売なのに販売元との OEM の条件（OUT）がありません。入金があっても作者への払いに繋がりません");
   if (e.relation !== "own" && !e.publisherPartyId) out.push("版元（取引先）が空です");
-  if (!e.isbn) out.push("ISBN／JAN がありません（売上・製造の報告をコードで当てられません）");
+  // 電子は CID（書店ごと）で売上を当てる。ISBN は無くてよい。
+  if (digital) { if (!e.isbn && !(e.cids ?? []).length) out.push("CID がありません（電子書籍の売上を刊行物に当てられません）"); }
+  else if (!e.isbn) out.push("ISBN／JAN がありません（売上・製造の報告をコードで当てられません）");
   return out;
 }
 
 const SELECT = `
   SELECT e.id, e.work_id, e.publisher_party_id, p.name AS publisher_name, e.relation, e.isbn, e.edition_title,
-         e.published_on, e.list_price, e.out_condition_id, oc.condition_no AS out_no, oc.rate_ppm AS out_rate_ppm, e.notes
+         e.published_on, e.list_price, e.out_condition_id, oc.condition_no AS out_no, oc.rate_ppm AS out_rate_ppm, e.notes,
+         -- 媒体と CID（222）。列が無い DB でも落ちないよう、行ごと JSON で読む。
+         to_jsonb(e) ->> 'media' AS media,
+         (SELECT json_agg(json_build_object('cid', k.cid, 'store', to_jsonb(k) ->> 'store') ORDER BY k.cid)
+            FROM ebook_work_codes k WHERE (to_jsonb(k) ->> 'edition_id')::bigint = e.id) AS cids
     FROM work_editions e
     LEFT JOIN parties p ON p.id = e.publisher_party_id
     LEFT JOIN conditions oc ON oc.id = e.out_condition_id`;
@@ -103,6 +123,8 @@ const toEdition = (r: Record<string, any>): Edition => {
   const relation = (EDITION_RELATIONS as string[]).includes(String(r.relation)) ? r.relation as EditionRelation : "sublicense";
   const base = {
     id: Number(r.id), workId: Number(r.work_id),
+    media: (r.media === "digital" ? "digital" : "print") as EditionMedia,
+    cids: (Array.isArray(r.cids) ? r.cids : []).map((c: any) => ({ cid: String(c.cid), store: str(c.store) })),
     publisherPartyId: int(r.publisher_party_id), publisherName: str(r.publisher_name),
     relation, relationLabel: RELATION_LABEL[relation],
     isbn: str(r.isbn), editionTitle: str(r.edition_title),
@@ -155,6 +177,7 @@ export class WorkEditionService {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
       [workId, v.publisherPartyId, v.relation, v.isbn, v.editionTitle, v.publishedOn, v.listPrice, v.outConditionId, v.notes, actor]);
     const id = Number((r.rows[0] as { id: number }).id);
+    await this.writeMediaAndCids(client, id, workId, v.media, input.cids ?? null);
     await recordAudit(client, { actor, action: "work_edition.create", targetType: "work", targetId: workId, detail: { editionId: id, ...v } });
     return this.get(client, id);
   }
@@ -164,6 +187,7 @@ export class WorkEditionService {
       return await inTransaction(this.database as Transactable, async (client) => {
         const cur = await this.get(client, id);
         const merged: EditionInput = {
+          media: cur.media,
           publisherPartyId: cur.publisherPartyId, relation: cur.relation, isbn: cur.isbn, editionTitle: cur.editionTitle,
           publishedOn: cur.publishedOn, listPrice: cur.listPrice, outConditionId: cur.outConditionId, notes: cur.notes,
           ...Object.fromEntries(Object.entries(patch).filter(([, x]) => x !== undefined))
@@ -175,6 +199,7 @@ export class WorkEditionService {
           `UPDATE work_editions SET publisher_party_id = $2, relation = $3, isbn = $4, edition_title = $5, published_on = $6,
                   list_price = $7, out_condition_id = $8, notes = $9, updated_at = now() WHERE id = $1`,
           [id, v.publisherPartyId, v.relation, v.isbn, v.editionTitle, v.publishedOn, v.listPrice, v.outConditionId, v.notes]);
+        await this.writeMediaAndCids(client, id, cur.workId, v.media, patch.cids === undefined ? null : patch.cids ?? []);
         await recordAudit(client, { actor, action: "work_edition.update", targetType: "work", targetId: cur.workId, detail: { editionId: id, ...v } });
         return this.get(client, id);
       });
@@ -193,6 +218,39 @@ export class WorkEditionService {
     } catch (error) { throw translate(error); }
   }
 
+  /**
+   * 媒体と CID を書く（222）。列が無い DB では、紙のまま・CID 無しなら黙って通し、電子・CID を入れようとしたら断る。
+   * cids が null なら CID は触らない。配列なら、この刊行物の CID をその組に入れ直す（外した CID は作品の当て先として残す）。
+   */
+  private async writeMediaAndCids(client: Queryable, id: number, workId: number, media: EditionMedia,
+                                  cids: Array<{ cid: string; store?: string | null }> | null) {
+    const ready = await hasEditionMediaColumns(client);
+    if (!ready) {
+      if (media === "digital" || (cids ?? []).length) {
+        throw new DomainError("VALIDATION", "電子の刊行物・CID はまだ使えません（データベースの更新 222 が当たっていません）");
+      }
+      return;
+    }
+    await client.query("UPDATE work_editions SET media = $2 WHERE id = $1", [id, media === "digital" ? "digital" : null]);
+    if (cids === null) return;
+    const list = normalizeCids(cids);
+    for (const c of list) {
+      const other = (await client.query(
+        `SELECT k.work_id, w.title FROM ebook_work_codes k JOIN works w ON w.id = k.work_id WHERE k.cid = $1`, [c.cid])).rows[0] as any;
+      if (other && Number(other.work_id) !== workId) {
+        throw new DomainError("CONFLICT", `CID ${c.cid} は「${other.title}」に登録済みです`);
+      }
+    }
+    await client.query(
+      "UPDATE ebook_work_codes SET edition_id = NULL WHERE edition_id = $1 AND NOT (cid = ANY($2::text[]))", [id, list.map((c) => c.cid)]);
+    for (const c of list) {
+      await client.query(
+        `INSERT INTO ebook_work_codes (cid, work_id, edition_id, store) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (cid) DO UPDATE SET edition_id = EXCLUDED.edition_id, store = EXCLUDED.store, work_id = EXCLUDED.work_id`,
+        [c.cid, workId, id, c.store]);
+    }
+  }
+
   private async get(q: Queryable, id: number): Promise<Edition> {
     const r = await q.query(`${SELECT} WHERE e.id = $1 AND e.status = 'active'`, [id]);
     if (!r.rows[0]) throw new DomainError("NOT_FOUND", `刊行物 ${id} が見つかりません`);
@@ -200,6 +258,7 @@ export class WorkEditionService {
   }
 
   private async validate(q: Queryable, workId: number, input: EditionInput, selfId: number | null) {
+    const media: EditionMedia = input.media === "digital" ? "digital" : "print";
     const relation = input.relation ?? (input.publisherPartyId ? "sublicense" : "own");
     if (!EDITION_RELATIONS.includes(relation)) throw new DomainError("VALIDATION", "関係は 自社／グループ会社／再許諾／他社販売 のどれかです");
     const isbn = normalizeProductCode(input.isbn);
@@ -228,6 +287,15 @@ export class WorkEditionService {
       if (publisherPartyId && Number(c.counterparty_id) !== publisherPartyId) {
         throw new DomainError("VALIDATION", `${c.condition_no ?? `#${outConditionId}`} は版元との条件ではありません（相手先が違います）`);
       }
+      // 出版の再許諾は紙・電子で条件を分ける。媒体の違う条件を指すと、入金から作者の紙・電子を取り違える。
+      if (relation === "sublicense") {
+        const sc = (await q.query(
+          "SELECT code FROM condition_scopes WHERE condition_id = $1 AND scope_type = 'media' ORDER BY sort_order LIMIT 1", [outConditionId])).rows[0] as { code?: string } | undefined;
+        const condMedia = sc?.code === "digital" ? "digital" : sc?.code ? "print" : null;
+        if (condMedia && condMedia !== media) {
+          throw new DomainError("VALIDATION", `${c.condition_no ?? `#${outConditionId}`} は${condMedia === "digital" ? "電子" : "紙"}の条件です（この刊行物は${media === "digital" ? "電子" : "紙"}）`);
+        }
+      }
     }
     if (isbn) {
       const d = (await q.query(
@@ -240,9 +308,22 @@ export class WorkEditionService {
     const publishedOn = input.publishedOn ? String(input.publishedOn).slice(0, 10) : null;
     if (publishedOn && !/^\d{4}-\d{2}-\d{2}$/.test(publishedOn)) throw new DomainError("VALIDATION", "刊行日は 2026-10-01 の形で入れてください");
     return {
-      publisherPartyId, relation, isbn, outConditionId, listPrice, publishedOn,
+      media, publisherPartyId, relation, isbn, outConditionId, listPrice, publishedOn,
       editionTitle: String(input.editionTitle ?? "").trim() || null, notes: String(input.notes ?? "").trim() || null
     };
+  }
+}
+
+/** いくつもの作品の刊行物（まとめて直すの「出版の流れ」）。193 の前の DB では空。 */
+export async function editionsOfWorks(q: Queryable, workIds: number[]): Promise<Edition[]> {
+  if (!workIds.length) return [];
+  try {
+    const r = await q.query(
+      `${SELECT} WHERE e.work_id = ANY($1::bigint[]) AND e.status = 'active' ORDER BY e.work_id, e.published_on NULLS LAST, e.id`, [workIds]);
+    return (r.rows as Array<Record<string, any>>).map(toEdition);
+  } catch (error) {
+    if (isMissingTable(error)) return [];
+    throw translate(error);
   }
 }
 
@@ -289,8 +370,11 @@ export async function publicationOuts(q: Queryable, workIds?: number[]): Promise
   try {
     const r = await q.query(
       `SELECT oc.id,
-              (SELECT sc.code FROM condition_scopes sc WHERE sc.condition_id = oc.id AND sc.scope_type = 'media'
-                ORDER BY sc.sort_order LIMIT 1) AS media
+              COALESCE((SELECT sc.code FROM condition_scopes sc WHERE sc.condition_id = oc.id AND sc.scope_type = 'media'
+                         ORDER BY sc.sort_order LIMIT 1),
+                       -- 条件に媒体の範囲が無ければ、根拠にしている刊行物の媒体（222）。
+                       (SELECT to_jsonb(e2) ->> 'media' FROM work_editions e2
+                         WHERE e2.out_condition_id = oc.id AND e2.status = 'active' LIMIT 1)) AS media
          FROM conditions oc
         WHERE oc.direction = 'out' AND oc.usage_type = 'sublicense'
           ${workIds ? "AND oc.work_id = ANY($1::bigint[])" : ""}
@@ -324,4 +408,25 @@ export async function editionsWithoutOut(q: Queryable): Promise<Array<Edition & 
     if (isMissingTable(error)) return [];
     throw translate(error);
   }
+}
+
+/** CID の入力をそろえる（純粋関数）。空白・全角を落とし、空と重複は外す。 */
+export function normalizeCids(cids: Array<{ cid: string; store?: string | null }>): EditionCid[] {
+  const out: EditionCid[] = [];
+  for (const c of cids) {
+    const cid = String(c.cid ?? "").normalize("NFKC").replace(/\s+/g, "");
+    if (!cid || out.some((x) => x.cid === cid)) continue;
+    if (cid.length > 100) throw new DomainError("VALIDATION", `CID が長すぎます（${cid.slice(0, 20)}…）`);
+    out.push({ cid, store: String(c.store ?? "").trim() || null });
+  }
+  return out;
+}
+
+/** 222（刊行物の媒体・CID の刊行物）が当たっているか。 */
+export async function hasEditionMediaColumns(q: Queryable): Promise<boolean> {
+  const r = await q.query(
+    `SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE table_schema = 'v3' AND ((table_name = 'work_editions' AND column_name = 'media')
+                                  OR (table_name = 'ebook_work_codes' AND column_name = 'edition_id'))`).catch(() => ({ rows: [{ n: 0 }] }));
+  return Number((r.rows[0] as { n?: number } | undefined)?.n ?? 0) >= 2;
 }

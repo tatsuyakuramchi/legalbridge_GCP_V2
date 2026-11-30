@@ -5,6 +5,7 @@ import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { CONDITION_USAGE_TYPES } from "../server/core/condition-usage.js";
 import type { MatrixApplyResult, MatrixCondition, MatrixSearchHit, MatrixWork } from "../server/works/matrix.js";
 import { roundToMillion, sharePpmFromEffective } from "../server/works/share-math.js";
+import { buildFlow, inPubLabel, inSources, PUB_MEDIA_LABEL, type FlowEdition } from "../server/works/pub-flow.js";
 
 /**
  * 作品の条件をまとめて直す（作品の画面の「まとめて直す」）。サーバは works/matrix.ts。
@@ -43,6 +44,42 @@ const fromMinor = (v: number | null | undefined, currency: string) => (v === nul
 const DISTRIBUTION_LABEL: Record<Distribution, string> = { representative: "許諾者から分配", direct: "当社から直接分配" };
 export const distOf = (v: string | null | undefined): Distribution => (v === "representative" ? "representative" : "direct");
 interface WorkEdit { copyrightNotice?: string; thirdPartyRights?: string | null }
+/** 足す条件の取引モデル（OUT の出版の許諾は、再許諾＋媒体）。 */
+type AddKind = "pub_print" | "pub_digital" | "pub_sub_print" | "pub_sub_digital" | "in_house" | "sublicense" | "oem"
+  | "out_pub_print" | "out_pub_digital";
+const ADD_KINDS: Record<"in" | "out", Array<{ value: AddKind; label: string }>> = {
+  in: [
+    { value: "pub_print", label: "出版（紙）" }, { value: "pub_digital", label: "出版（電子）" },
+    { value: "pub_sub_print", label: "再許諾（紙）" }, { value: "pub_sub_digital", label: "再許諾（電子）" },
+    { value: "in_house", label: "自社製造・自社販売" }, { value: "sublicense", label: "再許諾（ゲーム等）" }, { value: "oem", label: "自社製造・他社販売" }
+  ],
+  out: [
+    { value: "out_pub_print", label: "出版の許諾（紙）" }, { value: "out_pub_digital", label: "出版の許諾（電子）" },
+    { value: "sublicense", label: "再許諾（翻訳・ゲーム等）" }, { value: "oem", label: "自社製造・他社販売" }
+  ]
+};
+interface AddDraft {
+  key: string; workId: number; direction: "in" | "out"; kind: AddKind;
+  counterpartyId: number | null; counterpartyName: string | null;
+  amountKind: "rate" | "flat" | "unit"; amount: string;
+  basis: "" | "list" | "supply" | "receipts";
+  termStart: string; termEnd: string; autoRenew: boolean; exclusivity: "" | "exclusive" | "non_exclusive";
+}
+/** 足す条件 → 送る形（純粋関数）。金額は 料率（%）／定額・卸単価（円）。 */
+export function addPayload(d: AddDraft) {
+  const usageType = d.kind === "out_pub_print" || d.kind === "out_pub_digital" ? "sublicense" : d.kind;
+  const media = d.kind === "out_pub_print" ? "print" : d.kind === "out_pub_digital" ? "digital" : null;
+  const n = Number(String(d.amount).replace(/[,，%％円¥\s]/g, ""));
+  const amount = Number.isFinite(n) && String(d.amount).trim() !== "" ? n : null;
+  return {
+    key: d.key, workId: d.workId, direction: d.direction, usageType, media, counterpartyId: d.counterpartyId,
+    ratePpm: d.amountKind === "rate" && amount !== null ? Math.round(amount * 10_000) : null,
+    flatAmount: d.amountKind === "flat" && amount !== null ? Math.round(amount) : null,
+    unitAmount: d.amountKind === "unit" && amount !== null ? Math.round(amount) : null,
+    priceBasis: d.basis || null, termStart: d.termStart || null, termEnd: d.termEnd || null,
+    autoRenew: d.autoRenew, exclusivity: d.exclusivity || null
+  };
+}
 type Cell = { kind: "work"; id: number; field: "copyrightNotice" | "thirdPartyRights" }
   | { kind: "cond"; id: number; field: "name" | "ratePpm" | "shares" | "amount" | "mgag" | "term" | "excl" };
 
@@ -81,6 +118,9 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
   const [works, setWorks] = useState<MatrixWork[]>([]);
   const [condEdits, setCondEdits] = useState<Map<number, CondEdit>>(new Map());
   const [workEdits, setWorkEdits] = useState<Map<number, WorkEdit>>(new Map());
+  /** 足す条件・消す条件（まとめて変更で一緒に当てる）。 */
+  const [adds, setAdds] = useState<AddDraft[]>([]);
+  const [removes, setRemoves] = useState<Set<number>>(new Set());
   const [cell, setCell] = useState<Cell | null>(null);
   const [mode, setMode] = useState<"revise" | "correct">("revise");
   const [effectiveFrom, setEffectiveFrom] = useState("");
@@ -150,7 +190,18 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
     other: changes.conditions.filter((x) => ECON_KEYS.some((k) => x.edit[k] !== undefined)).length,
     credit: changes.works.length
   };
-  const total = counts.name + counts.rate + counts.shares + counts.other + counts.credit;
+  const total = counts.name + counts.rate + counts.shares + counts.other + counts.credit + adds.length + removes.size;
+  const newAdd = (workId: number): AddDraft => ({
+    key: `n${Date.now()}${Math.random().toString(36).slice(2, 6)}`, workId, direction: "in", kind: "pub_print",
+    counterpartyId: null, counterpartyName: null, amountKind: "rate", amount: "", basis: "", termStart: "", termEnd: "",
+    autoRenew: false, exclusivity: ""
+  });
+  const setAdd = (key: string, patch: Partial<AddDraft>) => { setAdds((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x))); setPreview(null); };
+  const toggleRemove = (id: number) => {
+    setRemoves((r) => { const n = new Set(r); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+    setCondEdits((m) => { const n = new Map(m); n.delete(id); return n; });
+    setPreview(null);
+  };
   const touchesEconomics = counts.rate + counts.shares + counts.other > 0;
 
   const setCond = (id: number, patch: CondEdit) => {
@@ -175,6 +226,8 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
     if (w) {
       setCondEdits((m) => { const n = new Map(m); for (const c of w.conditions) n.delete(c.id); return n; });
       setWorkEdits((m) => { const n = new Map(m); n.delete(id); return n; });
+      setAdds((xs) => xs.filter((x) => x.workId !== id));
+      setRemoves((r) => { const n = new Set(r); for (const c of w.conditions) n.delete(c.id); return n; });
     }
   };
 
@@ -192,6 +245,13 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
   }, [conds, condEdits]);
 
   async function run(dry: boolean) {
+    // 足す条件は相手先と金額が要る（送る前に言う。サーバの入力の形の誤りより分かりやすく）。
+    const lacking = adds.find((a) => !a.counterpartyId || !String(a.amount).trim());
+    if (lacking) {
+      const title = workById.get(lacking.workId)?.title ?? "作品";
+      setError(`「${title}」に足す条件の${!lacking.counterpartyId ? "相手先" : "料率・金額"}を入れてください`);
+      return;
+    }
     setBusy(true); setError(null); setNotice(null);
     const body = {
       conditions: changes.conditions.map((x) => ({
@@ -199,14 +259,17 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
         ...(x.edit.shares ? { shares: x.edit.shares.map((s) => ({ partyId: s.partyId, sharePpm: s.sharePpm, note: s.note })) } : {})
       })),
       works: changes.works.map((x) => ({ id: x.id, ...x.edit })),
+      adds: adds.map(addPayload), removes: [...removes].map((id) => ({ id })),
       mode, effectiveFrom: effectiveFrom || null, creditFrom: creditFrom || null, reason: reason.trim()
     };
     try {
       const r = await api.post<MatrixApplyResult>(dry ? "/work-matrix/preview" : "/work-matrix/apply", body);
       if (dry || !r.applied) { setPreview(r); return; }
       const revised = r.items.filter((i) => i.revisedTo).length;
-      setNotice(`まとめて変更しました（${r.items.length} 件${revised ? `・改訂 ${revised} 本` : ""}）`);
-      setCondEdits(new Map()); setWorkEdits(new Map()); setPreview(null); setCell(null);
+      const added = r.items.filter((i) => i.target === "add").length;
+      const removed = r.items.filter((i) => i.target === "remove").length;
+      setNotice(`まとめて変更しました（${r.items.length} 件${revised ? `・改訂 ${revised} 本` : ""}${added ? `・追加 ${added} 本` : ""}${removed ? `・削除 ${removed} 本` : ""}）`);
+      setCondEdits(new Map()); setWorkEdits(new Map()); setAdds([]); setRemoves(new Set()); setPreview(null); setCell(null);
       setVersion((v) => v + 1);
     } catch (e) { setError((e as ApiError).message); }
     finally { setBusy(false); }
@@ -247,7 +310,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
               <button className="btn btn-sm" onClick={() => setPlaced((p) => [...p, ...hits.map((h) => h.id).filter((id) => !p.includes(id))])}>
                 表示中をすべて置く（{hits.length}）</button>
             )}
-            {placed.length > 0 && <button className="btn btn-sm" onClick={() => { setPlaced([]); setCondEdits(new Map()); setWorkEdits(new Map()); }}>表を空にする</button>}
+            {placed.length > 0 && <button className="btn btn-sm" onClick={() => { setPlaced([]); setCondEdits(new Map()); setWorkEdits(new Map()); setAdds([]); setRemoves(new Set()); }}>表を空にする</button>}
           </div>
           {hits && (
             <div className="mx-hits">
@@ -317,6 +380,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                             </div>
                           </td>
                         </tr>
+                        {dir === "both" && <PubFlow work={w} onOpenCondition={onOpenCondition} />}
                         {!w.conditions.filter(dirOk).length && <tr><td colSpan={10} className="faint">{dir === "both" ? "ライセンスの条件明細がありません" : `${dir === "in" ? "IN" : "OUT"} の条件明細がありません`}</td></tr>}
                         {w.conditions.filter(dirOk).map((c) => {
                           const e = condEdits.get(c.id) ?? {};
@@ -324,7 +388,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                           const sharesEditable = rateEditable && c.direction === "in";
                           const nowShares = e.shares ?? c.shares;
                           return (
-                            <tr key={c.id}>
+                            <tr key={c.id} className={removes.has(c.id) ? "mx-removed" : undefined}>
                               <td className="code">
                                 {onOpenCondition ? <button className="linky code" onClick={() => onOpenCondition(c.id)}>{c.conditionNo ?? `#${c.id}`}</button> : c.conditionNo}
                                 {c.status === "scheduled" && <div><span className="tag">予約 {c.effectiveFrom}</span></div>}
@@ -337,8 +401,12 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                                 editor: () => <TextEditor initial={e.name ?? c.name} width={300}
                                   onDone={(v) => { if (v !== null && v.trim()) setCond(c.id, { name: v.trim() }); setCell(null); }} />
                               })}</td>
-                              <td><span className={`tag ${c.direction === "in" ? "in" : "out"}`}>{c.direction === "in" ? "IN" : "OUT"}</span> {USAGE_LABEL[c.usageType ?? ""] ?? "—"}
-                                {c.counterpartyName && <div className="faint">{c.counterpartyName}</div>}</td>
+                              <td><span className={`tag ${c.direction === "in" ? "in" : "out"}`}>{c.direction === "in" ? "IN" : "OUT"}</span> {usageText(c, w.editions)}
+                                {c.counterpartyName && <div className="faint">{c.counterpartyName}</div>}
+                                {c.direction === "in" && (() => {
+                                  const from = inSources(c.usageType, w.editions, w.conditions);
+                                  return from.length ? <div className="faint mx-from">← {from.join("・")} から入る分</div> : null;
+                                })()}</td>
                               <td className="num">{rateEditable ? shown({
                                 open: isOpen({ kind: "cond", id: c.id, field: "ratePpm" }), mono: true,
                                 changed: e.ratePpm !== undefined && e.ratePpm !== c.ratePpm, old: pct(c.ratePpm), now: pct(e.ratePpm ?? c.ratePpm),
@@ -409,10 +477,20 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                                   distribution={e.distribution ?? distOf(c.distribution)}
                                   onDone={(list, ids, dist) => { if (list) for (const id of ids) setCond(id, { shares: list, distribution: dist }); setCell(null); }} />
                               }) : <span className="faint">{c.shares.length ? withDist(c.shares, distOf(c.distribution), c.ratePpm) : "—"}</span>}</td>
-                              <td>{c.hasDocument && <span className="tag ok">文書あり</span>}{c.hasEvents && <span className="tag">実績あり</span>}{c.hasPayment && <span className="tag warn">支払あり</span>}</td>
+                              <td>{c.hasDocument && <span className="tag ok">文書あり</span>}{c.hasEvents && <span className="tag">実績あり</span>}{c.hasPayment && <span className="tag warn">支払あり</span>}
+                                <div><button className="linky mx-del" onClick={() => toggleRemove(c.id)}
+                                  title={removes.has(c.id) ? "削除をやめる" : "この条件を削除する（無効化。条件明細の画面から戻せる）"}>
+                                  {removes.has(c.id) ? "削除をやめる" : "削除"}</button></div></td>
                             </tr>
                           );
                         })}
+                        {adds.filter((a) => a.workId === w.id).map((a) => (
+                          <AddRow key={a.key} draft={a} onChange={(patch) => setAdd(a.key, patch)}
+                                  onCancel={() => { setAdds((xs) => xs.filter((x) => x.key !== a.key)); setPreview(null); }} />
+                        ))}
+                        <tr className="mx-addline"><td colSpan={10}>
+                          <button className="linky" onClick={() => { setAdds((xs) => [...xs, newAdd(w.id)]); setPreview(null); }}>＋ この作品に条件を足す</button>
+                        </td></tr>
                       </Fragment>
                     );
                   })}
@@ -459,12 +537,15 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
               <thead><tr><th>対象</th><th>直すもの</th><th>結果</th></tr></thead>
               <tbody>
                 {preview.items.map((i) => (
-                  <tr key={`${i.target}-${i.id}`}>
+                  <tr key={`${i.target}-${i.key ?? i.id}`}>
                     <td>{i.label}</td><td>{i.what.join("・")}</td>
                     <td>{i.ok
                       ? (i.revisedTo
                           ? <>新しい版 <span className="code">{i.revisedTo.conditionNo}</span>（{i.revisedTo.status === "scheduled" ? `${i.revisedTo.effectiveFrom} から` : "今日から"}）</>
-                          : i.target === "work" ? <>クレジット表記の履歴に {creditFrom || "今日"} の行を足す</> : <>その場で直す</>)
+                          : i.target === "work" ? <>クレジット表記の履歴に {creditFrom || "今日"} の行を足す</>
+                          : i.target === "add" ? <>新しく作る{i.message ? `（${i.message}）` : ""}</>
+                          : i.target === "remove" ? <>無効にする（条件明細の画面から戻せる）{i.message ? `。${i.message}` : ""}</>
+                          : <>その場で直す</>)
                       : <span style={{ color: "var(--out)" }}>{i.message}</span>}</td>
                   </tr>
                 ))}
@@ -478,7 +559,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
       {works.length > 0 && (
         <div className="mx-bar">
           <b>変更 {total} か所</b>
-          <span className="faint">（料率 {counts.rate}・単価／定額／MG・AG／期間／独占 {counts.other}・取り分と分配 {counts.shares}・取引モデル名 {counts.name}・クレジット {counts.credit}）</span>
+          <span className="faint">（料率 {counts.rate}・単価／定額／MG・AG／期間／独占 {counts.other}・取り分と分配 {counts.shares}・取引モデル名 {counts.name}・クレジット {counts.credit}・追加 {adds.length}・削除 {removes.size}）</span>
           {touchesEconomics && (
             <label className="row" style={{ gap: 6 }}>条件の値の当て方
               <select value={mode} onChange={(e) => { setMode(e.target.value as "revise" | "correct"); setPreview(null); }} aria-label="当て方">
@@ -673,6 +754,139 @@ export function SharesEditor({ cond, initial, conds, ratePpm, distribution, onDo
         <button className="btn btn-sm" onClick={() => onDone(null, [], dist)}>やめる</button>
       </div>
     </div>
+  );
+}
+
+/** 足す条件の行（表の中の入力行）。 */
+function AddRow({ draft: d, onChange, onCancel }: { draft: AddDraft; onChange: (patch: Partial<AddDraft>) => void; onCancel: () => void }) {
+  const pub = d.kind.startsWith("pub_") || d.kind.startsWith("out_pub_");
+  return (
+    <tr className="mx-new">
+      <td><span className="tag ok">追加</span><div><button className="linky" onClick={onCancel}>やめる</button></div></td>
+      <td className="faint">名前は規則で付く（作品名｜取引モデル）</td>
+      <td>
+        <select value={d.direction} aria-label="向き" onChange={(e) => {
+          const direction = e.target.value as "in" | "out";
+          onChange({ direction, kind: ADD_KINDS[direction][0]!.value });
+        }}>
+          <option value="in">IN（作者などから取得）</option><option value="out">OUT（許諾先・販売先）</option>
+        </select>
+        <select value={d.kind} aria-label="取引モデル" onChange={(e) => onChange({ kind: e.target.value as AddKind })}>
+          {ADD_KINDS[d.direction].map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+        </select>
+        <div style={{ minWidth: 200 }}>
+          <SearchSelect value={d.counterpartyId ? String(d.counterpartyId) : ""} valueLabel={d.counterpartyName} search={searchParties}
+                        placeholder={d.direction === "in" ? "作者・権利者を探す" : "許諾先・版元を探す"}
+                        onChange={(v, o) => onChange({ counterpartyId: v ? Number(v) : null, counterpartyName: o?.label ?? null })} />
+        </div>
+      </td>
+      <td className="num">
+        <select value={d.amountKind} aria-label="金額の種類" onChange={(e) => onChange({ amountKind: e.target.value as AddDraft["amountKind"] })}>
+          <option value="rate">料率</option><option value="flat">定額</option><option value="unit">卸単価</option>
+        </select>
+        <input value={d.amount} style={{ width: 72 }} aria-label="金額" placeholder={d.amountKind === "rate" ? "10" : "100000"}
+               onChange={(e) => onChange({ amount: e.target.value })} />{d.amountKind === "rate" ? "%" : "円"}
+      </td>
+      <td>{pub ? (
+        <select value={d.basis} aria-label="算定の基礎" onChange={(e) => onChange({ basis: e.target.value as AddDraft["basis"] })}>
+          <option value="">（既定）</option><option value="list">定価・本体価格</option><option value="supply">卸価格</option><option value="receipts">受領額</option>
+        </select>) : <span className="faint">—</span>}</td>
+      <td className="faint">—</td>
+      <td>
+        <input type="date" value={d.termStart} aria-label="開始日" onChange={(e) => onChange({ termStart: e.target.value })} />
+        〜<input type="date" value={d.termEnd} aria-label="終了日" onChange={(e) => onChange({ termEnd: e.target.value })} />
+        <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={d.autoRenew} onChange={(e) => onChange({ autoRenew: e.target.checked })} />自動更新</label>
+      </td>
+      <td>
+        <select value={d.exclusivity} aria-label="独占性" onChange={(e) => onChange({ exclusivity: e.target.value as AddDraft["exclusivity"] })}>
+          <option value="">—</option><option value="exclusive">独占</option><option value="non_exclusive">非独占</option>
+        </select>
+      </td>
+      <td className="faint">足したあとで直せる</td>
+      <td />
+    </tr>
+  );
+}
+
+/**
+ * 利用区分の呼び名。作者との条件（IN）の出版（紙・電子）は刊行物から「自社出版／出版の許諾」に呼び分け、
+ * 版元との出版の再許諾（OUT）は「出版の許諾（紙／電子）」と呼ぶ（works/pub-flow.ts）。
+ */
+function usageText(c: MatrixCondition, editions: FlowEdition[]): string {
+  if (c.direction === "in") return inPubLabel(c.usageType, editions) ?? USAGE_LABEL[c.usageType ?? ""] ?? "—";
+  if (c.pubMedia) return `出版の許諾（${PUB_MEDIA_LABEL[c.pubMedia]}）`;
+  return USAGE_LABEL[c.usageType ?? ""] ?? "—";
+}
+
+const RELATION_TEXT: Record<string, string> = { own: "自社", group: "グループ会社（料率なし）", sublicense: "許諾", oem: "他社販売" };
+
+/**
+ * 作品の出版の流れ（媒体ごとに 刊行物 → 許諾先との条件（OUT） → 作者との条件（IN））。
+ * 作者との条件だけを並べると「当社が出版している」ように見えるので、どこから入ってどこへ払うかを並べて見せる。
+ */
+function PubFlow({ work, onOpenCondition }: { work: MatrixWork; onOpenCondition?: (id: number) => void }) {
+  const [open, setOpen] = useState(true);
+  const lanes = buildFlow(work.editions ?? [], work.conditions);
+  if (!lanes.length) return null;
+  const byId = new Map(work.conditions.map((c) => [c.id, c]));
+  const cond = (id: number) => {
+    const c = byId.get(id);
+    if (!c) return null;
+    return (
+      <div key={id} className="mx-flow-cond">
+        <span className={`tag ${c.direction === "in" ? "in" : "out"}`}>{c.direction === "in" ? "IN" : "OUT"}</span>
+        {onOpenCondition ? <button className="linky code" onClick={() => onOpenCondition(c.id)}>{c.conditionNo ?? `#${c.id}`}</button> : <span className="code">{c.conditionNo}</span>}
+        {" "}{c.counterpartyName ?? "—"}｜{usageText(c, work.editions ?? [])}
+        <span className="faint">　{c.ratePpm !== null ? pct(c.ratePpm) : "—"}{c.priceBasis === "receipts" ? "（受領額）" : ""}</span>
+        {c.direction === "in" && (() => {
+          const from = inSources(c.usageType, work.editions ?? [], work.conditions);
+          return from.length ? <div className="faint mx-from">← {from.join("・")} から入る分</div> : null;
+        })()}
+      </div>
+    );
+  };
+  return (
+    <tr className="mx-flow">
+      <td colSpan={10}>
+        <button className="linky" onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} 出版の流れ（刊行物 → 許諾先との条件 → 作者との条件）</button>
+        {open && (
+          <table className="mx-flow-table">
+            <thead><tr><th style={{ width: 52 }}>媒体</th><th>刊行物（ISBN／CID）・版元</th><th>許諾先との条件（OUT・当社に入る）</th><th>作者との条件（IN・作者に払う）</th></tr></thead>
+            <tbody>
+              {lanes.map((lane) => (
+                <tr key={lane.media}>
+                  <td className="mx-flow-media">{PUB_MEDIA_LABEL[lane.media]}</td>
+                  <td>
+                    {lane.editions.map(({ edition: e }) => (
+                      <div key={e.id} className="mx-flow-ed">
+                        <span className="code">{e.media === "digital"
+                          ? (e.cids.length ? `CID ${e.cids.map((c) => `${c.cid}${c.store ? `（${c.store}）` : ""}`).join("・")}` : e.isbn ? `ISBN ${e.isbn}` : "CID なし")
+                          : e.isbn ? `ISBN ${e.isbn}` : "ISBN なし"}</span>
+                        <div>{e.publisherName ?? "当社"}{e.publishedOn ? ` ${e.publishedOn}` : ""} <span className="tag">{RELATION_TEXT[e.relation] ?? e.relation}</span></div>
+                        {e.notes && <div className="faint">{e.notes}</div>}
+                      </div>
+                    ))}
+                    {!lane.editions.length && <span className="faint">刊行物なし</span>}
+                  </td>
+                  <td>
+                    {lane.editions.map(({ edition: e, outId, missingOut }) => (
+                      <div key={e.id} className="mx-flow-ed">
+                        {outId ? cond(outId)
+                          : missingOut ? <span className="bad">条件なし（{e.publisherName ?? "版元"}との許諾の条件を入れてください）</span>
+                          : <span className="faint">{e.relation === "own" ? "—（当社が出す）" : "—（料率の取り決めなし）"}</span>}
+                      </div>
+                    ))}
+                    {lane.looseOuts.map((id) => cond(id))}
+                    {!lane.editions.length && !lane.looseOuts.length && <span className="faint">—</span>}
+                  </td>
+                  <td>{lane.ins.length ? lane.ins.map((id) => cond(id)) : <span className="bad">作者との条件なし</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </td>
+    </tr>
   );
 }
 
