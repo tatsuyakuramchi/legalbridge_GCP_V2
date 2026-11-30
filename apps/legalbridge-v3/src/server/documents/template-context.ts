@@ -42,6 +42,7 @@ import { hoursText, isTimeSettled, settleHours, timeSettlementLabel, type TimeSe
 import { addBusinessDays } from "../core/business-days.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, taxWithRounding, type TaxRounding } from "../core/rounding.js";
 import { buildPoSheet, defaultPayDay, LAW_FREELANCE, LAW_TORITEKI } from "./po-sheet.js";
+import { timingOf } from "../royalty/ledger-service.js";
 
 type Ctx = Record<string, any>;
 
@@ -1486,7 +1487,28 @@ function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>, lic
     noticeNote: text(manual.NOTICE_TERMS),
     noticeContacts: rows(manual.notice_contacts),
     kind: text(manual.ORDER_KIND),
-    licenses
+    licenses: withTriggers(licenses, (context.licenseTerms ?? []) as Ctx[])
+  });
+}
+
+/**
+ * 利用許諾条件の行に、計算の契機（イベント式・時限式）と周期・利用形態・支払条件を添える。
+ * 判定は計算書の台帳と同じ（royalty/ledger-service.ts の timingOf：決済の型 → statement_timing → 利用形態）。
+ * 行と元の条件は条件番号で当てる（番号が無ければ対象の明細で当てる）。
+ */
+function withTriggers(rows: LicenseTermRow[], terms: Ctx[]) {
+  return rows.map((row) => {
+    const t = terms.find((x) => row.condition_no && String(x.conditionNo ?? "") === row.condition_no)
+      ?? terms.find((x) => (row.cover_ids ?? []).length
+        && JSON.stringify(((x.covers ?? []) as unknown[]).map(Number)) === JSON.stringify(row.cover_ids));
+    if (!t) return row;
+    return {
+      ...row,
+      trigger: timingOf(t.statementTiming, t.usageType, t.settlementMode),
+      cycle: String(t.settlementCycle ?? "").trim(),
+      usage_type: String(t.usageType ?? "").trim(),
+      payment_terms: String(t.paymentTerms ?? "").trim()
+    };
   });
 }
 

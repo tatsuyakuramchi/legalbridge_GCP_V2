@@ -991,6 +991,8 @@ export class DocumentContextRepository {
               c.credit_notice, c.credit_from_work,
               -- 再許諾の可否（A-079）。表の注記と特約に出る。
               c.sublicensable, c.sublicense_consent,
+              -- 利用許諾料の計算の契機（A-059・A-071）。発注書 r7 の利用許諾条件のカードが イベント式／時限式 で書く。
+              c.statement_timing, c.settlement_mode, c.settlement_cycle, c.payment_terms,
               -- 併せて出す条件書（A-080）。この許諾条件を載せた条件書（下書き・決定済み）があれば、そのひな形。
               (SELECT t.template_key
                  FROM document_conditions dc
@@ -1048,6 +1050,11 @@ export class DocumentContextRepository {
           /** 印税対象外（献本等。A-075）。 */
           royaltyExemptFirstCopies: int(row.royalty_exempt_first_copies),
           royaltyExemptLaterPct: num(row.royalty_exempt_later_pct),
+          /** 計算の契機（A-059・A-071）。発注書 r7 の利用許諾条件のカードに出す。 */
+          statementTiming: str(row.statement_timing),
+          settlementMode: str(row.settlement_mode),
+          settlementCycle: str(row.settlement_cycle),
+          paymentTerms: str(row.payment_terms),
           /** この利用許諾料が制作対価を兼ねる委託料の条件（A-075）。id と名前。 */
           covers: ((row.covers ?? []) as unknown[]).map(Number),
           coverNames: ((row.cover_names ?? []) as unknown[]).map(String),

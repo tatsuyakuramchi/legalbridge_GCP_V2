@@ -57,6 +57,8 @@ export interface SheetLicense {
   guarantee: string;
   note: string;
   credit: string;
+  /** 計算の契機の札（イベント式・時限式）。 */
+  trigger_label: string;
   calc: string;
 }
 
@@ -281,6 +283,14 @@ export interface PoSheetLicenseInput {
   fee?: string; guarantee?: string; note?: string; credit?: string;
   /** この条件が対象とする明細の条件 id（covers の元）。 */
   cover_ids?: number[];
+  /** 計算の契機。event＝イベント式、periodic＝時限式（計算書の台帳と同じ判定）。 */
+  trigger?: string;
+  /** 時限式の周期（month / quarter / half_year / year）。 */
+  cycle?: string;
+  /** 利用形態（イベント式の出来事の言い方に使う）。 */
+  usage_type?: string;
+  /** 条件の支払条件の文（あればそれで支払を書く）。 */
+  payment_terms?: string;
 }
 
 export interface PoSheetOptions {
@@ -401,7 +411,7 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
   if (types.has("periodic")) lines4pay.push({ tag: PRICE_TAG.periodic, text: `各回の役務提供月の翌月${payDay}` });
   if (hasInLieu) lines4pay.push({ tag: "初版の利用許諾料を兼ねる制作報酬", text: IN_LIEU_PAYMENT_RULE });
   if (types.has("royalty") && (licenseIn.length || items.some((r) => priceTypeOf(r) === "royalty" && !r.provisional))) {
-    lines4pay.push({ tag: PRICE_TAG.royalty, text: `計算期間ごとに計算書を発行し、発行した月の翌月${payDay}` });
+    lines4pay.push({ tag: PRICE_TAG.royalty, text: `利用許諾条件の計算の契機（イベント式・時限式）ごとに計算書を発行し、発行した月の翌月${payDay}` });
   }
   const payLines = lines4pay.length === 1 ? [{ tag: "", text: lines4pay[0].text }] : lines4pay;
 
@@ -417,7 +427,7 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
     guarantee: str(l.src.guarantee) || "—",
     note: str(l.src.note),
     credit: str(l.src.credit),
-    calc: `計算期間ごとに計算書を発行し、発行した月の翌月${payDay}に支払う`
+    ...licenseCalc(l.src, payDay)
   }));
 
   const kind = str(opts.kind);
@@ -450,6 +460,32 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
     subtotal: yen(fixedTotal),
     subtotal_label: openCount > 0 ? "確定額 小計（税抜）" : "小計（税抜）"
   };
+}
+
+const CYCLE_LABEL: Record<string, string> = { month: "1か月ごと", quarter: "3か月ごと（四半期）", half_year: "6か月ごと（半期）", year: "12か月ごと（年1回）" };
+
+/** イベント式の「何ごとに」。利用形態で言い分ける。 */
+function eventWhat(usageType: string): string {
+  if (usageType === "pub_print") return "刷（製造）";
+  if (usageType === "in_house" || usageType === "oem") return "製造";
+  if (usageType === "sublicense" || usageType === "pub_sublicense") return "再許諾先からの入金";
+  if (usageType === "pub_digital") return "配信の集計";
+  return "利用の実績";
+}
+
+/**
+ * 利用許諾料の計算の契機と支払（通常の利用許諾料の計算と同じ 2 つの型）。
+ *   イベント式：出来事（製造・刷・入金）ごとに計算書を発行する。
+ *   時限式　　：周期（四半期など）で締めて計算書を発行する。
+ * 契機が分からない行は時限式（四半期ごと）として書く（計算書の台帳の既定と同じ）。
+ */
+export function licenseCalc(src: PoSheetLicenseInput, payDay: string): { trigger_label: string; calc: string } {
+  const pay = str(src.payment_terms) || `発行した月の翌月${payDay}に支払う`;
+  if (str(src.trigger) === "event") {
+    return { trigger_label: "イベント式", calc: `${eventWhat(str(src.usage_type))}ごとに計算書を発行し、${pay}` };
+  }
+  const cycle = CYCLE_LABEL[str(src.cycle)] ?? CYCLE_LABEL.quarter;
+  return { trigger_label: "時限式", calc: `${cycle}に締めて計算書を発行し、${pay}` };
 }
 
 /**

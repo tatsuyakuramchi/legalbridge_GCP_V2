@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildPoSheet, contractFormLabel, defaultPayDay, IN_LIEU_PAYMENT_RULE, LAW_FREELANCE, LAW_TORITEKI } from "./po-sheet.js";
+import { buildPoSheet, contractFormLabel, defaultPayDay, IN_LIEU_PAYMENT_RULE, LAW_FREELANCE, LAW_TORITEKI, licenseCalc } from "./po-sheet.js";
 import { buildTemplateContext } from "./template-context.js";
 import { renderDocumentHtml } from "./render.js";
 
@@ -229,4 +229,33 @@ test("r7 の本文：利用許諾条件はカード、対価の型の札、支�
   assert.match(html, /<span class="r7-ptag">業績連動<\/span>/);
   assert.match(html, /<span class="r7-ptag">初版の利用許諾料を兼ねる制作報酬<\/span>/);
   assert.doesNotMatch(html, /<th class="l" style="width:22%;">利用形態<\/th>/);
+});
+
+test("利用許諾料の計算の契機：イベント式は出来事ごと、時限式は周期で締める（通常の利用許諾料の計算と同じ型）", () => {
+  assert.deepEqual(licenseCalc({ trigger: "event", usage_type: "pub_print" }, "末日"),
+    { trigger_label: "イベント式", calc: "刷（製造）ごとに計算書を発行し、発行した月の翌月末日に支払う" });
+  assert.deepEqual(licenseCalc({ trigger: "event", usage_type: "sublicense" }, "20日"),
+    { trigger_label: "イベント式", calc: "再許諾先からの入金ごとに計算書を発行し、発行した月の翌月20日に支払う" });
+  assert.deepEqual(licenseCalc({ trigger: "periodic", cycle: "half_year" }, "末日"),
+    { trigger_label: "時限式", calc: "6か月ごと（半期）に締めて計算書を発行し、発行した月の翌月末日に支払う" });
+  // 契機が分からなければ時限式・3か月ごと。条件の支払条件の文があればそれで書く
+  assert.deepEqual(licenseCalc({ payment_terms: "計算書の発行月の翌月末日払い" }, "末日"),
+    { trigger_label: "時限式", calc: "3か月ごと（四半期）に締めて計算書を発行し、計算書の発行月の翌月末日払い" });
+});
+
+test("発注書の文脈：利用許諾条件の契機は計算書の台帳と同じ判定（決済の型 → statement_timing → 利用形態）", () => {
+  const ctx = buildTemplateContext("purchase_order", { licenseTerms: [
+    { id: 1, conditionNo: "CL-1", usageType: "in_house", exclusivity: "exclusive", ratePct: 3, settlementMode: "open" },
+    { id: 2, conditionNo: "CL-2", usageType: "pub_digital", exclusivity: "exclusive", ratePct: 10, statementTiming: "periodic", settlementCycle: "year" },
+    { id: 3, conditionNo: "CL-3", usageType: "oem", exclusivity: "non_exclusive", ratePct: 5 }
+  ] }, { items: [{ ...card, deliverable_ownership: "受注者" }] });
+  const lic = (ctx.po7 as any).licenses as Array<{ no: string; trigger_label: string; calc: string }>;
+  const byLabel = Object.fromEntries(lic.map((l) => [l.calc.split("ごと")[0], l.trigger_label]));
+  assert.equal(byLabel["製造"], "イベント式");
+  assert.equal(lic.find((l) => l.calc.startsWith("12か月ごと"))?.trigger_label, "時限式");
+  // 利用形態が OEM で型も timing も無ければイベント式（台帳の推し方と同じ）
+  assert.equal(lic.filter((l) => l.trigger_label === "イベント式").length, 2);
+  const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0040" }, { terms_spot_2026: "" });
+  assert.match(html, /<th>計算の契機と支払<\/th><td colspan="3"><span class="r7-ptag">イベント式<\/span>製造ごとに計算書を発行し/);
+  assert.match(html, /<span class="r7-ptag">時限式<\/span>12か月ごと（年1回）に締めて計算書を発行し/);
 });
