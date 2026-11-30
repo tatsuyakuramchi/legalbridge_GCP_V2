@@ -355,7 +355,7 @@ ARC-PO-2026-0091（SS大富豪 グラフィック制作）の中間調査で、�
 - 支払期日を規則で出す
 - 約款は第2版（`infra/v3/templates/terms_spot_2026_r2.html`）を末尾に付ける
 - モック: 発注書レイアウト r7案（検討用の Artifact）
-- 実装（r7）: 本文 `infra/v3/templates/purchase_order_r7_body.html`、CSS `purchase_order_r7_css.txt`、SQL `infra/v3/223_po_layout_v3_r7.sql`（`make-po-layout-sql.mjs` が組み立てる。約款第2版を登録してから流す）。明細の組み立ては `apps/legalbridge-v3/src/server/documents/po-sheet.ts`（`buildPoSheet`。発注書の文脈に `po7` として差す）。台帳ができるまでは、明細の行（`manual.items`／条件から組んだ行）の値と、行の `open`（欄 → 理由・予定日）・`marks`（欄 → 確定・延長・変更）から組む
+- 実装（r7）: 本文 `infra/v3/templates/purchase_order_r7_body.html`、CSS `purchase_order_r7_css.txt`、SQL `infra/v3/223_po_layout_v3_r7.sql`（`make-po-layout-sql.mjs` が組み立てる。約款第2版（部品 `terms_spot_2026_r2`、`infra/v3/225_terms_spot_2026_r2.sql`）を登録してから流す。無ければ止まる）。明細の組み立ては `apps/legalbridge-v3/src/server/documents/po-sheet.ts`（`buildPoSheet`。発注書の文脈に `po7` として差す）。台帳ができるまでは、明細の行（`manual.items`／条件から組んだ行）の値と、行の `open`（欄 → 理由・予定日）・`marks`（欄 → 確定・延長・変更）から組む
 - **対価の計算（明細の「対価の計算」の欄。型の札を付ける）**
   - 単価×数量：「1点 ¥30,000 × 12点」。見出しの金額は計算した額。支払は完成の条件で受領した月の翌月{支払日}
   - 定額定期：「月額 ¥50,000 × 6回」と「回数・期間」。**見出しの金額は月額**。支払は各回の役務提供月の翌月{支払日}。数量は出さない

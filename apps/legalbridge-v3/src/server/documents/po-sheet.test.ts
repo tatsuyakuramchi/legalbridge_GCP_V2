@@ -126,7 +126,7 @@ test("r7 の本文：1 ページ目は帯と支払情報と署名、2 ページ�
     { items: [study, summary], NOTICE_TERMS: "提出の連絡は order@example.jp を CC に" });
   const html = renderDocumentHtml(r7, { ...ctx, VENDOR_NAME: "有限会社しずくデザイン", VENDOR_ADDRESS: "東京都台東区蔵前3-1-1",
     INVOICE_REGISTRATION_NUMBER: "T1234567890123", ORDER_NO: "ARC-PO-2027-0012", BANK_NAME: "みなと信用金庫", BRANCH_NAME: "芝浦支店",
-    ACCOUNT_TYPE: "普通", ACCOUNT_NUMBER: "1234567", ACCOUNT_HOLDER_KANA: "ユ）シズクデザイン" }, { terms_spot_2026: "" });
+    ACCOUNT_TYPE: "普通", ACCOUNT_NUMBER: "1234567", ACCOUNT_HOLDER_KANA: "ユ）シズクデザイン" }, { terms_spot_2026_r2: "" });
   assert.match(html, /data-layout="po-v3-2026-12r7"/);
   assert.match(html, /<span class="r7-kind">暫定版<\/span>/);
   assert.match(html, /当初の発注/);
@@ -156,7 +156,7 @@ test("r7 の本文：1 ページ目は帯と支払情報と署名、2 ページ�
 
 test("r7 の本文：未定が無ければ暫定版の札・宣言・要約は出ない", () => {
   const ctx = buildTemplateContext("purchase_order", {}, { items: [study, card] });
-  const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0013" }, { terms_spot_2026: "" });
+  const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0013" }, { terms_spot_2026_r2: "" });
   assert.doesNotMatch(html, /r7-kind/);
   assert.doesNotMatch(html, /当初の発注/);
   assert.doesNotMatch(html, /定まっていない欄（明細から集めた要約）/);
@@ -228,7 +228,7 @@ test("r7 の本文：利用許諾条件はカード、対価の型の札、支�
   const ctx = buildTemplateContext("purchase_order", {
     licenseTerms: [{ id: 1, usageType: "pub_print", exclusivity: "exclusive", licenseFeeBasis: "in_lieu", ratePct: 8, covers: [7], creditNotice: "著：星野 ゆい" }]
   }, { items: [card, { ...manuscript, line_no: 2 }] });
-  const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0030" }, { terms_spot_2026: "" });
+  const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0030" }, { terms_spot_2026_r2: "" });
   assert.match(html, /<table class="r7-lic"/);
   assert.match(html, /<strong>L-1<\/strong>/);
   assert.match(html, /<th>クレジット表記<\/th><td colspan="3">著：星野 ゆい<\/td>/);
@@ -261,7 +261,24 @@ test("発注書の文脈：利用許諾条件の契機は計算書の台帳と�
   assert.equal(lic.find((l) => l.calc.startsWith("12か月ごと"))?.trigger_label, "時限式");
   // 利用形態が OEM で型も timing も無ければイベント式（台帳の推し方と同じ）
   assert.equal(lic.filter((l) => l.trigger_label === "イベント式").length, 2);
-  const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0040" }, { terms_spot_2026: "" });
+  const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0040" }, { terms_spot_2026_r2: "" });
   assert.match(html, /<th>計算の契機と支払<\/th><td colspan="3"><span class="r7-ptag">イベント式<\/span>製造ごとに計算書を発行し/);
   assert.match(html, /<span class="r7-ptag">時限式<\/span>12か月ごと（年1回）に締めて計算書を発行し/);
+});
+
+// 約款第2版は部品 terms_spot_2026_r2（infra/v3/225）。r7 だけが差し込み、r6 までは第1版（terms_spot_2026）のまま。
+test("r7 は基本契約なしのとき約款第2版（全15条）を末尾に付け、発注書番号を入れる", () => {
+  const terms2 = readFileSync(new URL("../../../../../infra/v3/templates/terms_spot_2026_r2.html", import.meta.url), "utf8");
+  const ctx = buildTemplateContext("purchase_order", {}, { items: [study, card] });
+  const html = renderDocumentHtml(r7, { ...ctx, HAS_BASE_CONTRACT: false, ORDER_NO: "ARC-PO-2027-0050" },
+    { terms_spot_2026_r2: terms2 });
+  assert.match(html, /第15条（/);
+  assert.match(html, /第9条（生成AI）/);
+  assert.match(html, /発注書番号 ARC-PO-2027-0050/);
+  const withBase = renderDocumentHtml(r7, { ...ctx, HAS_BASE_CONTRACT: true, ORDER_NO: "ARC-PO-2027-0050" },
+    { terms_spot_2026_r2: terms2 });
+  assert.doesNotMatch(withBase, /第15条（/);
+  const r6 = readFileSync(new URL("../../../../../infra/v3/templates/purchase_order_v3_body.html", import.meta.url), "utf8");
+  assert.match(r6, /\{\{> terms_spot_2026\}\}/, "r6 までは第1版のまま");
+  assert.doesNotMatch(r7, /\{\{> terms_spot_2026\}\}/);
 });

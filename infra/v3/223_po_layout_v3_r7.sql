@@ -456,12 +456,17 @@ $q$;
 </td></tr></table>
 {{/if}}
 
-{{!-- 基本契約なしの場合は標準約款（terms_spot_2026）を別紙としてPDF末尾に添付 --}}
+{{!-- 基本契約なしの場合は約款第2版（terms_spot_2026_r2。署名で成立・全15条）を別紙としてPDF末尾に添付。
+     r6 までの発注書は第1版（terms_spot_2026）のまま（部品は描画のときの版が入るので、キーを分けている） --}}
 {{#unless HAS_BASE_CONTRACT}}
-{{> terms_spot_2026}}
+{{> terms_spot_2026_r2}}
 {{/unless}}
 </body>$q$;
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM v3.document_templates t
+                  WHERE t.template_key = 'terms_spot_2026_r2' AND t.current_version_id IS NOT NULL) THEN
+    RAISE EXCEPTION '部品 terms_spot_2026_r2 がありません。先に infra/v3/225_terms_spot_2026_r2.sql を流してください';
+  END IF;
   SELECT t.id, v.id, v.version_no, v.html_source INTO tpl_id, from_version, from_no, src
     FROM v3.document_templates t
     JOIN v3.document_template_versions v ON v.id = t.current_version_id

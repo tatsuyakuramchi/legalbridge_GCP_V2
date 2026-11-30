@@ -290,8 +290,9 @@
 </td></tr></table>
 {{/if}}
 
-{{!-- 基本契約なしの場合は標準約款（terms_spot_2026）を別紙としてPDF末尾に添付 --}}
+{{!-- 基本契約なしの場合は約款第2版（terms_spot_2026_r2。署名で成立・全15条）を別紙としてPDF末尾に添付。
+     r6 までの発注書は第1版（terms_spot_2026）のまま（部品は描画のときの版が入るので、キーを分けている） --}}
 {{#unless HAS_BASE_CONTRACT}}
-{{> terms_spot_2026}}
+{{> terms_spot_2026_r2}}
 {{/unless}}
 </body>

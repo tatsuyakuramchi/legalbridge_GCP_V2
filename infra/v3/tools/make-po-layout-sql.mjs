@@ -14,13 +14,15 @@ const TARGETS = [
     // r7（223）：台帳のマッピングから描く発注書（docs/v3-outsourcing-orders.md §6.1・§14）。
     // 1 ページ目は高さ固定の表で組み、署名欄を下端に固定（クラウドサインの入力枠の座標をそろえる）。
     // 明細は品目 × 欄（値はアプリが po7 として差す。documents/po-sheet.ts）。186（r6）はそのまま残し、223 が置き換える。
-    // 約款第2版（terms_spot_2026_r2.html）を登録してから流す（本文は「署名で成立」を前提にしている）。
+    // 約款第2版（terms_spot_2026_r2。225 で登録）を登録してから流す（本文は「署名で成立」を前提にしている）。
+    // 無ければ止める（部品が無いと描画で落ちる）。
     no: "223", key: "purchase_order", label: "発注書",
     body: "templates/purchase_order_r7_body.html", css: "templates/purchase_order_r7_css.txt",
     mark: 'data-layout="po-v3-2026-12r7"', family: 'data-layout="po-v3',
     out: "223_po_layout_v3_r7.sql",
     versionComment: "r7（品目 × 欄の明細・共通の条件の帯・未定の欄・通知特約・署名欄を下端に固定）",
     termsPlaceholder: null,
+    requiresPartial: { key: "terms_spot_2026_r2", sql: "225_terms_spot_2026_r2.sql" },
     title: "発注書のひな形 r7：明細を品目 × 欄で描き、共通の条件の帯・未定の欄・通知特約、署名欄は 1 ページ目の下端に固定",
     intro: `--   1 ページ目：当事者と担当者（住所は 2 行分の高さ、登録番号・代表者は次の行）→ 件名 →（暫定版）
 --   当初の発注である旨 → 発注の内容（報酬・明細の件数）→ 共通の条件の帯（検査・完成の条件・
@@ -207,7 +209,11 @@ ${css}
 $q$;
   new_body constant text := $q$${body}$q$;
 BEGIN
-  SELECT t.id, v.id, v.version_no, v.html_source INTO tpl_id, from_version, from_no, src
+${t.requiresPartial ? `  IF NOT EXISTS (SELECT 1 FROM v3.document_templates t
+                  WHERE t.template_key = '${t.requiresPartial.key}' AND t.current_version_id IS NOT NULL) THEN
+    RAISE EXCEPTION '部品 ${t.requiresPartial.key} がありません。先に infra/v3/${t.requiresPartial.sql} を流してください';
+  END IF;
+` : ""}  SELECT t.id, v.id, v.version_no, v.html_source INTO tpl_id, from_version, from_no, src
     FROM v3.document_templates t
     JOIN v3.document_template_versions v ON v.id = t.current_version_id
    WHERE t.template_key = '${t.key}';
