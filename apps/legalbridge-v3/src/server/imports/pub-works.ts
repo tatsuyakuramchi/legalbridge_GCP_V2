@@ -11,7 +11,8 @@ import { renewalLabel } from "../conditions/renewal.js";
 import { refuseSimilarWork } from "./similar-work.js";
 import { AUTO_RENEW, parseRenewMonths } from "./renew-columns.js";
 import { CYCLE_CSV, readDigitalCycle } from "../conditions/pub-digital-cycle.js";
-import { PUB_EDITION_NAMES, editionColumns, editionRowLabel, ensurePartnerOuts, readEditionColumns, writeEditionRow, type EditionRow } from "./edition-columns.js";
+import { PUB_EDITION_NAMES, editionColumns, editionRowLabel, parseCidList, readEditionColumns, writeEditionRow, type EditionRow } from "./edition-columns.js";
+import { hasEditionMediaColumns } from "../works/editions.js";
 
 /**
  * 出版作品の一括登録（作品＋紙・電子の条件＋共著の取り分＋CID）。
@@ -87,7 +88,10 @@ export interface PubWorksDeps {
     }, actor: string): Promise<{ id: number; conditionNo: string | null }>;
   };
   /** 刊行物（版元・ISBN）。193 の前は無くてよい（列が書いてあれば止める）。 */
-  editions?: { create(workId: number, input: EditionInput, actor: string): Promise<{ id: number }> };
+  editions?: {
+    create(workId: number, input: EditionInput, actor: string): Promise<{ id: number }>;
+    update?(id: number, patch: EditionInput, actor: string): Promise<{ id: number }>;
+  };
 }
 
 /** 刊行物の列（版元・ISBN・刊行日・本体価格・版元料率）を読んだもの。 */
@@ -127,6 +131,8 @@ export interface PubWorkRow {
   digitalShares: Share[] | null;
   distribution: "direct" | "representative" | null;
   cids: string[];
+  /** CID 列そのまま（「書店：CID」の書店を覚えるため）。 */
+  cidRaw?: string;
   /** 刊行物（版元・ISBN）。列が空なら null。 */
   edition: PubEditionRow | null;
   /** 電子の価格の基準（「電子価格基準」の列。入金額なら乙の受領額 × 料率）。 */
@@ -323,6 +329,25 @@ export class PubWorksImportService {
   /** 刊行物の読み上げ（「刊行物 KADOKAWA（再許諾 12%）ISBN 978…」）。 */
   private editionLabel(e: PubEditionRow): string { return editionRowLabel(e, PUB_EDITION_NAMES); }
 
+  /**
+   * CID → 作品を覚える（電子書籍売上の取込で当てる）。CID 列の「書店：CID」は、書店も持つ（222 の後）。
+   * どの刊行物（版元）の分かは、刊行物の列（電子・紙・電子）で結ぶ（edition-columns.ts writeDigitalEdition）。
+   */
+  private async writeCids(workId: number, title: string, cids: string[], actor: string, raw?: string): Promise<void> {
+    if (!cids.length) return;
+    const stores = new Map(parseCidList(raw ?? "").map((c) => [c.cid, c.store]));
+    const withStore = stores.size > 0 && await hasEditionMediaColumns(this.database);
+    for (const cid of cids) {
+      await this.database.query(withStore
+        ? `INSERT INTO ebook_work_codes (cid, work_id, title, created_by, store) VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (cid) DO UPDATE SET work_id = EXCLUDED.work_id, title = EXCLUDED.title, created_by = EXCLUDED.created_by,
+                                          store = COALESCE(EXCLUDED.store, ebook_work_codes.store)`
+        : `INSERT INTO ebook_work_codes (cid, work_id, title, created_by) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (cid) DO UPDATE SET work_id = EXCLUDED.work_id, title = EXCLUDED.title, created_by = EXCLUDED.created_by`,
+        withStore ? [cid, workId, title, actor, stores.get(cid) ?? null] : [cid, workId, title, actor]);
+    }
+  }
+
   /** 刊行物を作る（imports/edition-columns.ts）。返すのは版元との条件の番号の文。 */
   private writeEdition(workId: number, p: PubWorkRow, actor: string): Promise<string> {
     return writeEditionRow(this.database, { createOut: this.deps.conditions.create ? (i, by) => this.deps.conditions.create!(i, by) : undefined,
@@ -432,13 +457,8 @@ export class PubWorksImportService {
     if (p.priceBasis && set.digital) {
       await this.deps.conditions.updateEconomics(set.digital.id, { priceBasis: p.priceBasis }, actor, null);
     }
+    await this.writeCids(workId, p.title, p.cids, actor, p.cidRaw);
     const edition = p.edition ? await this.writeEdition(workId, p, actor) : null;
-    for (const cid of p.cids) {
-      await this.database.query(
-        `INSERT INTO ebook_work_codes (cid, work_id, title, created_by) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (cid) DO UPDATE SET work_id = EXCLUDED.work_id, title = EXCLUDED.title, created_by = EXCLUDED.created_by`,
-        [cid, workId, p.title, actor]);
-    }
     await recordAudit(this.database, {
       actor, action: "pub_works.import", targetType: "work", targetId: workId,
       detail: { newWork: !p.work, conditionNos, shares: p.shares.map((s) => ({ partyId: s.partyId, sharePpm: s.sharePpm })),
@@ -626,7 +646,7 @@ export class PubWorksImportService {
       throw new DomainError("VALIDATION", `${who} に電子の条件が無いので電子取り分は入れられません（電子料率も入れれば条件を作ります）`);
     }
 
-    const cids = text(row, "CID").split(/[／/;|｜,、\s]+/).map((c) => c.trim()).filter(Boolean);
+    const cids = parseCidList(text(row, "CID")).map((c) => c.cid);
 
     // 読み上げ。
     const parts: string[] = [];
@@ -650,8 +670,12 @@ export class PubWorksImportService {
     const editionAdds = Boolean(edition && !edition.reuse);
     const outsWanted = Boolean(edition && edition.relation === "sublicense" && edition.publisher
                                && (edition.outRatePct !== null || edition.outDigitalRatePct != null));
+    const digitalWanted = Boolean(edition && (edition.media === "digital" || edition.media === "both"));
     if (edition && editionAdds) parts.push(`${this.editionLabel(edition)}を足す`);
-    else if (edition && outsWanted) parts.push(`刊行物 ${edition.isbn ?? ""} は登録済み・版元との条件を確かめる（無ければ作る）`.replace("  ", " "));
+    else if (edition && (outsWanted || digitalWanted)) {
+      parts.push(`刊行物 ${edition.isbn ?? ""} は登録済み・${[outsWanted ? "版元との条件を確かめる（無ければ作る）" : "",
+                  digitalWanted ? `電子の刊行物に CID を結ぶ（無ければ作る）` : ""].filter(Boolean).join("・")}`.replace("  ", " "));
+    }
     if (!parts.length) {
       return { status: "skip", id: work.id, code: work.code, message: `${who}：当てる項目がありません（空欄の列は触りません）` };
     }
@@ -699,19 +723,14 @@ export class PubWorksImportService {
           shares.map((s) => ({ partyId: s.partyId, sharePpm: s.sharePpm })), actor, distribution, { applyToWork: true });
       }
     }
-    for (const cid of cids) {
-      await this.database.query(
-        `INSERT INTO ebook_work_codes (cid, work_id, title, created_by) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (cid) DO UPDATE SET work_id = EXCLUDED.work_id, title = EXCLUDED.title, created_by = EXCLUDED.created_by`,
-        [cid, work.id, work.title, actor]);
-    }
+    await this.writeCids(work.id, work.title, cids, actor, text(row, "CID"));
     let editionSaid = "";
     if (edition) {
       const editionDeps = { createOut: this.deps.conditions.create ? (i: any, by: string) => this.deps.conditions.create!(i, by) : undefined,
                             editions: this.deps.editions };
-      editionSaid = editionAdds
-        ? await writeEditionRow(this.database, editionDeps, work.id, work.title, edition, PUB_EDITION_NAMES, actor)
-        : outsWanted ? (await ensurePartnerOuts(this.database, editionDeps, work.id, work.title, edition, PUB_EDITION_NAMES, actor)).made.join("・") : "";
+      // 刊行物を足す・版元との条件を確かめる・電子の刊行物に CID を足す（どれも、あれば使い、無ければ作る）。
+      editionSaid = editionAdds || outsWanted || digitalWanted
+        ? await writeEditionRow(this.database, editionDeps, work.id, work.title, edition, PUB_EDITION_NAMES, actor) : "";
     }
     await recordAudit(this.database, {
       actor, action: "pub_works.update", targetType: "work", targetId: work.id,
@@ -755,7 +774,7 @@ export class PubWorksImportService {
       `SELECT condition_id, scope_type, label FROM condition_scopes WHERE condition_id = ANY($1::bigint[]) ORDER BY sort_order, label`,
       [ids])).rows as Array<Record<string, any>> : [];
     const cidRows = workIds.length ? (await this.database.query(
-      `SELECT work_id, cid FROM ebook_work_codes WHERE work_id = ANY($1::bigint[]) ORDER BY cid`, [workIds])).rows as Array<Record<string, any>> : [];
+      `SELECT work_id, cid, to_jsonb(k) ->> 'store' AS store FROM ebook_work_codes k WHERE work_id = ANY($1::bigint[]) ORDER BY cid`, [workIds])).rows as Array<Record<string, any>> : [];
 
     const groupBy = <T,>(rows: T[], key: (r: T) => string) => {
       const m = new Map<string, T[]>();
@@ -795,7 +814,8 @@ export class PubWorksImportService {
         "紙取り分": ratioText(printShares),
         "電子取り分": ratioText(digitalShares),
         "分配": shares.length ? (main.distribution === "representative" ? "代表" : "当社") : "",
-        "CID": (cidsOf.get(String(main.work_id)) ?? []).map((c) => String(c.cid)).join("／"),
+        // 書店が分かっていれば「書店：CID」（取り込み直しても書店が残る）。
+        "CID": (cidsOf.get(String(main.work_id)) ?? []).map((c) => (c.store ? `${c.store}：${c.cid}` : String(c.cid))).join("／"),
         "契約番号": main.agreement_no ?? "", "開始日": date(main.term_start), "終了日": date(main.term_end),
         "自動更新": main.auto_renew === true ? "する" : main.auto_renew === false ? "しない" : "",
         "更新の単位": main.renew_months ? (Number(main.renew_months) % 12 === 0 ? `${Number(main.renew_months) / 12}年` : `${main.renew_months}か月`) : "",
@@ -876,7 +896,7 @@ export class PubWorksImportService {
       throw new DomainError("VALIDATION", "分配を入れるなら取り分も入れてください");
     }
 
-    const cids = text(row, "CID").split(/[／/;|｜,、\s]+/).map((c) => c.trim()).filter(Boolean);
+    const cids = parseCidList(text(row, "CID")).map((c) => c.cid);
     const scopes: ConditionScope[] = [
       ...parseRegions(text(row, "地域")).map((s) => ({ scopeType: "region" as const, label: s.name, code: s.code || null })),
       ...parseLanguages(text(row, "言語")).map((s) => ({ scopeType: "language" as const, label: s.name, code: s.code || null }))
@@ -893,7 +913,7 @@ export class PubWorksImportService {
       digital: digital === null ? null : { ratePct: digital, exclusivity, ...(digitalTerms ? { paymentTerms: digitalTerms } : {}) },
       termStart, termEnd, ...renew, sourceTitle: text(row, "原作名") || null,
       paymentTerms: text(row, "支払条件") || null, notes: text(row, "備考") || null,
-      scopes, shares, printShares, digitalShares, distribution, cids, edition, exemptLaterPct, priceBasis
+      scopes, shares, printShares, digitalShares, distribution, cids, cidRaw: text(row, "CID"), edition, exemptLaterPct, priceBasis
     };
   }
 

@@ -79,3 +79,39 @@ test("別の作品に登録済みの ISBN で新しい作品を作る行は、�
   const moved = db.queries.find((q) => /UPDATE work_editions SET work_id/.test(q.text))!;
   assert.deepEqual(moved.params, [77, 40]);
 });
+
+import { parseCidList, parseEditionMedia, readEditionColumns } from "./edition-columns.js";
+
+test("CID の列：「書店：CID」は書店つき。区切りは ／ など。媒体の列は 紙／電子／紙・電子", () => {
+  assert.deepEqual(parseCidList("Kindle：B0ABCDEF12／BOOK☆WALKER:100123456／777／777"), [
+    { cid: "B0ABCDEF12", store: "Kindle" }, { cid: "100123456", store: "BOOK☆WALKER" }, { cid: "777", store: null }
+  ]);
+  assert.equal(parseEditionMedia("紙"), "print");
+  assert.equal(parseEditionMedia("電子"), "digital");
+  assert.equal(parseEditionMedia("紙・電子"), "both");
+  assert.equal(parseEditionMedia(""), null);
+  assert.throws(() => parseEditionMedia("映像"));
+});
+
+test("出版：媒体の列が空でも、版元と CID があれば紙の本と電子の刊行物（CID つき・電子の条件を指す）を作る", async () => {
+  const d = deps();
+  const row = { "版元": "KADOKAWA", "ISBN": "9784047276703", "版元料率": "8", "版元電子料率": "25", "CID": "Kindle：B0ABCDEF12／BOOK☆WALKER：100123456" };
+  const e = await readEditionColumns(new FakeDatabase(() => []), row, PUB_EDITION_NAMES, async () => KADOKAWA, 3);
+  assert.equal(e!.media, "both");
+  const said = await writeEditionRow(new FakeDatabase(() => []), d, 3, "るるいえ", e!, PUB_EDITION_NAMES, "tester");
+  const eds = d.calls.filter((c) => c.what === "edition").map((c) => c.args[1]);
+  assert.equal(eds.length, 2);
+  assert.deepEqual([eds[0].isbn, eds[0].outConditionId, eds[0].media], ["9784047276703", 501, undefined], "紙の本は紙の条件");
+  assert.deepEqual([eds[1].media, eds[1].isbn, eds[1].outConditionId], ["digital", null, 502], "電子の刊行物は電子の条件");
+  assert.deepEqual(eds[1].cids, [{ cid: "B0ABCDEF12", store: "Kindle" }, { cid: "100123456", store: "BOOK☆WALKER" }]);
+  assert.match(said, /電子の刊行物（KADOKAWA・CID 2 件）を作る/);
+});
+
+test("出版：媒体＝電子の行は紙の本を作らない。ISBN があれば電子の刊行物に持たせる", async () => {
+  const d = deps();
+  const row = { "版元": "KADOKAWA", "媒体": "電子", "版元電子料率": "25", "CID": "100123456" };
+  const e = await readEditionColumns(new FakeDatabase(() => []), row, PUB_EDITION_NAMES, async () => KADOKAWA, 3);
+  await writeEditionRow(new FakeDatabase(() => []), d, 3, "るるいえ", e!, PUB_EDITION_NAMES, "tester");
+  const eds = d.calls.filter((c) => c.what === "edition").map((c) => c.args[1]);
+  assert.deepEqual(eds.map((x) => [x.media, x.outConditionId]), [["digital", 501]]);
+});
