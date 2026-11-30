@@ -1330,6 +1330,11 @@ tr.ledger-sec.band td{background:var(--accent)}
 .mx-flow-ed{min-height:38px;padding:2px 0}
 .mx-flow-cond{padding:2px 0}
 .mx-from{font-size:11px}
+.mx-removed td{text-decoration:line-through;color:var(--faint);background:#fbeaea}
+.mx-removed td .mx-del{text-decoration:none}
+.mx-new td{background:#eef6ea}
+.mx-new select,.mx-new input{font:inherit;font-size:12px;margin:1px 2px}
+.mx-addline td{padding:2px 8px;border-bottom:none}
 .mx-cell{cursor:pointer;border-radius:4px;padding:1px 4px;margin:-1px -4px;display:inline-block}
 .mx-cell:hover,.mx-cell:focus{background:var(--accent-soft);outline:1px dashed var(--accent)}
 .mx-cell.mono{font-family:var(--mono)}

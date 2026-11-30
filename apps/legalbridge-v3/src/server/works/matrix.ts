@@ -83,9 +83,27 @@ export interface MatrixConditionChange {
 }
 export interface MatrixWorkChange { id: number; copyrightNotice?: string; thirdPartyRights?: string | null }
 
+/** 足す条件（まとめて直すの「＋ 条件を足す」）。 */
+export interface MatrixConditionAdd {
+  /** 画面の仮の番号（結果を行に返すため）。 */
+  key: string;
+  workId: number; direction: "in" | "out"; usageType: ConditionUsageType;
+  /** OUT の出版の許諾（再許諾）の媒体。紙・電子で条件を分ける。 */
+  media?: "print" | "digital" | null;
+  counterpartyId: number; name?: string | null;
+  ratePpm?: number | null; flatAmount?: number | null; unitAmount?: number | null;
+  priceBasis?: "list" | "supply" | "receipts" | null;
+  termStart?: string | null; termEnd?: string | null; autoRenew?: boolean | null;
+  exclusivity?: "exclusive" | "non_exclusive" | null;
+}
+
 export interface MatrixApplyInput {
   conditions: MatrixConditionChange[];
   works: MatrixWorkChange[];
+  /** 足す条件。 */
+  adds?: MatrixConditionAdd[];
+  /** 消す条件（無効化）。 */
+  removes?: Array<{ id: number }>;
   /** 料率・取り分の当て方。 */
   mode: "revise" | "correct";
   /** 改訂の適用日（空なら今日）。 */
@@ -96,7 +114,10 @@ export interface MatrixApplyInput {
 }
 
 export interface MatrixItemResult {
-  target: "condition" | "work"; id: number; label: string; what: string[];
+  /** add は足した条件（id は作った条件。試算では取り消される）、remove は消した（無効化した）条件。 */
+  target: "condition" | "work" | "add" | "remove"; id: number; label: string; what: string[];
+  /** 足した条件の画面の仮の番号。 */
+  key?: string;
   ok: boolean; message: string | null;
   /** 改訂で新しい版ができたとき。 */
   revisedTo: { id: number; conditionNo: string | null; effectiveFrom: string | null; status: string } | null;
@@ -211,7 +232,15 @@ export class WorkMatrixService {
   async apply(input: MatrixApplyInput, actor: string, options: { dryRun?: boolean } = {}): Promise<MatrixApplyResult> {
     const reason = String(input.reason ?? "").trim();
     if (!options.dryRun && !reason) throw new DomainError("VALIDATION", "変更理由を入れてください");
-    if (!input.conditions.length && !input.works.length) throw new DomainError("VALIDATION", "直したところがありません");
+    const adds = input.adds ?? [];
+    const removes = input.removes ?? [];
+    if (!input.conditions.length && !input.works.length && !adds.length && !removes.length) {
+      throw new DomainError("VALIDATION", "直したところがありません");
+    }
+    const removing = new Set(removes.map((r) => Number(r.id)));
+    if (input.conditions.some((c) => removing.has(Number(c.id)))) {
+      throw new DomainError("VALIDATION", "消す条件を同時に直すことはできません（消すか直すかのどちらか）");
+    }
     if (input.effectiveFrom && !/^\d{4}-\d{2}-\d{2}$/.test(input.effectiveFrom)) throw new DomainError("VALIDATION", "適用日の形が違います");
     if (input.creditFrom && !/^\d{4}-\d{2}-\d{2}$/.test(input.creditFrom)) throw new DomainError("VALIDATION", "クレジットの適用開始日の形が違います");
 
@@ -230,12 +259,15 @@ export class WorkMatrixService {
       for (const c of input.conditions) {
         items.push(await this.applyCondition(pinned, writes, c, input, reason || "（試算）", actor));
       }
+      for (const r of removes) items.push(await this.removeCondition(pinned, writes, Number(r.id), reason || "（試算）", actor));
+      for (const a of adds) items.push(await this.addCondition(pinned, writes, a, actor));
       const ok = items.every((i) => i.ok);
       if (ok && !options.dryRun) {
         await recordAudit(client, {
           actor, action: "work.matrix_apply", targetType: "work", targetId: input.works[0]?.id ?? 0,
           detail: { reason, mode: input.mode, effectiveFrom: input.effectiveFrom, creditFrom: input.creditFrom,
                     conditions: input.conditions.map((c) => c.id), works: input.works.map((w) => w.id),
+                    added: items.filter((i) => i.target === "add").map((i) => i.id), removed: removes.map((r) => r.id),
                     revised: items.filter((i) => i.revisedTo).map((i) => ({ from: i.id, to: i.revisedTo!.id })) }
         });
         await client.query("COMMIT");
@@ -248,6 +280,64 @@ export class WorkMatrixService {
       if (!committed) { try { await client.query("ROLLBACK"); } catch { /* 握る */ } }
       client.release();
     }
+  }
+
+  /** 条件を消す（無効化）。実績・文書・支払は残る（条件明細の画面から無効化を取り消せる）。 */
+  private async removeCondition(db: PinnedDatabase, writes: ConditionWriteService, id: number, reason: string, actor: string): Promise<MatrixItemResult> {
+    const head = (await db.query(
+      `SELECT c.id, c.condition_no, c.name, c.status,
+              EXISTS (SELECT 1 FROM condition_events e WHERE e.condition_id = c.id AND e.status = 'active') AS has_events,
+              EXISTS (SELECT 1 FROM document_conditions dc JOIN documents d ON d.id = dc.document_id
+                       WHERE dc.condition_id = c.id AND d.status IN ('issued', 'superseded')) AS has_document
+         FROM conditions c WHERE c.id = $1`, [id])).rows[0] as any;
+    const label = head ? `${head.condition_no ?? `#${id}`} ${head.name}` : `条件 #${id}`;
+    const result: MatrixItemResult = { target: "remove", id, label, what: ["削除（無効化）"], ok: true, message: null, revisedTo: null };
+    try {
+      if (!head) throw new DomainError("NOT_FOUND", `条件 ${id} が見つかりません`);
+      await writes.void(id, `まとめて直すで削除：${reason}`, actor);
+      if (head.has_events || head.has_document) {
+        result.message = `${[head.has_events ? "実績" : "", head.has_document ? "決定した文書" : ""].filter(Boolean).join("・")}があります。無効にしても残ります`;
+      }
+    } catch (error) {
+      result.ok = false; result.message = (translate(error) as Error).message;
+    }
+    return result;
+  }
+
+  /** 条件を足す。名前は空なら規則（作品名｜取引モデル（相手））。計算方式は 定額 → 卸単価 → 料率 の順で決める。 */
+  private async addCondition(db: PinnedDatabase, writes: ConditionWriteService, a: MatrixConditionAdd, actor: string): Promise<MatrixItemResult> {
+    const head = (await db.query(
+      `SELECT w.title, (SELECT name FROM parties WHERE id = $2) AS party FROM works w WHERE w.id = $1`, [a.workId, a.counterpartyId])).rows[0] as any;
+    const result: MatrixItemResult = { target: "add", id: 0, key: a.key, label: "", what: ["追加"], ok: true, message: null, revisedTo: null };
+    try {
+      if (!head) throw new DomainError("NOT_FOUND", `作品 ${a.workId} が見つかりません`);
+      if (!head.party) throw new DomainError("NOT_FOUND", `相手先（取引先 ${a.counterpartyId}）が見つかりません`);
+      const pricingModel = a.flatAmount ? "fixed" : a.unitAmount ? "unit_rate" : "revenue_rate";
+      if (pricingModel === "revenue_rate" && !(Number(a.ratePpm) > 0)) throw new DomainError("VALIDATION", "料率を入れてください（定額・卸単価なら、その額）");
+      const media = a.direction === "out" && a.usageType === "sublicense" && a.media ? a.media : null;
+      const mediaLabel = media === "digital" ? "電子" : media === "print" ? "紙" : "";
+      const name = String(a.name ?? "").trim() || (a.direction === "out"
+        ? `${head.title}${NAME_SEPARATOR}${media ? `出版の許諾（${mediaLabel}）` : USAGE_NAME_LABEL[a.usageType]}（${head.party}）`
+        : "");
+      const made = await writes.create({
+        name, direction: a.direction, kind: "license", counterpartyId: a.counterpartyId, workId: a.workId,
+        usageType: a.usageType, pricingModel,
+        ratePpm: pricingModel === "revenue_rate" ? a.ratePpm ?? null : null,
+        flatAmount: pricingModel === "fixed" ? a.flatAmount ?? null : null,
+        unitAmount: pricingModel === "unit_rate" ? a.unitAmount ?? null : null,
+        priceBasis: a.priceBasis ?? null,
+        termStart: a.termStart ?? null, termEnd: a.termEnd ?? null, autoRenew: a.autoRenew ?? null,
+        exclusivity: a.exclusivity ?? null,
+        ...(media ? { scopes: [{ scopeType: "media", label: mediaLabel, code: media }] } : {})
+      } as Parameters<ConditionWriteService["create"]>[0], actor);
+      result.id = made.id;
+      const got = (await db.query("SELECT condition_no, name FROM conditions WHERE id = $1", [made.id])).rows[0] as any;
+      result.label = `${got?.condition_no ?? "（新規）"} ${got?.name ?? name}`;
+    } catch (error) {
+      result.ok = false; result.label = `${head?.title ?? `作品 #${a.workId}`}に足す条件`;
+      result.message = (translate(error) as Error).message;
+    }
+    return result;
   }
 
   /** 作品 1 点：著作権表示・共著者表記を、クレジット表記の履歴に足す。 */
