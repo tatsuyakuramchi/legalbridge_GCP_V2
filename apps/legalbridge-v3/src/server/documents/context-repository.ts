@@ -524,7 +524,8 @@ export class DocumentContextRepository {
               e.deliverable, e.inspected_on, e.inspector_dept, e.inspector_name,
               e.contract_form, e.service_from, e.service_to, e.hours, e.report_received_on,
               e.expected_amount, e.variance_note,
-              e.usage_type, e.out_condition_id, e.scope_languages, e.scope_regions,
+              e.usage_type, e.out_condition_id, e.scope_languages, e.scope_regions, to_jsonb(e) ->> 'edition_label' AS edition_label,
+              to_jsonb(e) ->> 'pay_due_on' AS pay_due_on,
               oc.condition_no AS out_condition_no, oc.name AS out_condition_name,
               oa.agreement_no AS out_agreement_no,
               op.name AS out_party_name, ow.title AS out_work_title,
@@ -587,7 +588,8 @@ export class DocumentContextRepository {
           childTitles: Array.isArray(row.child_titles) ? row.child_titles : null,
           eventWorkTitle: str(row.event_work_title),
           eventScope: eventScopeLabel(row.scope_languages, row.scope_regions),
-          inUsageType: str(row.in_usage_type), period: str(row.period)
+          inUsageType: str(row.in_usage_type), period: str(row.period),
+          eventLanguages: row.scope_languages, eventRegions: row.scope_regions, eventEdition: str(row.edition_label)
         }) || null,
         /** 実績の言語・地域（A-061）。 */
         scope: eventScopeLabel(row.scope_languages, row.scope_regions),
@@ -619,6 +621,8 @@ export class DocumentContextRepository {
         inspectedOn: dateStr(row.inspected_on),
         /** この実績に立っている支払の期日。支払 → 検収書 の順で作るとき、検収書の支払期日はこれ。 */
         paymentDueOn: dateStr(row.payment_due_on),
+        /** 実績に入れた支払期日（実績マップ。235）。計算書の支払予定日の既定。 */
+        payDueOn: dateStr(row.pay_due_on),
         inspectorDept: str(row.inspector_dept),
         inspectorName: str(row.inspector_name),
         /** その回の予定。支払期日は支払通知書に要る。 */

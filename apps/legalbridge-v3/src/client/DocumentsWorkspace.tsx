@@ -274,7 +274,7 @@ export function DocumentsWorkspace(
   const [specKey, setSpecKey] = useState("");
   /** プレビューの本文。入力欄とは別に持つ。打つたびに作り直しても打鍵を邪魔しない。 */
   // warnings：打った値で取り直した注意。行を足した・欄を直したあとの状態で出す（spec の注意は、ひな形と条件を選んだ時点のもの）。
-  const [rendered, setRendered] = useState<{ html: string; templateLabel: string; warnings?: PreviewResponse["warnings"]; pageFit?: PreviewResponse["pageFit"] } | null>(null);
+  const [rendered, setRendered] = useState<{ html: string; templateLabel: string; warnings?: PreviewResponse["warnings"]; pageFit?: PreviewResponse["pageFit"]; fields?: FormField[] } | null>(null);
   /** 直している下書き。作り直した文書はここに載せて、直してから発行する。 */
   const [draft, setDraft] = useState<{ id: number; no: string | null } | null>(null);
   /** 開いている下書きの案件。条件の候補をこの案件のぶんに絞る。 */
@@ -860,7 +860,7 @@ export function DocumentsWorkspace(
     api.post<PreviewResponse>("/documents/preview",
       { templateKey, conditionIds: picked, eventIds: pickedEvents,
         manualInputs: JSON.parse(manualJson), agreementId, matterId, requestId, documentId: draft?.id ?? null })
-      .then((r) => { if (live) setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings, pageFit: r.pageFit }); })
+      .then((r) => { if (live) setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings, pageFit: r.pageFit, fields: r.fields }); })
       .catch(() => undefined);
     return () => { live = false; };
   }, [templateKey, picked.join(","), pickedEvents.join(","), manualJson, matterId, requestId, ledgerTick]);
@@ -870,7 +870,7 @@ export function DocumentsWorkspace(
     setWorking({ action: "preview", what: "プレビューを作り直しています" });
     try {
       const r = await api.post<PreviewResponse>("/documents/preview", body);
-      setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings, pageFit: r.pageFit });
+      setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings, pageFit: r.pageFit, fields: r.fields });
       setPreviewedAt(new Date().toLocaleTimeString("ja-JP"));
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); setWorking(null); }
@@ -1292,7 +1292,8 @@ export function DocumentsWorkspace(
   const sutRows = linesFirst
     ? (lines[SUT_USES_FIELD] ?? spec?.lines?.find((l) => l.name === SUT_USES_FIELD)?.rows ?? [])
     : null;
-  const formFields = (spec?.fields ?? []).filter((f) => sutRows === null || secondaryUseFieldShown(f.name, sutRows));
+  const formFields = withLiveValues(spec?.fields ?? [], rendered?.fields)
+    .filter((f) => sutRows === null || secondaryUseFieldShown(f.name, sutRows));
   const lineEditors = !isLicenseTerms && (spec?.lines ?? []).map((l) => (
     <LineItemsEditor key={l.name} name={l.name} seed={l.rows}
       ledger={l.name === "pub_titles" ? { pending: ledgerPending, set: (p) => { setLedgerPending(p); setTouched(true); } } : undefined}
@@ -2257,6 +2258,21 @@ export function carryOverInputs(manual: Record<string, unknown>): {
   };
 }
 
+/**
+ * 項目の一覧は入力を渡さずに引く（打つたびに入力欄を作り直さない）ので、計算の欄・文案の欄の値は
+ * 打った値で作り直した本文（rendered）の側から重ねる。終了期日（契約期間の月数から計算）や確認欄のように、
+ * ほかの欄から決まる値が、打っても古いまま見えないように。手入力の欄・自動の欄には触らない。
+ */
+export function withLiveValues(fields: FormField[], live: FormField[] | undefined): FormField[] {
+  if (!live?.length) return fields;
+  const soft = (f: FormField) => f.source === "computed" || f.source === "suggested";
+  const byName = new Map(live.filter(soft).map((f) => [f.name, f]));
+  return fields.map((f) => {
+    const l = soft(f) ? byName.get(f.name) : undefined;
+    return l && l.source === f.source ? { ...f, value: l.value } : f;
+  });
+}
+
 /** 決定のときに台帳へ書き戻したもの（server/documents/write-back.ts）。 */
 interface WriteBack {
   fields?: Array<{ conditionId: number; label: string; from: string | number | null; to: string | number }>;
@@ -2265,6 +2281,7 @@ interface WriteBack {
   payments: Array<{ paymentId: number; paymentNo: string | null; from: string | null; to: string }>;
   paidKept: Array<{ paymentId: number; paymentNo: string | null; dueOn: string | null }>;
   contact: { partyId: number; action: "updated" | "added"; name: string | null } | null;
+  agreement?: { agreementId: number; agreementNo: string | null; changes: Array<{ label: string; from: string | null; to: string | null }> } | null;
 }
 
 /** 文書で直した支払日・通知先を、条件明細・支払・取引先に反映した結果。何も無ければ出さない。 */
@@ -2275,6 +2292,9 @@ function WriteBackNote({ w }: { w: WriteBack }) {
   for (const s of w.schedules) lines.push(`条件明細の支払日 ${s.from ?? "（空）"} → ${s.to}`);
   for (const p of w.payments) lines.push(`支払 ${p.paymentNo ?? `#${p.paymentId}`} の予定日 ${p.from ?? "（空）"} → ${p.to}`);
   if (w.contact) lines.push(`取引先の主担当を${w.contact.action === "added" ? "登録" : "更新"}：${w.contact.name ?? "（氏名なし）"}`);
+  for (const c of w.agreement?.changes ?? []) {
+    lines.push(`契約 ${w.agreement!.agreementNo ?? `#${w.agreement!.agreementId}`} の${c.label} ${c.from ?? "（空）"} → ${c.to ?? "（空）"}`);
+  }
   if (!lines.length && !w.paidKept.length && !(w.skipped ?? []).length) return null;
   return (
     <div className="stack" style={{ gap: 2 }}>

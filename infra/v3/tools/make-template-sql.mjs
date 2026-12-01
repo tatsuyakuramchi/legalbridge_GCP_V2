@@ -171,13 +171,36 @@ const TARGETS = [
 --   ・採番は SUT（ARC-SUT-年-連番）。分類は出版の条件書と同じ。
 --   ・アプリ側は secondary_use_terms を扱う版が先に出ていること。`
   }
+  ,{
+    no: "233", key: "license_master", label: "ライセンス利用許諾基本契約書",
+    body: "templates/license_master.html", mark: "<!-- license_master r9 -->",
+    prefix: "LIC",
+    categoryFrom: "license_master",
+    out: "233_license_master_design.sql",
+    variablesFile: "templates/license_master.variables.json",
+    title: "ライセンス利用許諾基本契約書（license_master）r9：見た目を商品売買基本契約書にそろえる",
+    intro: `--   ボードゲームのライセンス基本契約書。本文は templates/license_master.html が正。
+--
+--   r9 で直したこと（232 の r8 を置き換える。231・232 を流していなくてもこれだけでよい）
+--   ・見た目を商品売買基本契約書（GAS の作成ツール）にそろえた：ゴシック体、右上に締結日・書類番号、
+--     当事者と前文のグレーの囲み、見出し「1. 基本条件（頭書き）／2. 契約条項／3. 特記事項／署名」（左の太線）、
+--     取引条件の表（右端に条番号）、支払および通知先、署名欄は末尾に 2 列（署名／押印の枠つき）、
+--     下の余白に書類名・番号・ページ（n / 全体）
+--   ・署名欄の前に「本契約の成立を証するため…各1通を保有する」の一文を置いた（売買契約書と同じ）
+--   ・条文（第1条〜第23条）の文言は変えていない
+--   r7・r8 からのもの：契約開始日・契約期間（か月。年に直す）・終了期日・予告期間・更新後の期間、
+--     第8条の文言、契約の記録への反映
+--   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う。`
+  }
 ];
 
 function build(t) {
   const html = readFileSync(join(root, t.body), "utf8").trimEnd();
   if (!html.includes(t.mark)) throw new Error(`${t.body} に目印 ${t.mark} がありません`);
   if (html.includes("$tpl$")) throw new Error("本文に $tpl$ が含まれています（引用符と衝突）");
-  const variables = JSON.stringify(t.variables).replace(/'/g, "''");
+  // 項目が多いひな形（V1 から移した license_master など）は、項目の定義を別の JSON に置く。
+  const vars = t.variablesFile ? JSON.parse(readFileSync(join(root, t.variablesFile), "utf8")) : t.variables;
+  const variables = JSON.stringify(vars).replace(/'/g, "''");
   return `-- =====================================================================
 -- ${t.no} ${t.title}
 --

@@ -178,7 +178,7 @@ function ReceiptCard({ r, canWrite, onOpenCondition, onOpenDocument, onError, on
                 return (
                   <tr key={x.conditionId}>
                     <td>
-                      {x.state === "unreported" && canWrite && (
+                      {false && x.state === "unreported" && canWrite && (
                         <input type="checkbox" aria-label={`${x.partyName} の報告を起こす`} checked={picked.includes(x.conditionId)}
                                onChange={(e) => setPicked((cur) => e.target.checked ? [...cur, x.conditionId] : cur.filter((id) => id !== x.conditionId))} />
                       )}
@@ -215,6 +215,9 @@ function ReceiptCard({ r, canWrite, onOpenCondition, onOpenDocument, onError, on
           </span>
         )}
         {canWrite && pending.length > 0 && (
+          <div className="note">作者への報告は作品の「実績マップ」で入れます（作品「{r.workTitle ?? "—"}」› 実績マップ › {r.usageLabel} › {r.licenseeName}）。</div>
+        )}
+        {false && canWrite && pending.length > 0 && (
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             <label className="row" style={{ gap: 4 }}>受領額
               <input className="inline-input" inputMode="numeric" value={gross} onChange={(e) => setGross(e.target.value)} style={{ width: 120 }} />

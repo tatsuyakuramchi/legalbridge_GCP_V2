@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
+import { SearchSelect, searchParties } from "./SearchSelect.js";
 
 /**
  * 作品 › 権利とお金の流れ（docs/navigation.md §5）。
@@ -8,6 +9,10 @@ import { api, ApiError } from "./api.js";
  *
  * 取引先ごとに「この入金でどの作者に払いが出るか」を、台帳・入金のパネルと同じ決まりで出す（server/works/rights-flow.ts）。
  * 払いの出ない作者・作者のいない許諾先・重複した条件は上の帯で知らせる。
+ *
+ * マッピング：お金の入り口（作者の条件の利用区分）ごとに 1 行。作者（IN）← 許諾先・販路（OUT）→ 計算書（作者へ）。
+ * 空いているところに条件を足し（まとめて直すと同じ確定。理由を残す）、行から利用許諾計算書を作る。
+ * 題名が同じ別の作品（重複）があれば上に出し、ここからまとめられる（条件が分かれていると「条件なし」と出るため）。
  */
 
 interface FlowWork { id: number; title: string }
@@ -16,29 +21,70 @@ interface FlowIn {
   workId: number | null; workTitle: string | null; usageType: string | null; usageLabel: string; pricingModel: string;
   ratePct: number | null; unitAmount: number | null; timing: "periodic" | "event";
   targetPartyId: number | null; targetPartyName: string | null;
+  inStatement: boolean;
 }
 interface FlowOut {
   id: number; conditionNo: string | null; name: string; partyId: number; partyName: string;
   workId: number | null; workTitle: string | null; usageType: string | null; usageLabel: string;
-  languages: string[]; regions: string[]; agreementNo: string | null; covers: number[];
+  languages: string[]; regions: string[]; agreementNo: string | null; covers: number[]; usageMissing: boolean;
+}
+interface FlowRoute {
+  key: string; label: string; note: string; needsOut: boolean; ins: number[]; outs: number[];
+  statementTemplate: string;
+}
+interface FlowDuplicate { id: number; workCode: string | null; title: string; conditionCount: number }
+interface MergePreview {
+  from: { id: number; workCode: string | null; title: string }; into: { id: number; workCode: string | null; title: string };
+  moves: Record<string, number>; blockers: string[]; warnings: string[];
 }
 interface FlowMoney { outId: number; received: number; byAuthor: Record<number, number>; open: number }
 interface FlowWarning { kind: "uncovered" | "missing_author" | "duplicate"; message: string; conditionIds: number[] }
 interface RightsFlow {
   work: FlowWork; ancestors: FlowWork[]; descendants: FlowWork[];
   ins: FlowIn[]; outs: FlowOut[]; money: FlowMoney[]; warnings: FlowWarning[];
+  routes: FlowRoute[]; duplicates: FlowDuplicate[];
 }
+
+/** 足す条件の利用区分（行から）。出版の再許諾の OUT は「再許諾」＋媒体。 */
+const ADD_USAGES = [
+  ["in_house", "自社製造・自社販売"], ["oem", "自社製造・他社販売"], ["sublicense", "再許諾"],
+  ["pub_print", "出版（紙）"], ["pub_digital", "出版（電子）"], ["pub_sub_print", "再許諾（紙）"], ["pub_sub_digital", "再許諾（電子）"]
+] as const;
+interface AddDraft { route: string; direction: "in" | "out"; usage: string; partyId: number | null; partyName: string | null; rate: string; reason: string }
+
+/** 足す条件の中身（まとめて直すの adds と同じ形）。 */
+export function rightsFlowAdd(workId: number, d: AddDraft) {
+  const pubSub = d.usage === "pub_sub_print" || d.usage === "pub_sub_digital";
+  const out = d.direction === "out";
+  const n = Number(String(d.rate).replace(/[%％\s]/g, ""));
+  return {
+    key: "rf1", workId, direction: d.direction,
+    usageType: out && pubSub ? "sublicense" : d.usage,
+    media: out && pubSub ? (d.usage === "pub_sub_print" ? "print" : "digital") : null,
+    counterpartyId: d.partyId,
+    ratePpm: String(d.rate).trim() !== "" && Number.isFinite(n) ? Math.round(n * 10_000) : null
+  };
+}
+const MOVE_LABEL: Record<string, string> = { conditions: "条件", events: "実績", editions: "刊行物", codes: "CID", credits: "クレジット", parts: "パート", matters: "案件", links: "案件の繋がり", lineage: "系譜" };
 
 const yen = (n: number) => `¥${Math.round(n).toLocaleString("ja-JP")}`;
 const rateOf = (c: FlowIn) => c.pricingModel === "unit_rate" && c.unitAmount !== null ? `単価 ${yen(c.unitAmount)}` : c.ratePct !== null ? `${c.ratePct}%` : "—";
 
-export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenCheck }: {
+export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenCheck, onCompose, onChanged }: {
   workId: number;
   onOpenCondition?: (id: number) => void;
   onOpenWork?: (id: number) => void;
   /** 監査 › 条件の点検 へ。 */
   onOpenCheck?: () => void;
+  /** 利用許諾計算書の作成へ（条件とひな形を選んだ状態で）。 */
+  onCompose?: (conditionIds: number[], templateKey: string) => void;
+  /** 条件を足した・作品をまとめたあと（作品の画面の件数を引き直す）。 */
+  onChanged?: () => void;
 }) {
+  const [tick, setTick] = useState(0);
+  const [adding, setAdding] = useState<AddDraft | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
   const [flow, setFlow] = useState<RightsFlow | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** 当社に残る額（入金 − 作者への許諾料）は管理者だけに出す。原価・利益に近い数字なので。 */
@@ -47,9 +93,10 @@ export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenChec
     api.get<{ user?: { role: string } }>("/me").then((r) => setAdmin(r.user?.role === "admin")).catch(() => setAdmin(false));
   }, []);
   useEffect(() => {
-    setFlow(null); setError(null);
+    setError(null);
     api.get<RightsFlow>(`/works/${workId}/rights-flow`).then(setFlow).catch((e: ApiError) => setError(e.message));
-  }, [workId]);
+  }, [workId, tick]);
+  useEffect(() => { setFlow(null); setAdding(null); setMsg(null); }, [workId]);
   if (error) return <div className="alert">{error}</div>;
   if (!flow) return <div className="panel"><div className="panel-bd faint">読み込み中…</div></div>;
 
@@ -59,6 +106,37 @@ export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenChec
     ? <button className="linky" onClick={() => onOpenWork(w.id)}>{w.title}</button>
     : strong ? <b>{w.title}</b> : <span>{w.title}</span>;
   const authors = [...new Map(flow.ins.map((c) => [c.partyId, c.partyName])).entries()];
+  const openAdd = (route: string, direction: "in" | "out") => {
+    setMsg(null);
+    setAdding({ route, direction, usage: route === "none" ? "in_house" : route, partyId: null, partyName: null, rate: "", reason: "" });
+  };
+  async function add() {
+    if (!adding?.partyId) return;
+    setBusy(true); setMsg(null);
+    try {
+      await api.post("/work-matrix/apply", {
+        conditions: [], works: [], removes: [], mode: "correct", effectiveFrom: null, creditFrom: null,
+        adds: [rightsFlowAdd(workId, adding)], reason: adding.reason.trim()
+      });
+      setMsg(`${adding.partyName ?? "取引先"} の条件を足しました`);
+      setAdding(null); setTick((t) => t + 1); onChanged?.();
+    } catch (e) { setMsg((e as ApiError).message); } finally { setBusy(false); }
+  }
+  async function merge(fromId: number, intoId: number) {
+    setBusy(true); setMsg(null);
+    try {
+      const p = await api.get<MergePreview>(`/works/merge/preview?fromId=${fromId}&intoId=${intoId}`);
+      if (p.blockers.length) { setMsg(`まとめられません：${p.blockers.join("／")}`); return; }
+      const moves = Object.entries(p.moves).filter(([, n]) => n).map(([k, n]) => `${MOVE_LABEL[k] ?? k} ${n}`).join("・") || "移るものはありません";
+      if (!window.confirm(`「${p.from.title}」（${p.from.workCode ?? `#${p.from.id}`}）を\n「${p.into.title}」（${p.into.workCode ?? `#${p.into.id}`}）にまとめます。\n`
+                          + `移るもの：${moves}\n${p.warnings.length ? `注意：${p.warnings.join("／")}\n` : ""}取り消しは作品の画面の「統合を取り消す」からできます。よろしいですか？`)) return;
+      await api.post(`/works/${fromId}/merge`, { intoId });
+      onChanged?.();
+      if (fromId === workId) { onOpenWork?.(intoId); return; }
+      setMsg(`「${p.from.title}」をこの作品にまとめました`);
+      setTick((t) => t + 1);
+    } catch (e) { setMsg((e as ApiError).message); } finally { setBusy(false); }
+  }
   const coverText = (o: FlowOut) => {
     const list = flow.ins.filter((c) => o.covers.includes(c.id));
     return list.length ? `→ ${list.map((c) => `${c.partyName} ${rateOf(c)}`).join("・")} に払いが出る` : "→ 払いの出る作者がいません";
@@ -76,67 +154,129 @@ export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenChec
         </div>
       )}
 
+      {flow.duplicates.length > 0 && (
+        <div className="note warn stack" style={{ gap: 4 }}>
+          <b>題名が同じ作品がほかに {flow.duplicates.length} 点あります</b>
+          <span className="faint">条件が分かれていると、見ている作品によって「条件なし」と出ます。条件の付いた作品へまとめてください（取り消しは作品の画面の「統合を取り消す」）。</span>
+          {flow.duplicates.map((d) => (
+            <div key={d.id} className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <span className="code">{d.workCode ?? `#${d.id}`}</span><span>{d.title}</span>
+              <span className={d.conditionCount ? "" : "faint"}>条件 {d.conditionCount} 本</span>
+              {onOpenWork && <button className="linky" onClick={() => onOpenWork(d.id)}>開く</button>}
+              <button className="btn btn-sm" disabled={busy} onClick={() => void merge(d.id, flow.work.id)}>この作品へまとめる</button>
+              <button className="btn btn-sm" disabled={busy} onClick={() => void merge(flow.work.id, d.id)}>あちらへまとめる</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {msg && <div className="note">{msg}</div>}
+
       <div className="panel">
         <div className="panel-hd">
-          <h2>権利の流れ</h2>
-          <span className="faint">作者から取った権利（IN）→ 当社の作品 → 取引先へ出した権利（OUT）。お金は逆向きに流れます</span>
+          <h2>権利とお金の流れ</h2>
+          <span className="faint">お金の入り口ごとに、作者（IN・当社が払う）← 許諾先・販路（OUT・当社が受け取る）→ 作者への計算書</span>
         </div>
-        <div className="panel-bd" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 16, alignItems: "start" }}>
-          <div className="stack" style={{ gap: 8 }}>
-            <span className="faint">作者（IN 条件）・当社が払う</span>
-            {authors.length ? authors.map(([partyId, name]) => (
-              <div key={partyId} className="panel" style={{ margin: 0 }}>
-                <div className="panel-bd stack" style={{ gap: 4 }}>
-                  <b>{name}</b>
-                  {flow.ins.filter((c) => c.partyId === partyId).map((c) => (
-                    <div key={c.id} className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                      {cond(c.id, c.conditionNo ?? `#${c.id}`)}
-                      <span>{c.usageLabel} {rateOf(c)}</span>
-                      <span className={`tag ${c.timing === "event" ? "warn" : "accent"}`}>{c.timing === "event" ? "イベント式" : "時限式"}</span>
-                      {c.targetPartyName && <span className="tag">許諾先専用：{c.targetPartyName}</span>}
-                      {c.workId !== flow.work.id && c.workTitle && <span className="faint">（{c.workTitle} に付いた条件）</span>}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )) : <span className="faint">許諾料の IN 条件はありません</span>}
+        {(flow.ancestors.length > 0 || flow.descendants.length > 0) && (
+          <div className="panel-bd row" style={{ gap: 8, flexWrap: "wrap", paddingBottom: 0 }}>
+            <span className="faint">系譜</span>
+            {[...flow.ancestors].reverse().map((w) => <span key={w.id}>{workLink(w)} →</span>)}
+            {workLink(flow.work, true)}
+            {flow.descendants.map((w) => <span key={w.id}>→ {workLink(w)}</span>)}
           </div>
-
-          <div className="stack" style={{ gap: 8 }}>
-            <span className="faint">当社の作品（系譜）</span>
-            {[...flow.ancestors].reverse().map((w) => (
-              <div key={w.id} className="panel" style={{ margin: 0 }}><div className="panel-bd"><span className="faint">元の作品 </span>{workLink(w)}</div></div>
-            ))}
-            <div className="panel" style={{ margin: 0, borderWidth: 2 }}><div className="panel-bd">{workLink(flow.work, true)}<div className="faint">いま見ている作品</div></div></div>
-            {flow.descendants.length > 0 && (
-              <div className="panel" style={{ margin: 0 }}>
-                <div className="panel-bd stack" style={{ gap: 4 }}>
-                  <span className="faint">派生作品（言語版など）</span>
-                  {flow.descendants.map((w) => <div key={w.id}>{workLink(w)}</div>)}
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="stack" style={{ gap: 8 }}>
-            <span className="faint">取引先（OUT 条件）・当社が受け取る</span>
-            {flow.outs.length ? flow.outs.map((o) => (
-              <div key={o.id} className="panel" style={{ margin: 0 }}>
-                <div className="panel-bd stack" style={{ gap: 4 }}>
-                  <div className="row" style={{ gap: 6, justifyContent: "space-between" }}>
-                    <b>{o.partyName}</b><span className="faint">{o.workTitle ?? ""}・{o.usageLabel}</span>
-                  </div>
-                  <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-                    {cond(o.id, o.conditionNo ?? `#${o.id}`)}
-                    {[...o.languages, ...o.regions].length > 0 && <span>{[o.languages.join("・"), o.regions.join("・")].filter(Boolean).join("／")}</span>}
-                    {o.agreementNo && <span className="code faint">{o.agreementNo}</span>}
-                  </div>
-                  <span className={o.covers.length ? "" : "warn"}>{coverText(o)}</span>
-                </div>
-              </div>
-            )) : <span className="faint">再許諾・他社販売の OUT 条件はありません</span>}
-          </div>
+        )}
+        <div className="tablewrap">
+          <table className="rf-map">
+            <thead><tr><th>お金の入り口</th><th>作者（IN 条件）</th><th>許諾先・販路（OUT 条件）</th><th>計算書（作者へ）</th></tr></thead>
+            <tbody>
+              {flow.routes.map((r) => {
+                const ins = flow.ins.filter((c) => r.ins.includes(c.id));
+                const outs = flow.outs.filter((o) => r.outs.includes(o.id));
+                const payable = ins.filter((c) => c.inStatement);
+                return (
+                  <tr key={r.key}>
+                    <td><b>{r.label}</b><div className="faint">{r.note}</div></td>
+                    <td>
+                      <div className="stack" style={{ gap: 4 }}>
+                        {ins.map((c) => (
+                          <div key={c.id} className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                            <span className="tag accent">IN</span>{cond(c.id, c.conditionNo ?? `#${c.id}`)}
+                            <span>{c.partyName} {rateOf(c)}</span>
+                            {c.targetPartyName && <span className="tag">許諾先専用：{c.targetPartyName}</span>}
+                            {!c.inStatement && <span className="tag warn" title="料率・単価でない条件は計算書に載りません">計算書の対象外</span>}
+                            {c.workId !== flow.work.id && c.workTitle && <span className="faint">（{c.workTitle} に付いた条件）</span>}
+                          </div>
+                        ))}
+                        {!ins.length && <span className="bad">作者の条件がありません</span>}
+                        {r.key !== "none" && <button className="linky" onClick={() => openAdd(r.key, "in")}>＋ 作者の条件を足す</button>}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="stack" style={{ gap: 4 }}>
+                        {outs.map((o) => {
+                          const m = flow.money.find((x) => x.outId === o.id);
+                          return (
+                            <div key={o.id} className="stack" style={{ gap: 2 }}>
+                              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                                <span className="tag warn">OUT</span>{cond(o.id, o.conditionNo ?? `#${o.id}`)}<b>{o.partyName}</b>
+                                {[...o.languages, ...o.regions].length > 0 && <span className="faint">{[o.languages.join("・"), o.regions.join("・")].filter(Boolean).join("／")}</span>}
+                                {o.agreementNo && <span className="code faint">{o.agreementNo}</span>}
+                              </div>
+                              {o.usageMissing
+                                ? <span className="bad">利用区分が空です（条件明細で 再許諾／自社製造・他社販売 を入れる）</span>
+                                : <span className={o.covers.length ? "faint" : "bad"}>{coverText(o)}{m?.received ? `（直近 12 か月の入金 ${yen(m.received)}）` : ""}</span>}
+                            </div>
+                          );
+                        })}
+                        {r.needsOut && !outs.length && <span className="bad">許諾先・販売先の条件がありません</span>}
+                        {!r.needsOut && !outs.length && <span className="faint">当社が売る（許諾先の条件は要りません）</span>}
+                        {r.needsOut && <button className="linky" onClick={() => openAdd(r.key, "out")}>＋ 許諾先・販売先の条件を足す</button>}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="stack" style={{ gap: 4 }}>
+                        {payable.map((c) => (
+                          <button key={c.id} className="btn btn-sm" disabled={!onCompose}
+                                  onClick={() => onCompose?.([c.id], r.statementTemplate)}>{c.partyName} への計算書を作る</button>
+                        ))}
+                        {!payable.length && <span className="faint">—</span>}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!flow.routes.length && (
+                <tr><td colSpan={4} className="faint">この作品にはまだ許諾の条件がありません{flow.duplicates.some((d) => d.conditionCount) ? "（題名が同じ作品に条件があります。上でまとめてください）" : ""}</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
+        <div className="panel-bd row" style={{ gap: 8, paddingTop: 6 }}>
+          <button className="linky" onClick={() => openAdd("in_house", "in")}>＋ 作者の条件を足す（入り口を選ぶ）</button>
+        </div>
+        {adding && (
+          <div className="panel-bd stack" style={{ gap: 6, borderTop: "1px solid var(--line, #ddd)" }}>
+            <b>{adding.direction === "in" ? "＋ 作者の条件を足す" : "＋ 許諾先・販売先の条件を足す"}</b>
+            <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
+              <label>入り口（利用区分）
+                <select value={adding.usage} onChange={(e) => setAdding({ ...adding, usage: e.target.value })}>
+                  {ADD_USAGES.filter(([v]) => adding.direction === "in" || ["oem", "sublicense", "pub_sub_print", "pub_sub_digital"].includes(v))
+                    .map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                </select></label>
+              <label style={{ minWidth: 240 }}>{adding.direction === "in" ? "作者（取引先）" : "許諾先・販売先（取引先）"}
+                <SearchSelect value={adding.partyId ? String(adding.partyId) : ""} valueLabel={adding.partyName} search={searchParties}
+                              placeholder="取引先を探す" onChange={(v, o) => setAdding({ ...adding, partyId: v ? Number(v) : null, partyName: o?.label ?? null })} /></label>
+              <label>料率（%）
+                <input value={adding.rate} inputMode="decimal" style={{ width: 90 }} onChange={(e) => setAdding({ ...adding, rate: e.target.value })} /></label>
+              <label style={{ flex: "1 1 260px" }}>理由
+                <input value={adding.reason} placeholder="例：今野さんの再許諾条件の入れ忘れ" onChange={(e) => setAdding({ ...adding, reason: e.target.value })} /></label>
+            </div>
+            <span className="faint">期間・独占・算定の基礎などは、足したあと「まとめて直す」か条件明細で入れてください。</span>
+            <div className="row" style={{ gap: 8 }}>
+              <button className="btn btn-sm primary" disabled={busy || !adding.partyId || !adding.reason.trim()} onClick={() => void add()}>足す</button>
+              <button className="btn btn-sm" disabled={busy} onClick={() => setAdding(null)}>やめる</button>
+            </div>
+          </div>
+        )}
       </div>
 
       {flow.outs.length > 0 && (
