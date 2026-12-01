@@ -9,7 +9,7 @@
 --   流すもの（この順）
 --     1. 004_amend.sql            後追いの変更の積み重ね
 --     2. 番号付きの作りの変更     004 に入っていない表・列・制約・引き金
---                                 （172・189・191〜196・199・201・205・208〜210・221・222・234）
+--                                 （172・189・191〜196・199・201・205・208〜210・221・222・234・235）
 --     3. 004_amend.sql            もう一度（2 を前提にした変更があっても当たるように）
 --     4. 002_views.sql            ビューの作り直し
 --     5. 003_grants.sql           実行ロールの権限（新しい表にも付ける）
@@ -53,6 +53,7 @@
 \ir 221_share_via_counterparty.sql
 \ir 222_edition_media_cid.sql
 \ir 234_event_edition_label.sql
+\ir 235_event_pay_due_on.sql
 \ir 224_statement_fee_credit.sql
 \ir 226_order_ledger.sql
 \ir 227_notifications.sql

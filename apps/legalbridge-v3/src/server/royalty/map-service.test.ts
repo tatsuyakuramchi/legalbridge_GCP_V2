@@ -47,3 +47,15 @@ test("製品名：再許諾は 作品名 言語版（許諾地域）、他社販
   assert.equal(versionedProductName({ usageType: "in_house", eventWorkTitle: "X", eventLanguages: ["英語"] }), "");
   assert.equal(statementProductName({ usageType: "sublicense", outConditionName: "ソード｜再許諾", eventScope: null }), "ソード｜再許諾");
 });
+
+test("支払予定日：実績に立つ支払の期日 → 実績マップの支払期日 → 締めの支払日 → 発生日から", async () => {
+  const { resolveLegacyVariable } = await import("../documents/legacy-variables.js");
+  const base = { condition: { counterparty: { kind: "individual" } } };
+  const ev = (over: Record<string, unknown>) => ({ occurredOn: "2026-09-30", schedule: { payOn: "2027-03-31" }, ...over });
+  assert.equal(resolveLegacyVariable("PAYMENT_DATE", { ...base, events: [ev({ payDueOn: "2026-12-18" })] }), "2026-12-18");
+  assert.equal(resolveLegacyVariable("PAYMENT_DATE", { ...base, events: [ev({ payDueOn: "2026-12-18", paymentDueOn: "2026-12-25" })] }), "2026-12-25");
+  assert.equal(resolveLegacyVariable("PAYMENT_DATE", { ...base, events: [ev({})] }), "2027-03-31");
+  assert.equal(resolveLegacyVariable("PAYMENT_DATE", { ...base, events: [ev({ schedule: null })] }), "2026-10-20");
+  // 1 枚にまとめた行の支払期日が分かれていれば遅い方。
+  assert.equal(resolveLegacyVariable("PAYMENT_DATE", { ...base, events: [ev({ payDueOn: "2026-12-18" }), ev({ payDueOn: "2026-12-25" })] }), "2026-12-25");
+});
