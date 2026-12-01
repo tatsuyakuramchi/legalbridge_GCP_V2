@@ -31,7 +31,10 @@ interface Line {
   key: number;
   kind: "service" | "expense" | "fee";
   name: string; spec: string; quantity: string; unit: string; unitPrice: string;
-  /** 料率（%）。入れた委託料の行はロイヤリティ型（レベニューシェア）：金額は実績の売上に料率を掛けて出るので、単価は持たない。 */
+  /**
+   * 料率（%）。入れた委託料の行はレベニューシェア：イニシャル（固定額＝単価 × 数量）＋ 業績連動（実績の売上 × 料率）。
+   * 取適法があるので、業績連動だけにはしない（2026-12-01 の決定）。イニシャルは納入日から 60 日以内に払う。
+   */
   ratePct: string;
   deliveryDue: string; contractForm: string; ownership: string; tax: string;
   /** 行の作品。"" は上と同じ、"none" は作品なし、ほかは作品 id。 */
@@ -214,7 +217,7 @@ export function ServiceLinesForm(
   }, [soloKey, feOk, provisional, soloAmount]);
 
   const ready = Boolean(partyId) && title.trim() !== "" && serviceLines.length > 0
-    && serviceLines.every((l) => l.name.trim() && (isRoyalty(l) || num(l.unitPrice) >= 0))
+    && serviceLines.every((l) => l.name.trim() && (isRoyalty(l) ? amountOf(l) > 0 : num(l.unitPrice) >= 0))
     && (!hasContractor || licMode === "none" || contractorWithoutWork.length === 0)
     && (payMode !== "periodic" || (periodUnit === "range" ? ranges.some((r) => r.from && r.to && r.from <= r.to) : (periodFrom && periodTo)))
     && timeReady && inLieuReady;
@@ -224,7 +227,8 @@ export function ServiceLinesForm(
     title.trim() === "" ? "件名" : null,
     serviceLines.length === 0 ? "委託料の行" : null,
     ...lines.flatMap((l, i) => l.kind !== "service" ? []
-      : [!l.name.trim() ? `${i + 1} 行目の品目名` : null, !isRoyalty(l) && String(l.unitPrice ?? "").trim() === "" ? `${i + 1} 行目の単価（ロイヤリティ型なら料率）` : null]),
+      : [!l.name.trim() ? `${i + 1} 行目の品目名` : null, isRoyalty(l) && !(amountOf(l) > 0) ? `${i + 1} 行目のイニシャル（固定額。単価の欄。業績連動だけにはできません）`
+          : String(l.unitPrice ?? "").trim() === "" ? `${i + 1} 行目の単価` : null]),
     hasContractor && licMode !== "none" && contractorWithoutWork.length > 0 ? "受注者帰属の行の作品" : null,
     payMode === "periodic" && periodUnit === "range" && !ranges.some((r) => r.from && r.to && r.from <= r.to) ? "定期払いの区間（開始・終了）" : null,
     payMode === "periodic" && periodUnit !== "range" && !(periodFrom && periodTo) ? "定期払いの期間（開始・終了）" : null,
@@ -303,8 +307,9 @@ export function ServiceLinesForm(
           ...(isRoyalty(l) ? { ratePct: num(l.ratePct) } : {}),
           unitAmount: l.kind === "service" && !isRoyalty(l) ? Math.round(num(l.unitPrice)) : null,
           quantity: l.kind === "service" && !isRoyalty(l) ? num(l.quantity || "1") : null,
+          // レベニューシェアの行は、単価 × 数量 がイニシャル（固定額）。
           flatAmount: l.kind === "service"
-            ? (!isRoyalty(l) && payMode === "periodic" ? Math.round(num(l.unitPrice) * num(l.quantity || "1")) : null)
+            ? (isRoyalty(l) ? amountOf(l) : payMode === "periodic" ? Math.round(num(l.unitPrice) * num(l.quantity || "1")) : null)
             : amountOf(l),
           unitLabel: l.kind === "service" ? (text(l.unit) ?? null) : null,
           spec: text(l.spec) ?? null,
@@ -430,7 +435,7 @@ export function ServiceLinesForm(
               {/* 数量・単価・金額を品目のすぐ右に置く。作品・仕様の後ろに置くと、ふつうの幅では
                   単価の列が画面の外に出て、入れ忘れたまま登録ボタンが押せない理由が分からなかった。 */}
               <th style={{ width: 28 }}>#</th><th style={{ width: 56 }}>種類</th><th style={{ minWidth: 200 }}>品目（条件名）</th>
-              <th style={{ width: 70 }}>数量</th><th style={{ width: 60 }}>単位</th><th style={{ width: 120 }}>単価（税抜）</th><th style={{ width: 100 }}>金額</th><th style={{ width: 80 }} title="入れるとロイヤリティ型（レベニューシェア）：金額は実績の売上 × 料率。単価は要りません">料率（%）</th>
+              <th style={{ width: 70 }}>数量</th><th style={{ width: 60 }}>単位</th><th style={{ width: 120 }}>単価（税抜）</th><th style={{ width: 100 }}>金額</th><th style={{ width: 80 }} title="入れるとレベニューシェア：単価 × 数量 がイニシャル（固定額）、それに実績の売上 × 料率 が乗る。業績連動だけにはできません（取適法）">料率（%）</th>
               <th>作品</th><th style={{ minWidth: 260 }}>仕様・成果物</th><th style={{ width: 140 }}>納期</th><th>契約形式</th><th>帰属</th><th>税</th><th></th>
             </tr></thead>
             <tbody>
@@ -447,7 +452,7 @@ export function ServiceLinesForm(
                     <td colSpan={2} className="faint">—</td>
                     <td style={{ width: 110 }}>{cell(l, "unitPrice", { style: { textAlign: "right" }, placeholder: l.kind === "expense" ? "税込上限" : "金額" })}</td>
                   </>)}
-                  <td className="num" style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{isRoyalty(l) ? <span className="faint">売上 × 料率</span> : yen(amountOf(l))}</td>
+                  <td className="num" style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{yen(amountOf(l))}{isRoyalty(l) && <div className="faint" style={{ fontSize: 11 }}>イニシャル ＋ 売上 × 料率</div>}</td>
                   <td style={{ width: 80 }}>{l.kind === "service" ? cell(l, "ratePct", { style: { textAlign: "right" }, placeholder: "—" }) : <span className="faint">—</span>}</td>
                   <td style={{ minWidth: 170 }}>
                     {l.pickingWork ? (
@@ -631,7 +636,8 @@ export function ServiceLinesForm(
           )}
           {payMode === "lump" && <span className="faint">発注書は行ごとに出ますが、検収は全行の納品後に 1 枚の検収書でまとめます（支払文書で選ぶ）。</span>}
           <span className="faint">成果物が受注者に帰属する発注の売上連動（利用許諾料）は、上の利用許諾条件に料率を持たせ、計算書で回します。
-            発注者に帰属する開発などのレベニューシェアは、品目の行に料率を入れます（実績は売上の報告、紙は検収書・役務提供完了通知書）。</span>
+            発注者に帰属する開発などのレベニューシェアは、品目の行に料率を入れます：単価 × 数量 がイニシャル（固定額。納入日から 60 日以内に払う）、
+            それに業績連動（実績の売上 × 料率）が乗ります。初回の算定はイニシャルを引いた残額、2 回目以降は算定した額を払います。</span>
         </div>
 
         {error && <div className="alert">{error}</div>}

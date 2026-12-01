@@ -209,20 +209,22 @@ test("業績連動：初版の利用許諾料を兼ねる制作報酬は 60 日�
   assert.equal(sheet.licenses[0].no, "L-1");
 });
 
-test("受注者帰属の業績連動だけ（前払保証も制作報酬も無い）は発行を止める。AG があれば止めない。発注者帰属のレベニューシェアだけは支払期日の定めを書いて発行できる", () => {
+test("業績連動だけ（固定額なし）は発行を止める。AG があれば止めない。レベニューシェアは イニシャル（固定額）＋ 業績連動 で、支払期日の定めを書く", () => {
   const chara = { item_name: "キャラクターデザイン", calc_method: "ROYALTY", condition_id: 9, deliverable_ownership: "受注者", amount_ex_tax: 0 };
   const lic = { usage: "製品化（独占）", fee: "3 %", guarantee: "—", cover_ids: [9] };
   assert.equal(buildPoSheet([chara], { payDay: "末日", licenses: [lic] }).blocks.length, 1);
   assert.equal(buildPoSheet([chara], { payDay: "末日", licenses: [{ ...lic, guarantee: "AG ¥ 100,000" }] }).blocks.length, 0);
   const incentive = { item_name: "ゲームデザイン", calc_method: "ROYALTY", deliverable_ownership: "発注者", amount_ex_tax: 0, rate_pct: 2 };
-  // レベニューシェアだけの発注（固定の報酬なし）は発行できる（2026-12-01 の決定）。支払期日の定めを品目に書く。
-  const share = buildPoSheet([incentive], { payDay: "末日" });
-  assert.equal(share.blocks.length, 0);
-  assert.equal(field(share, 0, "対価の計算")?.value, "インセンティブ報酬（料率 2%）");
-  assert.ok(JSON.stringify(share).includes(REVENUE_SHARE_PAYMENT_RULE), "売上の報告ごとに支払う定めが紙に出る");
+  // 取適法があるので、業績連動だけにはしない（2026-12-01 の決定）。イニシャル（固定額）を立てる。
+  const only = buildPoSheet([incentive], { payDay: "末日" });
+  assert.equal(only.blocks.length, 1);
+  assert.match(only.blocks[0], /イニシャル（固定額）がありません。納入日から60日以内に払う固定額/);
   const withFee = buildPoSheet([{ ...incentive, amount_ex_tax: 200000 }], { payDay: "末日" });
   assert.equal(withFee.blocks.length, 0);
-  assert.equal(field(withFee, 0, "対価の計算")?.value, "制作報酬 ¥ 200,000 ＋ インセンティブ報酬（料率 2%）");
+  assert.equal(field(withFee, 0, "対価の計算")?.value, "イニシャル（固定額） ¥ 200,000 ＋ インセンティブ報酬（料率 2%）");
+  assert.ok(JSON.stringify(withFee).includes(REVENUE_SHARE_PAYMENT_RULE), "支払期日の定めが品目に出る");
+  assert.match(REVENUE_SHARE_PAYMENT_RULE, /納入日から60日以内の日、または別に定めた支払期日の、いずれか早い日/);
+  assert.match(REVENUE_SHARE_PAYMENT_RULE, /初回の算定では算定した報酬の額からイニシャルを差し引いた残額を、2回目以降は算定日に算定した報酬の額/);
   assert.equal(withFee.reward_note, "業績連動の対価（No.1）は、明細と利用許諾条件の計算方法による");
 });
 

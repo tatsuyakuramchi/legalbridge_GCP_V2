@@ -279,7 +279,52 @@ export function App() {
       window.alert(`発注台帳を作れませんでした：${(e as Error).message}`);
     }
   };
+  /**
+   * 文書を作る入口（条件明細・実績・案件・作品などの「◯◯を作る」は全部ここを通る）。
+   * 検収書・役務提供完了通知書は、条件の契約の種類でひな形が決まる（請負 → 検収書、準委任 → 役務提供完了通知書）。
+   * 呼ぶ側が「検収書」と決め打ちしていても、ここで条件に合うひな形に直す。請負と準委任が混ざっていれば
+   * 2 通の下書きに分けて作り、文書の画面で 1 通ずつ確かめてもらう。訂正版は元の紙のひな形のまま。
+   */
   const startCompose = (
+    conditionIds: number[], eventIds: number[] = [], matterId: number | null = null,
+    templateKey: string | null = null, back: DocBack | null = null,
+    revise: { supersedesIds: number[]; reason: string } | null = null,
+    requestId: number | null = null,
+    flow: DocFlow | null = null,
+    partyId: number | null = null,
+    agreementId: number | null = null
+  ) => {
+    const typed = templateKey === "inspection_certificate" || templateKey === "service_completion_notice";
+    if (!typed || revise || !conditionIds.length) {
+      startComposeNow(conditionIds, eventIds, matterId, templateKey, back, revise, requestId, flow, partyId, agreementId);
+      return;
+    }
+    void (async () => {
+      try {
+        const r = await api.post<{ groups: Array<{ templateKey: string; label: string; counterpartyName: string | null; conditionIds: number[]; eventIds: number[] }> }>(
+          "/documents/settlement-groups", { conditionIds, eventIds });
+        if (r.groups.length <= 1) {
+          startComposeNow(conditionIds, eventIds, matterId, r.groups[0]?.templateKey ?? templateKey, back, revise, requestId, flow, partyId, agreementId);
+          return;
+        }
+        // 2 通以上に分かれる：下書きを作って、文書の画面で 1 通ずつ確かめる。
+        const made: Array<{ id: number; label: string; party: string | null }> = [];
+        for (const g of r.groups) {
+          const d = await api.post<{ id: number }>("/documents", {
+            templateKey: g.templateKey, conditionIds: g.conditionIds, matterId, eventIds: g.eventIds,
+            manualInputs: g.eventIds.length ? { _eventIds: g.eventIds } : {} });
+          made.push({ id: d.id, label: g.label, party: g.counterpartyName });
+        }
+        window.alert(`契約の種類（請負・準委任）や相手先が分かれるので、下書きを ${made.length} 通に分けて作りました：\n`
+          + made.map((m) => `・${m.label}${m.party ? `（${m.party}）` : ""}`).join("\n")
+          + "\n文書の画面で 1 通ずつ中身を確かめて決定してください");
+        openDocumentAt(made[0].id);
+      } catch (e) {
+        window.alert(`文書を作れませんでした：${(e as Error).message}`);
+      }
+    })();
+  };
+  const startComposeNow = (
     conditionIds: number[], eventIds: number[] = [], matterId: number | null = null,
     templateKey: string | null = null, back: DocBack | null = null,
     revise: { supersedesIds: number[]; reason: string } | null = null,

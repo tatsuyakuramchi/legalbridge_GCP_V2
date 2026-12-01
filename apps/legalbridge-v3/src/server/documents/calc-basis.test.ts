@@ -54,3 +54,12 @@ test("根拠の行：定期払いの単位。日額 × 暦の日数、任意の�
   assert.equal(calcBasisText({ ...p, period_unit: "half_year", period_to: "2027-05-31", amount_ex_tax: 900000 }), "定額 ¥900,000（半期 1回分・2026/12/1〜2027/5/31）");
   assert.equal(calcBasisText({ ...p, amount_ex_tax: 35000 }), "定額 ¥35,000（1回分）", "単位が無ければ今までどおり");
 });
+
+test("根拠の行：レベニューシェアの初回はイニシャルを引いた残額と書く。イニシャルの行は固定として出す", () => {
+  assert.equal(calcBasisText({ calc_method: "ROYALTY", reward_label: "インセンティブ報酬", rate_pct: 5, royalty_gross: 6000000, amount_ex_tax: 100000 }),
+    "インセンティブ報酬　売上 ¥6,000,000 × 料率 5%　＝ ¥300,000、イニシャル ¥200,000 を差し引いた残額");
+  assert.equal(calcBasisText({ calc_method: "ROYALTY", reward_label: "インセンティブ報酬", rate_pct: 5, royalty_gross: 6000000, amount_ex_tax: 300000 }),
+    "インセンティブ報酬　売上 ¥6,000,000 × 料率 5%", "2 回目以降");
+  assert.equal(calcKindOf({ calc_method: "ROYALTY", amount_ex_tax: 200000 }), "fixed");
+  assert.equal(calcBasisText({ calc_method: "ROYALTY", amount_ex_tax: 200000 }), "イニシャル（固定額）");
+});

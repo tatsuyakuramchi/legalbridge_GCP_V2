@@ -337,7 +337,7 @@ export function MatterConditions(
                       </button>
                       <button className="btn btn-sm" disabled={busy}
                               onClick={() => onCompose(ids, [], detail.id, "inspection_certificate")}>
-                        検収書を作る
+                        検収書・役務提供完了通知書を作る
                       </button>
                     </span>
                   )}

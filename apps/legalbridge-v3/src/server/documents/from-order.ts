@@ -102,6 +102,10 @@ export function buildOrderPlan(order: OrderSettlementPlan["order"], conditions: 
   const warnings: string[] = [];
   const what = order.source === "agreement" ? "単体契約" : "発注書";
   if (!lines.length) warnings.push(`この${what}には委託料の条件が結ばれていません。${what}の条件明細を確かめてください`);
+  // 請負と準委任が混ざった発注：決済文書は 2 通（検収書と役務提供完了通知書）。実績を契約の種類ごとに選んで分けて作る。
+  if (!intl && new Set(lines.map((l) => settlementDocFor({ kind: l.kind, contractForm: l.contractForm }).templateKey)).size > 1) {
+    warnings.push(`この${what}には請負と準委任の品目があります。請負は検収書、準委任は役務提供完了通知書で、別々に作ります（実績を契約の種類ごとに選ぶ）`);
+  }
   if (lines.length && lines.every((l) => l.settled)) warnings.push(`この${what}の実績はすべて検収済みです`);
   const noEvents = lines.filter((l) => !l.events.length);
   if (noEvents.length) {
@@ -174,7 +178,23 @@ export function draftInputFromOrder(plan: OrderSettlementPlan, input: OrderDraft
                       spent_date: x.spentOn ?? null, remarks: x.remarks ?? "" });
     }
   }
-  const templateKey = String(input.templateKey ?? "").trim() || plan.templateKey;
+  // ひな形は、載せる委託料の契約の種類で決まる（2026-12-01：請負 → 検収書、準委任 → 役務提供完了通知書）。
+  // 画面で選んだひな形より先。海外向け（intl）は別なので、選んだもの・見立てのまま。
+  const requested = String(input.templateKey ?? "").trim() || plan.templateKey;
+  const typed = requested === "inspection_certificate" || requested === SERVICE_COMPLETION_KEY;
+  const kinds = [...new Set((chosen.length ? chosen : plan.lines)
+    .map((l) => settlementDocFor({ kind: l.kind, contractForm: l.contractForm }).templateKey))];
+  if (typed && kinds.length > 1) {
+    throw new DomainError("VALIDATION",
+      "請負と準委任の実績が混ざっています。検収書（請負）と役務提供完了通知書（準委任）は別の紙なので、実績を契約の種類ごとに選んで、2 回に分けて作ってください");
+  }
+  // 画面で選んだひな形が契約の種類と合わなければ、黙って直さずに断る（選んだものと違う紙ができると気づけない）。
+  if (typed && kinds.length === 1 && kinds[0] !== requested) {
+    throw new DomainError("VALIDATION", kinds[0] === SERVICE_COMPLETION_KEY
+      ? "選んだ実績は準委任の品目です。「作る文書」を役務提供完了通知書にしてください（検収書は請負だけ）"
+      : "選んだ実績は請負の品目です。「作る文書」を検収書にしてください（役務提供完了通知書は準委任だけ）");
+  }
+  const templateKey = requested;
   return {
     templateKey,
     conditionIds: [...new Set([...mainIds, ...extraIds])],

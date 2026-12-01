@@ -402,9 +402,18 @@ export function ConditionEvents(
    * 検収書（業務委託）か計算書（許諾）だけ。発注書は実績を占有しない。
    */
   // 一括の利用料（許諾で定額。イラストなど）も計算書（料率は掛けず、実績の金額をそのまま払う）。
+  // 業務委託の決済文書は契約の種類で決まる（請負 → 検収書、準委任 → 役務提供完了通知書）。条件から引く。
+  const [typedDoc, setTypedDoc] = useState<{ label: string; templateKey: string } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.post<{ groups: Array<{ label: string; templateKey: string }> }>("/documents/settlement-groups", { conditionIds: [conditionId] })
+      .then((r) => { if (live && r.groups[0]) setTypedDoc({ label: r.groups[0].label, templateKey: r.groups[0].templateKey }); })
+      .catch(() => { if (live) setTypedDoc(null); });
+    return () => { live = false; };
+  }, [conditionId]);
   const settlementDoc = !serviceFlow && (royalty || kind === "license") && !rewardLabel
     ? { label: "計算書", templateKey: "royalty_statement" }
-    : { label: "検収書", templateKey: "inspection_certificate" };
+    : (typedDoc && typedDoc.templateKey !== "royalty_statement" ? typedDoc : { label: "検収書", templateKey: "inspection_certificate" });
   const chosen = openSchedules.find((s) => String(s.id) === (v.scheduleId ?? ""));
   // 検収・納品の実績は検収書の行になる。そのとき出る欄が変わる。
   const inspecting = (v.eventType ?? "") === "inspection" || (v.eventType ?? "") === "delivery";
@@ -1438,7 +1447,11 @@ export function ConditionEvents(
                                     // 作成のフォームは「文書」画面に1本化してある。
                                     // ここからはその画面へ、条件と実績を選んだ状態で移る。
                                     if (onCompose) onCompose([conditionId], [row.id], matterId ?? null, settlementDoc.templateKey);
-                                    else { setIssuing(row); setIssued(null); }
+                                    else {
+                                      // この画面で作る（予備の経路）。ひな形の既定は、条件の契約の種類に合うもの。
+                                      if (templates.some((t) => t.templateKey === settlementDoc.templateKey)) setTemplateKey(settlementDoc.templateKey);
+                                      setIssuing(row); setIssued(null);
+                                    }
                                   }}>
                             {settlementDoc.label}を作る
                           </button>

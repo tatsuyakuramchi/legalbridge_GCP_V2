@@ -19,3 +19,9 @@ test("レベニューシェア：料率・売上が無い、基準価格 × 個�
   assert.throws(() => revenueShareAmount({ ...base, grossAmount: 4200000, amount: 4200000 }), /報酬の額 4200000 が/);
   assert.deepEqual(revenueShareAmount({ ...base, grossAmount: 4200000, amount: 210000 }), { gross: 4200000, amount: 210000 }, "合っていれば通す");
 });
+
+test("レベニューシェア：初回の算定はイニシャル（固定額）を引いた残額。マイナスなら 0。2 回目以降は引かない", () => {
+  assert.deepEqual(revenueShareAmount({ ...base, grossAmount: 6000000, initialOffset: 200000 }), { gross: 6000000, amount: 100000 });
+  assert.deepEqual(revenueShareAmount({ ...base, grossAmount: 1000000, initialOffset: 200000 }), { gross: 1000000, amount: 0 }, "算定 50,000 < イニシャル");
+  assert.deepEqual(revenueShareAmount({ ...base, grossAmount: 6000000, initialOffset: 0 }), { gross: 6000000, amount: 300000 });
+});
