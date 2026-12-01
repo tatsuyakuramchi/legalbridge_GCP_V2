@@ -333,16 +333,14 @@ export function RoyaltyLedger(
                 </div>
                 <div className={cls(3)}><span className="k">3 報告を入れる</span>
                   <b>{!round ? "—" : waiting > 0 ? `報告待ち ${waiting} 行` : "入力済"}</b>
-                  <span className="faint">来た数字を行に打つ。来ないものは「報告なし」</span>
+                  <span className="faint">数字は作品の「実績マップ」で入れる。来ないものは「報告なし」</span>
                   {round && waiting > 0 && (
                     <button className="btn btn-sm primary" style={{ alignSelf: "flex-start", marginTop: 2 }}
                             onClick={() => document.querySelector("table.report tr.wait, table.report tr.plan")?.scrollIntoView({ block: "center", behavior: "smooth" })}>
                       最初の報告待ちへ ↓
                     </button>
                   )}
-                  {round && waiting === 0 && canWrite && !entriesLeft && !round.documents.length && (
-                    <button className="btn btn-sm" style={{ alignSelf: "flex-start", marginTop: 2 }} onClick={() => setAdding({ mode: "report" })}>＋ 報告を追加</button>
-                  )}
+
                 </div>
                 <div className={cls(4)}><span className="k">4 計算書</span>
                   <b>{!round ? "—" : round.documents.length && !entriesLeft ? "決定済" : entriesLeft && waiting === 0 ? "作れる" : "まだ"}</b>
@@ -739,7 +737,7 @@ function RoundDetail(
           <div className="stack" style={{ gap: 4, minWidth: 0 }}>
             <div className="row" style={{ justifyContent: "space-between" }}>
               <b>報告を入れる</b>
-              <span className="faint">相手から来た数字を行に打つ。発生日は締め日で入る。</span>
+              <span className="faint">相手から来た数字は作品の「実績マップ」で入れる。ここは入った報告の確認と、報告なし・修正。</span>
             </div>
             <RoundReport round={r} view={view} canWrite={canWrite} onChanged={onChanged} onError={onError} onOpenDocument={onOpenDocument}
                          adding={adding} setAdding={setAdding} isAdmin={isAdmin} onReissue={onCompose ? reissue : undefined}
