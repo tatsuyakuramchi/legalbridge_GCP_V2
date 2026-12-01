@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGET = "229_order_ledger_bundle_studio.sql";
 const LOCAL_TARGET = "229_order_ledger_bundle.sql";
-const PARTS = ["224_statement_fee_credit.sql", "226_order_ledger.sql", "227_notifications.sql", "228_order_mail_candidates.sql"];
+const PARTS = ["224_statement_fee_credit.sql", "226_order_ledger.sql", "227_notifications.sql", "228_order_mail_candidates.sql", "230_order_supersedes.sql"];
 /** ローカル版で読む順。225（約款第2版の部品）は 223（発注書 r7）より先、226 は 228 より先、003 は最後。 */
 const LOCAL_PARTS = ["225_terms_spot_2026_r2.sql", "223_po_layout_v3_r7.sql", ...PARTS];
 
@@ -54,6 +54,7 @@ const HEADER = `-- =============================================================
 --     226 発注台帳（orders・order_lines・order_fields・order_events、documents に版の列）
 --     227 アプリの通知（notifications・notification_reads、メールの下書きの列）
 --     228 メールから拾った提出の候補（order_mail_candidates。226 の表を使う）
+--     230 既存の発注書から起こした台帳の差し替え元（orders.supersedes_document_id）
 --     003 アプリのロール legalbridge_v3_runtime の権限の付け直し（新しい表に書込、台帳から削除を外す）
 --         ※ 003 は本来 -v confirm_v3_grants=GRANT_V3_RUNTIME を求める。このファイルを貼って流すことがその確認にあたる。
 --
@@ -88,6 +89,10 @@ SELECT * FROM (
               ELSE 'OK' END
     FROM (VALUES ('orders', false), ('order_lines', true), ('order_fields', false), ('order_events', false),
                  ('notifications', true), ('notification_reads', true), ('order_mail_candidates', false)) AS t(name, del)
+  UNION ALL
+  SELECT 10.5, '230 orders.supersedes_document_id（既存の発注書から起こした台帳）',
+         CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'v3'
+                            AND table_name = 'orders' AND column_name = 'supersedes_document_id') THEN 'OK' ELSE '無い' END
   UNION ALL
   SELECT 11, '225 約款第2版の部品（terms_spot_2026_r2）',
          CASE WHEN EXISTS (SELECT 1 FROM v3.document_templates WHERE template_key = 'terms_spot_2026_r2' AND current_version_id IS NOT NULL)
@@ -132,7 +137,7 @@ const LOCAL_HEADER = `-- =======================================================
 --   読む順（どれも何度流しても同じ結果）：
 --     225 約款第2版の部品（terms_spot_2026_r2）… 223 より先
 --     223 発注書 r7（本文が現行版と違えば新しい版として入れ直す）
---     224 計算書の充当／226 発注台帳／227 アプリの通知／228 メールの提出の候補（226 より後）
+--     224 計算書の充当／226 発注台帳／227 アプリの通知／228 メールの提出の候補（226 より後）／230 差し替え元
 --     003 アプリのロールの権限の付け直し（新しい表に書込、台帳から削除を外す）
 --   最後に確認の表が 1 つ出る（Cloud SQL Studio 版と同じ。11・12 はひな形）。
 --

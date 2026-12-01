@@ -492,6 +492,22 @@ export function createRoutes(database: Transactable) {
     }).parse(req.body ?? {});
     res.status(201).json(await orders.create(b, actor(res)));
   }));
+  // 既存の発注書から台帳を起こす（是正して新しい書式で出し直す）。文書の id か書類番号で指す。
+  router.post("/orders/from-document", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      documentId: z.coerce.number().int().positive().optional().nullable(),
+      documentNo: z.string().trim().max(100).optional().nullable()
+    }).parse(req.body ?? {});
+    let documentId = b.documentId ?? null;
+    if (!documentId && b.documentNo) {
+      const r = await database.query("SELECT id FROM documents WHERE upper(document_no) = upper($1) AND status <> 'void' ORDER BY id DESC LIMIT 1",
+        [b.documentNo]);
+      documentId = (r.rows[0] as { id?: number } | undefined)?.id ?? null;
+      if (!documentId) throw new DomainError("NOT_FOUND", `発注書 ${b.documentNo} が見つかりません`);
+    }
+    if (!documentId) throw new DomainError("VALIDATION", "発注書の書類番号を入れてください");
+    res.status(201).json(await orders.createFromDocument(Number(documentId), actor(res)));
+  }));
   router.get("/orders/:id", asyncRoute(async (req, res) => { res.json(await orders.get(orderId(req))); }));
   router.patch("/orders/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({

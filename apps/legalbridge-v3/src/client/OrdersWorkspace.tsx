@@ -81,6 +81,16 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
   }, [filter, q]);
   useEffect(() => { void load(); }, [load]);
 
+  /** 既存の発注書から台帳を起こす（是正して新しい書式で出し直す）。 */
+  async function fromDocument() {
+    const documentNo = prompt("出し直す発注書の書類番号（例：ARC-PO-2026-0091）");
+    if (!documentNo?.trim()) return;
+    try {
+      const r = await api.post<{ id: number; carried: string[] }>("/orders/from-document", { documentNo: documentNo.trim() });
+      onOpen(r.id);
+    } catch (e) { setError(message(e)); }
+  }
+
   async function create() {
     try {
       const r = await api.post<{ id: number }>("/orders", {
@@ -97,6 +107,8 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
           <h2>発注台帳</h2>
           <span className="faint">仕様を固めながら進める業務委託の発注。事項と未定の事項を積み上げ、いつでもその時点で発注書を出せます</span>
           <span style={{ flex: 1 }} />
+          {!readOnly && <button className="btn btn-sm" onClick={() => void fromDocument()}
+            title="発注台帳を使わずに出した発注書から台帳を起こし、新しい書式で出し直す（第 1 版に「これに代わる」旨を書く）">既存の発注書から起こす</button>}
           {!readOnly && <button className="btn btn-sm primary" onClick={() => setCreating((v) => !v)}>新しい台帳</button>}
         </div>
         {creating && (
@@ -219,6 +231,11 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
           <h2><span className="code">{order.orderNo}</span>　{order.title}</h2>
           <span className="tag">{STATE_LABEL[order.state]}</span>
           <span className="tag">{STYLE_LABEL[order.style]}</span>
+          {order.supersedes && (
+            <button className="tag warn linky" onClick={() => onOpenDocument(order.supersedes!.documentId)}
+                    title="既存の発注書から起こした台帳。第 1 版に「改めて明示し、これに代わる」旨を書きます">
+              差し替え元 {order.supersedes.documentNo ?? `#${order.supersedes.documentId}`}</button>
+          )}
           <span className="faint">{order.counterparty?.name ?? "相手先 未設定"}</span>
           <span style={{ flex: 1 }} />
           {/* 事業部（発注者の担当者）の入力ページ。担当者は LegalBridge に入れないので、署名付きリンク（30 日）を送る。 */}

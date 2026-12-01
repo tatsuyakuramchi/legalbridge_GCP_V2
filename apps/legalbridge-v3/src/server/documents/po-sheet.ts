@@ -70,6 +70,8 @@ export interface PoSheet {
   overall: Array<{ label: string; value: string; open: { reason: string; due: string } | null }>;
   /** 連絡の方法の文（発注台帳から出す紙だけ。無ければ空）。 */
   mail_rule: string;
+  /** 差し替えの文（既存の発注書から起こした台帳の第 1 版だけ。無ければ空）。 */
+  supersedes_text: string;
   has_open: boolean;
   /** 数量・単価が未定の品目がある（報酬に「＋ 未定分」を出す）。発注全体の未定だけなら false。 */
   has_amount_open: boolean;
@@ -335,6 +337,8 @@ export interface PoSheetOptions {
    * null なら書かない（台帳を使わない発注書）。cc が空なら件名のお願いだけ。
    */
   mailRule?: { cc: string } | null;
+  /** 差し替え元の発注書（既存の発注書から起こした台帳の第 1 版）。1 ページ目の頭に「これに代わる」旨を書く。 */
+  supersedes?: { documentNo: string | null; issuedOn: string | null } | null;
 }
 
 export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
@@ -493,6 +497,9 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
     })),
     open_summary: openSummary,
     overall,
+    supersedes_text: opts.supersedes && str(opts.supersedes.documentNo)
+      ? `本発注書は、${opts.supersedes.issuedOn ? `${dateJa(opts.supersedes.issuedOn)}付け` : ""}発注書（発注番号 ${str(opts.supersedes.documentNo)}）の内容を改めて明示し、これに代わるものです。`
+      : "",
     mail_rule: opts.mailRule
       ? `提出・仕様の確定・校了の連絡は、メールの件名に発注番号を入れ${str(opts.mailRule.cc) ? `、${str(opts.mailRule.cc)} を CC に入れて` : ""}ください。発注者が記録を確かめるために使います。`
       : "",
