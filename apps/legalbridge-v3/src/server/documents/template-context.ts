@@ -19,7 +19,7 @@ import { foldPeriodicLines } from "./periodic-fold.js";
 import { editionPatch, royaltyStatementPatch } from "./royalty-patch.js";
 import { isLicenseMasterV5Template, licenseMasterV5Patch } from "./license-master-v5.js";
 import {
-  isLicenseMasterTemplate, licenseMasterTermOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
+  badTermMonths, isLicenseMasterTemplate, licenseMasterTermOf, termMonthsOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
 } from "./license-master-term.js";
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
 import { isLicenseTermsTemplate, licenseTermsPatch, licenseTermsSeeds,
@@ -1590,7 +1590,14 @@ export function templateWarnings(templateKey: string, context: Ctx, manual: Reco
   if (isLicenseMasterTemplate(templateKey)) {
     const filled = Object.fromEntries(Object.entries(manual).filter(([, v]) => String(v ?? "").trim() !== ""));
     const values = { ...licenseMasterTermSuggestions(context, filled), ...filled };
-    return licenseMasterTermProblems(licenseMasterTermOf(values)).map((message) => ({ kind: "other" as const, message }));
+    const bad = badTermMonths(manual.TERM_MONTHS)
+      ? [`契約期間（か月）は 1 以上の整数の月数で入れてください（"${String(manual.TERM_MONTHS)}"）。年なら 12 を掛けた月数（5年 → 60）`] : [];
+    // 終了期日を直接入れたときは、月数はその終了期日に使われない。食い違っていれば知らせる。
+    const typedMonths = termMonthsOf(manual.TERM_MONTHS);
+    const term = licenseMasterTermOf(values);
+    const ignored = typedMonths && String(manual.CONTRACT_END ?? "").trim() && term.lengthMonths !== typedMonths
+      ? [`終了期日を直接入れているので、契約期間（${typedMonths}か月）は使っていません。月数から計算するなら終了期日を空にしてください`] : [];
+    return [...bad, ...ignored, ...licenseMasterTermProblems(term)].map((message) => ({ kind: "other" as const, message }));
   }
   const version = termsVersionWarnings(templateKey, context);
   if (isSecondaryUseTemplate(templateKey)) return secondaryUseWarnings(context, manual);

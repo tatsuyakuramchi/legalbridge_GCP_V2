@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  addMonths, lengthMonths, licenseMasterTermPatch, licenseMasterTermRecord, licenseMasterTermSuggestions, periodEnd
+  addMonths, lengthMonths, licenseMasterTermPatch, licenseMasterTermRecord, licenseMasterTermSuggestions, monthsAsYears,
+  monthsText, periodEnd, termMonthsOf
 } from "./license-master-term.js";
 import { bindVariables, parseVariables, withImpliedVariables } from "./binding.js";
 import { buildTemplateContext, suggestionsFor, templateWarnings } from "./template-context.js";
@@ -33,6 +34,18 @@ function render(context: Record<string, any>, manual: Record<string, unknown> = 
   return { values, binding, text };
 }
 
+test("月数を年に直す・月数の読み取り", () => {
+  assert.equal(monthsAsYears(60), "5年");
+  assert.equal(monthsAsYears(18), "1年6か月");
+  assert.equal(monthsAsYears(6), "6か月");
+  assert.equal(monthsText(18), "1年6か月間");
+  assert.equal(termMonthsOf("60"), 60);
+  assert.equal(termMonthsOf("６０か月"), 60);
+  assert.equal(termMonthsOf("0"), null);
+  assert.equal(termMonthsOf("5年"), null);
+  assert.equal(termMonthsOf("", "3年"), 36);
+});
+
 test("日付の計算：期間の終わりは前日。月末は丸める。ちょうどの長さ", () => {
   assert.equal(periodEnd("2026-12-01", 60), "2031-11-30");
   assert.equal(periodEnd("2028-02-29", 12), "2029-02-27");
@@ -46,22 +59,26 @@ test("日付の計算：期間の終わりは前日。月末は丸める。ち�
 
 test("既定値：記録が無ければ 締結日から5年・1か月前・当初と同じ期間", () => {
   const s = licenseMasterTermSuggestions(ctx(), { CONTRACT_DATE: "2026-12-01" });
-  assert.deepEqual(s, { CONTRACT_START: "2026-12-01", CONTRACT_END: "2031-11-30", TERM_LENGTH: "5年",
+  assert.deepEqual(s, { CONTRACT_START: "2026-12-01", CONTRACT_END: "2031-11-30", TERM_MONTHS: "60",
                         NOTICE_MONTHS: "1か月", RENEWAL_TERM: "当初と同じ期間" });
 });
 
 test("既定値：契約の記録（開始日・満了日・予告の月数・更新の単位）があればそれ", () => {
   const a = { kind: "master", effectiveOn: "2025-04-01", expiresOn: "2028-03-31", renewalNoticeMonths: 3, renewalMonths: 12 };
   const s = licenseMasterTermSuggestions(ctx(a), {});
-  assert.deepEqual(s, { CONTRACT_START: "2025-04-01", CONTRACT_END: "2028-03-31", TERM_LENGTH: "3年",
+  assert.deepEqual(s, { CONTRACT_START: "2025-04-01", CONTRACT_END: "2028-03-31", TERM_MONTHS: "36",
                         NOTICE_MONTHS: "3か月", RENEWAL_TERM: "1年間" });
-  // 期間を選べば、記録の満了日より選んだ年数が先。開始日を変えたら記録の満了日は使わない。
+  // 月数を入れれば、記録の満了日より月数が先。開始日を変えたら記録の満了日は使わない。
+  assert.equal(licenseMasterTermSuggestions(ctx(a), { TERM_MONTHS: "60" }).CONTRACT_END, "2030-03-31");
+  assert.equal(licenseMasterTermSuggestions(ctx(a), { TERM_MONTHS: "１８" }).CONTRACT_END, "2026-09-30");
+  // 前の版の下書き（「期間」5年）も読む。
   assert.equal(licenseMasterTermSuggestions(ctx(a), { TERM_LENGTH: "5年" }).CONTRACT_END, "2030-03-31");
   assert.equal(licenseMasterTermSuggestions(ctx(a), { CONTRACT_START: "2026-01-01" }).CONTRACT_END, "2030-12-31");
-  // 終了期日を直接入れたらそれ（期間は ちょうどの年数でなければ出さない）。
+  // 終了期日を直接入れたらそれ（月数は ちょうどの月数でなければ出さない）。
   const typed = licenseMasterTermSuggestions(ctx(a), { CONTRACT_END: "2027-09-30" });
   assert.equal(typed.CONTRACT_END, "2027-09-30");
-  assert.equal(typed.TERM_LENGTH, undefined);
+  assert.equal(typed.TERM_MONTHS, "30");
+  assert.equal(licenseMasterTermSuggestions(ctx(a), { CONTRACT_END: "2027-09-15" }).TERM_MONTHS, undefined);
 });
 
 test("文言：頭書き・第8条の値と、画面の確認（通知期限・次の期間）", () => {
@@ -69,7 +86,8 @@ test("文言：頭書き・第8条の値と、画面の確認（通知期限・�
   assert.equal(p.CONTRACT_TERM_TEXT, "2026年12月1日から2031年11月30日まで");
   assert.equal(p.RENEWAL_NOTICE_TEXT, "期間満了の3か月前");
   assert.equal(p.RENEWAL_TERM_TEXT, "5年間");
-  assert.equal(p.TERM_SUMMARY, "契約期間 2026年12月1日〜2031年11月30日（5年間）／更新拒絶の通知期限 2031年8月30日まで（3か月前）／更新すると 2031年12月1日〜2036年11月30日");
+  assert.equal(p.CONTRACT_TERM_HEAD, "2026年12月1日から2031年11月30日まで（5年間）");
+  assert.equal(p.TERM_SUMMARY, "契約期間 2026年12月1日〜2031年11月30日（60か月＝5年）／更新拒絶の通知期限 2031年8月30日まで（3か月前）／更新すると 2031年12月1日〜2036年11月30日");
   const oneYear = licenseMasterTermPatch({ CONTRACT_START: "2027-01-01", CONTRACT_END: "2029-12-31", NOTICE_MONTHS: "1か月", RENEWAL_TERM: "1年間" });
   assert.equal(oneYear.RENEWAL_TERM_TEXT, "1年間");
   assert.match(String(oneYear.TERM_SUMMARY), /更新すると 2030年1月1日〜2030年12月31日$/);
@@ -82,7 +100,7 @@ test("ひな形：既定のままで必須が埋まり、頭書きと第8条に�
   const { binding, text } = render(ctx());
   // 期間の欄は既定のままで必須が埋まる（当事者の欄はこの文脈に無いので数えない）。
   assert.deepEqual(binding.missing.filter((m) => /CONTRACT|TERM|NOTICE/.test(m.name)), []);
-  assert.match(text, /契約期間（第8条第1項） 本契約の有効期間 2026年12月1日から2031年11月30日まで/);
+  assert.match(text, /契約期間（第8条第1項） 本契約の有効期間 2026年12月1日から2031年11月30日まで（5年間） 更新予告/);
   assert.match(text, /更新予告（第8条第2項） 書面による更新拒絶の通知の期限 期間満了の1か月前まで/);
   assert.match(text, /更新後の期間（第8条第2項） 通知がないとき同一条件で自動更新（以後も同様） 5年間/);
   assert.match(text, /1\. 本契約の有効期間は、2026年12月1日から2031年11月30日までとする。/);
@@ -90,15 +108,19 @@ test("ひな形：既定のままで必須が埋まり、頭書きと第8条に�
   assert.doesNotMatch(text, /頭書きの「契約期間」欄/);
 });
 
-test("ひな形：期間を選ぶ・終了期日を入れる・予告期間を変える", () => {
-  const three = render(ctx(), { CONTRACT_START: "2027-01-01", TERM_LENGTH: "3年", NOTICE_MONTHS: "3か月", RENEWAL_TERM: "1年間" });
+test("ひな形：契約期間を月数で入れる・終了期日を入れる・予告期間を変える", () => {
+  const three = render(ctx(), { CONTRACT_START: "2027-01-01", TERM_MONTHS: "36", NOTICE_MONTHS: "3か月", RENEWAL_TERM: "1年間" });
+  assert.match(three.text, /2027年1月1日から2029年12月31日まで（3年間）/);
   assert.match(three.text, /本契約の有効期間は、2027年1月1日から2029年12月31日までとする。/);
   assert.match(three.text, /2\. 期間満了の3か月前までに、.*同一条件にて1年間自動更新/);
   const field = three.binding.fields.find((f) => f.name === "TERM_SUMMARY");
   assert.equal(field?.source, "computed");
   assert.match(String(field?.value), /通知期限 2029年9月30日まで/);
-  const typed = render(ctx(), { CONTRACT_END: "2028-06-30", TERM_LENGTH: "5年" });
-  assert.match(typed.text, /2026年12月1日から2028年6月30日まで/);
+  const half = render(ctx(), { TERM_MONTHS: "18" });
+  assert.match(half.text, /2026年12月1日から2028年5月31日まで（1年6か月間）/);
+  assert.match(half.text, /同一条件にて1年6か月間自動更新/);
+  const typed = render(ctx(), { CONTRACT_END: "2028-06-15", TERM_MONTHS: "60" });
+  assert.match(typed.text, /契約期間（第8条第1項） 本契約の有効期間 2026年12月1日から2028年6月15日まで 更新予告/);
   // 「期間」の欄は名前の対応表で埋めない（契約日・発行日が当たらない）。
   assert.equal(render(ctx()).binding.fields.find((f) => f.name === "CONTRACT_END")?.source, "suggested");
 });
@@ -108,6 +130,9 @@ test("警告：終了期日が開始日より前", () => {
   assert.equal(w.length, 1);
   assert.match(w[0]!.message, /終了期日（2026-12-31）が契約開始日（2027-01-01）より前です/);
   assert.deepEqual(templateWarnings(KEY, ctx(), {}), []);
+  assert.match(templateWarnings(KEY, ctx(), { TERM_MONTHS: "5年" })[0]!.message, /1 以上の整数の月数/);
+  assert.match(templateWarnings(KEY, ctx(), { TERM_MONTHS: "36", CONTRACT_END: "2031-11-30" })[0]!.message, /契約期間（36か月）は使っていません/);
+  assert.deepEqual(templateWarnings(KEY, ctx(), { TERM_MONTHS: "60", CONTRACT_END: "2031-11-30" }), []);
 });
 
 test("記録へ書く値：当初と同じ期間なら更新の単位は空", () => {
