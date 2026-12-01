@@ -70,6 +70,8 @@ export const ORDER_FIELDS: OrderFieldDef[] = [
   // 発注全体の「未定にできる」欄（§3 の表）。紙の 1 ページ目「発注の内容」に出す。未定なら理由と予定日。
   { key: "OVERALL_DUE", label: "全体の校了予定", cls: "deferrable", input: "text" },
   { key: "SPEC_ANNEX", label: "別紙仕様書", cls: "deferrable", input: "text" },
+  // 外部ディレクターへの発注（orders.kind = director）だけで使う：担当する案件・作品と業務の内容。紙の「外部ディレクターの業務」に出す。
+  { key: "DIRECTOR_SCOPE", label: "外部ディレクターの業務の範囲", cls: "optional", input: "longtext" },
   { key: "REVISION_COUNT_INCLUDED", label: "報酬に含む修正の回数", cls: "optional", input: "text" },
   { key: "SPECIAL_TERMS", label: "本件業務の特約", cls: "optional", input: "longtext" },
   { key: "REMARKS", label: "備考", cls: "optional", input: "longtext" }

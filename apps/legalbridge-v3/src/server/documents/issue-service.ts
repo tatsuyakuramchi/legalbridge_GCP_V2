@@ -140,6 +140,10 @@ export function revisionFamily(templateKey: string): string {
   return templateKey;
 }
 
+/** 発注書（国内）を台帳を通さずに作ろうとしたときの案内。 */
+export const ORDER_LEDGER_ONLY = "発注書は発注台帳から作ります（作業台 › 発注台帳。条件の画面などの「発注書を作る」は台帳を作って開きます）。"
+  + "既存の発注書を出し直すときは、発注台帳の「既存の発注書から起こす」を使ってください";
+
 export class DocumentIssueService {
   private readonly repository: DocumentRepository;
   private readonly contexts: DocumentContextRepository;
@@ -251,6 +255,11 @@ export class DocumentIssueService {
         const input = { ...requested,
           conditionIds: await this.followRevisions(client, requested.conditionIds),
           templateKey: await this.resolveTemplateKey(client, requested.templateKey, requested.conditionIds) };
+        // 発注書（国内）は発注台帳から作る（2026-12-01 の決定。仕様が決まっている単発の発注も台帳に寄せる）。
+        // 台帳が出す下書きは手入力に _orderLedger を持つ。海外向けの発注書（intl_purchase_order）は台帳の対象外なので通す。
+        if (input.templateKey === "purchase_order" && !(input.manualInputs as Record<string, unknown> | undefined)?._orderLedger) {
+          throw new DomainError("VALIDATION", ORDER_LEDGER_ONLY);
+        }
         const template = await this.repository.templateSource(client, { templateKey: input.templateKey });
         await this.assertConditionsIssuable(client, input.conditionIds);
         // 案件が渡されなければ、条件の載っている案件を引く。条件の画面から作った
@@ -973,6 +982,14 @@ export class DocumentIssueService {
         if (!row.template_version_id) {
           throw new DomainError("VALIDATION",
             "テンプレートを持たない取込文書は作り直せません。新しく登録してください");
+        }
+        // 発注書の訂正も発注台帳から（台帳の補充・変更、または既存の発注書から台帳を起こして出し直す）。
+        const tk = await client.query(
+          `SELECT t.template_key FROM document_template_versions v JOIN document_templates t ON t.id = v.template_id WHERE v.id = $1`,
+          [row.template_version_id]);
+        if ((tk.rows[0] as { template_key?: string } | undefined)?.template_key === "purchase_order") {
+          throw new DomainError("VALIDATION", "発注書の訂正は発注台帳から出します。台帳から出した発注書は台帳で補充・変更を、"
+            + "それ以外の発注書は 作業台 › 発注台帳 の「既存の発注書から起こす」で台帳を起こして出し直してください");
         }
         // 訂正版の下書きが1つでも開いていたら、もう1枚作らせない。
         // 溜めても発行できるのは1枚だけ（発行した時点でこの版は退く）なので、

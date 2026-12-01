@@ -7,7 +7,7 @@ import {
 
 /**
  * 発注台帳のアラートの設定（settings の order_alert。jobs/order-alert.ts）。
- * 期日が来たら出すべき書面を出すための知らせ。ルール（未確定事項・納品・検収書・変更の書面・延長 2 回目）ごとに、
+ * 期日が来たら出すべき書面を出すための知らせ。ルール（未確定事項・納品・検収書・変更の書面・延長）ごとに、
  * 基準日から何日目に知らせるか・済むまで繰り返すか・宛先（最初・繰り返し）を決める。書面を出すと止まる。
  * Slack（指定チャンネル・担当者への DM）は入り口だけ：値は持てるが、有効にするまで送らない。
  */
@@ -124,8 +124,8 @@ export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: ()
         <p className="faint" style={{ margin: 0 }}>担当者＝台帳の「発注者の担当者」（社員）。担当者が決まっていない台帳は、担当者宛ても法務へ回します。同じ知らせは 1 日 1 回です。</p>
         <div className="row" style={{ gap: 16, alignItems: "start", flexWrap: "wrap" }}>
           <label className="stack" style={{ flex: 1, minWidth: 260 }}>法務のメールの宛先（1 行に 1 つ）
-            <textarea rows={3} value={emailsText} onChange={(e) => { setEmailsText(e.target.value); setSaved(false); }} placeholder="legal@example.co.jp" />
-            <span className="faint" style={{ fontSize: 11.5 }}>下書きの宛先・CC に使います（空なら担当者だけ）。アプリの通知は法務の全員に出ます</span>
+            <textarea rows={3} value={emailsText} onChange={(e) => { setEmailsText(e.target.value); setSaved(false); }} placeholder="legal@arclight.co.jp" />
+            <span className="faint" style={{ fontSize: 11.5 }}>文書を相手先へ送るとき（文書の送付・まとめて送る・案件のやり取りで文書を添えるとき）と、発注台帳のメールの下書きで、自動で CC に入ります。アプリの通知は法務の全員に出ます</span>
           </label>
           <label className="stack" style={{ flex: 1, minWidth: 260 }}>発注書に書く連絡の CC 先
             <input value={draft.mailCc ?? ""} onChange={(e) => set({ mailCc: e.target.value.trim() })} placeholder="po-intake@example.co.jp" />

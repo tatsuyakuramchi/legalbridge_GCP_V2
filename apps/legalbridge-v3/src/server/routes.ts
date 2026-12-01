@@ -148,10 +148,11 @@ import { WorkbenchPlanService } from "./workbench/plan-service.js";
 import { DealsService } from "./deals/service.js";
 import { MANUAL_EVENT_TYPES, OrdersService } from "./orders/service.js";
 import { ChromiumPageFit, NoPageFit } from "./documents/page-fit.js";
+import { pageFitMessage } from "./documents/page-fit-core.js";
 import { bizLink } from "./orders/biz-page.js";
 import { OrderAlertJob } from "./jobs/order-alert.js";
 import { NotificationService } from "./notifications/service.js";
-import { ORDER_ALERT_KEY, parseOrderAlertSettings } from "./ops/order-alert-settings.js";
+import { ORDER_ALERT_KEY, parseOrderAlertSettings, withLegalCcList } from "./ops/order-alert-settings.js";
 import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
 import { PayDocsService } from "./paydocs/service.js";
 import { periodicLines } from "./conditions/write-service.js";
@@ -465,8 +466,8 @@ export function createRoutes(database: Transactable) {
   // 発注台帳（docs/v3-outsourcing-orders.md）：台帳に欄・未定事項・経過を積み、いつでもその時点で発注書を出す。
   // 発行は文書の決定と同じもの（PDF の作り置きも同じ）を使う。
   // 1 ページ目が収まるかは PDF と同じ Chromium で測る（PDF を描かない環境では測らない）。
-  const orders = new OrdersService(database, pdfServicesFor(database).issues,
-    process.env.PDF_RENDERER === "memory" ? new NoPageFit() : new ChromiumPageFit());
+  const pageFitChecker = process.env.PDF_RENDERER === "memory" ? new NoPageFit() : new ChromiumPageFit();
+  const orders = new OrdersService(database, pdfServicesFor(database).issues, pageFitChecker);
   const orderId = (req: Request) => z.coerce.number().int().positive().parse(req.params.id);
   router.get("/orders/catalog", (_req, res) => {
     res.json({ lineFields: LINE_FIELDS, orderFields: ORDER_FIELDS, manualEventTypes: MANUAL_EVENT_TYPES });
@@ -491,6 +492,30 @@ export function createRoutes(database: Transactable) {
     }).parse(req.body ?? {});
     res.status(201).json(await orders.create(b, actor(res)));
   }));
+  // 条件から台帳を作る（「発注書を作る」の入口。相手先ごとに 1 冊）。
+  router.post("/orders/from-conditions", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(200),
+      matterId: z.coerce.number().int().positive().optional().nullable()
+    }).parse(req.body ?? {});
+    res.status(201).json({ orders: await orders.createFromConditions(b.conditionIds, b.matterId ?? null, actor(res)) });
+  }));
+  // 既存の発注書から台帳を起こす（是正して新しい書式で出し直す）。文書の id か書類番号で指す。
+  router.post("/orders/from-document", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      documentId: z.coerce.number().int().positive().optional().nullable(),
+      documentNo: z.string().trim().max(100).optional().nullable()
+    }).parse(req.body ?? {});
+    let documentId = b.documentId ?? null;
+    if (!documentId && b.documentNo) {
+      const r = await database.query("SELECT id FROM documents WHERE upper(document_no) = upper($1) AND status <> 'void' ORDER BY id DESC LIMIT 1",
+        [b.documentNo]);
+      documentId = (r.rows[0] as { id?: number } | undefined)?.id ?? null;
+      if (!documentId) throw new DomainError("NOT_FOUND", `発注書 ${b.documentNo} が見つかりません`);
+    }
+    if (!documentId) throw new DomainError("VALIDATION", "発注書の書類番号を入れてください");
+    res.status(201).json(await orders.createFromDocument(Number(documentId), actor(res)));
+  }));
   router.get("/orders/:id", asyncRoute(async (req, res) => { res.json(await orders.get(orderId(req))); }));
   router.patch("/orders/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({
@@ -501,7 +526,8 @@ export function createRoutes(database: Transactable) {
       directorRule: z.string().trim().max(2000).optional().nullable(),
       counterpartyId: z.coerce.number().int().positive().optional().nullable(),
       matterId: z.coerce.number().int().positive().optional().nullable(),
-      agreementId: z.coerce.number().int().positive().optional().nullable()
+      agreementId: z.coerce.number().int().positive().optional().nullable(),
+      kind: z.enum(["standard", "director"]).optional()
     }).parse(req.body ?? {});
     res.json(await orders.update(orderId(req), b, actor(res)));
   }));
@@ -5228,9 +5254,14 @@ export function createRoutes(database: Transactable) {
         input.royalty = royaltyForDocument(preview, royaltyInput.reported);
       }
       const result = await issues.preview(input);
+      // 発注書（r7）は 1 ページ目に収まるかを測る（署名欄が押し出されると CloudSign の入力枠の位置がずれる）。
+      // 発注台帳と同じ測り方。r7 でない本文・測れない環境では null。
+      const pageFit = parsed.templateKey === "purchase_order"
+        ? await pageFitChecker.firstPage(result.html).catch(() => null) : null;
       res.json({
         html: result.html,
         templateLabel: result.templateLabel,
+        pageFit: pageFit ? { ...pageFit, message: pageFitMessage(pageFit) } : null,
         // 本文に差す当社担当者（人が選んだ／案件の担当／作業の担当）。
         owner: result.owner,
         missing: result.binding.missing,
@@ -5449,7 +5480,9 @@ export function createRoutes(database: Transactable) {
         },
         createDraft: (x) => issues.createDraft(x, who),
         issue: (id) => issueOne(id, [], who) as unknown as Promise<{ documentNo?: string | null }>,
-        createAgreement: (x) => agreements.create(x, who)
+        createAgreement: (x) => agreements.create(x, who),
+        // 発注書（国内）は台帳を作って第 1 版を発行する（2026-12-01 の決定）。
+        issueOrder: (x) => orders.issueForSet(x, who)
       }, { domain: input.domain, counterpartyId: input.counterpartyId, matterId: input.matterId ?? null,
            master: input.master ?? null, docs: input.docs, payeePartyId: input.payeePartyId ?? null }, who));
     }));
@@ -6336,6 +6369,15 @@ export function createRoutes(database: Transactable) {
   };
 
   /**
+   * 法務の CC（2026-12-01 の決定）。文書を相手先へ送るときは、設定の「法務のメールの宛先」（発注台帳のアラートの設定の
+   * legalEmails）を CC に足す。宛先・CC に既にあれば足さない。社内確認として送るときは足さない。
+   */
+  const withLegalCc = async (to: string[], cc: string[]): Promise<string[]> => {
+    const stored = await database.query("SELECT value FROM settings WHERE key = $1", [ORDER_ALERT_KEY]);
+    return withLegalCcList(to, cc, parseOrderAlertSettings((stored.rows[0] as { value?: unknown } | undefined)?.value ?? {}).value.legalEmails);
+  };
+
+  /**
    * 内容確認のメール。任意（飛ばして CloudSign へ行ける）。
    * 宛先は「担当者だけ」か「取引先へ、担当者を cc に」。案件があれば
    * 案件のやり取りにも残り、スレッドに続く。
@@ -6366,16 +6408,17 @@ export function createRoutes(database: Transactable) {
         }, who);
         return res.json({ outcome, communication: null });
       }
+      const cc = await withLegalCc(input.to, input.cc);
       if (document.matterId) {
         return res.json(await communications.sendEmail(document.matterId, {
-          to: input.to, cc: input.cc, subject, body: input.body,
+          to: input.to, cc, subject, body: input.body,
           documentId: id, attachment: input.attachPdf ? attachment : null
         }, actor(res)));
       }
       // 案件の無い文書（移行文書など）。やり取りの記録先が無いので送るだけ。
       const outcome = await dispatch.dispatch({
         channel: "gmail", targetType: "document", targetId: id, actor: actor(res),
-        request: { recipient: input.to.join(", "), cc: input.cc, subject, body: input.body,
+        request: { recipient: input.to.join(", "), cc, subject, body: input.body,
                    attachment: input.attachPdf ? attachment : null }
       });
       res.json({ outcome, communication: null });
@@ -6517,6 +6560,8 @@ export function createRoutes(database: Transactable) {
         return res.json({ outcome, documentIds: ids, documentNos: numbers, internal: true });
       }
 
+      // 法務を CC に（社内確認のときは上で返している）。
+      input.cc = await withLegalCc(input.to, input.cc);
       const outcome = await dispatch.dispatch({
         // 束そのものへの記録。文書ごとの「送信済み」は markSent が残す。
         // ここを "document" にすると先頭の1枚だけ記録が二重になる。
@@ -6918,7 +6963,9 @@ export function createRoutes(database: Transactable) {
         };
       }
       res.json(await communications.sendEmail(Number(req.params.id), {
-        to: input.to, cc: input.cc, subject: input.subject, body: input.body,
+        // 文書を添えて送るときは法務を CC に（文書の送付と同じ）。
+        to: input.to, cc: input.documentId ? await withLegalCc(input.to, input.cc) : input.cc,
+        subject: input.subject, body: input.body,
         documentId: input.documentId ?? null, attachment
       }, actor(res)));
     }));

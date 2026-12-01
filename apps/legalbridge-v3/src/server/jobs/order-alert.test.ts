@@ -15,7 +15,7 @@ const setup = (o: { settings?: unknown; open?: Rows; snap?: boolean; events?: Ro
                     sent?: string[]; contact?: boolean; today?: string } = {}) => {
   const db = new FakeDatabase((t, p) => {
     if (t.includes("FROM settings WHERE key")) return o.settings === undefined ? [] : [{ value: o.settings }];
-    if (t.includes("f.extended_count >= 2")) return o.ext ?? [];
+    if (t.includes("f.extended_count >= 1")) return o.ext ?? [];
     if (t.includes("FROM order_fields f")) return o.open ?? [];
     if (t.includes("DISTINCT ON (d.order_id)")) return o.snap ? [{ order_id: 5, order_snapshot: snapshot }] : [];
     if (t.includes("SELECT order_id, condition_id, event_type FROM order_events")) return o.events ?? [];
@@ -102,15 +102,17 @@ test("検収書：受領日に法務へ（準委任は役務提供完了通知�
   assert.match(later.alerts[0].body ?? "", /役務提供完了通知書/);
 });
 
-test("変更の書面と延長 2 回目。延長 2 回目は 1 回だけ（日付を鍵に入れない）", async () => {
+test("変更の書面と延長。延長は何回でもよく、延長のたびに 1 回知らせる（回数を鍵に入れ、日付は入れない）", async () => {
   const s = setup({
     change: [{ id: 50, order_id: 5, occurred_on: "2027-01-05", detail: { note: "色数を増やす" }, item: "ロゴ" }],
     ext: [{ order_id: 5, condition_id: 7, field_key: "spec", due_on: "2027-02-10", extended_count: 2, item: "キービジュアル" }]
   });
   const r = await s.job.run({ preview: true });
   assert.match(r.alerts.find((x) => x.rule === "change")!.title, /変更の書面（変更の求めの日から 3 日）/);
-  const ext = r.alerts.find((x) => x.rule === "second_extension")!;
-  assert.equal(ext.key, "order-alert:second_extension:5:7:spec:2");
+  const ext = r.alerts.find((x) => x.rule === "extension")!;
+  assert.equal(ext.key, "order-alert:extension:5:7:spec:2");
+  assert.match(ext.title, /延長（変更合意の通知）/);
+  assert.match(ext.body ?? "", /2 回目[\s\S]*変更合意を書面（補充）にして、受注者へメールで送って/);
 });
 
 test("今日すでに知らせたものは送らない。止めてあるルール・設定全体は流さない", async () => {
@@ -194,4 +196,12 @@ test("担当者宛ての下書きには事業部の入力ページのリンク�
 test("発注書に書く連絡の CC 先はメールの形で", () => {
   assert.equal(parseOrderAlertSettings({ mailCc: " po-intake@example.test " }).value.mailCc, "po-intake@example.test");
   assert.match(parseOrderAlertSettings({ mailCc: "受付" }).errors.join(), /連絡の CC 先が読めません/);
+});
+
+test("法務の CC：文書を相手先へ送るときに足す。宛先・CC に既にあれば足さない（大文字小文字は見ない）", async () => {
+  const { withLegalCcList } = await import("../ops/order-alert-settings.js");
+  assert.deepEqual(withLegalCcList(["vendor@x.test"], ["asai@arclight.co.jp"], ["legal@arclight.co.jp"]),
+    ["asai@arclight.co.jp", "legal@arclight.co.jp"]);
+  assert.deepEqual(withLegalCcList(["Legal@Arclight.co.jp"], [], ["legal@arclight.co.jp"]), [], "宛先にいれば足さない");
+  assert.deepEqual(withLegalCcList(["v@x.test"], [], ["a@x.test", "A@x.test"]), ["a@x.test"], "設定の重なりも 1 つに");
 });

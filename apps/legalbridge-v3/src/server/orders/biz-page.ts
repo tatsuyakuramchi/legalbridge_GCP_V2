@@ -13,7 +13,7 @@ import type { OrdersService } from "./service.js";
  * リンクは台帳の画面からコピーでき、担当者宛てのアラートのメールにも毎回新しいものが付く（期限切れの前に届き直す）。
  *
  * できること（どれも発注台帳の同じ処理を通り、経過には via = biz_page で残る）：
- *   未定事項を確定する（値と根拠）／予定期日を延ばす（理由と新しい予定期日。1 回まで）／提出を受けた／
+ *   未定事項を確定する（値と根拠）／予定期日を延ばす（理由と新しい予定期日。何回でもよいが、そのたびに法務が変更合意を通知する）／提出を受けた／
  *   変更を求める（約款第3条第2項のどれか・内容・納期への影響）／校了を通知する（受領日。実績と支払期日が立つ）／
  *   補充の書面を出す（いま出すと補充になるときだけ。D9）
  */
@@ -168,8 +168,8 @@ export function bizPageHtml(token: string, v: BizView, today: string): string {
       .map(([k, val]) => `data-${k}="${esc(val ?? "")}"`).join(" ")}>${esc(label)}</button>` : "";
   const openCell = (cid: number | null, items: BizLine["open"]) => items.length ? items.map((f) => `
       <div class="st warn">${esc(f.label)}：未定<span class="sub">${esc(f.reason)}／${esc(jaDate(f.due))}まで${f.extended ? `・延長 ${f.extended} 回` : ""}</span></div>
-      <div class="acts">${btn("dlg-confirm", { cid, key: f.key, label: f.label, input: f.input }, "確定する", true)}${f.extended >= 1
-        ? `<span class="sub bad">延長は 1 回まで（法務に相談）</span>` : btn("dlg-extend", { cid, key: f.key, label: f.label, reason: f.reason }, "延ばす")}</div>`).join("")
+      <div class="acts">${btn("dlg-confirm", { cid, key: f.key, label: f.label, input: f.input }, "確定する", true)}${btn("dlg-extend", { cid, key: f.key, label: f.label, reason: f.reason }, "延ばす")}${f.extended >= 1
+        ? `<span class="sub">延長 ${f.extended} 回</span>` : ""}</div>`).join("")
     : `<div class="st ok">定まっています</div>`;
   const rows = v.lines.map((l) => {
     const sub = l.submissions ? `<div class="st">${l.submissions} 回<span class="sub">最後 ${esc(jaDate(l.lastSubmission))}</span></div>` : `<div class="st muted">まだ</div>`;
@@ -364,7 +364,6 @@ export async function bizAction(orders: OrdersService, orderId: number, body: Re
     }
     case "extend": {
       const f = findOpen();
-      if (f.extendedCount >= 1) throw new DomainError("VALIDATION", "延長は 1 回までです。法務に相談してください");
       if (!isDate(text("dueOn")) || text("dueOn") < tokyoToday()) throw new DomainError("VALIDATION", "新しい予定期日は今日以降の日付で入れてください");
       if (!text("reason")) throw new DomainError("VALIDATION", "延ばす理由を入れてください");
       await orders.setField(orderId, { conditionId: cid, key: f.key, state: "open", reason: text("reason"), dueOn: text("dueOn"), via: "biz_page" }, actor);

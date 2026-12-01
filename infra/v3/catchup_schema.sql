@@ -56,6 +56,7 @@
 \ir 226_order_ledger.sql
 \ir 227_notifications.sql
 \ir 228_order_mail_candidates.sql
+\ir 230_order_supersedes.sql
 
 \echo '== 3. 004_amend（もう一度） =='
 \ir 004_amend.sql

@@ -54,9 +54,11 @@ test("確定：値と根拠が要る。数量・単価は数に直す。経過�
   await assert.rejects(bizAction(s.svc, 5, { action: "confirm", conditionId: "9", key: "spec", value: "x", basis: "x" }), /見つかりません/);
 });
 
-test("延長は 1 回まで。新しい予定期日は今日以降", async () => {
+test("延長は何回でもできる（延長済みでも延ばせる）。新しい予定期日は今日以降", async () => {
   const s = stub();
-  await assert.rejects(bizAction(s.svc, 5, { action: "extend", conditionId: "8", key: "qty", dueOn: "2099-01-01", reason: "x" }), /延長は 1 回まで/);
+  await bizAction(s.svc, 5, { action: "extend", conditionId: "8", key: "qty", dueOn: "2099-01-01", reason: "点数の再調整" });
+  assert.equal(s.calls.length, 1, "1 回延長済みの事項も延ばせる");
+  s.calls.length = 0;
   await assert.rejects(bizAction(s.svc, 5, { action: "extend", conditionId: "7", key: "spec", dueOn: "2000-01-01", reason: "x" }), /今日以降/);
   await bizAction(s.svc, 5, { action: "extend", conditionId: "7", key: "spec", dueOn: "2099-01-01", reason: "方向の再検討" });
   assert.deepEqual(s.calls[0].args[1], { conditionId: 7, key: "spec", state: "open", reason: "方向の再検討", dueOn: "2099-01-01", via: "biz_page" });
@@ -90,15 +92,15 @@ test("補充の書面：補充なら出す。変更が混ざれば補充にあ�
   await assert.rejects(bizAction(stub().svc, 5, { action: "delete" }), /この操作はできません/);
 });
 
-test("ページ（品目 × 段の表）：未定の事項・提出・校了。延長済みは延長のボタンを出さず、未定が残る品目は校了のボタンを出さない", async () => {
+test("ページ（品目 × 段の表）：未定の事項・提出・校了。延長済みでも延ばせる。未定が残る品目は校了のボタンを出さない", async () => {
   const v = await bizView(stub().svc, 5);
   assert.deepEqual(v.lines.map((l) => [l.name, l.open.map((f) => [f.label, f.extended]), l.submissions]),
     [["キービジュアル", [["仕様", 0]], 0], ["カード絵柄", [["数量", 1]], 1]]);
   const html = bizPageHtml(makeBizToken(SECRET, 5), v, "2027-01-08");
   assert.match(html, /SS大富豪 &lt;グラフィック&gt;/);
   assert.match(html, /<th>未定の事項[\s\S]*<th>提出[\s\S]*<th>校了・受領[\s\S]*<th>検収書[\s\S]*<th>支払/);
-  assert.equal((html.match(/data-open="dlg-extend"/g) ?? []).length, 1, "延長済み（1 回）の事項には延長のボタンを出さない");
-  assert.match(html, /延長は 1 回まで（法務に相談）/);
+  assert.equal((html.match(/data-open="dlg-extend"/g) ?? []).length, 2, "延長済みの事項にも延長のボタンを出す");
+  assert.match(html, /延長 1 回/);
   assert.equal((html.match(/data-open="dlg-final"/g) ?? []).length, 0, "未定が残る品目は校了にできない");
   assert.match(html, /未定の事項を先に確定/);
   // 受領した品目は検収書・支払の段に状態が出る（見るだけ）。

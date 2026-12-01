@@ -9,7 +9,7 @@ import { ORDER_ALERT_KEY, readOrderAlertSettings } from "../ops/order-alert-sett
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
 import { NoPageFit, pageFitMessage, type PageFit, type PageFitChecker } from "../documents/page-fit-core.js";
 import {
-  blockersOf, classify, KIND_LABEL, supplementOnlyItems, supplementsOnly, lineFieldOf, orderFieldOf, orderInputs, orderOpenOf, orderSnapshotValues, overlayLines, revisionPaper,
+  blockersOf, classify, KIND_LABEL, ORDER_FIELDS, supplementOnlyItems, supplementsOnly, lineFieldOf, orderFieldOf, orderInputs, orderOpenOf, orderSnapshotValues, overlayLines, revisionPaper,
   snapshotOf, withMarks, CHANGE_CATEGORIES, type RevisionPaper,
   type Blocker, type Classification, type FieldRow, type FieldState, type OrderSnapshot
 } from "./ledger.js";
@@ -85,6 +85,9 @@ export interface OrderRevision {
   issuedAt: string | null;
 }
 
+/** 発注の種類（230）。 */
+export type OrderKind = "standard" | "director";
+
 export interface OrderDetail extends OrderSummary {
   agreementId: number | null;
   contactEmail: string | null;
@@ -100,6 +103,10 @@ export interface OrderDetail extends OrderSummary {
   revisionList: OrderRevision[];
   /** メールの CC から拾った提出の候補（確かめ待ち。228）。 */
   mailCandidates: MailCandidate[];
+  /** 発注の種類：standard 通常／director 外部ディレクターへの発注（230。前の環境では standard）。 */
+  kind: OrderKind;
+  /** 差し替え元の発注書（既存の発注書から起こした台帳。230）。第 1 版に「改めて明示し、これに代わる」旨を書く。 */
+  supersedes: { documentId: number; documentNo: string | null; issuedOn: string | null } | null;
 }
 
 /** メールから拾った提出の候補（orders/mail-candidates.ts）。 */
@@ -285,12 +292,120 @@ export class OrdersService {
                  detail: (x.detail ?? {}) as Record<string, unknown>, status: x.status === "void" ? "void" : "active" };
       }),
       mailCandidates: await this.mailCandidates(id),
+      supersedes: await this.supersedesOf(row.supersedes_document_id),
+      kind: row.kind === "director" ? "director" : "standard",
       revisionList: revisions.rows.map((d) => {
         const x = d as Row;
         return { documentId: Number(x.id), documentNo: str(x.document_no), revisionNo: Number(x.revision_no ?? 0),
                  revisionKind: String(x.revision_kind ?? ""), status: String(x.status), issuedAt: x.issued_at ? iso(x.issued_at) : null };
       })
     };
+  }
+
+  /** 差し替え元の発注書（230 の前の環境・差し替えでない台帳は null）。 */
+  private async supersedesOf(documentId: unknown): Promise<OrderDetail["supersedes"]> {
+    const id = int(documentId);
+    if (!id) return null;
+    const r = await this.database.query("SELECT id, document_no, issued_at FROM documents WHERE id = $1", [id]);
+    const x = r.rows[0] as Row | undefined;
+    return x ? { documentId: Number(x.id), documentNo: str(x.document_no), issuedOn: dateOnly(x.issued_at) } : null;
+  }
+
+  /**
+   * 既存の発注書から台帳を起こす（是正して新しい書式で出し直す。2026-12-01 の決定。ARC-PO-2026-0091 など）。
+   * 文書の条件・相手先・案件・契約・件名・当社担当者と、手入力のうち台帳の発注全体の事項と同じ名前のもの（特約・備考・
+   * 受注者の担当者・通知特約・支払日など）を引き継ぐ。仕様が決まっている発注（fixed）として作り、差し替え元を持つ。
+   * 新しい台帳には新しい発注番号が付く。第 1 版の紙に「◯年◯月◯日付け発注書（発注番号 ◯◯）に代わる」旨を書く。
+   */
+  async createFromDocument(documentId: number, actor: string): Promise<{ id: number; orderNo: string; carried: string[] }> {
+    const d = await this.database.query(
+      `SELECT d.id, d.document_no, d.status, d.matter_id, d.agreement_id, d.order_id, d.manual_inputs, t.template_key
+         FROM documents d JOIN document_template_versions v ON v.id = d.template_version_id
+         JOIN document_templates t ON t.id = v.template_id WHERE d.id = $1`, [documentId]);
+    const doc = d.rows[0] as Row | undefined;
+    if (!doc) throw new DomainError("NOT_FOUND", `文書 ${documentId} が見つかりません`);
+    if (String(doc.template_key) !== "purchase_order") throw new DomainError("VALIDATION", "発注書の文書から起こしてください");
+    if (doc.order_id) throw new DomainError("VALIDATION", "この発注書はもう発注台帳から出したものです（台帳で補充・変更を出してください）");
+    if (String(doc.status) === "void") throw new DomainError("VALIDATION", "無効にした発注書からは起こせません");
+    const already = await this.database.query(
+      "SELECT order_no FROM orders WHERE supersedes_document_id = $1 AND state <> 'void' LIMIT 1", [documentId]);
+    if (already.rows[0]) throw new DomainError("CONFLICT", `この発注書からは台帳 ${(already.rows[0] as Row).order_no} を起こしています`);
+    const c = await this.database.query(
+      `SELECT dc.condition_id, c.counterparty_id, c.status FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
+        WHERE dc.document_id = $1 ORDER BY dc.line_no NULLS LAST, dc.condition_id`, [documentId]);
+    const lines = (c.rows as Row[]).filter((x) => String(x.status) !== "void");
+    if (!lines.length) throw new DomainError("VALIDATION", "この発注書には生きている条件が載っていません");
+    const parties = [...new Set(lines.map((x) => int(x.counterparty_id)).filter((x): x is number => x !== null))];
+    const inputs = (doc.manual_inputs ?? {}) as Record<string, unknown>;
+    const title = str(inputs.PROJECT_TITLE) ?? str(inputs.title) ?? `${String(doc.document_no ?? "発注書")} の出し直し`;
+    const created = await this.create({
+      title, style: "fixed", counterpartyId: parties.length === 1 ? parties[0] : null,
+      matterId: int(doc.matter_id), agreementId: int(doc.agreement_id), contactStaffId: int(inputs._ownerStaffId),
+      conditionIds: lines.map((x) => Number(x.condition_id))
+    }, actor);
+    // 手入力のうち、台帳の発注全体の事項と同じ名前の文字だけを引き継ぐ（未定にできる事項も値として）。
+    const carried = ORDER_FIELDS.filter((f) => f.input !== "contacts" && typeof inputs[f.key] === "string" && str(inputs[f.key]))
+      .map((f) => f.key);
+    if (carried.length) {
+      await this.setFields(created.id, carried.map((key) => ({ conditionId: null, key, state: "set" as const, value: str(inputs[key]) })),
+        null, actor);
+    }
+    await this.database.query("UPDATE orders SET supersedes_document_id = $2 WHERE id = $1", [created.id, documentId]);
+    await recordAudit(this.database, { actor, action: "order.from_document", targetType: "order", targetId: created.id,
+      detail: { documentId, documentNo: doc.document_no, carried, parties } });
+    return { ...created, carried };
+  }
+
+  /**
+   * 条件から台帳を作る（「発注書を作る」の入口。新しい発注書は全部台帳から＝2026-12-01 の決定）。
+   * 相手先ごとに 1 冊、仕様が決まっている発注（fixed）として作る。未定の事項がある発注は、台帳で「仕様を固めながら進める」に変える。
+   * 件名は案件の件名（無ければ最初の条件の名前）。相手先が複数なら相手先の名前を添える。
+   */
+  async createFromConditions(conditionIds: number[], matterId: number | null, actor: string):
+      Promise<Array<{ id: number; orderNo: string; counterparty: string | null; conditionIds: number[] }>> {
+    const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) throw new DomainError("VALIDATION", "条件を選んでください");
+    const r = await this.database.query(
+      `SELECT c.id, c.name, c.status, c.counterparty_id, p.name AS party_name
+         FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id
+        WHERE c.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], c.id)`, [ids]);
+    const rows = (r.rows as Row[]).filter((x) => String(x.status) !== "void");
+    if (!rows.length) throw new DomainError("VALIDATION", "生きている条件がありません");
+    const matter = matterId ? (await this.database.query("SELECT title FROM matters WHERE id = $1", [matterId])).rows[0] as Row | undefined : undefined;
+    const groups = new Map<string, Row[]>();
+    for (const x of rows) {
+      const k = String(int(x.counterparty_id) ?? "none");
+      groups.set(k, [...(groups.get(k) ?? []), x]);
+    }
+    const out: Array<{ id: number; orderNo: string; counterparty: string | null; conditionIds: number[] }> = [];
+    for (const g of groups.values()) {
+      const base = str(matter?.title) ?? String(g[0].name ?? "発注");
+      const party = str(g[0].party_name);
+      const created = await this.create({
+        title: groups.size > 1 && party ? `${base}（${party}）` : base, style: "fixed",
+        counterpartyId: int(g[0].counterparty_id), matterId, conditionIds: g.map((x) => Number(x.id))
+      }, actor);
+      out.push({ ...created, counterparty: party, conditionIds: g.map((x) => Number(x.id)) });
+    }
+    return out;
+  }
+
+  /**
+   * 文書のセット（基本契約＋発注書をまとめて作って決定する作業テーブルの流れ）の発注書の段：条件から台帳を作り、
+   * 基本契約と手入力の事項（台帳の発注全体の事項と同じ名前の文字）を入れて、第 1 版を発行する。相手先は 1 社の前提。
+   */
+  async issueForSet(input: { conditionIds: number[]; matterId: number | null; agreementId: number | null;
+                             manualInputs: Record<string, unknown> }, actor: string): Promise<{ id: number; documentNo: string | null; orderId: number }> {
+    const made = await this.createFromConditions(input.conditionIds, input.matterId, actor);
+    if (made.length !== 1) throw new DomainError("VALIDATION", "文書のセットの発注書は相手先が 1 社のときだけ作れます");
+    const orderId = made[0].id;
+    const title = str(input.manualInputs.PROJECT_TITLE) ?? str(input.manualInputs.title);
+    if (input.agreementId || title) await this.update(orderId, { ...(input.agreementId ? { agreementId: input.agreementId } : {}), ...(title ? { title } : {}) }, actor);
+    const carried = ORDER_FIELDS.filter((f) => f.input !== "contacts" && typeof input.manualInputs[f.key] === "string" && str(input.manualInputs[f.key]))
+      .map((f) => ({ conditionId: null, key: f.key, state: "set" as const, value: str(input.manualInputs[f.key]) }));
+    if (carried.length) await this.setFields(orderId, carried, null, actor);
+    const issued = await this.issue(orderId, actor);
+    return { id: issued.id, documentNo: issued.documentNo ?? null, orderId };
   }
 
   /** 確かめ待ちの候補（228 を当てる前の環境では空）。 */
@@ -393,7 +508,7 @@ export class OrdersService {
 
   async update(id: number, input: { title?: string; style?: OrderStyle; contactEmail?: string | null; contactStaffId?: number | null;
                                      directorRule?: string | null; counterpartyId?: number | null;
-                                     matterId?: number | null; agreementId?: number | null }, actor: string) {
+                                     matterId?: number | null; agreementId?: number | null; kind?: OrderKind }, actor: string) {
     try {
       return await inTransaction(this.database, async (client) => {
         const order = await this.lockOrder(client, id);
@@ -422,6 +537,8 @@ export class OrdersService {
            input.matterId !== undefined, input.matterId ?? null,
            input.agreementId !== undefined, input.agreementId ?? null,
            input.contactStaffId !== undefined, input.contactStaffId ?? null]);
+        // 発注の種類（230）。発行後に変えると次の版の紙の題が変わる（変更として扱われる差分は出ないので、法務が判断する）。
+        if (input.kind) await client.query("UPDATE orders SET kind = $2 WHERE id = $1", [id, input.kind]);
         if (input.matterId) await this.linkLinesToMatter(client, id);
         await recordAudit(client, { actor, action: "order.update", targetType: "order", targetId: id, detail: input });
         return { id };
@@ -588,9 +705,9 @@ export class OrdersService {
                 ...(confirming ? { confirm: true } : {}) } });
     const extendedCount = Number(prev?.extended_count ?? 0) + (extending ? 1 : 0);
     return { key: input.key, conditionId, state: input.state, extended: extending, confirmed: confirming,
-             // D13：延長は 1 回まで。2 回目は法務の判断（品目を外して別に発注するか）。
-             warning: extending && extendedCount >= 2
-               ? `${def.label}の延長は ${extendedCount} 回目です。品目を外して別に発注するかを判断してください` : null };
+             // 延長は何回でもよい（2026-12-01 の決定）。そのたびに変更合意を書面にして受注者へメールで通知する。
+             warning: extending
+               ? `${def.label}の予定期日を延ばしました（${extendedCount} 回目）。変更合意を書面にして受注者へ通知してください（「いま発行すると」から補充を出すと、送付の下書きが通知に付きます）` : null };
   }
 
   /** 経過を手で入れる（提出・変更の求め・協議の申出・校了の通知・記録）。 */
@@ -739,7 +856,11 @@ export class OrdersService {
     const mailCc = readOrderAlertSettings((alertSettings.rows[0] as Row | undefined)?.value).mailCc;
     const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs,
                                               ...(mailCc ? { _orderMailCc: mailCc } : {}),
-                                              ...(orderOpen.length ? { _orderOpen: orderOpen } : {}) };
+                                              ...(orderOpen.length ? { _orderOpen: orderOpen } : {}),
+                                              // 外部ディレクターへの発注（紙の題と業務の範囲の節）。
+                                              ...(order.kind === "director" ? { _director: true } : {}),
+                                              // 差し替え元（既存の発注書から起こした台帳の第 1 版だけ）。
+                                              ...(order.supersedes && nextRevisionNo === 1 ? { _supersedes: order.supersedes } : {}) };
     const base: DraftInput = {
       templateKey: "purchase_order", conditionIds,
       matterId: order.matterId, agreementId: order.agreementId, manualInputs: inputs
@@ -899,7 +1020,7 @@ export class OrdersService {
       `発注書（発注番号 ${x.order.orderNo}）で内容が定められなかった事項を補充する書面をお送りします。`, "",
       `書類番号：${x.documentNo}（第${x.revisionNo}版）`,
       ...(p?.defined.length ? ["", "■ 定めた事項", ...p.defined.map((d) => `・${d.item} の${d.label}：${d.value}`)] : []),
-      ...(p?.extended.length ? ["", "■ 定める予定期日の変更", ...p.extended.map((d) => `・${d.item} の${d.label}：${d.from} → ${d.to}`)] : []),
+      ...(p?.extended.length ? ["", "■ 定める予定期日の変更（合意）", ...p.extended.map((d) => `・${d.item} の${d.label}：${d.from} → ${d.to}${d.reason ? `（${d.reason}）` : ""}`)] : []),
       ...(p?.contacts_changed ? ["", "■ 担当者・通知先の変更（書面のとおり）"] : []),
       ...(p?.still_open.length ? ["", `なお、内容が定められない事項が ${p.still_open.length} 件あります（書面のとおり）。`] : []),
       "",

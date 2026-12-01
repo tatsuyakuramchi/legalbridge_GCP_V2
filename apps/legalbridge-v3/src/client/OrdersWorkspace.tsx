@@ -81,6 +81,16 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
   }, [filter, q]);
   useEffect(() => { void load(); }, [load]);
 
+  /** 既存の発注書から台帳を起こす（是正して新しい書式で出し直す）。 */
+  async function fromDocument() {
+    const documentNo = prompt("出し直す発注書の書類番号（例：ARC-PO-2026-0091）");
+    if (!documentNo?.trim()) return;
+    try {
+      const r = await api.post<{ id: number; carried: string[] }>("/orders/from-document", { documentNo: documentNo.trim() });
+      onOpen(r.id);
+    } catch (e) { setError(message(e)); }
+  }
+
   async function create() {
     try {
       const r = await api.post<{ id: number }>("/orders", {
@@ -97,6 +107,8 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
           <h2>発注台帳</h2>
           <span className="faint">仕様を固めながら進める業務委託の発注。事項と未定の事項を積み上げ、いつでもその時点で発注書を出せます</span>
           <span style={{ flex: 1 }} />
+          {!readOnly && <button className="btn btn-sm" onClick={() => void fromDocument()}
+            title="発注台帳を使わずに出した発注書から台帳を起こし、新しい書式で出し直す（第 1 版に「これに代わる」旨を書く）">既存の発注書から起こす</button>}
           {!readOnly && <button className="btn btn-sm primary" onClick={() => setCreating((v) => !v)}>新しい台帳</button>}
         </div>
         {creating && (
@@ -219,6 +231,12 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
           <h2><span className="code">{order.orderNo}</span>　{order.title}</h2>
           <span className="tag">{STATE_LABEL[order.state]}</span>
           <span className="tag">{STYLE_LABEL[order.style]}</span>
+          {order.kind === "director" && <span className="tag accent">外部ディレクター</span>}
+          {order.supersedes && (
+            <button className="tag warn linky" onClick={() => onOpenDocument(order.supersedes!.documentId)}
+                    title="既存の発注書から起こした台帳。第 1 版に「改めて明示し、これに代わる」旨を書きます">
+              差し替え元 {order.supersedes.documentNo ?? `#${order.supersedes.documentId}`}</button>
+          )}
           <span className="faint">{order.counterparty?.name ?? "相手先 未設定"}</span>
           <span style={{ flex: 1 }} />
           {/* 事業部（発注者の担当者）の入力ページ。担当者は LegalBridge に入れないので、署名付きリンク（30 日）を送る。 */}
@@ -428,7 +446,8 @@ function ContentTab({ order, locked, busy, setField, onUpdate }: {
   const issued = order.state === "active";
   const valueOf = (key: string) => { const f = fieldOf(order, null, key); return f?.state === "set" ? f.value : null; };
   const noticeDefs = ORDER_FIELDS.filter((d) => d.notice);
-  const termDefs = ORDER_FIELDS.filter((d) => !d.notice);
+  // 外部ディレクターの業務の範囲は、外部ディレクターへの発注のときだけ出す。
+  const termDefs = ORDER_FIELDS.filter((d) => !d.notice && (d.key !== "DIRECTOR_SCOPE" || order.kind === "director"));
   const row = (def: (typeof ORDER_FIELDS)[number]) => (
     <tr key={def.key}>
       <td style={{ width: 190 }}>{def.label}</td>
@@ -459,6 +478,15 @@ function ContentTab({ order, locked, busy, setField, onUpdate }: {
         </label>
         {!locked && <button className="btn btn-sm" disabled={busy} onClick={() => void onUpdate({
           title, counterpartyId: partyId ? Number(partyId) : null, matterId: matterId ? Number(matterId) : null })}>保存</button>}
+      </div>
+      <div className="row">
+        <label className="row" style={{ gap: 6 }}>発注の種類
+          <select value={order.kind ?? "standard"} disabled={locked || busy}
+                  onChange={(e) => void onUpdate({ kind: e.target.value })}>
+            <option value="standard">通常（受注者への発注）</option>
+            <option value="director">外部ディレクターへの発注</option>
+          </select></label>
+        {order.kind === "director" && <span className="faint" style={{ fontSize: 12 }}>紙の題が「発注書（外部ディレクター業務）」になり、業務の範囲と取り決め（代理権がないこと等）が明細の下に入ります</span>}
       </div>
       <div className="row">
         <span className="faint">種類：{STYLE_LABEL[order.style]}</span>
@@ -882,7 +910,7 @@ function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked
                   <div className="stack">
                     <input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
                     <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="理由" />
-                    {f.extendedCount >= 1 && <span className="alert">延長は 1 回までです。2 回目は品目を外して別に発注するかを判断してください。</span>}
+                    {<span className="faint" style={{ fontSize: 12 }}>延長は何回でもできます。延ばしたら、変更合意を書面（補充）にして受注者へ通知します{f.extendedCount >= 1 ? `（これまでに ${f.extendedCount} 回）` : ""}。</span>}
                     <div className="row"><span style={{ flex: 1 }} />
                       <button className="btn btn-sm" onClick={() => setActing(null)}>やめる</button>
                       <button className="btn btn-sm primary" disabled={!due || !reason.trim()} onClick={() => void setField({

@@ -251,3 +251,17 @@ test("補充と変更が混ざったら分けて出す：先の補充の写し�
   assert.deepEqual(rest.changes.map((c) => [c.conditionId, c.key]), [[7, "price"], [0, "REMARKS"]]);
   assert.deepEqual(supplementOnlyItems(cls), [8], "変更の混ざる品目（No.1）は補充の明細に出さない");
 });
+
+test("差し替えの文：既存の発注書から起こした台帳の第 1 版だけに書く", () => {
+  assert.equal(buildPoSheet([], { payDay: "末日", supersedes: { documentNo: "ARC-PO-2026-0091", issuedOn: "2026-09-15" } }).supersedes_text,
+    "本発注書は、2026年9月15日付け発注書（発注番号 ARC-PO-2026-0091）の内容を改めて明示し、これに代わるものです。");
+  assert.equal(buildPoSheet([], { payDay: "末日" }).supersedes_text, "");
+});
+
+test("外部ディレクターへの発注：業務の範囲と固定の文言（代理権がないこと等）を出す。通常の発注には出さない", () => {
+  const d = buildPoSheet([], { payDay: "末日", director: { scope: "SS大富豪の制作進行（カード絵柄 12 点）" } }).director!;
+  assert.equal(d.scope, "SS大富豪の制作進行（カード絵柄 12 点）");
+  assert.equal(d.terms.length, 4);
+  assert.match(d.terms.join(""), /発注者の代理人ではありません[\s\S]*確定したものに限ります/);
+  assert.equal(buildPoSheet([], { payDay: "末日" }).director, null);
+});

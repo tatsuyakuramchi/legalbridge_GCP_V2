@@ -62,7 +62,7 @@ test("未発行の台帳で未定にしても延長・確定の経過は残さ�
   const issued = svc(prevOpen);
   const r2 = await issued.s.setField(1, { conditionId: 5, key: "spec", state: "open", reason: "検討中", dueOn: "2027-02-15" }, "a");
   assert.equal(r2.extended, true);
-  assert.match(r2.warning ?? "", /延長は 2 回目/, "延長は 1 回まで（D13）");
+  assert.match(r2.warning ?? "", /延ばしました（2 回目）。変更合意を書面にして受注者へ通知/, "延長は何回でもよいが、そのたびに変更合意を通知する");
   const ev = issued.db.find("INSERT INTO order_events")!;
   assert.equal(ev.params[2], "extend");
   const confirm = svc(prevOpen);
@@ -156,4 +156,15 @@ test("補充の書面の送付：受注者の担当者へ、CC に発注者の�
   const n = none.find("INSERT INTO notifications")!;
   assert.equal(n.params[7], null, "受注者のメールが無ければ下書きを付けない");
   assert.match(String(n.params[4]), /受注者の担当者のメールが無い/);
+});
+
+test("既存の発注書から台帳を起こす：発注書だけ・台帳から出したものは断る・同じ発注書から二重に起こさない", async () => {
+  const doc = (over: Record<string, unknown> = {}) => (t: string) =>
+    t.includes("FROM documents d JOIN document_template_versions v") ? [{ id: 12, document_no: "ARC-PO-2026-0091", status: "issued",
+      matter_id: 3, agreement_id: null, order_id: null, manual_inputs: {}, template_key: "purchase_order", ...over }] : undefined;
+  await assert.rejects(svc(doc({ template_key: "inspection_certificate" })).s.createFromDocument(12, "a"), /発注書の文書から/);
+  await assert.rejects(svc(doc({ order_id: 5 })).s.createFromDocument(12, "a"), /もう発注台帳から出したもの/);
+  await assert.rejects(svc((t) => doc()(t) ?? (t.includes("WHERE supersedes_document_id = $1") ? [{ order_no: "ARC-PO-2027-0003" }] : undefined))
+    .s.createFromDocument(12, "a"), /台帳 ARC-PO-2027-0003 を起こしています/);
+  await assert.rejects(svc(doc()).s.createFromDocument(12, "a"), /生きている条件が載っていません/);
 });

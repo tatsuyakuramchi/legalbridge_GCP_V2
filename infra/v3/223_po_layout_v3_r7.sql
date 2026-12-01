@@ -174,13 +174,11 @@ table.r7-rev td.old { color: #666; text-decoration: line-through; }
 p.section-mark span.sm-note { font-size: 8pt; font-weight: 400; letter-spacing: 0; color: #555; }
 
 /* 見出しの番号（1. 2. …）。出る節は版の種別（暫定版・補充・変更）や中身で変わるので、番号は手で振らずに数える。
-   1 ページ目から数え、別紙（明細）は 1 からに戻す。 */
-body { counter-reset: r7sec; }
-p.r7-renum { counter-set: r7sec 0; }
-p.section-mark { counter-increment: r7sec; }
-p.section-mark::before { content: counter(r7sec) ". "; }
+   1 ページ目から数え、別紙（明細）は 1 からに戻す。番号は描画のあとに文字として入れる（span.r7-no。Word に貼っても残る。
+   documents/render.ts の bakeSectionNumbers）。CSS のカウンタはやめた。 */
+p.section-mark span.r7-no { font-weight: 700; }
 $q$;
-  new_body constant text := $q$<body data-layout="po-v3-2026-12r7">
+  new_body constant text := $q$<body data-layout="po-v3-2026-12r7" data-r7-num="text">
 {{!-- 発注書 r7（docs/v3-outsourcing-orders.md §6.1・§14）。
      1 ページ目：当事者と担当者 → 件名 →（暫定版）当初の発注である旨 → 発注の内容 → 共通の条件の帯 → 支払情報 → 署名欄（下端に固定）。
      2 ページ目：明細（品目 × 欄。値はアプリが po7 として組む）→ 内容が定められない事項の一覧 → 手数料・経費・利用許諾条件・特約・備考 → 約款。
@@ -222,7 +220,7 @@ $q$;
 </table>
 {{/if}}
 {{#if extended.length}}
-<p class="section-mark">定める予定期日の変更</p>
+<p class="section-mark">定める予定期日の変更（合意）</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
   <tr class="cols"><th>品目</th><th>項目</th><th>定める予定期日</th><th>理由</th></tr>
   {{#each extended}}<tr><td>{{item}}</td><td>{{label}}</td><td><span class="r7-old">{{formatDate from}}</span> → {{formatDate to}}</td><td>{{reason}}</td></tr>{{/each}}
@@ -244,7 +242,7 @@ $q$;
 <!-- ===== ヘッダ ===== -->
 <table class="r7-head" cellspacing="0" cellpadding="0">
   <tr>
-    <td class="t">発注書{{#if po7.kind_label}}<span class="r7-kind">{{po7.kind_label}}</span>{{/if}}</td>
+    <td class="t">発注書{{#if po7.director}}<span class="r7-sm">（外部ディレクター業務）</span>{{/if}}{{#if po7.kind_label}}<span class="r7-kind">{{po7.kind_label}}</span>{{/if}}</td>
     <td class="m">発注番号: {{ORDER_NO}}{{#if isReissue}}{{#unless (eq showReissueBanner false)}}（元: {{BASE_DOC_NO}}）{{/unless}}{{/if}}<br>
       発注日: {{#if 発注日}}{{formatDate 発注日}}{{else}}{{#if order_date}}{{formatDate order_date}}{{else}}{{formatDate (or ORDER_DATE (concat ORDER_DATE_YEAR "-" ORDER_DATE_MONTH "-" ORDER_DATE_DAY))}}{{/if}}{{/if}}</td>
   </tr>
@@ -272,7 +270,7 @@ $q$;
 </table>
 
 {{#if PROJECT_TITLE}}<p class="r7-subject">件名：<strong>{{PROJECT_TITLE}}</strong></p>{{/if}}
-{{#if po7.revision}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>{{#if po7.is_supplement}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）で内容が定められなかった事項等を<strong>補充</strong>して明示するもので、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{else}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）の内容を<strong>変更</strong>するもので、受注者の承諾により成立し、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{/if}}</td></tr></table>{{else}}{{#if po7.has_open}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>本発注は、仕様の検討を含む業務の<strong>当初の発注</strong>です。本書面で「未定」とした事項（内容が定められない事項）は、記載の定める予定期日までに補充の書面で明示します。</td></tr></table>{{/if}}{{/if}}
+{{#if po7.revision}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>{{#if po7.is_supplement}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）で内容が定められなかった事項等を<strong>補充</strong>して明示するもので、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{else}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）の内容を<strong>変更</strong>するもので、受注者の承諾により成立し、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{/if}}</td></tr></table>{{else}}{{#if po7.supersedes_text}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>{{po7.supersedes_text}}</td></tr></table>{{/if}}{{#if po7.has_open}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>本発注は、仕様の検討を含む業務の<strong>当初の発注</strong>です。本書面で「未定」とした事項（内容が定められない事項）は、記載の定める予定期日までに補充の書面で明示します。</td></tr></table>{{/if}}{{/if}}
 
 {{#if po7.revision}}{{> r7revision}}{{else}}
 <!-- ===== 発注の内容 ===== -->
@@ -289,7 +287,7 @@ $q$;
   </tr>
   <tr>
     <th>明細</th>
-    <td>業務 {{items_count}} 件{{#if other_fees_count}}・その他手数料 {{other_fees_count}} 件{{/if}}{{#if expenses_count}}・経費 {{expenses_count}} 件{{/if}}（次ページ）。品目ごとの契約形態・権利の帰属・対価の計算・数量・納期・仕様は明細のとおり{{#if po7.has_licenses}}（利用許諾条件は明細の下）{{/if}}</td>
+    <td>業務 {{items_count}} 件{{#if other_fees_count}}・その他手数料 {{other_fees_count}} 件{{/if}}{{#if expenses_count}}・経費 {{expenses_count}} 件{{/if}}（次ページ）。品目ごとの契約形態・権利の帰属・対価の計算・数量・納期・仕様は明細のとおり{{#if po7.has_licenses}}（利用許諾条件は明細の下）{{/if}}{{#if po7.director}}。外部ディレクターの業務の範囲と取り決めは次ページ{{/if}}</td>
   </tr>
   {{#each po7.overall}}<tr>
     <th>{{label}}</th>
@@ -429,6 +427,15 @@ $q$;
   <tbody>
     {{#each po7.open_summary}}<tr><td class="l">{{items}}</td><td class="l">{{reason}}</td><td class="l">{{due}}</td></tr>{{/each}}
   </tbody>
+</table>
+{{/if}}
+
+{{#if po7.director}}
+<!-- ===== 外部ディレクターの業務（発注台帳の orders.kind = director） ===== -->
+<p class="section-mark">外部ディレクターの業務</p>
+<table class="r7-notice" cellspacing="0" cellpadding="0">
+  {{#if po7.director.scope}}<tr><th>業務の範囲</th><td style="white-space:pre-line;">{{po7.director.scope}}</td></tr>{{/if}}
+  {{#each po7.director.terms}}<tr><th>{{add @index 1}}</th><td>{{this}}</td></tr>{{/each}}
 </table>
 {{/if}}
 

@@ -8,7 +8,7 @@
 --   読む順（どれも何度流しても同じ結果）：
 --     225 約款第2版の部品（terms_spot_2026_r2）… 223 より先
 --     223 発注書 r7（本文が現行版と違えば新しい版として入れ直す）
---     224 計算書の充当／226 発注台帳／227 アプリの通知／228 メールの提出の候補（226 より後）
+--     224 計算書の充当／226 発注台帳／227 アプリの通知／228 メールの提出の候補（226 より後）／230 差し替え元
 --     003 アプリのロールの権限の付け直し（新しい表に書込、台帳から削除を外す）
 --   最後に確認の表が 1 つ出る（Cloud SQL Studio 版と同じ。11・12 はひな形）。
 --
@@ -46,6 +46,9 @@
 \echo '== 228_order_mail_candidates.sql'
 \ir 228_order_mail_candidates.sql
 
+\echo '== 230_order_supersedes.sql'
+\ir 230_order_supersedes.sql
+
 \echo '== 003_grants.sql'
 \ir 003_grants.sql
 
@@ -74,6 +77,10 @@ SELECT * FROM (
               ELSE 'OK' END
     FROM (VALUES ('orders', false), ('order_lines', true), ('order_fields', false), ('order_events', false),
                  ('notifications', true), ('notification_reads', true), ('order_mail_candidates', false)) AS t(name, del)
+  UNION ALL
+  SELECT 10.5, '230 orders.supersedes_document_id・kind（差し替え元・外部ディレクター）',
+         CASE WHEN (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'v3'
+                     AND table_name = 'orders' AND column_name IN ('supersedes_document_id', 'kind')) = 2 THEN 'OK' ELSE '足りない' END
   UNION ALL
   SELECT 11, '225 約款第2版の部品（terms_spot_2026_r2）',
          CASE WHEN EXISTS (SELECT 1 FROM v3.document_templates WHERE template_key = 'terms_spot_2026_r2' AND current_version_id IS NOT NULL)

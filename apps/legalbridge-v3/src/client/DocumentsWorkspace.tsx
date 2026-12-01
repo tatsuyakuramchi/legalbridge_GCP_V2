@@ -59,6 +59,8 @@ interface PreviewResponse {
   candidates: Candidate[];
   /** 本文が差しているのに空で出る項目。止めはしないが、出す前に見せる。 */
   warnings: Array<{ kind: "bank" | "company" | "staff" | "other"; message: string }>;
+  /** 発注書（r7）の 1 ページ目の高さ。収まらないと署名欄が押し出される。r7 でなければ null。 */
+  pageFit?: { overflow: boolean; heightMm: number; limitMm: number; message: string } | null;
   /** 明細の欄と、条件・予定・実績から組んだ種の行。 */
   lines: Array<{ name: string; rows: Row[] }>;
   /** 計算書か。金額の枠（対象期間・実績・試算）を出すかどうか。 */
@@ -272,7 +274,7 @@ export function DocumentsWorkspace(
   const [specKey, setSpecKey] = useState("");
   /** プレビューの本文。入力欄とは別に持つ。打つたびに作り直しても打鍵を邪魔しない。 */
   // warnings：打った値で取り直した注意。行を足した・欄を直したあとの状態で出す（spec の注意は、ひな形と条件を選んだ時点のもの）。
-  const [rendered, setRendered] = useState<{ html: string; templateLabel: string; warnings?: PreviewResponse["warnings"] } | null>(null);
+  const [rendered, setRendered] = useState<{ html: string; templateLabel: string; warnings?: PreviewResponse["warnings"]; pageFit?: PreviewResponse["pageFit"] } | null>(null);
   /** 直している下書き。作り直した文書はここに載せて、直してから発行する。 */
   const [draft, setDraft] = useState<{ id: number; no: string | null } | null>(null);
   /** 開いている下書きの案件。条件の候補をこの案件のぶんに絞る。 */
@@ -858,7 +860,7 @@ export function DocumentsWorkspace(
     api.post<PreviewResponse>("/documents/preview",
       { templateKey, conditionIds: picked, eventIds: pickedEvents,
         manualInputs: JSON.parse(manualJson), agreementId, matterId, requestId, documentId: draft?.id ?? null })
-      .then((r) => { if (live) setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings }); })
+      .then((r) => { if (live) setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings, pageFit: r.pageFit }); })
       .catch(() => undefined);
     return () => { live = false; };
   }, [templateKey, picked.join(","), pickedEvents.join(","), manualJson, matterId, requestId, ledgerTick]);
@@ -868,7 +870,7 @@ export function DocumentsWorkspace(
     setWorking({ action: "preview", what: "プレビューを作り直しています" });
     try {
       const r = await api.post<PreviewResponse>("/documents/preview", body);
-      setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings });
+      setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings, pageFit: r.pageFit });
       setPreviewedAt(new Date().toLocaleTimeString("ja-JP"));
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); setWorking(null); }
@@ -1963,6 +1965,10 @@ export function DocumentsWorkspace(
               {(rendered?.warnings ?? spec?.warnings ?? []).map((w, i) => (
                 <div key={`${w.kind}:${i}`} className="note warn">{w.message}</div>
               ))}
+              {/* 発注書（r7）の 1 ページ目に収まるか。収まらなければ署名欄が押し出される（発注台帳では発行を止める）。 */}
+              {rendered?.pageFit?.overflow && (
+                <div className="note warn">{rendered.pageFit.message}。発注書は発注台帳から出すと、収まらないときは発行を止めます</div>
+              )}
 
                 <div className="compose-actions">
                   {/* 計算書は 試算 → 発行 → 確定 が1本。下書きで止めると、金額の
