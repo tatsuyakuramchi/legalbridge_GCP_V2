@@ -657,7 +657,8 @@ export class DocumentContextRepository {
     const result = await client.query(
       `SELECT c.id, c.condition_no, c.name, c.direction, c.kind, c.currency, c.pricing_model,
               c.rate_ppm, c.unit_amount, c.quantity, c.flat_amount, c.mg_amount, c.ag_amount,
-              to_jsonb(c) ->> 'period_unit' AS period_unit,
+              to_jsonb(c) ->> 'period_unit' AS period_unit, to_jsonb(c) ->> 'period_unit_label' AS period_unit_label,
+              to_jsonb(c) ->> 'unit_label' AS unit_label,
               c.term_start, c.term_end, c.delivery_due, c.tax_category, c.payment_terms, c.contract_form,
               c.time_settlement, c.hours_included, c.overage_unit_amount, c.shortfall_unit_amount,
               c.cycle,
@@ -727,6 +728,8 @@ export class DocumentContextRepository {
         pricingModel: String(row.pricing_model),
         /** 定期払いの単位（month／half_year／day／range。237 の前や未設定は null＝月）。 */
         periodUnit: str(row.period_unit),
+        /** 定期払いの単位の呼び名（週・四半期・1開催 など。自由な言葉。238）。 */
+        periodUnitLabel: str(row.period_unit_label),
         ratePct: row.rate_ppm === null || row.rate_ppm === undefined
           ? null : Number(row.rate_ppm) / 10000,
         unitAmount: toMajor(int(row.unit_amount), currency),

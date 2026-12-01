@@ -55,6 +55,7 @@
 \ir 234_event_edition_label.sql
 \ir 235_event_pay_due_on.sql
 \ir 237_condition_period_unit.sql
+\ir 238_condition_period_unit_label.sql
 \ir 224_statement_fee_credit.sql
 \ir 226_order_ledger.sql
 \ir 227_notifications.sql

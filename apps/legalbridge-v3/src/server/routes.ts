@@ -2895,7 +2895,9 @@ export function createRoutes(database: Transactable) {
       everyMonths: z.coerce.number().int().min(1).max(24).nullable().optional(),
       // 定期払いの単位（月・半期・日・任意の区間）。日は行の金額が日額、任意の区間は ranges の区間ごとに 1 回。
       periodUnit: z.enum(["month", "half_year", "day", "range"]).nullable().optional(),
-      ranges: z.array(z.object({ from: z.string().date(), to: z.string().date() })).max(120).nullable().optional()
+      ranges: z.array(z.object({ from: z.string().date(), to: z.string().date() })).max(120).nullable().optional(),
+      // 単位の呼び名（週・四半期・1開催 など。自由な言葉）。紙の根拠の行に出す。
+      periodUnitLabel: z.string().trim().max(20).nullable().optional()
     }).nullable().optional()
   });
   router.post("/conditions/service-set", requireRole("admin", "legal"), requireWritable,

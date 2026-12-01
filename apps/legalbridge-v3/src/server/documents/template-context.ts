@@ -493,6 +493,9 @@ export function deliveryLinesFrom(context: Ctx): Row[] {
         // 定期払いの単位と、その回の区間（根拠の行「日額 × 日数」「◯〜◯ の分」に出す：calc-basis.ts）。
         // term_start は成果物の行では出さない（納品日を出す）ので、区間は別に持つ。
         period_unit: condition.periodUnit ?? null,
+        period_unit_label: condition.periodUnitLabel ?? null,
+        // 数量の単位（個・点・本・時間 など。条件明細の単位。行で直せる）。紙の数量の欄と根拠の行に出す。
+        unit: condition.unitLabel ?? null,
         period_from: event.serviceFrom ?? null,
         period_to: event.serviceTo ?? null,
         delivery_date: event.occurredOn ?? null,
@@ -659,7 +662,7 @@ function calendarDaysOf(from: unknown, to: unknown): number {
  * planned は予定の回の額（日額 × 日数 になっているはず。割り切れないなら回の額を直してあるので、日額にしない）。
  */
 function orderCalcExtras(condition: Ctx, from: unknown, to: unknown, planned: unknown): Row {
-  const out: Row = { period_unit: condition.periodUnit ?? null };
+  const out: Row = { period_unit: condition.periodUnit ?? null, period_unit_label: condition.periodUnitLabel ?? null };
   if (condition.periodUnit === "day") {
     const days = calendarDaysOf(from, to);
     const total = planned === null || planned === undefined ? null : Number(planned);
@@ -872,7 +875,9 @@ export function inspectionLines(context: Ctx, manual: Record<string, unknown>): 
       // 役務提供期間は条件（契約形式・契約期間）と実績から引き直す（A-115）。行を直していても、請負の行に
       // 古い期間が残ったままだと納品日が出ない。人が期間を手で入れた行（実績に無い値）はそのまま。
       for (const k of ["term_start", "term_end"] as const) {
-        if (!fresh[idx][k] && line[k] && !line[`${k}_typed`]) line[k] = null;
+        // 人が行で直した期間（_typed。文書の画面の明細で入れた）は、実績・条件と違っていてもそのまま出す。
+        if (line[`${k}_typed`]) continue;
+        if (!fresh[idx][k] && line[k]) line[k] = null;
         else if (fresh[idx][k] && !line[k]) line[k] = fresh[idx][k];
       }
     }
