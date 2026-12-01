@@ -178,8 +178,8 @@ export interface ServiceSetRow {
   name?: string | null;
   /**
    * subscription は定期払いの委託料（flatAmount が 1 回あたり）。
-   * revenue_rate はロイヤリティ型（レベニューシェア）の委託料：ratePct が料率。金額は実績の売上（または 基準価格 × 個数）に
-   * 料率を掛けて出るので、行に金額は持たない（event-service の revenueShareAmount）。
+   * revenue_rate はレベニューシェアの委託料：flatAmount がイニシャル（固定額。取適法があるので必ず立てる）、ratePct が料率。
+   * 業績連動の額は実績の売上（または 基準価格 × 個数）に料率を掛けて出る（event-service の revenueShareAmount）。
    */
   pricingModel?: "fixed" | "unit_rate" | "subscription" | "revenue_rate";
   /** ロイヤリティ型の料率（%）。 */

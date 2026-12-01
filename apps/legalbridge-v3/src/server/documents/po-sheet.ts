@@ -147,10 +147,14 @@ export const LAW_FREELANCE = "特定受託事業者に係る取引の適正化�
  */
 export const IN_LIEU_PAYMENT_RULE = "受領日（合意した納期に発注者の管理下にあるものは納期）から60日以内。共通の条件の支払方法による";
 /**
- * 業績連動だけの品目（レベニューシェア。固定の報酬なし）の支払期日の定め。
- * 下書きの文言（2026-12-01）。法務で確定する。直すのはここ 1 か所。
+ * レベニューシェア（イニシャル＝固定額 ＋ 業績連動）の支払期日の定め（2026-12-01 の決定）。
+ * 取適法があるので、業績連動だけにはしない：納入日から 60 日以内に払うイニシャル（固定額）を必ず立てる。
+ *   イニシャル … 納入日から 60 日以内の日と、別に定めた支払期日の、いずれか早い日まで
+ *   業績連動   … 算定日ごと。初回は算定した報酬からイニシャルを引いた残額、2 回目以降は算定した報酬
+ * 文言を直すのはここ 1 か所。
  */
-export const REVENUE_SHARE_PAYMENT_RULE = "売上の報告ごとに支払う。各計算期間の売上の報告を受けた日の属する月の翌月末日まで（報告を受けた日から60日以内）";
+export const REVENUE_SHARE_PAYMENT_RULE = "イニシャル（固定額）は、納入日から60日以内の日、または別に定めた支払期日の、いずれか早い日までに支払う。"
+  + "業績連動の報酬は算定日ごとに算定し、初回の算定では算定した報酬の額からイニシャルを差し引いた残額を、2回目以降は算定日に算定した報酬の額を支払う";
 
 const MARK_LABEL: Record<SheetMark, string> = { conf: "確定", ext: "延長", chg: "変更" };
 
@@ -272,12 +276,13 @@ function priceOf(row: Row, licenseRef: string, hasUpfront: boolean): {
       ? `料率 ${str(row.rate_pct)}%` : "計算方法は本件業務の特約のとおり");
     const label = str(row.reward_label) || "インセンティブ報酬";
     if (amount > 0) {
-      return { tag: PRICE_TAG.royalty, text: `制作報酬 ${yen(amount)} ＋ ${label}（${calc}）`,
-               amount: `${yen(amount)} ＋ ${label}`, pay: "", block: "" };
+      // イニシャル（固定額）＋ 業績連動。支払期日の定めをこの品目の行に書く（REVENUE_SHARE_PAYMENT_RULE）。
+      return { tag: PRICE_TAG.royalty, text: `イニシャル（固定額） ${yen(amount)} ＋ ${label}（${calc}）`,
+               amount: `${yen(amount)} ＋ ${label}`, pay: REVENUE_SHARE_PAYMENT_RULE, block: "" };
     }
-    // 業績連動だけの発注（レベニューシェアだけの開発など。固定の報酬なし）も発行できる（2026-12-01 の決定）。
-    // 支払は売上の報告ごと。支払期日の定めをこの品目の行に書く（REVENUE_SHARE_PAYMENT_RULE。文言は法務で確定する）。
-    return { tag: PRICE_TAG.royalty, text: `${label}（${calc}）`, amount: `${label}による`, pay: REVENUE_SHARE_PAYMENT_RULE, block: "" };
+    // 業績連動だけ（固定額なし）は発行を止める。取適法があるので、納入日から 60 日以内に払うイニシャルを必ず立てる。
+    return { tag: PRICE_TAG.royalty, text: `${label}（${calc}）`, amount: `${label}による`, pay: "",
+             block: `${name}：業績連動だけで、イニシャル（固定額）がありません。納入日から60日以内に払う固定額を立ててください` };
   }
   const price = row.unit_price ?? row.unitPrice;
   const unit = str(row.unit);
@@ -492,8 +497,15 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
                      text: `上記の完成の条件により受領した日の属する月の翌月${payDay}` });
   }
   if (types.has("periodic")) lines4pay.push({ tag: PRICE_TAG.periodic, text: `各回の役務提供月の翌月${payDay}` });
-  if (types.has("royalty") && (licenseIn.length || items.some((r) => priceTypeOf(r) === "royalty" && !r.provisional))) {
+  // 業績連動は 2 つ。成果物が受注者に帰属する利用許諾料（計算書で払う）と、発注者に帰属するレベニューシェア
+  // （イニシャル＋算定日ごとの報酬。定めは品目の支払期日：REVENUE_SHARE_PAYMENT_RULE）。
+  const shareItems = items.filter((r) => priceTypeOf(r) === "royalty" && !r.provisional && !isContractorOwned(r));
+  const licenseRoyalty = licenseIn.length > 0 || items.some((r) => priceTypeOf(r) === "royalty" && !r.provisional && isContractorOwned(r));
+  if (types.has("royalty") && licenseRoyalty) {
     lines4pay.push({ tag: PRICE_TAG.royalty, text: `利用許諾条件の計算の契機（イベント式・時限式）ごとに計算書を発行し、発行した月の翌月${payDay}` });
+  }
+  if (shareItems.length) {
+    lines4pay.push({ tag: "レベニューシェア", text: "イニシャル（固定額）と、算定日ごとの業績連動の報酬。支払期日は明細の品目の定めによる" });
   }
   const payLines = lines4pay.length === 1 ? [{ tag: "", text: lines4pay[0].text }] : lines4pay;
 

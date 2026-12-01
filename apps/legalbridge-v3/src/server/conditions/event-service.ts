@@ -377,11 +377,11 @@ export class ConditionEventService {
   /** 実績を 1 件足す（呼び手の取引の中で）。入金から作者ごとの報告をまとめて起こすときに使う。 */
   async addWithin(client: Queryable, conditionId: number, input: EventInput, actor: string): Promise<{ id: number }> {
     const head = await client.query(
-      "SELECT id, status, direction, rate_ppm, currency, kind, pricing_model FROM conditions WHERE id = $1",
+      "SELECT id, status, direction, rate_ppm, currency, kind, pricing_model, flat_amount FROM conditions WHERE id = $1",
       [conditionId]);
     const condition = head.rows[0] as {
       id: number; status: string; direction: string;
-      rate_ppm: number | null; currency: string; kind?: string; pricing_model?: string | null;
+      rate_ppm: number | null; currency: string; kind?: string; pricing_model?: string | null; flat_amount?: number | string | null;
     } | undefined;
     if (!condition) throw new DomainError("NOT_FOUND", `条件 ${conditionId} が見つかりません`);
     if (condition.status !== "active" && condition.status !== "draft") {
@@ -429,7 +429,15 @@ export class ConditionEventService {
       ? null : Math.round(input.unitAmount);
     // 業務委託（委託料）のロイヤリティ型＝レベニューシェア（請負でも準委任でも）。利用形態は持たない。
     // 売上（または 基準価格 × 個数）から控除を引いて料率を掛けた額が報酬（下で出す）。
-    const revenueShare = !usageType && condition.kind === "service" && condition.pricing_model === "revenue_rate";
+    // 売上の報告（sales）の実績だけ。イニシャル（固定額）の納品・役務の実績は、ふつうの実績として額をそのまま記録する。
+    const revenueShare = !usageType && condition.kind === "service" && condition.pricing_model === "revenue_rate"
+      && input.eventType === "sales";
+    // 初回の算定は、算定した報酬からイニシャル（条件の固定額）を引いた残額を払う（2026-12-01 の決定。発注書の支払期日の定め）。
+    // 2 回目以降は算定した報酬そのまま。初回かどうかは、この条件に生きている売上の報告がまだ無いかで見る。
+    const initialOffset = revenueShare && Number(condition.flat_amount ?? 0) > 0
+      && !(await client.query(
+        "SELECT 1 FROM condition_events WHERE condition_id = $1 AND event_type = 'sales' AND status = 'active' LIMIT 1", [conditionId])).rows[0]
+      ? Math.round(Number(condition.flat_amount)) : 0;
     // 料率はイン条件から引く。その回だけ違う料率があれば入力が勝つ。
     const ratePpm = input.ratePpm === null || input.ratePpm === undefined
       ? (usageType || revenueShare ? int(condition.rate_ppm) : null)
@@ -460,7 +468,7 @@ export class ConditionEventService {
     const deductions = Math.round(input.deductions ?? 0);
     const share = revenueShare
       ? revenueShareAmount({ unitAmount, quantity: input.quantity ?? null, grossAmount: input.grossAmount ?? null,
-                             deductions, ratePpm, amount: input.amount })
+                             deductions, ratePpm, amount: input.amount, initialOffset })
       : null;
     const gross = share ? share.gross
       : input.grossAmount === null || input.grossAmount === undefined ? null : Math.round(input.grossAmount);
@@ -981,12 +989,15 @@ export class ConditionEventService {
  *
  *   売上   ＝ 入れた売上。無ければ 基準価格 × 個数（両方入れたら合っていること）
  *   報酬   ＝（売上 − 控除）× 料率　　四捨五入（利用許諾料と同じ丸め）
+ *   初回の算定だけ、そこからイニシャル（固定額）を引いた残額（マイナスなら 0）
  *
  * 報酬の額は人に入れさせない（紙の式と実績の数字が食い違う）。入れてきたら、式の結果と合っているときだけ通す。
  */
 export function revenueShareAmount(input: {
   unitAmount: number | null; quantity: number | null; grossAmount: number | null;
   deductions: number; ratePpm: number | null; amount?: number | null;
+  /** 初回の算定で差し引くイニシャル（固定額）。2 回目以降は 0。残額がマイナスなら 0（払い戻しはしない）。 */
+  initialOffset?: number | null;
 }): { gross: number; amount: number } {
   if (input.ratePpm === null || input.ratePpm === undefined) {
     throw new DomainError("VALIDATION", "料率がありません。条件明細に料率を入れるか、この回の料率を入れてください");
@@ -1000,10 +1011,11 @@ export function revenueShareAmount(input: {
   const gross = given ?? byUnit;
   if (gross === null) throw new DomainError("VALIDATION", "売上か、基準価格と個数を入れてください");
   if (input.deductions < 0 || input.deductions > gross) throw new DomainError("VALIDATION", "控除は 0 以上、売上以下で入れてください");
-  const amount = roundRoyalty(((gross - input.deductions) * ppmToPct(input.ratePpm)) / 100);
+  const share = roundRoyalty(((gross - input.deductions) * ppmToPct(input.ratePpm)) / 100);
+  const amount = Math.max(0, share - Math.max(0, Math.round(input.initialOffset ?? 0)));
   if (input.amount && Math.round(input.amount) !== amount) {
     throw new DomainError("VALIDATION",
-      `報酬の額 ${Math.round(input.amount)} が（売上 ${gross} − 控除 ${input.deductions}）× 料率 = ${amount} と合いません`);
+      `報酬の額 ${Math.round(input.amount)} が（売上 ${gross} − 控除 ${input.deductions}）× 料率${input.initialOffset ? ` − イニシャル ${input.initialOffset}` : ""} = ${amount} と合いません`);
   }
   return { gross, amount };
 }

@@ -47,6 +47,9 @@ function spanOf(from: unknown, to: unknown): { days: number; label: string } | n
 export function calcKindOf(line: Row): CalcKind {
   if (text(line.sc_role)) return "time";
   const method = text(line.calc_method).toUpperCase();
+  // レベニューシェアの条件でも、イニシャル（固定額）の納品・役務の行は売上の数字を持たない。固定として出す。
+  if (method === "ROYALTY" && numOf(line.royalty_gross) === null && numOf(line.royalty_base_price) === null
+      && (numOf(line.amount_ex_tax) ?? 0) > 0) return "fixed";
   if (method === "ROYALTY") return "royalty";
   if (method === "SUBSCRIPTION" || text(line.trigger_kind) === "periodic" || line.folded === true) return "periodic";
   return "fixed";
@@ -77,7 +80,11 @@ export function calcBasisText(line: Row, kind: CalcKind = calcKindOf(line)): str
     const formula = basis && rate
       ? (less ? `（${basis} − 控除 ${yen(less)}）× 料率 ${rate}%` : `${basis} × 料率 ${rate}%`)
       : (rate ? `料率 ${rate}%` : "");
-    return [text(line.reward_label), formula, text(line.formula_text)].filter(Boolean).join("　");
+    // 初回の算定：算定した報酬からイニシャル（固定額）を引いた残額を払う。算定額と行の額の差がイニシャル。
+    const paid = numOf(line.inspected_amount_ex_tax) ?? numOf(line.amount_ex_tax);
+    const share = gross !== null && rate ? Math.round(((gross - (less ?? 0)) * Number(rate)) / 100) : null;
+    const offset = share !== null && paid !== null && share > paid ? `＝ ${yen(share)}、イニシャル ${yen(share - paid)} を差し引いた残額` : "";
+    return [text(line.reward_label), formula, offset, text(line.formula_text)].filter(Boolean).join("　");
   }
   if (kind === "periodic") {
     const times = numOf(line.period_count);
@@ -99,6 +106,8 @@ export function calcBasisText(line: Row, kind: CalcKind = calcKindOf(line)): str
     if (unitOf === "half_year") return `定額 ${yen(amount)}（半期 1回分${span ? `・${span.label}` : ""}）`;
     return `定額 ${yen(amount)}（1回分）`;
   }
+  // レベニューシェアの条件のイニシャル（固定額）の行。
+  if (text(line.calc_method).toUpperCase() === "ROYALTY") return "イニシャル（固定額）";
   // 固定：単価と数量が両方あるときだけ式にする。定額だけの行と、数量 1 の行（式にしても金額と同じ）は名前だけ。
   if (unit !== null && unit !== 0 && count !== null && count !== 0 && count !== 1) return `単価 ${yen(unit)} × 数量 ${qty(count)}`;
   return "";
