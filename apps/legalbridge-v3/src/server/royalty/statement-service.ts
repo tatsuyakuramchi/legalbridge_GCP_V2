@@ -230,7 +230,7 @@ export class RoyaltyStatementService {
       `SELECT e.id, e.condition_id, e.event_type, e.occurred_on, e.period, e.quantity,
               e.sample_quantity, e.gross_amount, e.amount, e.document_id, e.status, e.note,
               e.usage_type, e.out_condition_id, e.unit_amount, e.payment_stage, e.tax_included,
-              e.scope_languages, e.scope_regions,
+              e.scope_languages, e.scope_regions, to_jsonb(e) ->> 'edition_label' AS edition_label,
               COALESCE(e.rate_ppm, c.rate_ppm) AS rate_ppm,
               oc.condition_no AS out_condition_no, oc.name AS out_condition_name,
               oa.agreement_no AS out_agreement_no,
@@ -403,7 +403,8 @@ export class RoyaltyStatementService {
         childTitles: Array.isArray(e.child_titles) ? e.child_titles : null,
         eventWorkTitle: str(e.event_work_title),
         eventScope: eventScopeLabel(e.scope_languages, e.scope_regions),
-        inUsageType: str(e.in_usage_type), period: str(e.period)
+        inUsageType: str(e.in_usage_type), period: str(e.period),
+        eventLanguages: e.scope_languages, eventRegions: e.scope_regions, eventEdition: str(e.edition_label)
       }) || null,
       workTitle: str(e.event_work_title) ?? str(e.in_work_title),
       conditionUsageType: str(e.in_usage_type),
@@ -504,7 +505,8 @@ export class RoyaltyStatementService {
           childTitles: Array.isArray(e.child_titles) ? e.child_titles : null,
           eventWorkTitle: str(e.event_work_title),
           eventScope: eventScopeLabel(e.scope_languages, e.scope_regions),
-          inUsageType: str(e.in_usage_type), period: str(e.period)
+          inUsageType: str(e.in_usage_type), period: str(e.period),
+          eventLanguages: e.scope_languages, eventRegions: e.scope_regions, eventEdition: str(e.edition_label)
         }) || null,
         unitAmount: int(e.unit_amount),
         ratePct,

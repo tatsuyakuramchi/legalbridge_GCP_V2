@@ -403,7 +403,9 @@ export function RoundReport(
   const firstWait = lines.find((l) => !l.event && !l.part.skipped && l.part.state !== "before");
   return (
     <div className="stack" style={{ gap: 6 }}>
-      {canWrite && !adding && (
+      {/* ボードゲームの報告（数字）は作品の「実績マップ」で入れる（docs/royalty-map.md）。台帳では入れない。 */}
+      {canWrite && <div className="note">報告（数字）は作品の「実績マップ」で入れます（作品 › 実績マップ：取引モデル × 相手先 × いつの分）。ここでは報告なし・修正だけできます。</div>}
+      {false && canWrite && !adding && (
         <div className="report-actions">
           <button className="btn primary btn-big" onClick={() => setAdding({ mode: "report" })}>＋ 報告を追加</button>
           {round.kind !== "event" && <button className="btn btn-big" onClick={() => setAdding({ mode: "plan" })}>＋ 予定を作る</button>}
@@ -582,7 +584,7 @@ export function RoundReport(
                                     title="例外：決定した計算書に載った数字を直し、訂正版を出し直す（admin）"
                                     onClick={() => startCorrect(l)}>修正して出し直す</button>
                           )}
-                          {canWrite && !l.event && !l.part.skipped && (
+                          {false && canWrite && !l.event && !l.part.skipped && (
                             <button className="btn btn-sm primary" disabled={busy || editing !== null} onClick={() => startEdit(l)}>数字を入れる</button>
                           )}
                           {canWrite && !l.event && !l.part.skipped && l.part.scheduleId && !l.part.events.length && (

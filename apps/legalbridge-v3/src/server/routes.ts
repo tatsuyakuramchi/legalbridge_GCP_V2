@@ -86,6 +86,7 @@ import { RoyaltyLedgerService, WORK_LINEAGE_UP_SQL } from "./royalty/ledger-serv
 import { RoundOverviewService } from "./royalty/round-overview.js";
 import { RoyaltyReceiptService } from "./royalty/receipts.js";
 import { ReceiptSettleService } from "./royalty/receipt-settle.js";
+import { RoyaltyMapService } from "./royalty/map-service.js";
 import { WorkRightsFlowService } from "./works/rights-flow.js";
 import { WorkRightsMatrixService } from "./works/rights-matrix.js";
 import { RightsOverviewService } from "./works/rights-matrix-overview.js";
@@ -3804,6 +3805,34 @@ export function createRoutes(database: Transactable) {
       res.json(await new ConditionCheckService(database).merge(input.keepId, input.dropIds, actor(res)));
     }));
   // 作品 › 権利とお金の流れ（docs/navigation.md §5）。作者（IN）・作品の系譜・許諾先（OUT）とその対応、直近 12 か月のお金。
+  // 実績マップ（ボードゲームの許諾料。docs/royalty-map.md）。作品ごとの 取引モデル × 相手先 × いつの分。
+  const royaltyMap = new RoyaltyMapService(database, conditionEvents);
+  router.get("/works/:id/royalty-map", asyncRoute(async (req, res) => {
+    res.json(await royaltyMap.forWork(Number(req.params.id)));
+  }));
+  router.post("/royalty-map/entries", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({
+      workId: z.coerce.number().int().positive(),
+      usageType: z.enum(["in_house", "oem", "sublicense"]),
+      outConditionId: z.coerce.number().int().positive().nullable().optional(),
+      occurredOn: z.string().date(),
+      period: z.string().trim().max(60).nullable().optional(),
+      scheduleDue: z.string().date().nullable().optional(),
+      languages: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+      regions: z.array(z.string().trim().min(1).max(60)).max(40).optional(),
+      edition: z.string().trim().max(60).nullable().optional(),
+      quantity: z.coerce.number().min(0).nullable().optional(),
+      sampleQuantity: z.coerce.number().min(0).nullable().optional(),
+      unitAmount: z.coerce.number().int().min(0).nullable().optional(),
+      grossAmount: z.coerce.number().int().min(0).nullable().optional(),
+      taxIncluded: z.boolean().nullable().optional(),
+      note: z.string().trim().max(1000).nullable().optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await royaltyMap.addEntry({ ...input, outConditionId: input.outConditionId ?? null }, actor(res)));
+  }));
+  router.get("/royalty-map/authors/:partyId", asyncRoute(async (req, res) => {
+    res.json(await royaltyMap.authorUnbilled(Number(req.params.partyId)));
+  }));
   router.get("/works/:id/rights-flow", asyncRoute(async (req, res) => {
     res.json(await new WorkRightsFlowService(database, royaltyReceipts).forWork(Number(req.params.id)));
   }));

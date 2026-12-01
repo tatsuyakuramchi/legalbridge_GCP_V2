@@ -34,6 +34,10 @@ export interface ProductNameSource {
    */
   inUsageType?: string | null;
   period?: string | null;
+  /** 実績の言語・地域・版名（実績マップ）。再許諾・他社販売の製品名を「作品名 英語版（北米）」「作品名 FF版」で組む。 */
+  eventLanguages?: unknown;
+  eventRegions?: unknown;
+  eventEdition?: string | null;
 }
 
 /** 実績の言語・地域を1つの表記に（英語・北米）。空なら null。 */
@@ -53,6 +57,8 @@ const titles = (v: Array<string | null> | null | undefined) =>
  * 「2026年3月 」を付ける（事業部の売上報告のシート名＋作品名）。
  */
 export function statementProductName(s: ProductNameSource): string {
+  const versioned = versionedProductName(s);
+  if (versioned) return versioned;
   const base = baseProductName(s);
   const scope = text(s.eventScope);
   const named = base && scope ? `${base}（${scope}）` : base;
@@ -60,6 +66,27 @@ export function statementProductName(s: ProductNameSource): string {
   const period = text(s.period).replace(/分$/, "");
   if (named && period && (usage === "pub_print" || usage === "pub_digital")) return `${period} ${named}`;
   return named;
+}
+
+const list = (v: unknown) => (Array.isArray(v) ? v : []).map((x) => String(x ?? "").trim()).filter(Boolean);
+
+/**
+ * 再許諾・自社製造・他社販売で、実績が版（言語・版名）を持つときの製品名（純粋関数）。
+ *   作品名 ＋ 版名（FF版）＋ 言語版（英語版・フランス語版）＋（許諾地域）
+ *   例：「のびのびTRPG ソード 英語版（北米・欧州）」「のびのびTRPG ソード FF版」
+ * 英語版はいろいろな国で売るので、言語版と許諾地域を組みで出す。作品名は実績の作品 → 許諾先の条件の作品 → 作者の条件の作品。
+ * 版の無い実績は、これまでどおり（条件名（言語・地域））。
+ */
+export function versionedProductName(s: ProductNameSource): string {
+  const usage = text(s.usageType) || text(s.inUsageType);
+  if (usage !== "sublicense" && usage !== "oem") return "";
+  const languages = list(s.eventLanguages);
+  const edition = text(s.eventEdition);
+  if (!languages.length && !edition) return "";
+  const title = text(s.eventWorkTitle) || text(s.outWorkTitle) || text(s.inWorkTitle) || text(s.outConditionName);
+  const versions = [edition, languages.map((l) => (/版$/.test(l) ? l : `${l}版`)).join("・")].filter(Boolean).join(" ");
+  const regions = list(s.eventRegions);
+  return [title, versions].filter(Boolean).join(" ") + (regions.length ? `（${regions.join("・")}）` : "");
 }
 
 function baseProductName(s: ProductNameSource): string {
