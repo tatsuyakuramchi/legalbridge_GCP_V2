@@ -1062,7 +1062,12 @@ function eventText(e: OrderDetail["events"][number]): string {
   }
   if (e.type === "issue") return `${String(d.documentNo ?? "")}（第${String(d.revisionNo ?? "")}版）`;
   if (e.type === "extend") return `予定日 ${String(d.from ?? "")} → ${String(d.to ?? "")}`;
-  if (e.type === "confirm") return `${String(d.key ?? "")} を確定${d.basis ? `（${String(d.basis)}）` : ""}`;
+  if (e.type === "confirm") {
+    // 事項の名前で出す（内部の名前 due・qty などを出さない）。品目の事項は明細の欄、発注全体は台帳の欄から。
+    const key = String(d.key ?? "");
+    const label = (e.conditionId === null ? ORDER_FIELDS.find((f) => f.key === key)?.label : LINE_FIELDS.find((f) => f.key === key)?.label) ?? key;
+    return `${label} を確定${d.basis ? `（${String(d.basis)}）` : ""}`;
+  }
   if (e.type === "submission") {
     const extra = [d.stage ? String(d.stage) : "", e.via === "mail" ? `メールから${d.from ? `（${String(d.from)}）` : ""}` : ""].filter(Boolean).join("・");
     return `${String(d.note ?? "")}${extra ? `（${extra}）` : ""}`;
