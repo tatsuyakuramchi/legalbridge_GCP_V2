@@ -1,0 +1,162 @@
+[
+  {
+    "name": "CONTRACT_NO",
+    "group": "I. ヘッダ",
+    "label": "契約番号",
+    "dbField": "auto.docNumber",
+    "helpText": "生成時に自動採番されます"
+  },
+  {
+    "name": "CONTRACT_DATE",
+    "type": "date",
+    "group": "I. ヘッダ",
+    "label": "契約締結日",
+    "required": true
+  },
+  {
+    "name": "VENDOR_NAME",
+    "group": "II. ライセンサー (許諾者)",
+    "label": "ライセンサー名称",
+    "helpText": "[自社] または [取引先] ボタンで自動入力",
+    "required": true
+  },
+  {
+    "name": "VENDOR_ADDRESS",
+    "type": "textarea",
+    "group": "II. ライセンサー (許諾者)",
+    "label": "ライセンサー住所",
+    "required": true
+  },
+  {
+    "name": "VENDOR_REP",
+    "group": "II. ライセンサー (許諾者)",
+    "label": "ライセンサー代表者",
+    "required": true
+  },
+  {
+    "name": "PARTY_A_NAME",
+    "group": "III. ライセンシー (被許諾者)",
+    "label": "ライセンシー名称",
+    "helpText": "[自社] または [取引先] ボタンで自動入力",
+    "required": true
+  },
+  {
+    "name": "PARTY_A_ADDRESS",
+    "type": "textarea",
+    "group": "III. ライセンシー (被許諾者)",
+    "label": "ライセンシー住所",
+    "required": true
+  },
+  {
+    "name": "PARTY_A_REP",
+    "group": "III. ライセンシー (被許諾者)",
+    "label": "ライセンシー代表者",
+    "required": true
+  },
+  {
+    "name": "BANK_NAME",
+    "group": "IV. 振込先口座 (ロイヤリティ送金先)",
+    "label": "金融機関名",
+    "helpText": "通常はライセンサーの口座"
+  },
+  {
+    "name": "BRANCH_NAME",
+    "group": "IV. 振込先口座 (ロイヤリティ送金先)",
+    "label": "支店名"
+  },
+  {
+    "name": "ACCOUNT_TYPE",
+    "type": "select",
+    "group": "IV. 振込先口座 (ロイヤリティ送金先)",
+    "label": "口座種別",
+    "options": [
+      "普通",
+      "当座"
+    ]
+  },
+  {
+    "name": "ACCOUNT_NUMBER",
+    "group": "IV. 振込先口座 (ロイヤリティ送金先)",
+    "label": "口座番号"
+  },
+  {
+    "name": "ACCOUNT_HOLDER_KANA",
+    "group": "IV. 振込先口座 (ロイヤリティ送金先)",
+    "label": "口座名義 (カナ)"
+  },
+  {
+    "name": "IS_INVOICE_ISSUER",
+    "type": "boolean",
+    "group": "IV. 振込先口座 (ロイヤリティ送金先)",
+    "label": "適格請求書発行事業者"
+  },
+  {
+    "name": "invoiceRegistrationDisplay",
+    "group": "IV. 振込先口座 (ロイヤリティ送金先)",
+    "label": "インボイス登録番号 (T-)",
+    "helpText": "IS_INVOICE_ISSUER が true の場合に表示"
+  },
+  {
+    "name": "CONTRACT_TERM",
+    "label": "契約期間",
+    "group": "IV-2. 契約期間（第8条）",
+    "default": "契約締結日から5年間",
+    "required": true,
+    "helpText": "頭書きの「契約期間」と第8条第1項に出る。例：契約締結日から5年間／2027年1月1日から3年間"
+  },
+  {
+    "name": "RENEWAL_NOTICE",
+    "label": "更新予告",
+    "group": "IV-2. 契約期間（第8条）",
+    "default": "期間満了の1か月前",
+    "required": true,
+    "helpText": "書面による更新拒絶の通知の期限。頭書きと第8条第2項（「…までに」）に出る。例：期間満了の3か月前"
+  },
+  {
+    "name": "RENEWAL_TERM",
+    "label": "更新後の期間",
+    "group": "IV-2. 契約期間（第8条）",
+    "default": "5年間",
+    "required": true,
+    "helpText": "通知がないとき同一条件で自動更新する期間（以後も同様）。頭書きと第8条第2項に出る。例：1年間"
+  },
+  {
+    "name": "HAS_REMARKS",
+    "type": "boolean",
+    "group": "V. 備考 (任意)",
+    "label": "備考あり"
+  },
+  {
+    "name": "REMARKS",
+    "type": "textarea",
+    "group": "V. 備考 (任意)",
+    "label": "備考",
+    "helpText": "HAS_REMARKS が true の場合に表示"
+  },
+  {
+    "name": "showReissueBanner",
+    "type": "boolean",
+    "group": "VI. 発行オプション (任意)",
+    "label": "PDF に再発行版バナーを表示",
+    "helpText": "ON (デフォルト): 再発行版のとき PDF に黄色バナーを表示。OFF: 社内修正のみで相手方には初版に見せたいとき。リビジョン番号は DB 側で常に管理されます"
+  },
+  {
+    "name": "NOTICE_CONTACT_NAME",
+    "type": "text",
+    "group": "VII. 通知先 (相手方)",
+    "label": "通知先 担当者",
+    "helpText": "本契約上の通知の宛先(相手方の担当者)"
+  },
+  {
+    "name": "NOTICE_CONTACT_PHONE",
+    "type": "text",
+    "group": "VII. 通知先 (相手方)",
+    "label": "通知先 電話"
+  },
+  {
+    "name": "NOTICE_CONTACT_EMAIL",
+    "type": "text",
+    "group": "VII. 通知先 (相手方)",
+    "label": "通知先 メール"
+  }
+]

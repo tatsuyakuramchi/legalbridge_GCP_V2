@@ -171,13 +171,33 @@ const TARGETS = [
 --   ・採番は SUT（ARC-SUT-年-連番）。分類は出版の条件書と同じ。
 --   ・アプリ側は secondary_use_terms を扱う版が先に出ていること。`
   }
+  ,{
+    no: "223", key: "license_master", label: "ライセンス利用許諾基本契約書",
+    body: "templates/license_master.html", mark: "<!-- license_master r6 -->",
+    prefix: "LIC",
+    categoryFrom: "license_master",
+    out: "223_license_master_term.sql",
+    variablesFile: "templates/license_master.variables.json",
+    title: "ライセンス利用許諾基本契約書（license_master）r6：契約期間・更新予告・更新後の期間",
+    intro: `--   ボードゲームのライセンス基本契約書。V1 から移したひな形で、本文は DB にしか無かったので、本番の版 5 を
+--   書き出して templates/license_master.html に取り込んだ（以後はここが正）。
+--
+--   r6 で直したこと
+--   ・頭書きの「契約期間」1 欄（CONTRACT_PERIOD_SUMMARY）を「契約期間」「更新予告」「更新後の期間」の 3 欄に分けた
+--     （CONTRACT_TERM・RENEWAL_NOTICE・RENEWAL_TERM。既定値は 契約締結日から5年間／期間満了の1か月前／5年間）
+--   ・第8条第1項・第2項を頭書きの欄に合わせた（「5年間」「1ヶ月前」の書き込みをやめ、頭書きの値を引く）
+--   ・項目の定義（入力フォーム）は templates/license_master.variables.json
+--   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う（新しい 3 欄は既定値で埋まる）。`
+  }
 ];
 
 function build(t) {
   const html = readFileSync(join(root, t.body), "utf8").trimEnd();
   if (!html.includes(t.mark)) throw new Error(`${t.body} に目印 ${t.mark} がありません`);
   if (html.includes("$tpl$")) throw new Error("本文に $tpl$ が含まれています（引用符と衝突）");
-  const variables = JSON.stringify(t.variables).replace(/'/g, "''");
+  // 項目が多いひな形（V1 から移した license_master など）は、項目の定義を別の JSON に置く。
+  const vars = t.variablesFile ? JSON.parse(readFileSync(join(root, t.variablesFile), "utf8")) : t.variables;
+  const variables = JSON.stringify(vars).replace(/'/g, "''");
   return `-- =====================================================================
 -- ${t.no} ${t.title}
 --
