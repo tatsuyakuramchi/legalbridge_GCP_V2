@@ -394,6 +394,41 @@ export class OrdersService {
     };
   }
 
+  /**
+   * 台帳から元の作業へ戻る（逆向きの動線）。台帳の案件と、明細の条件が繋がっている案件（開いているタスクの数）、
+   * 明細の条件を繋いだデイリータスク（案件に移していないもの）、明細の条件の作品。
+   */
+  async origins(orderId: number): Promise<OrderOrigins> {
+    const m = await this.database.query(
+      `SELECT m.id, m.matter_no, m.title, m.status,
+              (SELECT count(*) FROM tasks t WHERE t.matter_id = m.id AND t.status <> 'done')::int AS open_tasks
+         FROM matters m
+        WHERE m.id = (SELECT matter_id FROM orders WHERE id = $1)
+           OR m.id IN (SELECT ml.matter_id FROM order_lines l
+                         JOIN matter_links ml ON ml.target_type = 'condition' AND ml.target_ref = l.condition_id::text
+                        WHERE l.order_id = $1)
+        ORDER BY m.id`, [orderId]);
+    const t = await this.database.query(
+      `SELECT DISTINCT t.id, t.title, t.status, to_char(t.due_at AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD') AS due_on
+         FROM tasks t
+         JOIN intake_request_links rl ON rl.request_id = t.request_id AND rl.target_type = 'condition'
+         JOIN order_lines l ON l.condition_id = rl.target_id AND l.order_id = $1
+        WHERE t.matter_id IS NULL
+        ORDER BY t.id`, [orderId]);
+    const w = await this.database.query(
+      `SELECT DISTINCT w.id, w.title, w.work_code
+         FROM order_lines l JOIN conditions c ON c.id = l.condition_id JOIN works w ON w.id = c.work_id
+        WHERE l.order_id = $1
+        ORDER BY w.id`, [orderId]);
+    return {
+      matters: (m.rows as Row[]).map((x) => ({ id: Number(x.id), matterNo: (x.matter_no as string | null) ?? null,
+        title: String(x.title ?? ""), status: String(x.status ?? ""), openTasks: Number(x.open_tasks ?? 0) })),
+      tasks: (t.rows as Row[]).map((x) => ({ id: Number(x.id), title: String(x.title ?? ""), status: String(x.status ?? ""),
+        dueOn: (x.due_on as string | null) ?? null })),
+      works: (w.rows as Row[]).map((x) => ({ id: Number(x.id), title: String(x.title ?? ""), code: (x.work_code as string | null) ?? null }))
+    };
+  }
+
   async createFromConditions(conditionIds: number[], matterId: number | null, actor: string):
       Promise<Array<{ id: number; orderNo: string; counterparty: string | null; conditionIds: number[] }>> {
     const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
@@ -1144,4 +1179,11 @@ export interface LinkedOrder {
   id: number; orderNo: string; title: string; state: string; counterparty: string | null; lines: number;
   /** 未定の事項の数。 */
   openCount?: number;
+}
+
+/** 台帳から元の作業へ戻る先（案件・デイリータスク・作品台帳）。 */
+export interface OrderOrigins {
+  matters: Array<{ id: number; matterNo: string | null; title: string; status: string; openTasks: number }>;
+  tasks: Array<{ id: number; title: string; status: string; dueOn: string | null }>;
+  works: Array<{ id: number; title: string; code: string | null }>;
 }

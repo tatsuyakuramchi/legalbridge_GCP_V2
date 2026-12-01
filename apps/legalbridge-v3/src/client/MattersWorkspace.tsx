@@ -529,7 +529,7 @@ export function MattersWorkspace(
                             ? () => onRegisterAgreement(detail.counterparty!.id, detail.counterparty!.name ?? null)
                             : undefined} />
                   {/* 台帳でタスクを進める：案件から発注台帳・作品台帳へ。 */}
-                  <MatterLedgerHub matterId={detail.id} matterTitle={detail.title} matterKind={detail.kind}
+                  <MatterLedgerHub matterId={detail.id} matterTitle={detail.title}
                     works={detail.works ?? []} reloadKey={linkVersion} canWrite={!readOnly}
                     onOpenOrder={onOpenOrder} onOpenWork={onOpen ? (id) => onOpen("work", id) : undefined}
                     onError={setError} />

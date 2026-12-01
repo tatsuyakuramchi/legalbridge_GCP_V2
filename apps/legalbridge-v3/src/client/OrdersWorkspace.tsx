@@ -50,14 +50,21 @@ interface SettleLinks {
   onComposeDocument: (conditionIds: number[], eventIds: number[], templateKey: string) => void;
 }
 
-export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, onIssueRound, onComposeDocument }: {
+/** 台帳から元の作業へ戻る（案件・デイリータスク・作品台帳）。 */
+interface BackLinks {
+  onOpenMatter?: (id: number) => void;
+  onOpenTask?: (id: number) => void;
+  onOpenWork?: (id: number) => void;
+}
+
+export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, onIssueRound, onComposeDocument, onOpenMatter, onOpenTask, onOpenWork }: {
   onOpenDocument: (id: number) => void;
   initialId?: number | null;
-} & SettleLinks) {
+} & SettleLinks & BackLinks) {
   const [openId, setOpenId] = useState<number | null>(initialId ?? null);
   return openId
     ? <OrderLedger id={openId} onBack={() => setOpenId(null)} onOpenDocument={onOpenDocument}
-        links={{ onOpenCondition, onIssueRound, onComposeDocument }} />
+        links={{ onOpenCondition, onIssueRound, onComposeDocument }} back={{ onOpenMatter, onOpenTask, onOpenWork }} />
     : <OrderList onOpen={setOpenId} />;
 }
 
@@ -175,8 +182,8 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: "events", label: "経過" }, { key: "settle", label: "検収・支払" }, { key: "revisions", label: "版" }
 ];
 
-function OrderLedger({ id, onBack, onOpenDocument, links }: {
-  id: number; onBack: () => void; onOpenDocument: (id: number) => void; links: SettleLinks;
+function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
+  id: number; onBack: () => void; onOpenDocument: (id: number) => void; links: SettleLinks; back?: BackLinks;
 }) {
   const readOnly = useReadOnly();
   const [order, setOrder] = useState<OrderDetail | null>(null);
@@ -251,6 +258,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
           )}
         </div>
       </div>
+      {back && <OriginStrip orderId={id} openCount={order.openCount ?? 0} back={back} />}
       {error && <div className="alert">{error}</div>}
       {notice && <div className="note ok">{notice}</div>}
       {/* 明細（表）は横に広いので、右の欄を上の帯にして表に幅を渡す。 */}
@@ -1124,5 +1132,52 @@ function RevisionsTab({ order, onOpenDocument }: { order: OrderDetail; onOpenDoc
         ))}
       </tbody>
     </table>
+  );
+}
+
+const TASK_STATUS: Record<string, string> = { todo: "未着手", doing: "進行中", blocked: "待ち", done: "完了" };
+
+/**
+ * この台帳の作業：台帳から元の作業へ戻る（デイリータスク・案件・作品台帳）。未定の事項や期日の確認・連絡は、
+ * 元のタスクで進める。何も繋がっていなければ出さない。
+ */
+function OriginStrip({ orderId, openCount, back }: { orderId: number; openCount: number; back: BackLinks }) {
+  const [o, setO] = useState<{
+    matters: Array<{ id: number; matterNo: string | null; title: string; status: string; openTasks: number }>;
+    tasks: Array<{ id: number; title: string; status: string; dueOn: string | null }>;
+    works: Array<{ id: number; title: string; code: string | null }>;
+  } | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.get<NonNullable<typeof o>>(`/orders/${orderId}/origins`).then((r) => { if (live) setO(r); }).catch(() => { if (live) setO(null); });
+    return () => { live = false; };
+  }, [orderId]);
+  if (!o || (!o.matters.length && !o.tasks.length && !o.works.length)) return null;
+  return (
+    <div className="panel">
+      <div className="panel-bd row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <strong style={{ fontSize: 12.5 }}>この台帳の作業</strong>
+        {openCount > 0 && <span className="faint">未定の事項 {openCount} 件の確認・連絡は、元の作業で進めます</span>}
+        <span style={{ flex: 1 }} />
+        {o.tasks.map((t) => (
+          <button key={`t${t.id}`} className="btn btn-sm" disabled={!back.onOpenTask} onClick={() => back.onOpenTask?.(t.id)}
+                  title="デイリータスクを開く">
+            デイリータスク：{t.title}（{TASK_STATUS[t.status] ?? t.status}{t.dueOn ? `・期日 ${t.dueOn}` : ""}）
+          </button>
+        ))}
+        {o.matters.map((m) => (
+          <button key={`m${m.id}`} className="btn btn-sm" disabled={!back.onOpenMatter} onClick={() => back.onOpenMatter?.(m.id)}
+                  title="案件を開く">
+            案件：{m.matterNo ? `${m.matterNo} ` : ""}{m.title}{m.openTasks ? `（タスク ${m.openTasks}）` : ""}
+          </button>
+        ))}
+        {o.works.map((w) => (
+          <button key={`w${w.id}`} className="btn btn-sm" disabled={!back.onOpenWork} onClick={() => back.onOpenWork?.(w.id)}
+                  title="作品台帳を開く">
+            作品台帳：{w.title}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }

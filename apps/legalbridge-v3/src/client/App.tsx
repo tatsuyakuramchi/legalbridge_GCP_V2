@@ -636,6 +636,9 @@ export function App() {
         {view === "orders" && (
           <OrdersWorkspace key={focus?.view === "orders" ? `o${focus.id}` : "o"} onOpenDocument={(id) => openDocumentAt(id)} onOpenCondition={openCondition} onIssueRound={issueRound}
             onComposeDocument={(conditionIds, eventIds, templateKey) => startCompose(conditionIds, eventIds, null, templateKey)}
+            // 台帳から元の作業へ戻る（案件・デイリータスク・作品台帳）。
+            onOpenMatter={(id) => openEntity("matter", id)} onOpenWork={(id) => openEntity("work", id)}
+            onOpenTask={(id) => { setConditionId(undefined); setFocus({ view: "daily", id }); setView("daily"); }}
             initialId={focus?.view === "orders" ? focus.id : null} />
         )}
         {view === "deals" && (
