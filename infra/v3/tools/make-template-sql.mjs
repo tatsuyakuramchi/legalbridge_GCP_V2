@@ -172,24 +172,23 @@ const TARGETS = [
 --   ・アプリ側は secondary_use_terms を扱う版が先に出ていること。`
   }
   ,{
-    no: "231", key: "license_master", label: "ライセンス利用許諾基本契約書",
-    body: "templates/license_master.html", mark: "<!-- license_master r7 -->",
+    no: "232", key: "license_master", label: "ライセンス利用許諾基本契約書",
+    body: "templates/license_master.html", mark: "<!-- license_master r8 -->",
     prefix: "LIC",
     categoryFrom: "license_master",
-    out: "231_license_master_term_dates.sql",
+    out: "232_license_master_term_months.sql",
     variablesFile: "templates/license_master.variables.json",
-    title: "ライセンス利用許諾基本契約書（license_master）r7：契約開始日・終了期日・予告期間・更新後の期間",
-    intro: `--   ボードゲームのライセンス基本契約書。V1 から移したひな形で、本文は DB にしか無かったので、本番の版 5 を
---   書き出して templates/license_master.html に取り込んだ（以後はここが正）。
+    title: "ライセンス利用許諾基本契約書（license_master）r8：契約期間を月数で入れて年に直す",
+    intro: `--   ボードゲームのライセンス基本契約書。本文は templates/license_master.html が正。
 --
---   r7 で直したこと（223_license_master_term.sql の r6 を置き換える。r6 を入れていなくてもこれだけでよい）
---   ・契約期間を日付で入れる：契約開始日・終了期日（「期間」を選ぶと終了期日を計算）。予告期間は月数で選ぶ
---   ・頭書き「契約期間」「更新予告」「更新後の期間」と第8条第1項・第2項に、入れた値から組んだ文言が出る
---     （2026年12月1日から2031年11月30日まで／期間満了の1か月前まで／5年間）
---   ・既定値は契約の記録（開始日・満了日・予告の月数・更新の単位）。決定すると契約の記録にも同じ値が入る
+--   r8 で直したこと（231 の r7 を置き換える。231 を流していなくてもこれだけでよい）
+--   ・契約期間を月数で入れる（「期間」1/2/3/5/10年の選択をやめ、「契約期間（か月）」の数値欄に）。
+--     年に直して出す：60 → 5年、18 → 1年6か月。終了期日は契約開始日と月数から計算する（直接入れたらそちらが勝つ）
+--   ・頭書きの契約期間に長さを添える：2026年12月1日から2031年11月30日まで（5年間）
+--   r7 からのもの：契約開始日・終了期日・予告期間（月数）・更新後の期間、第8条の文言、契約の記録への反映
 --   ・項目の定義（入力フォーム）は templates/license_master.variables.json
---   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う（期間の欄は既定値で埋まる）。
---   アプリ側は documents/license-master-term.ts を持つ版が先に出ていること（無いと期間の文言が空で出る）。`
+--   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う。
+--   アプリ側は documents/license-master-term.ts が月数を読む版が先に出ていること（無いと頭書きの契約期間が空で出る）。`
   }
 ];
 
