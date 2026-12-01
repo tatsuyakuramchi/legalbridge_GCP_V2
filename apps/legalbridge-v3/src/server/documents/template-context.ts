@@ -41,6 +41,7 @@ import { contextMasterAgreement, resolveLegacyVariable } from "./legacy-variable
 import { contractRefText } from "../conditions/contracts.js";
 import { toInternationalPhone } from "../core/phone.js";
 import { isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } from "./settlement-docs.js";
+import { withCalcBasis } from "./calc-basis.js";
 import { hoursText, isTimeSettled, settleHours, timeSettlementLabel, type TimeSettlementTerms } from "../conditions/time-settlement.js";
 import { addBusinessDays } from "../core/business-days.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, taxWithRounding, type TaxRounding } from "../core/rounding.js";
@@ -954,9 +955,10 @@ function inspectionBlock(context: Ctx, manual: Record<string, unknown>, taxRate:
   return {
     ...lineTotals,
     ...progress,
-    delivery_line_items: now,
+    // 行ごとの算定方式と根拠の行（calc_label・basis_text）。検収書と役務提供完了通知書が同じ欄を読む（calc-basis.ts）。
+    delivery_line_items: now.map(withCalcBasis),
     contract_form_summary: contractFormSummary,
-    items: now,
+    items: now.map(withCalcBasis),
     expenses,
     other_fees: otherFees,
     changeLogs,

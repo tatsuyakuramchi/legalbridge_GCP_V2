@@ -1,4 +1,4 @@
-<body data-layout="ins-v2-2026-10r2">
+<body data-layout="ins-v2-2026-12r3">
 
 <!-- ===== ヘッダ ===== -->
 <div class="doc-head">
@@ -71,7 +71,7 @@
       <td>
         <div class="item-name">{{item_name}}</div>
         {{#if item_spec}}<div class="item-spec">{{item_spec}}</div>{{else}}{{#if spec_head}}<div class="item-spec">{{spec_head}}</div>{{/if}}{{/if}}
-        {{#if reward_label}}<div class="item-spec">{{reward_label}}{{#if rate_pct}}　料率 {{rate_pct}}%{{/if}}{{#if formula_text}}　{{formula_text}}{{/if}}</div>{{/if}}
+        {{#if calc_label}}<div class="item-spec">算定: {{calc_label}}{{#if basis_text}}　{{basis_text}}{{/if}}</div>{{/if}}
         {{#if payment_terms}}<div class="item-spec">契約種別: {{payment_terms}}{{#if deliverable_ownership}}　帰属: {{deliverable_ownership}}{{/if}}</div>{{else}}{{#if deliverable_ownership}}<div class="item-spec">帰属: {{deliverable_ownership}}</div>{{/if}}{{/if}}
       </td>
       <td class="center">{{#if order_no}}{{order_no}}{{else}}{{../parent_po_number}}{{/if}}</td>

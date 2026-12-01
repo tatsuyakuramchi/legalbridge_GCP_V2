@@ -122,12 +122,14 @@ const TARGETS = [
   },
   {
     // r2（189）：頭書きの契約種別を、今回検収する行の契約形式を重複なく並べたもの（請負／準委任）にする（A-118）。
-    no: "189", key: "inspection_certificate", label: "検収書",
+    // r3（236）：明細の品目の下に「算定: 固定／定期払い／ロイヤリティ／時間積算 ＋ 根拠の行」を出す
+    //            （役務提供完了通知書と同じ欄 calc_label・basis_text。documents/calc-basis.ts）。
+    no: "236", key: "inspection_certificate", label: "検収書",
     body: "templates/inspection_certificate_v2_body.html", css: "templates/inspection_certificate_v2_css.txt",
-    mark: 'data-layout="ins-v2-2026-10r2"', family: 'data-layout="ins-v2',
-    out: "189_inspection_layout_v2_r2.sql",
+    mark: 'data-layout="ins-v2-2026-12r3"', family: 'data-layout="ins-v2',
+    out: "236_inspection_layout_v2_r3.sql",
     termsPlaceholder: null,
-    title: "検収書のひな形 v2 r2：頭書きの契約種別を明細の契約形式から（請負・準委任）",
+    title: "検収書のひな形 v2 r3：明細に算定方式と根拠の行（役務提供完了通知書と同じ出し方）",
     intro: `--   役務提供完了通知書（169）と同じ考え方で検収書を組み直す。
 --   宛先と当社を横に並べ、件名〜基本契約を「■ 検収概要」の表に、明細は 1 本の表（No.・品目・
 --   発注番号・納品日・数量・単価・金額）、合計は表の下に右寄せの小さな欄（小計・消費税・実費・
@@ -136,8 +138,12 @@ const TARGETS = [
 --   ・金額が当初から変わったとき（変更履歴があるとき）だけ「■ 変更内容の確認」の署名欄を出す（従来どおり）。
 --   ・分納をまとめた検収書は「■ 支払済みの分（参考）」に前回までの行を出す。
 --   ・差し込む名前は変えない（delivery_line_items・other_fees・expenses・taxableSubtotalExTaxStr …）。
---     項目の宣言（variables）も現行版のまま。`,
+--     項目の宣言（variables）も現行版のまま。
+--   ・r3：明細の品目の下に「算定: 固定／定期払い／ロイヤリティ／時間積算」と根拠の行（単価 × 数量、
+--     1回あたり × 全n回、料率と式、基本委託料・超過・控除）を出す。ひな形は契約の種類で決まり
+--     （請負 → 検収書、準委任 → 役務提供完了通知書）、算定方式は行ごとの別の軸。`,
     checks: `       (strpos(v.html_source, '■ 検収概要') > 0) AS 検収概要,
+       (strpos(v.html_source, '{{calc_label}}') > 0) AS 算定方式,
        (strpos(v.html_source, '■ 検収内容') > 0) AS 検収内容,
        (strpos(v.html_source, 'signature-section') > 0) AS 署名欄,`
   }
