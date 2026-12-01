@@ -16,6 +16,7 @@ import { PeriodReissuePanel } from "./PeriodReissue.js";
 import { AccountingExport } from "./AccountingExport.js";
 import { CompanyProfileForm } from "./CompanyProfileForm.js";
 import { DeliveryAlertForm } from "./DeliveryAlertForm.js";
+import { OrderAlertForm } from "./OrderAlertForm.js";
 import { MailTemplatesForm } from "./MailTemplatesForm.js";
 import { DispatchAllowlistForm } from "./DispatchAllowlistForm.js";
 import { GoogleLoginCard } from "./GoogleLoginCard.js";
@@ -344,6 +345,9 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset }
           onSaved={() => void reload()} />
         <DeliveryAlertForm
           value={settings.find((s) => s.key === "delivery_alert")?.value}
+          onSaved={() => void reload()} />
+        <OrderAlertForm
+          value={settings.find((s) => s.key === "order_alert")?.value}
           onSaved={() => void reload()} />
         <MailTemplatesForm
           value={settings.find((s) => s.key === "mail_templates")?.value}

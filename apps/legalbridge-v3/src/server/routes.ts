@@ -148,6 +148,9 @@ import { WorkbenchPlanService } from "./workbench/plan-service.js";
 import { DealsService } from "./deals/service.js";
 import { MANUAL_EVENT_TYPES, OrdersService } from "./orders/service.js";
 import { ChromiumPageFit, NoPageFit } from "./documents/page-fit.js";
+import { OrderAlertJob } from "./jobs/order-alert.js";
+import { NotificationService } from "./notifications/service.js";
+import { ORDER_ALERT_KEY, parseOrderAlertSettings } from "./ops/order-alert-settings.js";
 import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
 import { PayDocsService } from "./paydocs/service.js";
 import { periodicLines } from "./conditions/write-service.js";
@@ -565,6 +568,21 @@ export function createRoutes(database: Transactable) {
       cost: z.string().trim().max(1000).optional().nullable()
     }).parse(req.body ?? {});
     res.json(await orders.issue(orderId(req), actor(res), b));
+  }));
+  // 発注台帳のアラート（jobs/order-alert.ts）。定期実行は /internal/jobs/order-alert（平日朝）。
+  router.post("/jobs/order-alert", requireRole("admin"),
+    asyncRoute(async (_req, res) => { res.json(await orderAlerts(database, dispatch).run()); }));
+  router.get("/jobs/order-alert/preview", requireRole("admin", "legal"),
+    asyncRoute(async (_req, res) => { res.json(await orderAlerts(database, dispatch).run({ preview: true })); }));
+  // アプリの中の通知（画面の鈴）。自分宛てと、法務なら法務の全員宛て。
+  const notifications = new NotificationService(database);
+  const isLegalUser = (res: Response) => ["legal", "admin"].includes(String(res.locals.currentUser?.role ?? ""));
+  router.get("/notifications", asyncRoute(async (_req, res) => {
+    res.json(await notifications.list(actor(res), isLegalUser(res)));
+  }));
+  router.post("/notifications/read", asyncRoute(async (req, res) => {
+    const b = z.object({ ids: z.array(z.coerce.number().int().positive()).max(500).optional().nullable() }).parse(req.body ?? {});
+    res.json(await notifications.markRead(actor(res), isLegalUser(res), b.ids ?? null));
   }));
   const taskWrites = new TaskWriteService(database,
     (requestId, text, actor) => intakeRequests.notifyRequester(requestId, text, actor));
@@ -5975,6 +5993,12 @@ export function createRoutes(database: Transactable) {
         if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
         value = parsed.value;
       }
+      // 発注台帳のアラートも形を確かめる（宛先のメール・Slack のチャンネル ID）。
+      if (key === ORDER_ALERT_KEY) {
+        const parsed = parseOrderAlertSettings(input.value);
+        if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
+        value = parsed.value;
+      }
       // メールの文面も形を確かめる。知らない {差込} はそのまま相手に届いてしまう。
       if (key === MAIL_TEMPLATES_KEY) {
         const parsed = parseMailTemplates(input.value);
@@ -6899,6 +6923,33 @@ export function buildUploads(database: Transactable, drive: DriveStorage | null 
   });
 }
 
+/**
+ * 発注台帳のアラートを組む。画面の経路と /internal で同じものを使う。
+ * メールとアプリの通知で送る。Slack は入り口だけ（設定の slack.enabled を true にするまで送らない）。
+ */
+function orderAlerts(database: Transactable, dispatch: ReturnType<typeof buildDispatch>) {
+  const orders = new OrdersService(database, pdfServicesFor(database).issues);
+  const notifications = new NotificationService(database);
+  return new OrderAlertJob({
+    database,
+    baseUrl: config.publicBaseUrl,
+    deem: (today) => orders.deemReceipts(null, "system:order-alert", today),
+    delivery: {
+      email: async ({ orderId, to, subject, body }) => (await dispatch.dispatch({
+        channel: "gmail", targetType: "order", targetId: orderId, actor: "system:order-alert",
+        request: { recipient: to, subject, body }
+      })).sent,
+      app: ({ audience, email, kind, title, body, orderId, key }) => notifications.create({
+        audience, recipientEmail: email, kind, title, body, link: { view: "orders", id: orderId }, idempotencyKey: key
+      }),
+      slack: async ({ orderId, recipient, body }) => (await dispatch.dispatch({
+        channel: "slack", targetType: "order", targetId: orderId, actor: "system:order-alert",
+        request: { recipient, body }
+      })).sent
+    }
+  });
+}
+
 /** 納期アラートを組む。画面の経路と /internal で同じものを使う。 */
 function deliveryAlerts(database: Transactable, dispatch: ReturnType<typeof buildDispatch>) {
   return new DeliveryAlertJob({
@@ -6992,6 +7043,8 @@ export function createWebhookRouter(database: Transactable) {
     "delivery-alert": () => deliveryAlerts(database, dispatch).run(),
     // 発注台帳のみなし受領（校了予定日に提出があり、校了の通知が無い品目を受領にして支払期日を立てる）。
     "order-deemed-receipt": () => new OrdersService(database, pdfServicesFor(database).issues).deemReceipts(null, "job:order-deemed-receipt"),
+    // 発注台帳のアラート（みなし受領を確かめてから知らせる）。平日朝に流す。
+    "order-alert": () => orderAlerts(database, dispatch).run(),
     "flow-notice": () => flowNoticeJob(database, dispatch,
       new MatterCommunicationService(database, dispatch), new MatterLinkService(database), intakeRequests).run(),
     "backlog-pull": (body) => new BacklogPullJob(database, buildBacklogReader(), () => ({

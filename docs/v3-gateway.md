@@ -20,7 +20,7 @@ V3 本体を外に開くと、画面も API も全部開いてしまう。
 | `POST /internal/slack/interactions` | 同上 |
 | `GET /internal/upload` | 署名付きリンク（HMAC・30 日） |
 | `POST /internal/upload/file` | 同上。1 ファイル 30MB まで |
-| `POST /internal/jobs/{delivery-alert,daily,mail-intake,backlog-pull,flow-notice}` | 共有シークレット（`x-lb-webhook-token`）。定期実行用 |
+| `POST /internal/jobs/{delivery-alert,daily,mail-intake,backlog-pull,flow-notice,order-alert}` | 共有シークレット（`x-lb-webhook-token`）。定期実行用 |
 | `GET /internal/exports/accounting`・`GET /internal/exports/accounting/bundle`・`POST /internal/documents/{番号}/account-owner` | 共有シークレット（`x-lb-webhook-token`）。searchAPI の「支払Excel発行」用（V3 本体の IAP は searchAPI の ID トークンを受け付けないので口を通す） |
 
 これ以外のパスは 404（`..` を使った抜け道も含む）。V3 本体へは口のサービスアカウントの
@@ -141,6 +141,12 @@ TOKEN="$(gcloud secrets versions access latest --secret=legalbridge-v3-webhook-t
 gcloud scheduler jobs create http legalbridge-v3-delivery-alert \
   --location=$REGION --schedule="0 9 * * *" --time-zone="Asia/Tokyo" \
   --uri="${GW_URL}/internal/jobs/delivery-alert" --http-method=POST \
+  --headers="Content-Type=application/json,x-lb-webhook-token=${TOKEN}" --message-body='{}'
+
+# 発注台帳のアラート（毎朝 8 時 50 分・東京。みなし受領を確かめてから知らせる。超過を平日だけにするかは設定画面）
+gcloud scheduler jobs create http legalbridge-v3-order-alert \
+  --location=$REGION --schedule="50 8 * * *" --time-zone="Asia/Tokyo" \
+  --uri="${GW_URL}/internal/jobs/order-alert" --http-method=POST \
   --headers="Content-Type=application/json,x-lb-webhook-token=${TOKEN}" --message-body='{}'
 ```
 
