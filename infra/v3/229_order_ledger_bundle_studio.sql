@@ -369,6 +369,18 @@ BEGIN
 END
 $orders$;
 
+-- archive スキーマ（202 で 190 の控えの表を移す置き場。手で作った退避の表もここに置く）には何も与えない。
+-- アプリは archive を使わない。退避の表を作ったときに付いた権限が残っていても、ここで外す。
+DO $archive$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'archive') THEN
+    REVOKE ALL ON ALL TABLES IN SCHEMA archive FROM legalbridge_v3_runtime;
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA archive FROM legalbridge_v3_runtime;
+    REVOKE ALL ON SCHEMA archive FROM legalbridge_v3_runtime;
+  END IF;
+END
+$archive$;
+
 -- テンプレート本文は読み取りのみ。改訂は管理者の運用でやる（互換境界）。
 REVOKE INSERT, UPDATE, DELETE ON v3.document_templates FROM legalbridge_v3_runtime;
 REVOKE INSERT, UPDATE, DELETE ON v3.document_template_versions FROM legalbridge_v3_runtime;
