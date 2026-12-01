@@ -5,6 +5,7 @@ import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix
 import type { DocumentIssueService, DraftInput, IssuedDocument } from "../documents/issue-service.js";
 import { ConditionEventService } from "../conditions/event-service.js";
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
+import { NoPageFit, pageFitMessage, type PageFit, type PageFitChecker } from "../documents/page-fit-core.js";
 import {
   blockersOf, classify, KIND_LABEL, lineFieldOf, orderFieldOf, orderInputs, orderSnapshotValues, overlayLines, revisionPaper,
   snapshotOf, withMarks, CHANGE_CATEGORIES, type RevisionPaper,
@@ -120,6 +121,8 @@ export interface OrderOutlook {
   /** 明細の行（台帳を重ねたもの）。画面の「明細」タブが紙と同じ値を出すのに使う。 */
   lines: Array<Record<string, unknown>>;
   html: string | null;
+  /** 1 ページ目の高さ（r7。署名欄が下端に収まるか）。測れなければ null。 */
+  pageFit: PageFit | null;
   nextRevisionNo: number;
   nextDocumentNo: string;
 }
@@ -139,8 +142,16 @@ export const revisionDocumentNo = (orderNo: string, revisionNo: number): string 
 
 export class OrdersService {
   private readonly events: ConditionEventService;
-  constructor(private readonly database: Transactable, private readonly documents: DocumentIssueService) {
+  constructor(private readonly database: Transactable, private readonly documents: DocumentIssueService,
+              /** 1 ページ目が収まるかを測る（documents/page-fit.ts）。PDF を描かない環境では測らない。 */
+              private readonly pageFit: PageFitChecker = new NoPageFit()) {
     this.events = new ConditionEventService(database);
+  }
+
+  /** 1 ページ目の高さ。測れなければ null（発行は止めない）。 */
+  private async fitOf(html: string | null | undefined): Promise<PageFit | null> {
+    if (!html) return null;
+    try { return await this.pageFit.firstPage(html); } catch { return null; }
   }
 
   async list(filter: { state?: OrderState | "open" | null; q?: string | null } = {}): Promise<OrderSummary[]> {
@@ -655,6 +666,9 @@ export class OrdersService {
       const { order, fields, lines, cls, draft, nextRevisionNo, paper } = await this.compose(id);
       const blockers = blockersOf(order.style, lines, fields);
       const preview = order.lines.length ? await this.documents.preview(draft) : null;
+      // 1 ページ目が収まらなければ止める（署名欄が押し出され、クラウドサインの入力枠の位置がずれる）。
+      const pageFit = await this.fitOf(preview?.html);
+      if (pageFit?.overflow) blockers.push({ conditionId: null, key: "page1", label: "1ページ目", message: pageFitMessage(pageFit) });
       const missing = (preview?.binding.missing ?? []).map((m: unknown) =>
         typeof m === "string" ? m : String((m as { label?: string; name?: string }).label ?? (m as { name?: string }).name ?? ""));
       // 変更の区分・理由は発行のときに入れるので、ここでは止めない（画面が入力欄を出す）。
@@ -665,6 +679,7 @@ export class OrdersService {
         canIssue: reason === null, reason, lines,
         needsChangeInput: cls.kind === "change" || cls.kind === "split", changeCategories: CHANGE_CATEGORIES, paper,
         html: preview?.html ?? null,
+        pageFit,
         nextRevisionNo, nextDocumentNo: revisionDocumentNo(order.orderNo, nextRevisionNo)
       };
     } catch (error) { throw translate(error); }
@@ -681,6 +696,9 @@ export class OrdersService {
     const blockers = blockersOf(order.style, lines, fields);
     const reason = gateReason(cls.kind, blockers, [], change);
     if (reason) throw new DomainError("VALIDATION", reason);
+    // 1 ページ目が収まるか（発行する本文そのもので測る）。
+    const fit = await this.fitOf((await this.documents.preview(draft)).html);
+    if (fit?.overflow) throw new DomainError("VALIDATION", `発行できません：${pageFitMessage(fit)}`);
     const revisionKind = paper ? paper.kind : "initial";
     const created = await this.documents.createDraft(draft, actor);
     let issued: IssuedDocument;

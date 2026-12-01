@@ -147,6 +147,7 @@ import { intakeViewHtml } from "./intake/view-page.js";
 import { WorkbenchPlanService } from "./workbench/plan-service.js";
 import { DealsService } from "./deals/service.js";
 import { MANUAL_EVENT_TYPES, OrdersService } from "./orders/service.js";
+import { ChromiumPageFit, NoPageFit } from "./documents/page-fit.js";
 import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
 import { PayDocsService } from "./paydocs/service.js";
 import { periodicLines } from "./conditions/write-service.js";
@@ -459,7 +460,9 @@ export function createRoutes(database: Transactable) {
     }));
   // 発注台帳（docs/v3-outsourcing-orders.md）：台帳に欄・未定事項・経過を積み、いつでもその時点で発注書を出す。
   // 発行は文書の決定と同じもの（PDF の作り置きも同じ）を使う。
-  const orders = new OrdersService(database, pdfServicesFor(database).issues);
+  // 1 ページ目が収まるかは PDF と同じ Chromium で測る（PDF を描かない環境では測らない）。
+  const orders = new OrdersService(database, pdfServicesFor(database).issues,
+    process.env.PDF_RENDERER === "memory" ? new NoPageFit() : new ChromiumPageFit());
   const orderId = (req: Request) => z.coerce.number().int().positive().parse(req.params.id);
   router.get("/orders/catalog", (_req, res) => {
     res.json({ lineFields: LINE_FIELDS, orderFields: ORDER_FIELDS, manualEventTypes: MANUAL_EVENT_TYPES });
