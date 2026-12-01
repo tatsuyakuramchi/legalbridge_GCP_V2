@@ -176,8 +176,14 @@ export interface ServiceSetRow {
   kind: "service" | "expense" | "fee";
   /** 空なら業務名から付ける（「◯◯ 実費」）。委託料の行が複数なら必須（品目名）。 */
   name?: string | null;
-  /** subscription は定期払いの委託料（flatAmount が 1 回あたり）。 */
-  pricingModel?: "fixed" | "unit_rate" | "subscription";
+  /**
+   * subscription は定期払いの委託料（flatAmount が 1 回あたり）。
+   * revenue_rate はロイヤリティ型（レベニューシェア）の委託料：ratePct が料率。金額は実績の売上（または 基準価格 × 個数）に
+   * 料率を掛けて出るので、行に金額は持たない（event-service の revenueShareAmount）。
+   */
+  pricingModel?: "fixed" | "unit_rate" | "subscription" | "revenue_rate";
+  /** ロイヤリティ型の料率（%）。 */
+  ratePct?: number | null;
   flatAmount?: number | null;
   unitAmount?: number | null;
   quantity?: number | null;
@@ -937,6 +943,7 @@ export class ConditionWriteService {
         deliveryDue: row.deliveryDue ?? input.termEnd ?? null,
         currency: input.currency ?? "JPY",
         pricingModel: pricing,
+        ...(pricing === "revenue_rate" ? { ratePpm: Math.round(Number(row.ratePct ?? 0) * 10000) } : {}),
         flatAmount: row.flatAmount ?? null,
         unitAmount: row.unitAmount ?? null,
         quantity: row.quantity ?? null,

@@ -2828,7 +2828,9 @@ export function createRoutes(database: Transactable) {
     rows: z.array(z.object({
       kind: z.enum(["service", "expense", "fee"]),
       name: z.string().trim().max(300).nullable().optional(),
-      pricingModel: z.enum(["fixed", "unit_rate", "subscription"]).optional(),
+      pricingModel: z.enum(["fixed", "unit_rate", "subscription", "revenue_rate"]).optional(),
+      // ロイヤリティ型（レベニューシェア）の料率（%）。金額は実績の売上に料率を掛けて出る。
+      ratePct: z.coerce.number().gt(0).max(100).nullable().optional(),
       flatAmount: z.coerce.number().int().min(0).nullable().optional(),
       unitAmount: z.coerce.number().int().min(0).nullable().optional(),
       quantity: z.coerce.number().nullable().optional(),
