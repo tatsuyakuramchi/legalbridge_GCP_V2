@@ -146,6 +146,11 @@ export const LAW_FREELANCE = "特定受託事業者に係る取引の適正化�
  * 発注者の管理下にあるものは納期）から 60 日以内。利用許諾料の支払日には結び付けない（売れ行きで支払が遅れない）。
  */
 export const IN_LIEU_PAYMENT_RULE = "受領日（合意した納期に発注者の管理下にあるものは納期）から60日以内。共通の条件の支払方法による";
+/**
+ * 業績連動だけの品目（レベニューシェア。固定の報酬なし）の支払期日の定め。
+ * 下書きの文言（2026-12-01）。法務で確定する。直すのはここ 1 か所。
+ */
+export const REVENUE_SHARE_PAYMENT_RULE = "売上の報告ごとに支払う。各計算期間の売上の報告を受けた日の属する月の翌月末日まで（報告を受けた日から60日以内）";
 
 const MARK_LABEL: Record<SheetMark, string> = { conf: "確定", ext: "延長", chg: "変更" };
 
@@ -182,6 +187,8 @@ const isContractorOwned = (row: Row) => {
 /** 対価の型。定期払い（SUBSCRIPTION）→ 定額定期、料率（ROYALTY）→ 業績連動、ほかは単価×数量。 */
 export function priceTypeOf(row: Row): PriceType {
   const m = str(row.calc_method);
+  // 日額の定期払いは 単価 × 数量（1日 ¥30,000 × 20日）で書く。月額 × 回 ではない（template-context.ts の orderCalcExtras）。
+  if (str(row.period_unit) === "day" && str(row.unit) === "日") return "unit";
   if (m === "SUBSCRIPTION") return "periodic";
   if (m === "ROYALTY") return "royalty";
   return "unit";
@@ -268,15 +275,24 @@ function priceOf(row: Row, licenseRef: string, hasUpfront: boolean): {
       return { tag: PRICE_TAG.royalty, text: `制作報酬 ${yen(amount)} ＋ ${label}（${calc}）`,
                amount: `${yen(amount)} ＋ ${label}`, pay: "", block: "" };
     }
-    return { tag: PRICE_TAG.royalty, text: `${label}（${calc}）`, amount: `${label}による`, pay: "",
-             block: `${name}：業績連動だけで、制作報酬がありません。受領日から60日以内に払う額を立ててください` };
+    // 業績連動だけの発注（レベニューシェアだけの開発など。固定の報酬なし）も発行できる（2026-12-01 の決定）。
+    // 支払は売上の報告ごと。支払期日の定めをこの品目の行に書く（REVENUE_SHARE_PAYMENT_RULE。文言は法務で確定する）。
+    return { tag: PRICE_TAG.royalty, text: `${label}（${calc}）`, amount: `${label}による`, pay: REVENUE_SHARE_PAYMENT_RULE, block: "" };
   }
   const price = row.unit_price ?? row.unitPrice;
   const unit = str(row.unit);
   const q = str(row.quantity ?? row.qty);
-  const text = price === null || price === undefined || price === ""
+  const base = price === null || price === undefined || price === ""
     ? "" : `${unit ? `1${unit} ` : ""}${yen(price)}${q ? ` × ${q}${unit}` : ""}`;
-  return { tag: PRICE_TAG.unit, text, amount: yen(amount), pay: "", block: "" };
+  // 時間精算：月間包括枠までは上の額（基本委託料）。超過・未消化は実績時間で精算する（検収書・通知書で行を分けて出す）。
+  const included = row.time_hours_included;
+  const time = included === null || included === undefined || included === "" ? "" : [
+    `月間包括枠 ${str(included)} 時間まで（上の額が月額の基本委託料）`,
+    row.time_overage_unit === null || row.time_overage_unit === undefined ? "" : `超過は 1時間 ${yen(row.time_overage_unit)}`,
+    row.time_shortfall_unit === null || row.time_shortfall_unit === undefined ? "未消化でも減額しない" : `未消化は 1時間 ${yen(row.time_shortfall_unit)} を控除`
+  ].filter(Boolean).join("、") + "。実績時間で精算する";
+  const text = [base, time].filter(Boolean).join("\n");
+  return { tag: time ? "時間精算" : PRICE_TAG.unit, text, amount: yen(amount), pay: "", block: "" };
 }
 
 function openOf(row: Row, key: FieldKey): SheetOpen | null {

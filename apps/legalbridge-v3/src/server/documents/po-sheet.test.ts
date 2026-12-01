@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { buildPoSheet, contractFormLabel, defaultPayDay, IN_LIEU_PAYMENT_RULE, LAW_FREELANCE, LAW_TORITEKI, licenseCalc } from "./po-sheet.js";
+import { buildPoSheet, contractFormLabel, defaultPayDay, IN_LIEU_PAYMENT_RULE, REVENUE_SHARE_PAYMENT_RULE, LAW_FREELANCE, LAW_TORITEKI, licenseCalc } from "./po-sheet.js";
 import { buildTemplateContext } from "./template-context.js";
 import { renderDocumentHtml } from "./render.js";
 
@@ -209,13 +209,17 @@ test("業績連動：初版の利用許諾料を兼ねる制作報酬は 60 日�
   assert.equal(sheet.licenses[0].no, "L-1");
 });
 
-test("業績連動だけ（前払保証も制作報酬も無い）は発行を止める。AG があれば止めない", () => {
+test("受注者帰属の業績連動だけ（前払保証も制作報酬も無い）は発行を止める。AG があれば止めない。発注者帰属のレベニューシェアだけは支払期日の定めを書いて発行できる", () => {
   const chara = { item_name: "キャラクターデザイン", calc_method: "ROYALTY", condition_id: 9, deliverable_ownership: "受注者", amount_ex_tax: 0 };
   const lic = { usage: "製品化（独占）", fee: "3 %", guarantee: "—", cover_ids: [9] };
   assert.equal(buildPoSheet([chara], { payDay: "末日", licenses: [lic] }).blocks.length, 1);
   assert.equal(buildPoSheet([chara], { payDay: "末日", licenses: [{ ...lic, guarantee: "AG ¥ 100,000" }] }).blocks.length, 0);
   const incentive = { item_name: "ゲームデザイン", calc_method: "ROYALTY", deliverable_ownership: "発注者", amount_ex_tax: 0, rate_pct: 2 };
-  assert.equal(buildPoSheet([incentive], { payDay: "末日" }).blocks.length, 1);
+  // レベニューシェアだけの発注（固定の報酬なし）は発行できる（2026-12-01 の決定）。支払期日の定めを品目に書く。
+  const share = buildPoSheet([incentive], { payDay: "末日" });
+  assert.equal(share.blocks.length, 0);
+  assert.equal(field(share, 0, "対価の計算")?.value, "インセンティブ報酬（料率 2%）");
+  assert.ok(JSON.stringify(share).includes(REVENUE_SHARE_PAYMENT_RULE), "売上の報告ごとに支払う定めが紙に出る");
   const withFee = buildPoSheet([{ ...incentive, amount_ex_tax: 200000 }], { payDay: "末日" });
   assert.equal(withFee.blocks.length, 0);
   assert.equal(field(withFee, 0, "対価の計算")?.value, "制作報酬 ¥ 200,000 ＋ インセンティブ報酬（料率 2%）");

@@ -599,7 +599,8 @@ export function orderLinesFrom(context: Ctx): Row[] {
         amount_ex_tax: s.plannedAmount ?? 0,
         tax_category: condition.taxCategory ?? "taxable",
         calc_method: calcMethodOf(condition),
-        reward_label: rewardLabelOf(condition)
+        reward_label: rewardLabelOf(condition),
+        ...orderCalcExtras(condition, s.serviceFrom ?? null, s.serviceTo ?? null, s.plannedAmount ?? null)
       };
     }));
   }
@@ -637,8 +638,41 @@ export function orderLinesFrom(context: Ctx): Row[] {
               ? 0 : Number(c.unitAmount) * Number(c.quantity ?? 1)),
       tax_category: c.taxCategory ?? "taxable",
       calc_method: calcMethodOf(c),
-      reward_label: rewardLabelOf(c)
+      reward_label: rewardLabelOf(c),
+      // 料率（発注書の対価の計算に「料率 5%」と出す。po-sheet.ts）。
+      ...(c.ratePct === null || c.ratePct === undefined ? {} : { rate_pct: c.ratePct }),
+      ...orderCalcExtras(c, c.termStart ?? null, c.termEnd ?? null, null)
     }));
+}
+
+/** 暦の日数（両端を含む）。読めなければ 0。 */
+function calendarDaysOf(from: unknown, to: unknown): number {
+  const a = Date.parse(`${String(from ?? "").slice(0, 10)}T00:00:00Z`), b = Date.parse(`${String(to ?? "").slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(a) && Number.isFinite(b) && b >= a ? Math.round((b - a) / 86400000) + 1 : 0;
+}
+
+/**
+ * 発注書の行に足す、算定方式ごとの値（2026-12-01）。
+ *   日額の定期払い（period_unit = day）… 数量を暦の日数、単位を「日」、単価を日額にする。発注書は「1日 ¥30,000 × 20日」と
+ *     単価 × 数量 の形で出る（月額 × 回 ではない。po-sheet.ts の priceTypeOf）。金額は 日額 × 日数。
+ *   時間精算 … 月間包括枠・超過単価・控除単価（対価の計算の欄に足す）。
+ * planned は予定の回の額（日額 × 日数 になっているはず。割り切れないなら回の額を直してあるので、日額にしない）。
+ */
+function orderCalcExtras(condition: Ctx, from: unknown, to: unknown, planned: unknown): Row {
+  const out: Row = { period_unit: condition.periodUnit ?? null };
+  if (condition.periodUnit === "day") {
+    const days = calendarDaysOf(from, to);
+    const total = planned === null || planned === undefined ? null : Number(planned);
+    const daily = total !== null && days > 0 ? total / days : Number(condition.flatAmount);
+    if (days > 0 && Number.isFinite(daily) && Number.isInteger(daily) && daily > 0) {
+      Object.assign(out, { quantity: days, unit: "日", unit_price: daily, amount_ex_tax: daily * days });
+    }
+  }
+  if (isTimeSettled(condition)) {
+    Object.assign(out, { time_hours_included: condition.hoursIncluded ?? null,
+      time_overage_unit: condition.overageUnitAmount ?? null, time_shortfall_unit: condition.shortfallUnitAmount ?? null });
+  }
+  return out;
 }
 
 /**
