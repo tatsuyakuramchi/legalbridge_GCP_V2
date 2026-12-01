@@ -2265,6 +2265,7 @@ interface WriteBack {
   payments: Array<{ paymentId: number; paymentNo: string | null; from: string | null; to: string }>;
   paidKept: Array<{ paymentId: number; paymentNo: string | null; dueOn: string | null }>;
   contact: { partyId: number; action: "updated" | "added"; name: string | null } | null;
+  agreement?: { agreementId: number; agreementNo: string | null; changes: Array<{ label: string; from: string | null; to: string | null }> } | null;
 }
 
 /** 文書で直した支払日・通知先を、条件明細・支払・取引先に反映した結果。何も無ければ出さない。 */
@@ -2275,6 +2276,9 @@ function WriteBackNote({ w }: { w: WriteBack }) {
   for (const s of w.schedules) lines.push(`条件明細の支払日 ${s.from ?? "（空）"} → ${s.to}`);
   for (const p of w.payments) lines.push(`支払 ${p.paymentNo ?? `#${p.paymentId}`} の予定日 ${p.from ?? "（空）"} → ${p.to}`);
   if (w.contact) lines.push(`取引先の主担当を${w.contact.action === "added" ? "登録" : "更新"}：${w.contact.name ?? "（氏名なし）"}`);
+  for (const c of w.agreement?.changes ?? []) {
+    lines.push(`契約 ${w.agreement!.agreementNo ?? `#${w.agreement!.agreementId}`} の${c.label} ${c.from ?? "（空）"} → ${c.to ?? "（空）"}`);
+  }
   if (!lines.length && !w.paidKept.length && !(w.skipped ?? []).length) return null;
   return (
     <div className="stack" style={{ gap: 2 }}>

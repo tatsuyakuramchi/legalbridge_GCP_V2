@@ -2,6 +2,8 @@ import { dateStr, int, str, type Queryable } from "../core/db.js";
 import { recordAudit } from "../core/audit.js";
 import { splitContact } from "./contact-line.js";
 import { deliveryLinesFrom, orderLinesFrom } from "./template-context.js";
+import { isLicenseMasterTemplate, licenseMasterTermRecord } from "./license-master-term.js";
+import { noteAgreementChange } from "../agreements/versions.js";
 
 /**
  * 文書で直した値を、決定のときに台帳へ書き戻す（docs/document-write-back.md）。
@@ -11,6 +13,9 @@ import { deliveryLinesFrom, orderLinesFrom } from "./template-context.js";
  *            予定日（payments.due_on）も動かす。支払済みの支払は動かさない（結果に残す）。
  *   通知先 … 相手方の担当者（部署・氏名・メール・電話）。取引先の主担当にする（同じ人がいれば直し、
  *            いなければ足す。主担当の印はその人に移す）。
+ *   契約期間 … ライセンス利用許諾基本契約書（license_master）の契約開始日・終了期日・予告期間・更新後の期間。
+ *            載っている契約の記録（開始日・満了日・自動更新・予告の月数・更新の単位）にする。紙が正なので、
+ *            既定のままの値でも書く（記録が空のまま満了の知らせから漏れないように）。
  *
  * 「直した」は、条件から組み直した既定の値と違うこと。既定のままの行は書き戻さない（検収書の行の
  * 支払日は納品日からの既定で出るので、予定の支払日と違っても人が直したとは限らない）。
@@ -252,9 +257,62 @@ export interface WriteBackResult {
   /** 支払済みで動かさなかった支払。 */
   paidKept: Array<{ paymentId: number; paymentNo: string | null; dueOn: string | null }>;
   contact: { partyId: number; action: "updated" | "added"; name: string | null } | null;
+  /** 基本契約書の契約期間を契約の記録に反映したもの。 */
+  agreement?: { agreementId: number; agreementNo: string | null; changes: Array<{ label: string; from: string | null; to: string | null }> } | null;
 }
 
-export const emptyWriteBack = (): WriteBackResult => ({ fields: [], skipped: [], schedules: [], payments: [], paidKept: [], contact: null });
+export const emptyWriteBack = (): WriteBackResult => ({ fields: [], skipped: [], schedules: [], payments: [], paidKept: [], contact: null, agreement: null });
+
+const TERM_FIELD_LABEL = {
+  effective_on: "有効期間の開始", expires_on: "有効期間の終了", auto_renewal: "自動更新",
+  renewal_notice_months: "更新の通知（か月前）", renewal_months: "更新期間（か月）"
+} as const;
+type TermField = keyof typeof TERM_FIELD_LABEL;
+
+/** 基本契約書の契約期間を、載っている契約の記録に書く。変わったところだけ。 */
+async function applyAgreementTerm(client: Queryable, input: {
+  documentId: number; documentNo: string; templateKey: string; values: Row; agreementId: number | null; actor: string;
+}, result: WriteBackResult): Promise<void> {
+  if (!isLicenseMasterTemplate(input.templateKey) || !input.agreementId) return;
+  const term = licenseMasterTermRecord(input.values);
+  if (!term) return;
+  const row = (await client.query(
+    `SELECT id, agreement_no, effective_on, expires_on, auto_renewal, renewal_notice_months, renewal_months
+       FROM agreements WHERE id = $1 FOR UPDATE`, [input.agreementId])).rows[0] as Row | undefined;
+  if (!row) return;
+  const want: Record<TermField, string | number | boolean | null> = {
+    effective_on: term.effectiveOn, expires_on: term.expiresOn, auto_renewal: true,
+    renewal_notice_months: term.noticeMonths, renewal_months: term.renewalMonths
+  };
+  const now: Record<TermField, string | number | boolean | null> = {
+    effective_on: dateStr(row.effective_on), expires_on: dateStr(row.expires_on), auto_renewal: row.auto_renewal === true,
+    renewal_notice_months: int(row.renewal_notice_months), renewal_months: int(row.renewal_months)
+  };
+  const fields = (Object.keys(want) as TermField[]).filter((f) => want[f] !== now[f]);
+  if (!fields.length) return;
+  const show = (f: TermField, v: string | number | boolean | null) =>
+    v === null ? null : f === "auto_renewal" ? (v ? "あり" : "なし") : String(v);
+  await noteAgreementChange(client, input.actor, `基本契約書 ${input.documentNo} の契約期間（第8条）を反映`);
+  const r = await guarded(client, () => client.query(
+    `UPDATE agreements
+        SET effective_on = $2::date, expires_on = $3::date, auto_renewal = $4,
+            renewal_notice_months = $5, renewal_months = $6, updated_at = now()
+      WHERE id = $1`,
+    [input.agreementId, term.effectiveOn, term.expiresOn, true, term.noticeMonths, term.renewalMonths]));
+  if (r === "failed") {
+    result.skipped!.push({ conditionId: 0, label: "契約期間", reason: "契約の記録の決まりに合わないので反映していません（終了期日が開始日より前など）" });
+    return;
+  }
+  result.agreement = {
+    agreementId: Number(row.id), agreementNo: str(row.agreement_no),
+    changes: fields.map((f) => ({ label: TERM_FIELD_LABEL[f], from: show(f, now[f]), to: show(f, want[f]) }))
+  };
+  await recordAudit(client, {
+    actor: input.actor, action: "agreement.term", targetType: "agreement", targetId: Number(row.id),
+    detail: { fields, from: Object.fromEntries(fields.map((f) => [f, now[f]])), to: Object.fromEntries(fields.map((f) => [f, want[f]])),
+              documentId: input.documentId, reason: `基本契約書 ${input.documentNo} の契約期間を反映` }
+  });
+}
 
 /** 決定の取引の中で書き戻す。 */
 export async function applyWriteBack(client: Queryable, input: {
@@ -405,8 +463,11 @@ export async function applyWriteBack(client: Queryable, input: {
     }
   }
 
+  // ---- 契約期間（基本契約書）----
+  await applyAgreementTerm(client, input, result);
+
   if (result.schedules.length || result.payments.length || result.paidKept.length || result.contact
-      || result.fields!.length || result.skipped!.length) {
+      || result.fields!.length || result.skipped!.length || result.agreement) {
     await recordAudit(client, {
       actor: input.actor, action: "document.write_back", targetType: "document", targetId: input.documentId,
       detail: { ...result }

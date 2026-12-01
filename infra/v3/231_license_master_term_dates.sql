@@ -1,21 +1,23 @@
 -- =====================================================================
--- 223 ライセンス利用許諾基本契約書（license_master）r6：契約期間・更新予告・更新後の期間
+-- 231 ライセンス利用許諾基本契約書（license_master）r7：契約開始日・終了期日・予告期間・更新後の期間
 --
 --   ボードゲームのライセンス基本契約書。V1 から移したひな形で、本文は DB にしか無かったので、本番の版 5 を
 --   書き出して templates/license_master.html に取り込んだ（以後はここが正）。
 --
---   r6 で直したこと
---   ・頭書きの「契約期間」1 欄（CONTRACT_PERIOD_SUMMARY）を「契約期間」「更新予告」「更新後の期間」の 3 欄に分けた
---     （CONTRACT_TERM・RENEWAL_NOTICE・RENEWAL_TERM。既定値は 契約締結日から5年間／期間満了の1か月前／5年間）
---   ・第8条第1項・第2項を頭書きの欄に合わせた（「5年間」「1ヶ月前」の書き込みをやめ、頭書きの値を引く）
+--   r7 で直したこと（223_license_master_term.sql の r6 を置き換える。r6 を入れていなくてもこれだけでよい）
+--   ・契約期間を日付で入れる：契約開始日・終了期日（「期間」を選ぶと終了期日を計算）。予告期間は月数で選ぶ
+--   ・頭書き「契約期間」「更新予告」「更新後の期間」と第8条第1項・第2項に、入れた値から組んだ文言が出る
+--     （2026年12月1日から2031年11月30日まで／期間満了の1か月前まで／5年間）
+--   ・既定値は契約の記録（開始日・満了日・予告の月数・更新の単位）。決定すると契約の記録にも同じ値が入る
 --   ・項目の定義（入力フォーム）は templates/license_master.variables.json
---   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う（新しい 3 欄は既定値で埋まる）。
+--   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う（期間の欄は既定値で埋まる）。
+--   アプリ側は documents/license-master-term.ts を持つ版が先に出ていること（無いと期間の文言が空で出る）。
 --
 --   本文は infra/v3/templates/license_master.html（このファイルは infra/v3/tools/make-template-sql.mjs が組み立てる）。
 --   何度流しても同じ（未登録なら登録、登録済みで本文が同じなら何もしない、本文が違えば新しい版）。
 --
 --   実行: Cloud SQL Studio にそのまま貼る／ローカルは
---         docker compose run --rm ops sql /v3/223_license_master_term.sql
+--         docker compose run --rm ops sql /v3/231_license_master_term_dates.sql
 --   止めるとき: UPDATE v3.document_templates SET is_active = false WHERE template_key = 'license_master';
 -- =====================================================================
 
@@ -23,11 +25,13 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- license_master r6 -->
+  html constant text := $tpl$<!-- license_master r7 -->
 <!--
   ライセンス利用許諾基本契約書（license_master。ボードゲームの基本契約）。V1 から移したひな形で、本文は DB にしかなかった
   （本番の版 5 を書き出して取り込んだ）。本番へは infra/v3/223 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
   r6：頭書きの契約期間を「契約期間」「更新予告」「更新後の期間」の 3 欄に分け、第8条（第1項・第2項）を頭書きに合わせた。
+  r7：契約期間を日付（契約開始日・終了期日）、予告期間を月数で入れる形にした。文言はアプリが組む
+      （CONTRACT_TERM_TEXT・RENEWAL_NOTICE_TEXT・RENEWAL_TERM_TEXT。documents/license-master-term.ts）。
 -->
 <!DOCTYPE html>
 <html lang="ja">
@@ -344,21 +348,21 @@ DECLARE
           契約期間<span class="art-ref">（第8条第1項）</span>
           <span class="sub-note">本契約の有効期間</span>
         </td>
-        <td class="col-value">{{CONTRACT_TERM}}</td>
+        <td class="col-value">{{CONTRACT_TERM_TEXT}}</td>
       </tr>
       <tr>
         <td class="col-item">
           更新予告<span class="art-ref">（第8条第2項）</span>
           <span class="sub-note">書面による更新拒絶の通知の期限</span>
         </td>
-        <td class="col-value">{{RENEWAL_NOTICE}}</td>
+        <td class="col-value">{{RENEWAL_NOTICE_TEXT}}まで</td>
       </tr>
       <tr>
         <td class="col-item">
           更新後の期間<span class="art-ref">（第8条第2項）</span>
           <span class="sub-note">通知がないとき同一条件で自動更新（以後も同様）</span>
         </td>
-        <td class="col-value">{{RENEWAL_TERM}}</td>
+        <td class="col-value">{{RENEWAL_TERM_TEXT}}</td>
       </tr>
       <tr>
         <td class="col-item">
@@ -529,8 +533,8 @@ DECLARE
 
   <div class="article">
     <div class="article-title">第8条（契約期間）</div>
-    <div class="clause clause-content">1. 本契約の有効期間は、頭書きの「契約期間」欄に定める期間（{{CONTRACT_TERM}}）とする。</div>
-    <div class="clause clause-content">2. 頭書きの「更新予告」欄に定める期限（{{RENEWAL_NOTICE}}）までに、甲または乙いずれからも書面による更新拒絶の通知がない場合、本契約は同一条件にて頭書きの「更新後の期間」欄に定める期間（{{RENEWAL_TERM}}）自動更新されるものとし、以後も同様とする。</div>
+    <div class="clause clause-content">1. 本契約の有効期間は、{{CONTRACT_TERM_TEXT}}とする。</div>
+    <div class="clause clause-content">2. {{RENEWAL_NOTICE_TEXT}}までに、甲または乙いずれからも書面による更新拒絶の通知がない場合、本契約は同一条件にて{{RENEWAL_TERM_TEXT}}自動更新されるものとし、以後も同様とする。</div>
   </div>
 
   <div class="article">
@@ -673,7 +677,7 @@ DECLARE
 </body>
 </html>
 $tpl$;
-  vars constant jsonb := '[{"name":"CONTRACT_NO","group":"I. ヘッダ","label":"契約番号","dbField":"auto.docNumber","helpText":"生成時に自動採番されます"},{"name":"CONTRACT_DATE","type":"date","group":"I. ヘッダ","label":"契約締結日","required":true},{"name":"VENDOR_NAME","group":"II. ライセンサー (許諾者)","label":"ライセンサー名称","helpText":"[自社] または [取引先] ボタンで自動入力","required":true},{"name":"VENDOR_ADDRESS","type":"textarea","group":"II. ライセンサー (許諾者)","label":"ライセンサー住所","required":true},{"name":"VENDOR_REP","group":"II. ライセンサー (許諾者)","label":"ライセンサー代表者","required":true},{"name":"PARTY_A_NAME","group":"III. ライセンシー (被許諾者)","label":"ライセンシー名称","helpText":"[自社] または [取引先] ボタンで自動入力","required":true},{"name":"PARTY_A_ADDRESS","type":"textarea","group":"III. ライセンシー (被許諾者)","label":"ライセンシー住所","required":true},{"name":"PARTY_A_REP","group":"III. ライセンシー (被許諾者)","label":"ライセンシー代表者","required":true},{"name":"BANK_NAME","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"金融機関名","helpText":"通常はライセンサーの口座"},{"name":"BRANCH_NAME","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"支店名"},{"name":"ACCOUNT_TYPE","type":"select","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"口座種別","options":["普通","当座"]},{"name":"ACCOUNT_NUMBER","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"口座番号"},{"name":"ACCOUNT_HOLDER_KANA","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"口座名義 (カナ)"},{"name":"IS_INVOICE_ISSUER","type":"boolean","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"適格請求書発行事業者"},{"name":"invoiceRegistrationDisplay","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"インボイス登録番号 (T-)","helpText":"IS_INVOICE_ISSUER が true の場合に表示"},{"name":"CONTRACT_TERM","label":"契約期間","group":"IV-2. 契約期間（第8条）","default":"契約締結日から5年間","required":true,"helpText":"頭書きの「契約期間」と第8条第1項に出る。例：契約締結日から5年間／2027年1月1日から3年間"},{"name":"RENEWAL_NOTICE","label":"更新予告","group":"IV-2. 契約期間（第8条）","default":"期間満了の1か月前","required":true,"helpText":"書面による更新拒絶の通知の期限。頭書きと第8条第2項（「…までに」）に出る。例：期間満了の3か月前"},{"name":"RENEWAL_TERM","label":"更新後の期間","group":"IV-2. 契約期間（第8条）","default":"5年間","required":true,"helpText":"通知がないとき同一条件で自動更新する期間（以後も同様）。頭書きと第8条第2項に出る。例：1年間"},{"name":"HAS_REMARKS","type":"boolean","group":"V. 備考 (任意)","label":"備考あり"},{"name":"REMARKS","type":"textarea","group":"V. 備考 (任意)","label":"備考","helpText":"HAS_REMARKS が true の場合に表示"},{"name":"showReissueBanner","type":"boolean","group":"VI. 発行オプション (任意)","label":"PDF に再発行版バナーを表示","helpText":"ON (デフォルト): 再発行版のとき PDF に黄色バナーを表示。OFF: 社内修正のみで相手方には初版に見せたいとき。リビジョン番号は DB 側で常に管理されます"},{"name":"NOTICE_CONTACT_NAME","type":"text","group":"VII. 通知先 (相手方)","label":"通知先 担当者","helpText":"本契約上の通知の宛先(相手方の担当者)"},{"name":"NOTICE_CONTACT_PHONE","type":"text","group":"VII. 通知先 (相手方)","label":"通知先 電話"},{"name":"NOTICE_CONTACT_EMAIL","type":"text","group":"VII. 通知先 (相手方)","label":"通知先 メール"}]'::jsonb;
+  vars constant jsonb := '[{"name":"CONTRACT_NO","group":"I. ヘッダ","label":"契約番号","dbField":"auto.docNumber","helpText":"生成時に自動採番されます"},{"name":"CONTRACT_DATE","type":"date","group":"I. ヘッダ","label":"契約締結日","required":true},{"name":"VENDOR_NAME","group":"II. ライセンサー (許諾者)","label":"ライセンサー名称","helpText":"[自社] または [取引先] ボタンで自動入力","required":true},{"name":"VENDOR_ADDRESS","type":"textarea","group":"II. ライセンサー (許諾者)","label":"ライセンサー住所","required":true},{"name":"VENDOR_REP","group":"II. ライセンサー (許諾者)","label":"ライセンサー代表者","required":true},{"name":"PARTY_A_NAME","group":"III. ライセンシー (被許諾者)","label":"ライセンシー名称","helpText":"[自社] または [取引先] ボタンで自動入力","required":true},{"name":"PARTY_A_ADDRESS","type":"textarea","group":"III. ライセンシー (被許諾者)","label":"ライセンシー住所","required":true},{"name":"PARTY_A_REP","group":"III. ライセンシー (被許諾者)","label":"ライセンシー代表者","required":true},{"name":"BANK_NAME","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"金融機関名","helpText":"通常はライセンサーの口座"},{"name":"BRANCH_NAME","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"支店名"},{"name":"ACCOUNT_TYPE","type":"select","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"口座種別","options":["普通","当座"]},{"name":"ACCOUNT_NUMBER","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"口座番号"},{"name":"ACCOUNT_HOLDER_KANA","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"口座名義 (カナ)"},{"name":"IS_INVOICE_ISSUER","type":"boolean","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"適格請求書発行事業者"},{"name":"invoiceRegistrationDisplay","group":"IV. 振込先口座 (ロイヤリティ送金先)","label":"インボイス登録番号 (T-)","helpText":"IS_INVOICE_ISSUER が true の場合に表示"},{"name":"CONTRACT_START","type":"date","label":"契約開始日","group":"IV-2. 契約期間（第8条）","required":true,"noGuess":true,"helpText":"既定は契約の記録の開始日（無ければ契約締結日）。頭書きの「契約期間」と第8条第1項に出る"},{"name":"TERM_LENGTH","type":"select","label":"期間（終了期日の計算）","group":"IV-2. 契約期間（第8条）","noGuess":true,"options":["1年","2年","3年","5年","10年"],"helpText":"選ぶと終了期日を契約開始日から計算する（5年なら開始日の5年後の前日）。終了期日を直接入れたときはそちらが勝つ"},{"name":"CONTRACT_END","type":"date","label":"終了期日","group":"IV-2. 契約期間（第8条）","required":true,"noGuess":true,"helpText":"既定は契約の記録の満了日（無ければ契約開始日から5年）。決定すると契約の記録の満了日になる"},{"name":"NOTICE_MONTHS","type":"select","label":"予告期間（期間満了の◯か月前まで）","group":"IV-2. 契約期間（第8条）","required":true,"noGuess":true,"options":["1か月","2か月","3か月","4か月","5か月","6か月","12か月"],"helpText":"書面による更新拒絶の通知の期限（第8条第2項）。契約書には「期間満了の◯か月前まで」と出る。既定は契約の記録の予告の月数（無ければ1か月）"},{"name":"RENEWAL_TERM","type":"select","label":"更新後の期間","group":"IV-2. 契約期間（第8条）","required":true,"noGuess":true,"options":["当初と同じ期間","1年間","2年間","3年間","5年間"],"helpText":"通知がないとき同一条件で自動更新する期間（以後も同様）。「当初と同じ期間」なら契約開始日〜終了期日の長さが契約書に出る"},{"name":"TERM_SUMMARY","type":"text","label":"確認（通知期限・更新後の期間）","group":"IV-2. 契約期間（第8条）","readonly":true,"noGuess":true,"helpText":"入れた値から計算した通知期限と、更新したときの次の期間。契約書には出ない"},{"name":"HAS_REMARKS","type":"boolean","group":"V. 備考 (任意)","label":"備考あり"},{"name":"REMARKS","type":"textarea","group":"V. 備考 (任意)","label":"備考","helpText":"HAS_REMARKS が true の場合に表示"},{"name":"showReissueBanner","type":"boolean","group":"VI. 発行オプション (任意)","label":"PDF に再発行版バナーを表示","helpText":"ON (デフォルト): 再発行版のとき PDF に黄色バナーを表示。OFF: 社内修正のみで相手方には初版に見せたいとき。リビジョン番号は DB 側で常に管理されます"},{"name":"NOTICE_CONTACT_NAME","type":"text","group":"VII. 通知先 (相手方)","label":"通知先 担当者","helpText":"本契約上の通知の宛先(相手方の担当者)"},{"name":"NOTICE_CONTACT_PHONE","type":"text","group":"VII. 通知先 (相手方)","label":"通知先 電話"},{"name":"NOTICE_CONTACT_EMAIL","type":"text","group":"VII. 通知先 (相手方)","label":"通知先 メール"}]'::jsonb;
   tpl_id bigint;
   cur text;
   base_category text;
@@ -694,16 +698,16 @@ BEGIN
     UPDATE v3.document_templates SET number_prefix = COALESCE(number_prefix, 'LIC'), is_active = true WHERE id = tpl_id;
   END IF;
   IF cur IS NOT DISTINCT FROM html THEN
-    RAISE NOTICE '223: ライセンス利用許諾基本契約書は登録済み（本文も同じ）。何もしません';
+    RAISE NOTICE '231: ライセンス利用許諾基本契約書は登録済み（本文も同じ）。何もしません';
     RETURN;
   END IF;
   SELECT COALESCE(max(version_no), 0) + 1 INTO next_no
     FROM v3.document_template_versions WHERE template_id = tpl_id;
   INSERT INTO v3.document_template_versions (template_id, version_no, html_source, variables, comment, created_by)
-  VALUES (tpl_id, next_no, html, vars, '223: ライセンス利用許諾基本契約書', 'sql:223')
+  VALUES (tpl_id, next_no, html, vars, '231: ライセンス利用許諾基本契約書', 'sql:231')
   RETURNING id INTO new_id;
   UPDATE v3.document_templates SET current_version_id = new_id WHERE id = tpl_id;
-  RAISE NOTICE '223: ライセンス利用許諾基本契約書を版 % として登録しました（版id %）', next_no, new_id;
+  RAISE NOTICE '231: ライセンス利用許諾基本契約書を版 % として登録しました（版id %）', next_no, new_id;
 END
 $do$;
 
@@ -712,7 +716,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- license_master r6 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- license_master r7 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'license_master';

@@ -18,6 +18,9 @@ import {
 import { foldPeriodicLines } from "./periodic-fold.js";
 import { editionPatch, royaltyStatementPatch } from "./royalty-patch.js";
 import { isLicenseMasterV5Template, licenseMasterV5Patch } from "./license-master-v5.js";
+import {
+  isLicenseMasterTemplate, licenseMasterTermOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
+} from "./license-master-term.js";
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
 import { isLicenseTermsTemplate, licenseTermsPatch, licenseTermsSeeds,
          licenseTermsSuggestions } from "./license-terms.js";
@@ -760,6 +763,10 @@ export function buildTemplateContext(
   }
   if (isLicenseMasterV5Template(templateKey)) {
     return { ...common, ...licenseMasterV5Patch(context, { ...manual, ...bound }) };
+  }
+  // ライセンス利用許諾基本契約書：契約期間（第8条）の文言。開始日・終了期日・予告期間・更新後の期間から組む。
+  if (isLicenseMasterTemplate(templateKey)) {
+    return { ...common, ...licenseMasterTermPatch({ ...manual, ...bound }) };
   }
   if (isSecondaryUseTemplate(templateKey)) {
     return { ...common, ...secondaryUsePatch(context, { ...manual, ...bound }) };
@@ -1540,6 +1547,8 @@ export function suggestionsFor(
 ): Record<string, unknown> {
   if (isLicenseTermsTemplate(templateKey)) return licenseTermsSuggestions(context, bound);
   if (isPubTermsTemplate(templateKey)) return pubTermsSuggestions(context, bound, { v5: isPubTermsV5(templateKey) });
+  // ライセンス利用許諾基本契約書の契約期間：契約の記録（開始日・満了日・予告・更新の単位）→ 締結日から 5 年。
+  if (isLicenseMasterTemplate(templateKey)) return licenseMasterTermSuggestions(context, bound);
   // 発注書・検収書の本文は、明細の外（見出しのあたり）でも料率と帰属先を差している。
   // 条件が1件に決まるときは台帳から引ける。ここを空のまま出すと「料率 ％」だけが
   // 残った紙になる。ひな形が from を持っていればそちらが勝つ。
@@ -1578,6 +1587,11 @@ export function suggestionsFor(
  * ここで足す。発行は止めない。
  */
 export function templateWarnings(templateKey: string, context: Ctx, manual: Record<string, unknown> = {}): Warning[] {
+  if (isLicenseMasterTemplate(templateKey)) {
+    const filled = Object.fromEntries(Object.entries(manual).filter(([, v]) => String(v ?? "").trim() !== ""));
+    const values = { ...licenseMasterTermSuggestions(context, filled), ...filled };
+    return licenseMasterTermProblems(licenseMasterTermOf(values)).map((message) => ({ kind: "other" as const, message }));
+  }
   const version = termsVersionWarnings(templateKey, context);
   if (isSecondaryUseTemplate(templateKey)) return secondaryUseWarnings(context, manual);
   if (isPubTermsTemplate(templateKey)) {
