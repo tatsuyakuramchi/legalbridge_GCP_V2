@@ -147,9 +147,9 @@ test("r7 の本文：1 ページ目は帯と支払情報と署名、2 ページ�
   assert.match(html, /受注者が本発注書に署名した時に成立/);
   // 2 ページ目：未定の欄・要約・通知特約
   assert.match(html, /<span class="r7-open">未定<\/span><span class="r7-why">（テストプレイの結果で決まるため／2027年8月31日まで。見込み 1〜2面）<\/span>/);
-  assert.match(html, /定まっていない欄（明細から集めた要約）/);
+  assert.match(html, /内容が定められない事項（明細から集めた一覧）/);
   assert.match(html, /<p class="section-mark">通知特約<\/p>/);
-  assert.ok(html.indexOf("定まっていない欄（明細から集めた要約）") < html.indexOf("通知特約</p>"), "通知特約は要約の下");
+  assert.ok(html.indexOf("内容が定められない事項（明細から集めた一覧）") < html.indexOf("通知特約</p>"), "通知特約は要約の下");
   // 1 ページ目に通知特約の ※ は出さない
   assert.ok(html.indexOf("通知特約</p>") > html.indexOf('class="page-break"'));
 });
@@ -159,7 +159,7 @@ test("r7 の本文：未定が無ければ暫定版の札・宣言・要約は�
   const html = renderDocumentHtml(r7, { ...ctx, ORDER_NO: "ARC-PO-2027-0013" }, { terms_spot_2026_r2: "" });
   assert.doesNotMatch(html, /r7-kind/);
   assert.doesNotMatch(html, /当初の発注/);
-  assert.doesNotMatch(html, /定まっていない欄（明細から集めた要約）/);
+  assert.doesNotMatch(html, /内容が定められない事項（明細から集めた一覧）/);
   assert.doesNotMatch(html, /通知特約<\/td>/);
   assert.match(html, /（全品目に共通）/);
 });
@@ -306,14 +306,14 @@ test("r7：補充は署名欄の代わりに交付の記録、約款を付けな
   assert.match(sup, /交付の記録/);
   assert.match(sup, /電子メール（v@example\.test）/);
   assert.doesNotMatch(sup, /発注内容の承諾|変更内容の承諾/);
-  assert.match(sup, /定めた欄[\s\S]*12 点[\s\S]*1\/10 のメール/);
-  assert.match(sup, /本書面で、当初の発注で定まっていなかった事項はすべて定まりました/);
+  assert.match(sup, /補充により定める事項[\s\S]*12 点[\s\S]*1\/10 のメール/);
+  assert.match(sup, /本書面により、内容が定められない事項はすべて定まりました/);
   assert.doesNotMatch(sup, /約款第2版/, "約款は第 1 版にだけ付ける");
   assert.doesNotMatch(sup, /class="section-mark">発注の内容/, "第 1 版の報酬・共通の条件・支払情報は出さない");
   const chg = render("change");
   assert.match(chg, /変更内容の承諾/);
   assert.match(chg, /本変更は、受注者が本書面に署名した時に成立します/);
-  assert.match(chg, /変わる欄[\s\S]*¥ 150,000[\s\S]*¥ 180,000/);
+  assert.match(chg, /変更する事項[\s\S]*¥ 150,000[\s\S]*¥ 180,000/);
   assert.doesNotMatch(chg, /class="section-mark">担当者（通知先）/, "担当者が変わらない変更の書面にはカードを出さない");
   assert.match(sup, /class="section-mark">担当者（通知先）/, "補充の書面には変わらなくても出す");
   const sheet = buildPoSheet(items, { payDay: "末日", revision: revision("change") });

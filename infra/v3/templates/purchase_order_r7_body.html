@@ -1,7 +1,7 @@
 <body data-layout="po-v3-2026-12r7">
 {{!-- 発注書 r7（docs/v3-outsourcing-orders.md §6.1・§14）。
      1 ページ目：当事者と担当者 → 件名 →（暫定版）当初の発注である旨 → 発注の内容 → 共通の条件の帯 → 支払情報 → 署名欄（下端に固定）。
-     2 ページ目：明細（品目 × 欄。値はアプリが po7 として組む）→ 定まっていない欄の要約 → 手数料・経費・利用許諾条件・特約・備考 → 約款。
+     2 ページ目：明細（品目 × 欄。値はアプリが po7 として組む）→ 内容が定められない事項の一覧 → 手数料・経費・利用許諾条件・特約・備考 → 約款。
      署名欄はクラウドサインの入力枠を座標で置くので、1 ページ目の下端から動かさない（1 ページ目は高さ固定の表で組む）。
      Word に貼っても枠が再現できるよう、枠と罫線は表で組む。 --}}
 {{#*inline "r7field"}}{{#if tag}}<span class="r7-ptag">{{tag}}</span>{{/if}}{{#if open}}<span class="r7-open">未定</span><span class="r7-why">（{{open.reason}}／{{open.due}}まで{{#if open.hint}}。見込み {{open.hint}}{{/if}}）</span>{{else}}{{#if (eq mark "chg")}}<span class="r7-old">{{old}}</span> → {{/if}}<span style="white-space:pre-line;">{{value}}</span>{{/if}}{{#if mark}}<span class="r7-mk r7-mk-{{mark}}">{{mark_label}}</span>{{/if}}{{/inline}}
@@ -17,9 +17,9 @@
   {{#if cost_text}}<tr><th>費用の扱い</th><td style="white-space:pre-line;">{{cost_text}}</td></tr>{{/if}}
 </table>
 {{#if changes.length}}
-<p class="section-mark">変わる欄</p>
+<p class="section-mark">変更する事項</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr class="cols"><th>品目</th><th>欄</th><th>変更前</th><th>変更後</th></tr>
+  <tr class="cols"><th>品目</th><th>項目</th><th>変更前</th><th>変更後</th></tr>
   {{#each changes}}<tr><td>{{item}}</td><td>{{label}}</td><td class="old">{{old}}</td><td style="white-space:pre-line;">{{now}}</td></tr>{{/each}}
 </table>
 {{/if}}
@@ -33,25 +33,25 @@
 </table>
 {{/if}}
 {{#if defined.length}}
-<p class="section-mark">定めた欄</p>
+<p class="section-mark">補充により定める事項</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr class="cols"><th>品目</th><th>欄</th><th>定めた内容</th><th>確定の根拠</th></tr>
+  <tr class="cols"><th>品目</th><th>項目</th><th>定める内容</th><th>確定の根拠</th></tr>
   {{#each defined}}<tr><td>{{item}}</td><td>{{label}}</td><td style="white-space:pre-line;">{{value}}</td><td>{{basis}}</td></tr>{{/each}}
 </table>
 {{/if}}
 {{#if extended.length}}
-<p class="section-mark">予定日を延ばした欄</p>
+<p class="section-mark">定める予定期日の変更</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr class="cols"><th>品目</th><th>欄</th><th>予定日</th><th>理由</th></tr>
+  <tr class="cols"><th>品目</th><th>項目</th><th>定める予定期日</th><th>理由</th></tr>
   {{#each extended}}<tr><td>{{item}}</td><td>{{label}}</td><td><span class="r7-old">{{formatDate from}}</span> → {{formatDate to}}</td><td>{{reason}}</td></tr>{{/each}}
 </table>
 {{/if}}
-<p class="section-mark">なお定まっていない欄</p>
+<p class="section-mark">内容が定められない事項{{#if (eq kind "supplement")}}（引き続き）{{/if}}</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
   {{#if still_open.length}}
-  <tr class="cols"><th>品目</th><th>欄</th><th>理由</th><th>予定日</th></tr>
+  <tr class="cols"><th>品目</th><th>項目</th><th>定められない理由</th><th>定める予定期日</th></tr>
   {{#each still_open}}<tr><td>{{item}}</td><td>{{label}}</td><td>{{reason}}</td><td>{{formatDate due}}まで</td></tr>{{/each}}
-  {{else}}<tr><td colspan="4">ありません（本書面で、当初の発注で定まっていなかった事項はすべて定まりました）</td></tr>{{/if}}
+  {{else}}<tr><td colspan="4">ありません（本書面により、内容が定められない事項はすべて定まりました）</td></tr>{{/if}}
 </table>
 {{/with}}
 {{/inline}}
@@ -90,7 +90,7 @@
 </table>
 
 {{#if PROJECT_TITLE}}<p class="r7-subject">件名：<strong>{{PROJECT_TITLE}}</strong></p>{{/if}}
-{{#if po7.revision}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>{{#if po7.is_supplement}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）で定まっていなかった事項等を<strong>補充</strong>して明示するもので、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{else}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）の内容を<strong>変更</strong>するもので、受注者の承諾により成立し、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{/if}}</td></tr></table>{{else}}{{#if po7.has_open}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>本発注は、仕様の検討を含む業務の<strong>当初の発注</strong>です。明細で「未定」とした欄は、記載の予定日までに補充の書面で明示します。</td></tr></table>{{/if}}{{/if}}
+{{#if po7.revision}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>{{#if po7.is_supplement}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）で内容が定められなかった事項等を<strong>補充</strong>して明示するもので、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{else}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）の内容を<strong>変更</strong>するもので、受注者の承諾により成立し、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{/if}}</td></tr></table>{{else}}{{#if po7.has_open}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>本発注は、仕様の検討を含む業務の<strong>当初の発注</strong>です。明細で「未定」とした事項（内容が定められない事項）は、記載の定める予定期日までに補充の書面で明示します。</td></tr></table>{{/if}}{{/if}}
 
 {{#if po7.revision}}{{> r7revision}}{{else}}
 <!-- ===== 発注の内容 ===== -->
@@ -194,7 +194,7 @@
 {{/if}}
 <p class="accept-note">{{#if po7.is_change}}本変更は、受注者が本書面に署名した時に成立します。{{else}}{{#if HAS_BASE_CONTRACT}}本発注書は基本契約{{#if MASTER_CONTRACT_REF}}（{{MASTER_CONTRACT_REF}}）{{/if}}に基づき発行され、定めのない事項は当該基本契約の定めによります。{{else}}本契約は、受注者が本発注書に署名した時に成立し、別紙「業務委託基本契約約款（スポット契約用）」が適用されます。{{/if}}{{/if}}</p>
 {{/if}}
-<p class="foot-note">※ 業務明細{{#if po7.has_open}}・定まっていない欄{{/if}}{{#if po7.has_notice_terms}}・通知特約{{/if}}{{#if SPECIAL_TERMS}}・特約{{/if}}は次ページ。{{#unless po7.revision}}{{#unless HAS_BASE_CONTRACT}}約款は末尾に添付。{{/unless}}{{/unless}}</p>
+<p class="foot-note">※ 業務明細{{#if po7.has_open}}・内容が定められない事項{{/if}}{{#if po7.has_notice_terms}}・通知特約{{/if}}{{#if SPECIAL_TERMS}}・特約{{/if}}は次ページ。{{#unless po7.revision}}{{#unless HAS_BASE_CONTRACT}}約款は末尾に添付。{{/unless}}{{/unless}}</p>
 
 </td></tr>
 </table>
@@ -235,9 +235,9 @@
 {{/if}}
 
 {{#if po7.has_open}}
-<p class="section-mark">定まっていない欄（明細から集めた要約）</p>
+<p class="section-mark">内容が定められない事項（明細から集めた一覧）</p>
 <table class="items">
-  <thead><tr><th class="l">欄</th><th class="l">定まっていない理由</th><th class="l" style="width:22%;">予定日</th></tr></thead>
+  <thead><tr><th class="l">項目</th><th class="l">定められない理由</th><th class="l" style="width:22%;">定める予定期日</th></tr></thead>
   <tbody>
     {{#each po7.open_summary}}<tr><td class="l">{{items}}</td><td class="l">{{reason}}</td><td class="l">{{due}}</td></tr>{{/each}}
   </tbody>
