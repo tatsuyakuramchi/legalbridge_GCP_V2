@@ -96,12 +96,19 @@ export interface RoundDraft {
   deductions: string;        // 料率の回の控除
   /** 料率の回の基準価格（税抜）。入れると 売上 ＝ 基準価格 × 個数（数量）。空なら売上をそのまま入れる。 */
   basePrice?: string;
+  /** 時間積算の回の実績時間。入れると金額は 基本＋超過−控除 で出す（画面で見せ、記録でも同じ式）。 */
+  hours?: string;
+  /** 定期払いの回の対象期間。日額の回は日数が金額を決める。 */
+  serviceFrom?: string;
+  serviceTo?: string;
   deliverable: string;
   inspectedOn: string;
   inspectorName: string;
   note: string;
 }
-export const newRoundDraft = (row: { closingOn: string | null; plannedAmount: number | null }, todayIso = today()): RoundDraft => ({
+export const newRoundDraft = (row: { closingOn: string | null; plannedAmount: number | null; serviceFrom?: string | null; serviceTo?: string | null },
+                              todayIso = today()): RoundDraft => ({
+  serviceFrom: row.serviceFrom ?? "", serviceTo: row.serviceTo ?? "", hours: "",
   occurredOn: row.closingOn ?? todayIso, quantity: "1",
   amount: row.plannedAmount != null ? String(row.plannedAmount) : "", deductions: "0",
   deliverable: "", inspectedOn: row.closingOn ?? todayIso, inspectorName: "", note: ""
@@ -133,7 +140,10 @@ export async function saveRoundEvent(
     occurredOn: d.occurredOn, amount: d.amount.trim() ? Math.round(asNum(d.amount)) : null,
     quantity: d.quantity.trim() ? asNum(d.quantity) : null,
     deliverable: d.deliverable.trim() || null, inspectedOn: d.inspectedOn || null,
-    inspectorName: d.inspectorName.trim() || null, note: d.note.trim() || null
+    inspectorName: d.inspectorName.trim() || null, note: d.note.trim() || null,
+    // 時間積算の実績時間と、定期払いの対象期間（入れてあるときだけ。空なら予定の回から継ぐ）。
+    ...(d.hours?.trim() ? { hours: asNum(d.hours), eventType: "service_period" } : {}),
+    ...(d.serviceFrom ? { serviceFrom: d.serviceFrom } : {}), ...(d.serviceTo ? { serviceTo: d.serviceTo } : {})
   });
   return made.eventId;
 }

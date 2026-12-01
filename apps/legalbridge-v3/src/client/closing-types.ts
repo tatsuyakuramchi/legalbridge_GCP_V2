@@ -3,6 +3,14 @@
 export interface Due { on: string | null; source: string; label: string }
 
 export interface PeriodRow {
+  /** 行ごとの算定方式と、その入力に要る値（固定・定期払い・ロイヤリティ・時間積算）。 */
+  calc?: {
+    kind: "fixed" | "periodic" | "royalty" | "time";
+    ratePct: number | null; hoursIncluded: number | null;
+    overageUnitAmount: number | null; shortfallUnitAmount: number | null; periodUnit: string | null;
+  };
+  /** 契約形式（請負・準委任）。決済文書のひな形がこれで決まる。 */
+  contractForm?: string | null;
   scheduleId: number | null;
   conditionId: number;
   conditionNo: string | null;
