@@ -3825,6 +3825,7 @@ export function createRoutes(database: Transactable) {
       sampleQuantity: z.coerce.number().min(0).nullable().optional(),
       unitAmount: z.coerce.number().int().min(0).nullable().optional(),
       grossAmount: z.coerce.number().int().min(0).nullable().optional(),
+      payDueOn: z.string().date().nullable().optional(),
       taxIncluded: z.boolean().nullable().optional(),
       note: z.string().trim().max(1000).nullable().optional()
     }).parse(req.body ?? {});

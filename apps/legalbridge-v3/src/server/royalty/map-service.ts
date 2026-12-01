@@ -48,6 +48,8 @@ export interface MapRow {
   quantity: number | null; unitAmount: number | null; grossAmount: number | null;
   /** 非加算個数（見本など、作者に払わない数）。 */
   sampleQuantity: number | null;
+  /** 作者へ払う期日（入れたもの。235）。 */
+  payDueOn: string | null;
   note: string | null;
   authors: MapRowAuthor[];
   /** 待ちの行：作者の条件ごとの締め（報告なし・保存に使う）。 */
@@ -82,6 +84,8 @@ export interface MapEntryInput {
   quantity?: number | null; unitAmount?: number | null; grossAmount?: number | null;
   /** 非加算個数（見本など）。 */
   sampleQuantity?: number | null;
+  /** 作者へ払う期日（事業部の依頼の「振込期日」）。計算書の支払予定日になる。 */
+  payDueOn?: string | null;
   taxIncluded?: boolean | null;
   note?: string | null;
 }
@@ -93,6 +97,7 @@ export interface AuthorUnbilled {
   outPartyName: string | null;
   occurredOn: string; period: string | null; languages: string[]; regions: string[]; edition: string | null;
   quantity: number | null; unitAmount: number | null; grossAmount: number | null; sampleQuantity: number | null; amount: number;
+  payDueOn: string | null;
 }
 
 const langs = (xs: unknown): string[] =>
@@ -138,16 +143,14 @@ export function mapBlocks(ins: Array<MapIn & { usageType: MapUsage }>, outs: Arr
   return blocks;
 }
 
-/** 実績に版名の列があるか（234 を当てる前の DB でも、版名を入れない記録は通す）。 */
-const editionColumn = new WeakMap<object, boolean>();
-async function hasEditionLabel(q: Queryable): Promise<boolean> {
-  const cached = editionColumn.get(q as object);
-  if (cached !== undefined) return cached;
+/** 実績にその列があるか（234・235 を当てる前の DB でも、その値を入れない記録は通す）。あると分かったら覚える。 */
+const eventColumns = new Set<string>();
+async function hasEventColumn(q: Queryable, column: "edition_label" | "pay_due_on"): Promise<boolean> {
+  if (eventColumns.has(column)) return true;
   const r = await q.query(`SELECT 1 FROM information_schema.columns
-                            WHERE table_schema = current_schema() AND table_name = 'condition_events' AND column_name = 'edition_label'`);
-  const ok = r.rows.length > 0;
-  if (ok) editionColumn.set(q as object, ok);
-  return ok;
+                            WHERE table_schema = current_schema() AND table_name = 'condition_events' AND column_name = $1`, [column]);
+  if (r.rows.length) eventColumns.add(column);
+  return r.rows.length > 0;
 }
 
 export class RoyaltyMapService {
@@ -202,7 +205,8 @@ export class RoyaltyMapService {
       const evRows = series.length ? (await q.query(
         `SELECT e.id, e.condition_id, COALESCE(c.series_id, c.id) AS series, e.usage_type, e.out_condition_id,
                 COALESCE(oc.series_id, oc.id) AS out_series, e.occurred_on, e.period, e.scope_languages, e.scope_regions,
-                to_jsonb(e) ->> 'edition_label' AS edition_label, e.quantity, e.unit_amount, e.sample_quantity,
+                to_jsonb(e) ->> 'edition_label' AS edition_label, to_jsonb(e) ->> 'pay_due_on' AS pay_due_on,
+                e.quantity, e.unit_amount, e.sample_quantity,
                 e.gross_amount, e.amount, e.note, e.work_id, e.schedule_id,
                 CASE WHEN d.status = 'void' THEN NULL ELSE e.document_id END AS document_id,
                 CASE WHEN d.status = 'void' THEN NULL ELSE d.document_no END AS document_no
@@ -235,7 +239,7 @@ export class RoyaltyMapService {
             quantity: num(e.quantity), unitAmount: int(e.unit_amount), grossAmount: int(e.gross_amount), sampleQuantity: num(e.sample_quantity)
           };
           const key = rowKey(base);
-          const row = byKey.get(key) ?? { key, status: "entered" as const, ...base, note: str(e.note), authors: [], schedules: [] };
+          const row = byKey.get(key) ?? { key, status: "entered" as const, ...base, payDueOn: dateStr(e.pay_due_on), note: str(e.note), authors: [], schedules: [] };
           const c = b.ins.find((x) => x.seriesId === Number(e.series));
           row.authors.push({ eventId: Number(e.id), conditionId: Number(e.condition_id), partyName: c?.partyName ?? "",
                              amount: Number(e.amount), documentId: int(e.document_id), documentNo: str(e.document_no) });
@@ -257,7 +261,7 @@ export class RoyaltyMapService {
               if (has) continue;
               rows.push({
                 key: `wait|${due}|${lang}`, status: "waiting", occurredOn: due, period: label, languages: lang ? [lang] : [],
-                regions: [], edition: null, quantity: null, unitAmount: null, grossAmount: null, sampleQuantity: null, note: null, authors: [],
+                regions: [], edition: null, quantity: null, unitAmount: null, grossAmount: null, sampleQuantity: null, payDueOn: null, note: null, authors: [],
                 schedules: sch.filter((s) => dateStr(s.due_on) === due).map((s) => ({ conditionId: Number(s.condition_id), scheduleId: Number(s.id) }))
               });
             }
@@ -303,8 +307,12 @@ export class RoyaltyMapService {
         const period = str(input.period);
         const regions = (input.regions ?? []).map((x) => x.trim()).filter(Boolean);
         const edition = str(input.edition);
-        if (edition && !(await hasEditionLabel(client))) {
+        if (edition && !(await hasEventColumn(client, "edition_label"))) {
           throw new DomainError("CONFLICT", "版名を入れるには、先に infra/v3/234_event_edition_label.sql を流してください");
+        }
+        const payDueOn = str(input.payDueOn);
+        if (payDueOn && !(await hasEventColumn(client, "pay_due_on"))) {
+          throw new DomainError("CONFLICT", "支払期日を入れるには、先に infra/v3/235_event_pay_due_on.sql を流してください");
         }
         const ids: number[] = [];
         for (const c of block.ins) {
@@ -331,6 +339,7 @@ export class RoyaltyMapService {
             scheduleId: sch ? Number(sch.id) : null
           }, actor);
           if (edition) await client.query("UPDATE condition_events SET edition_label = $2 WHERE id = $1", [made.id, edition]);
+          if (payDueOn) await client.query("UPDATE condition_events SET pay_due_on = $2::date WHERE id = $1", [made.id, payDueOn]);
           ids.push(made.id);
         }
         return { eventIds: ids };
@@ -346,7 +355,7 @@ export class RoyaltyMapService {
       const r = (await this.database.query(
         `SELECT e.id, e.condition_id, c.condition_no, COALESCE(e.work_id, c.work_id) AS work_id, w.title AS work_title,
                 e.usage_type, op.name AS out_party, e.occurred_on, e.period, e.scope_languages, e.scope_regions,
-                to_jsonb(e) ->> 'edition_label' AS edition_label,
+                to_jsonb(e) ->> 'edition_label' AS edition_label, to_jsonb(e) ->> 'pay_due_on' AS pay_due_on,
                 e.quantity, e.unit_amount, e.gross_amount, e.sample_quantity, e.amount
            FROM condition_events e
            JOIN conditions c ON c.id = e.condition_id
@@ -366,7 +375,7 @@ export class RoyaltyMapService {
           outPartyName: str(e.out_party), occurredOn: dateStr(e.occurred_on)!, period: str(e.period), languages: langs(e.scope_languages),
           regions: regionsOf(e.scope_regions), edition: str(e.edition_label),
           quantity: num(e.quantity), unitAmount: int(e.unit_amount), grossAmount: int(e.gross_amount),
-          sampleQuantity: num(e.sample_quantity), amount: Number(e.amount)
+          sampleQuantity: num(e.sample_quantity), amount: Number(e.amount), payDueOn: dateStr(e.pay_due_on)
         }))
       };
     } catch (error) { throw translate(error); }

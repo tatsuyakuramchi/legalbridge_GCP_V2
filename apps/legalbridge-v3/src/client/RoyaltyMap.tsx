@@ -19,6 +19,7 @@ interface MapRow {
   key: string; status: "waiting" | "entered" | "issued"; occurredOn: string; period: string | null;
   languages: string[]; regions: string[]; edition: string | null;
   quantity: number | null; unitAmount: number | null; grossAmount: number | null; sampleQuantity: number | null; note: string | null;
+  payDueOn: string | null;
   authors: RowAuthor[]; schedules: Array<{ conditionId: number; scheduleId: number }>;
 }
 interface MapBlock { key: string; usageType: Usage; label: string; timing: "periodic" | "event"; out: MapOut | null; ins: MapIn[]; rows: MapRow[]; languages: string[]; regions: string[] }
@@ -33,6 +34,7 @@ interface Unbilled {
   usageType: string | null; usageLabel: string; outPartyName: string | null; occurredOn: string; period: string | null;
   languages: string[]; regions: string[]; edition: string | null;
   quantity: number | null; unitAmount: number | null; grossAmount: number | null; sampleQuantity: number | null; amount: number;
+  payDueOn: string | null;
 }
 
 const yen = (n: number | null | undefined) => n === null || n === undefined ? "—" : `¥${Math.round(n).toLocaleString("ja-JP")}`;
@@ -70,6 +72,7 @@ interface Draft {
   block: string; occurredOn: string; period: string; scheduleDue: string | null;
   languages: string[]; regionsText: string; edition: string;
   gross: string; quantity: string; unit: string; sample: string; method: "unit" | "amount"; taxIncluded: boolean; note: string;
+  payDueOn: string;
 }
 
 export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument, onOpenFlow }: {
@@ -112,7 +115,7 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
       regionsText: (b.regions ?? []).length === 1 ? b.regions[0]! : "", edition: "",
       gross: "", quantity: "", sample: "", method: "unit",
       unit: String(b.usageType === "oem" ? b.out?.unitAmount ?? b.ins[0]?.unitAmount ?? "" : b.usageType === "in_house" ? b.ins[0]?.unitAmount ?? "" : ""),
-      taxIncluded: false, note: ""
+      taxIncluded: false, note: "", payDueOn: ""
     });
   };
 
@@ -130,6 +133,7 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
         unitAmount: amountMode ? null : numOf(draft.unit),
         sampleQuantity: amountMode ? null : numOf(draft.sample),
         taxIncluded: b.usageType === "in_house" ? null : draft.taxIncluded,
+        payDueOn: draft.payDueOn || null,
         note: draft.note.trim() || null
       });
       setDraft(null); setMsg("入れました"); setTick((t) => t + 1);
@@ -244,8 +248,10 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
                     {b.usageType !== "in_house" && (
                       <label className="row" style={{ gap: 3 }}><input type="checkbox" checked={open.taxIncluded} onChange={(e) => setDraft({ ...open, taxIncluded: e.target.checked })} />税込（割り戻す）</label>
                     )}
+                    <label>支払期日（作者へ）<input type="date" value={open.payDueOn} onChange={(e) => setDraft({ ...open, payDueOn: e.target.value })} /></label>
                     <label style={{ flex: "1 1 200px" }}>メモ<input value={open.note} placeholder="依頼の番号など" onChange={(e) => setDraft({ ...open, note: e.target.value })} /></label>
                   </div>
+                  <span className="faint">支払期日を入れると、計算書の支払予定日になります（空なら締めの支払日、締めも無ければ発生日から：個人は翌月 20 日・法人は翌月末）。</span>
                   <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
                     <span className="faint">試算：{basis === null ? "—" : b.ins.map((c) => `${c.partyName} ${c.ratePct ?? 0}% → ${yen(Math.floor((basis * (c.ratePct ?? 0)) / 100))}`).join("・")}（端数・税込の割戻しは保存のときに計算）</span>
                     <button className="btn btn-sm primary" style={{ marginLeft: "auto" }} disabled={busy} onClick={() => void save(b)}>保存する</button>
@@ -255,7 +261,7 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
               )}
               <div className="tablewrap">
                 <table className="table">
-                  <thead><tr><th style={{ width: 150 }}>いつの分</th><th>版・地域</th><th>入れた値</th><th>作者への許諾料</th><th>状態</th><th>メモ</th></tr></thead>
+                  <thead><tr><th style={{ width: 150 }}>いつの分</th><th>版・地域</th><th>入れた値</th><th>作者への許諾料</th><th>支払期日</th><th>状態</th><th>メモ</th></tr></thead>
                   <tbody>
                     {rows.map((r) => (
                       <tr key={r.key} style={r.status === "waiting" ? { background: "#F3F5F8" } : undefined}>
@@ -263,6 +269,7 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
                         <td>{versionText(r)}</td>
                         <td>{valueOf(b, r)}</td>
                         <td>{r.authors.length ? r.authors.map((a) => <div key={a.eventId}>{a.partyName} <b>{yen(a.amount)}</b></div>) : <span className="faint">—</span>}</td>
+                        <td>{r.payDueOn ?? <span className="faint">—</span>}</td>
                         <td>
                           {r.status === "waiting" && <span className="row" style={{ gap: 6 }}>
                             <button className="btn btn-sm primary" disabled={busy} onClick={() => startDraft(b, r)}>入れる</button>
@@ -277,7 +284,7 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
                         <td className="faint">{r.note ?? ""}</td>
                       </tr>
                     ))}
-                    {!rows.length && <tr><td colSpan={6} className="faint">{hidden ? `計算書済 ${hidden} 行（「計算書済も出す」で表示）` : b.timing === "event" ? "まだ製造の報告はありません" : "待ちの行はありません（締めが無ければ作家の台帳で締めを作る）"}</td></tr>}
+                    {!rows.length && <tr><td colSpan={7} className="faint">{hidden ? `計算書済 ${hidden} 行（「計算書済も出す」で表示）` : b.timing === "event" ? "まだ製造の報告はありません" : "待ちの行はありません（締めが無ければ作家の台帳で締めを作る）"}</td></tr>}
                   </tbody>
                 </table>
               </div>
@@ -326,7 +333,7 @@ export function AuthorUnbilled({ partyId, tick = 0, onCompose }: {
         <table className="table">
           <thead><tr><th><input type="checkbox" aria-label="すべて選ぶ" checked={picked.length === data.rows.length && data.rows.length > 0}
                                  onChange={(e) => setPicked(e.target.checked ? data.rows.map((r) => r.eventId) : [])} /></th>
-            <th>作品</th><th>取引モデル・相手先</th><th>いつの分</th><th>版・地域</th><th className="num">受領額・数量</th><th className="num">許諾料</th></tr></thead>
+            <th>作品</th><th>取引モデル・相手先</th><th>いつの分</th><th>版・地域</th><th className="num">受領額・数量</th><th className="num">許諾料</th><th>支払期日</th></tr></thead>
           <tbody>
             {data.rows.map((r) => (
               <tr key={r.eventId}>
@@ -338,14 +345,21 @@ export function AuthorUnbilled({ partyId, tick = 0, onCompose }: {
                 <td>{versionText(r)}</td>
                 <td className="num">{r.grossAmount !== null ? yen(r.grossAmount) : `${qty(r.quantity)}${r.sampleQuantity ? `（非加算 ${qty(r.sampleQuantity)}）` : ""}`}</td>
                 <td className="num">{yen(r.amount)}</td>
+                <td>{r.payDueOn ?? <span className="faint">—</span>}</td>
               </tr>
             ))}
-            {!data.rows.length && <tr><td colSpan={7} className="faint">未計算の行はありません</td></tr>}
+            {!data.rows.length && <tr><td colSpan={8} className="faint">未計算の行はありません</td></tr>}
           </tbody>
         </table>
       </div>
       <div className="panel-bd row" style={{ gap: 8 }}>
         <span>選んだ {chosen.length} 行・許諾料 <b>{yen(total)}</b></span>
+        {(() => {
+          const dues = [...new Set(chosen.map((r) => r.payDueOn).filter(Boolean))].sort();
+          return dues.length > 1
+            ? <span className="warn">支払期日が {dues.join("・")} に分かれています（1 枚にすると遅い方の {dues[dues.length - 1]} が支払予定日）</span>
+            : dues.length === 1 ? <span className="faint">支払予定日 {dues[0]}</span> : null;
+        })()}
         <button className="btn primary" style={{ marginLeft: "auto" }} disabled={!chosen.length || !onCompose}
                 onClick={() => onCompose?.([...new Set(chosen.map((r) => r.conditionId))], chosen.map((r) => r.eventId), "royalty_statement")}>
           選んだ行で計算書を作る（文書の画面へ）</button>
