@@ -148,10 +148,10 @@ test("r7 の本文：1 ページ目は帯と支払情報と署名、2 ページ�
   // 2 ページ目：未定の欄・要約・通知特約
   assert.match(html, /<span class="r7-open">未定<\/span><span class="r7-why">（テストプレイの結果で決まるため／2027年8月31日まで。見込み 1〜2面）<\/span>/);
   assert.match(html, /■ 定まっていない欄（明細から集めた要約）/);
-  assert.match(html, /<td class="h" colspan="2">通知特約<\/td>/);
-  assert.ok(html.indexOf("定まっていない欄（明細から集めた要約）") < html.indexOf("通知特約</td>"), "通知特約は要約の下");
+  assert.match(html, /<p class="section-mark">■ 通知特約<\/p>/);
+  assert.ok(html.indexOf("定まっていない欄（明細から集めた要約）") < html.indexOf("■ 通知特約</p>"), "通知特約は要約の下");
   // 1 ページ目に通知特約の ※ は出さない
-  assert.ok(html.indexOf("通知特約</td>") > html.indexOf('class="page-break"'));
+  assert.ok(html.indexOf("■ 通知特約</p>") > html.indexOf('class="page-break"'));
 });
 
 test("r7 の本文：未定が無ければ暫定版の札・宣言・要約は出ない", () => {
@@ -314,8 +314,8 @@ test("r7：補充は署名欄の代わりに交付の記録、約款を付けな
   assert.match(chg, /■ 変更内容の承諾/);
   assert.match(chg, /本変更は、受注者が本書面に署名した時に成立します/);
   assert.match(chg, /変わる欄[\s\S]*¥ 150,000[\s\S]*¥ 180,000/);
-  assert.doesNotMatch(chg, /colspan="3">担当者（通知先）/, "担当者が変わらない変更の書面にはカードを出さない");
-  assert.match(sup, /colspan="3">担当者（通知先）/, "補充の書面には変わらなくても出す");
+  assert.doesNotMatch(chg, /■ 担当者（通知先）/, "担当者が変わらない変更の書面にはカードを出さない");
+  assert.match(sup, /■ 担当者（通知先）/, "補充の書面には変わらなくても出す");
   const sheet = buildPoSheet(items, { payDay: "末日", revision: revision("change") });
   assert.deepEqual(sheet.lines.map((l) => l.no), ["No.1"], "明細は変わる品目だけ");
 });

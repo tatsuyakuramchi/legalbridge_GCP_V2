@@ -63,8 +63,7 @@
   .r7-tanto { margin-top: 4px; padding-top: 3px; border-top: 1px solid #d9d9d9; font-size: 8.5pt; line-height: 1.5; }
   /* 住所は 2 行分の高さを常に取る（長い住所で署名欄の位置が動かないように）。登録番号・代表者は次の行。 */
   .r7-addr { font-size: 8pt; color: #444; line-height: 1.45; height: 2.9em; overflow: hidden; }
-  table.r7-notice { width: 100%; border-collapse: collapse; margin-top: 8px; border: 1.5px solid #222; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
-  table.r7-notice td.h { background: #222; color: #fff; font-weight: 700; padding: 3px 8px; }
+  table.r7-notice { width: 100%; border-collapse: collapse; margin-top: 0; border: 1px solid #d9d9d9; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
   table.r7-notice th { width: 20%; background: #f4f4f2; border-top: 1px solid #d9d9d9; padding: 3px 8px; text-align: left; font-weight: 600; }
   table.r7-notice td { border-top: 1px solid #d9d9d9; padding: 3px 8px; }
   p.r7-subject { font-size: 9pt; margin: 6px 0 0; }
@@ -72,11 +71,9 @@
   table.r7-decl { width: 100%; border-collapse: collapse; margin-top: 6px; }
   table.r7-decl td { border: 0; border-left: 3px solid #222; background: #f6f6f4; padding: 5px 8px; font-size: 8.5pt; }
 
-  table.r7-band { width: 100%; border-collapse: collapse; margin-top: 6px; border: 1.5px solid #222; font-size: 9pt; }
-  table.r7-band td.h { background: #222; color: #fff; font-weight: 700; padding: 3px 8px; font-size: 9pt; }
-  table.r7-band td.h span { font-weight: 400; font-size: 8pt; }
-  table.r7-band th { width: 24%; background: #f4f4f2; border: 1px solid #d9d9d9; border-left: 0; padding: 4px 8px; text-align: left; font-weight: 600; vertical-align: top; }
-  table.r7-band td { border: 1px solid #d9d9d9; border-right: 0; padding: 4px 8px; vertical-align: top; }
+  table.r7-band { width: 100%; border-collapse: collapse; margin-top: 0; border: 1px solid #d9d9d9; font-size: 9pt; }
+  table.r7-band th { width: 24%; background: #f4f4f2; border: 1px solid #d9d9d9; padding: 4px 8px; text-align: left; font-weight: 600; vertical-align: top; }
+  table.r7-band td { border: 1px solid #d9d9d9; padding: 4px 8px; vertical-align: top; }
   table.r7-kv th { width: 24%; }
   table.r7-pay tr.two td { height: 9mm; }
 
@@ -99,7 +96,7 @@
   /* 対価の型の札（単価×数量・定額定期・業績連動） */
   .r7-ptag { display: inline-block; font-size: 7pt; font-weight: 700; border: 1px solid #555; border-radius: 2px; padding: 0 3px; margin-right: 4px; vertical-align: 1px; white-space: nowrap; }
   /* 利用許諾条件のカード */
-  table.r7-lic { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 5px; border: 1.5px solid #222; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
+  table.r7-lic { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 5px; border: 1px solid #d9d9d9; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
   table.r7-lic col.k { width: 14%; }
   table.r7-lic col.v { width: 36%; }
   table.r7-lic tr.lh td { background: #f1f1f1; border-bottom: 1px solid #cfcfcf; padding: 4px 7px; font-size: 9pt; }
@@ -115,10 +112,11 @@
   .r7-mk-chg { background: #dbe7f7; color: #1e3f6b; }
 
 /* 補充・変更の書面（1 ページ目の表） */
-table.r7-rev { width: 100%; border-collapse: collapse; margin-top: 6px; border: 1px solid #222; font-size: 8.5pt; }
-table.r7-rev td.h { background: #222; color: #fff; font-weight: 700; padding: 3px 8px; }
-table.r7-rev td.h span { font-weight: 400; font-size: 8pt; }
+table.r7-rev { width: 100%; border-collapse: collapse; margin-top: 0; border: 1px solid #d9d9d9; font-size: 8.5pt; }
 table.r7-rev tr.cols th { background: #f4f4f2; font-weight: 600; text-align: left; padding: 2px 6px; border-top: 1px solid #d9d9d9; }
 table.r7-rev th { width: 22%; background: #f4f4f2; text-align: left; font-weight: 600; padding: 3px 6px; border-top: 1px solid #d9d9d9; vertical-align: top; }
 table.r7-rev td { padding: 3px 6px; border-top: 1px solid #d9d9d9; vertical-align: top; }
 table.r7-rev td.old { color: #666; text-decoration: line-through; }
+
+/* 見出しはどの節も「■ 見出し」（p.section-mark）にそろえる。帯の注記は見出しの後ろに小さく。 */
+p.section-mark span.sm-note { font-size: 8pt; font-weight: 400; letter-spacing: 0; color: #555; }

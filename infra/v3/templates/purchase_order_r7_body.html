@@ -17,8 +17,8 @@
   {{#if cost_text}}<tr><th>費用の扱い</th><td style="white-space:pre-line;">{{cost_text}}</td></tr>{{/if}}
 </table>
 {{#if changes.length}}
+<p class="section-mark">■ 変わる欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="4">変わる欄</td></tr>
   <tr class="cols"><th>品目</th><th>欄</th><th>変更前</th><th>変更後</th></tr>
   {{#each changes}}<tr><td>{{item}}</td><td>{{label}}</td><td class="old">{{old}}</td><td style="white-space:pre-line;">{{now}}</td></tr>{{/each}}
 </table>
@@ -27,27 +27,27 @@
 {{#if removed.length}}<p class="r7-sm">取りやめる品目：{{#each removed}}{{this}}{{#unless @last}}、{{/unless}}{{/each}}</p>{{/if}}
 {{/if}}
 {{#if (or (eq kind "supplement") contacts_changed)}}
+<p class="section-mark">■ 担当者（通知先）{{#if contacts_changed}}<span class="sm-note">　変更があります（本書面の交付の日から）</span>{{/if}}</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="3">担当者（通知先）{{#if contacts_changed}}<span>　変更があります（本書面の交付の日から）</span>{{/if}}</td></tr>
   {{#each contacts}}<tr><th>{{label}}</th><td colspan="2">{{#if changed}}<span class="r7-old">{{#if before}}{{before}}{{else}}（なし）{{/if}}</span> → {{#if after}}{{after}}{{else}}（なし）{{/if}}<span class="r7-mk r7-mk-chg">変更</span>{{else}}{{after}}{{/if}}</td></tr>{{/each}}
 </table>
 {{/if}}
 {{#if defined.length}}
+<p class="section-mark">■ 定めた欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="4">定めた欄</td></tr>
   <tr class="cols"><th>品目</th><th>欄</th><th>定めた内容</th><th>確定の根拠</th></tr>
   {{#each defined}}<tr><td>{{item}}</td><td>{{label}}</td><td style="white-space:pre-line;">{{value}}</td><td>{{basis}}</td></tr>{{/each}}
 </table>
 {{/if}}
 {{#if extended.length}}
+<p class="section-mark">■ 予定日を延ばした欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="4">予定日を延ばした欄</td></tr>
   <tr class="cols"><th>品目</th><th>欄</th><th>予定日</th><th>理由</th></tr>
   {{#each extended}}<tr><td>{{item}}</td><td>{{label}}</td><td><span class="r7-old">{{formatDate from}}</span> → {{formatDate to}}</td><td>{{reason}}</td></tr>{{/each}}
 </table>
 {{/if}}
+<p class="section-mark">■ なお定まっていない欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="4">なお定まっていない欄</td></tr>
   {{#if still_open.length}}
   <tr class="cols"><th>品目</th><th>欄</th><th>理由</th><th>予定日</th></tr>
   {{#each still_open}}<tr><td>{{item}}</td><td>{{label}}</td><td>{{reason}}</td><td>{{formatDate due}}まで</td></tr>{{/each}}
@@ -112,8 +112,8 @@
 </table>
 
 <!-- ===== 共通の条件（全品目に適用する原則） ===== -->
+<p class="section-mark">■ 共通の条件<span class="sm-note">　明細で別に定めた品目を除き、全品目に適用</span></p>
 <table class="r7-band" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="2">共通の条件<span>　明細で別に定めた品目を除き、全品目に適用</span></td></tr>
   <tr><th>検査</th><td>{{po7.inspection_rule}}</td></tr>
   <tr><th>完成の条件</th><td><strong>請負</strong>：成果物を納品し、発注者の担当者が校了（確認）を通知した時に完成・受領（納期に発注者の管理下にあるものは、その日に受領）<br><strong>役務提供（準委任）</strong>：役務の提供を終えた時に受領</td></tr>
   <tr><th>支払方法</th><td>{{#each po7.pay_lines}}{{#if tag}}<span class="r7-ptag">{{tag}}</span>{{/if}}{{text}}<br>{{/each}}<span class="r7-sm">いずれも受注者の指定口座へ振込（振込手数料は{{#if TRANSFER_FEE_PAYER}}{{TRANSFER_FEE_PAYER}}{{else}}発注者{{/if}}負担）</span></td></tr>
@@ -246,8 +246,8 @@
 
 {{#if po7.has_notice_terms}}
 <!-- ===== 通知特約（通知先の追加、外部ディレクター・CC などの取り決め） ===== -->
+<p class="section-mark">■ 通知特約</p>
 <table class="r7-notice" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="2">通知特約</td></tr>
   {{#each po7.notice_contacts}}<tr><th>{{label}}</th><td>{{name}}{{#if contact}}　{{contact}}{{/if}}</td></tr>{{/each}}
   {{#if po7.notice_note}}<tr><td colspan="2" style="white-space:pre-line;">{{po7.notice_note}}</td></tr>{{/if}}
 </table>
@@ -255,8 +255,8 @@
 
 {{#if SPECIAL_TERMS}}
 <!-- ===== 本件業務の特約（作成フォームで定型文を選ぶか、自由に書く） ===== -->
+<p class="section-mark">■ 本件業務の特約</p>
 <table class="r7-notice r7-special" cellspacing="0" cellpadding="0">
-  <tr><td class="h">本件業務の特約</td></tr>
   <tr><td style="white-space:pre-wrap;">{{SPECIAL_TERMS}}</td></tr>
 </table>
 {{/if}}

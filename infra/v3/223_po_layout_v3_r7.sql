@@ -113,8 +113,7 @@ DECLARE
   .r7-tanto { margin-top: 4px; padding-top: 3px; border-top: 1px solid #d9d9d9; font-size: 8.5pt; line-height: 1.5; }
   /* 住所は 2 行分の高さを常に取る（長い住所で署名欄の位置が動かないように）。登録番号・代表者は次の行。 */
   .r7-addr { font-size: 8pt; color: #444; line-height: 1.45; height: 2.9em; overflow: hidden; }
-  table.r7-notice { width: 100%; border-collapse: collapse; margin-top: 8px; border: 1.5px solid #222; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
-  table.r7-notice td.h { background: #222; color: #fff; font-weight: 700; padding: 3px 8px; }
+  table.r7-notice { width: 100%; border-collapse: collapse; margin-top: 0; border: 1px solid #d9d9d9; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
   table.r7-notice th { width: 20%; background: #f4f4f2; border-top: 1px solid #d9d9d9; padding: 3px 8px; text-align: left; font-weight: 600; }
   table.r7-notice td { border-top: 1px solid #d9d9d9; padding: 3px 8px; }
   p.r7-subject { font-size: 9pt; margin: 6px 0 0; }
@@ -122,11 +121,9 @@ DECLARE
   table.r7-decl { width: 100%; border-collapse: collapse; margin-top: 6px; }
   table.r7-decl td { border: 0; border-left: 3px solid #222; background: #f6f6f4; padding: 5px 8px; font-size: 8.5pt; }
 
-  table.r7-band { width: 100%; border-collapse: collapse; margin-top: 6px; border: 1.5px solid #222; font-size: 9pt; }
-  table.r7-band td.h { background: #222; color: #fff; font-weight: 700; padding: 3px 8px; font-size: 9pt; }
-  table.r7-band td.h span { font-weight: 400; font-size: 8pt; }
-  table.r7-band th { width: 24%; background: #f4f4f2; border: 1px solid #d9d9d9; border-left: 0; padding: 4px 8px; text-align: left; font-weight: 600; vertical-align: top; }
-  table.r7-band td { border: 1px solid #d9d9d9; border-right: 0; padding: 4px 8px; vertical-align: top; }
+  table.r7-band { width: 100%; border-collapse: collapse; margin-top: 0; border: 1px solid #d9d9d9; font-size: 9pt; }
+  table.r7-band th { width: 24%; background: #f4f4f2; border: 1px solid #d9d9d9; padding: 4px 8px; text-align: left; font-weight: 600; vertical-align: top; }
+  table.r7-band td { border: 1px solid #d9d9d9; padding: 4px 8px; vertical-align: top; }
   table.r7-kv th { width: 24%; }
   table.r7-pay tr.two td { height: 9mm; }
 
@@ -149,7 +146,7 @@ DECLARE
   /* 対価の型の札（単価×数量・定額定期・業績連動） */
   .r7-ptag { display: inline-block; font-size: 7pt; font-weight: 700; border: 1px solid #555; border-radius: 2px; padding: 0 3px; margin-right: 4px; vertical-align: 1px; white-space: nowrap; }
   /* 利用許諾条件のカード */
-  table.r7-lic { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 5px; border: 1.5px solid #222; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
+  table.r7-lic { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 5px; border: 1px solid #d9d9d9; font-size: 8.5pt; page-break-inside: avoid; break-inside: avoid-page; }
   table.r7-lic col.k { width: 14%; }
   table.r7-lic col.v { width: 36%; }
   table.r7-lic tr.lh td { background: #f1f1f1; border-bottom: 1px solid #cfcfcf; padding: 4px 7px; font-size: 9pt; }
@@ -165,13 +162,14 @@ DECLARE
   .r7-mk-chg { background: #dbe7f7; color: #1e3f6b; }
 
 /* 補充・変更の書面（1 ページ目の表） */
-table.r7-rev { width: 100%; border-collapse: collapse; margin-top: 6px; border: 1px solid #222; font-size: 8.5pt; }
-table.r7-rev td.h { background: #222; color: #fff; font-weight: 700; padding: 3px 8px; }
-table.r7-rev td.h span { font-weight: 400; font-size: 8pt; }
+table.r7-rev { width: 100%; border-collapse: collapse; margin-top: 0; border: 1px solid #d9d9d9; font-size: 8.5pt; }
 table.r7-rev tr.cols th { background: #f4f4f2; font-weight: 600; text-align: left; padding: 2px 6px; border-top: 1px solid #d9d9d9; }
 table.r7-rev th { width: 22%; background: #f4f4f2; text-align: left; font-weight: 600; padding: 3px 6px; border-top: 1px solid #d9d9d9; vertical-align: top; }
 table.r7-rev td { padding: 3px 6px; border-top: 1px solid #d9d9d9; vertical-align: top; }
 table.r7-rev td.old { color: #666; text-decoration: line-through; }
+
+/* 見出しはどの節も「■ 見出し」（p.section-mark）にそろえる。帯の注記は見出しの後ろに小さく。 */
+p.section-mark span.sm-note { font-size: 8pt; font-weight: 400; letter-spacing: 0; color: #555; }
 $q$;
   new_body constant text := $q$<body data-layout="po-v3-2026-12r7">
 {{!-- 発注書 r7（docs/v3-outsourcing-orders.md §6.1・§14）。
@@ -192,8 +190,8 @@ $q$;
   {{#if cost_text}}<tr><th>費用の扱い</th><td style="white-space:pre-line;">{{cost_text}}</td></tr>{{/if}}
 </table>
 {{#if changes.length}}
+<p class="section-mark">■ 変わる欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="4">変わる欄</td></tr>
   <tr class="cols"><th>品目</th><th>欄</th><th>変更前</th><th>変更後</th></tr>
   {{#each changes}}<tr><td>{{item}}</td><td>{{label}}</td><td class="old">{{old}}</td><td style="white-space:pre-line;">{{now}}</td></tr>{{/each}}
 </table>
@@ -202,27 +200,27 @@ $q$;
 {{#if removed.length}}<p class="r7-sm">取りやめる品目：{{#each removed}}{{this}}{{#unless @last}}、{{/unless}}{{/each}}</p>{{/if}}
 {{/if}}
 {{#if (or (eq kind "supplement") contacts_changed)}}
+<p class="section-mark">■ 担当者（通知先）{{#if contacts_changed}}<span class="sm-note">　変更があります（本書面の交付の日から）</span>{{/if}}</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="3">担当者（通知先）{{#if contacts_changed}}<span>　変更があります（本書面の交付の日から）</span>{{/if}}</td></tr>
   {{#each contacts}}<tr><th>{{label}}</th><td colspan="2">{{#if changed}}<span class="r7-old">{{#if before}}{{before}}{{else}}（なし）{{/if}}</span> → {{#if after}}{{after}}{{else}}（なし）{{/if}}<span class="r7-mk r7-mk-chg">変更</span>{{else}}{{after}}{{/if}}</td></tr>{{/each}}
 </table>
 {{/if}}
 {{#if defined.length}}
+<p class="section-mark">■ 定めた欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="4">定めた欄</td></tr>
   <tr class="cols"><th>品目</th><th>欄</th><th>定めた内容</th><th>確定の根拠</th></tr>
   {{#each defined}}<tr><td>{{item}}</td><td>{{label}}</td><td style="white-space:pre-line;">{{value}}</td><td>{{basis}}</td></tr>{{/each}}
 </table>
 {{/if}}
 {{#if extended.length}}
+<p class="section-mark">■ 予定日を延ばした欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="4">予定日を延ばした欄</td></tr>
   <tr class="cols"><th>品目</th><th>欄</th><th>予定日</th><th>理由</th></tr>
   {{#each extended}}<tr><td>{{item}}</td><td>{{label}}</td><td><span class="r7-old">{{formatDate from}}</span> → {{formatDate to}}</td><td>{{reason}}</td></tr>{{/each}}
 </table>
 {{/if}}
+<p class="section-mark">■ なお定まっていない欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="4">なお定まっていない欄</td></tr>
   {{#if still_open.length}}
   <tr class="cols"><th>品目</th><th>欄</th><th>理由</th><th>予定日</th></tr>
   {{#each still_open}}<tr><td>{{item}}</td><td>{{label}}</td><td>{{reason}}</td><td>{{formatDate due}}まで</td></tr>{{/each}}
@@ -287,8 +285,8 @@ $q$;
 </table>
 
 <!-- ===== 共通の条件（全品目に適用する原則） ===== -->
+<p class="section-mark">■ 共通の条件<span class="sm-note">　明細で別に定めた品目を除き、全品目に適用</span></p>
 <table class="r7-band" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="2">共通の条件<span>　明細で別に定めた品目を除き、全品目に適用</span></td></tr>
   <tr><th>検査</th><td>{{po7.inspection_rule}}</td></tr>
   <tr><th>完成の条件</th><td><strong>請負</strong>：成果物を納品し、発注者の担当者が校了（確認）を通知した時に完成・受領（納期に発注者の管理下にあるものは、その日に受領）<br><strong>役務提供（準委任）</strong>：役務の提供を終えた時に受領</td></tr>
   <tr><th>支払方法</th><td>{{#each po7.pay_lines}}{{#if tag}}<span class="r7-ptag">{{tag}}</span>{{/if}}{{text}}<br>{{/each}}<span class="r7-sm">いずれも受注者の指定口座へ振込（振込手数料は{{#if TRANSFER_FEE_PAYER}}{{TRANSFER_FEE_PAYER}}{{else}}発注者{{/if}}負担）</span></td></tr>
@@ -421,8 +419,8 @@ $q$;
 
 {{#if po7.has_notice_terms}}
 <!-- ===== 通知特約（通知先の追加、外部ディレクター・CC などの取り決め） ===== -->
+<p class="section-mark">■ 通知特約</p>
 <table class="r7-notice" cellspacing="0" cellpadding="0">
-  <tr><td class="h" colspan="2">通知特約</td></tr>
   {{#each po7.notice_contacts}}<tr><th>{{label}}</th><td>{{name}}{{#if contact}}　{{contact}}{{/if}}</td></tr>{{/each}}
   {{#if po7.notice_note}}<tr><td colspan="2" style="white-space:pre-line;">{{po7.notice_note}}</td></tr>{{/if}}
 </table>
@@ -430,8 +428,8 @@ $q$;
 
 {{#if SPECIAL_TERMS}}
 <!-- ===== 本件業務の特約（作成フォームで定型文を選ぶか、自由に書く） ===== -->
+<p class="section-mark">■ 本件業務の特約</p>
 <table class="r7-notice r7-special" cellspacing="0" cellpadding="0">
-  <tr><td class="h">本件業務の特約</td></tr>
   <tr><td style="white-space:pre-wrap;">{{SPECIAL_TERMS}}</td></tr>
 </table>
 {{/if}}
