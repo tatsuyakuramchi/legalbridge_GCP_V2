@@ -152,6 +152,7 @@ import { pageFitMessage } from "./documents/page-fit-core.js";
 import { bizLink } from "./orders/biz-page.js";
 import { OrderAlertJob } from "./jobs/order-alert.js";
 import { NotificationService } from "./notifications/service.js";
+import { GoogleSheetsReader, parseSaleLedgerSettings, SALE_LEDGER_KEY, SaleLedgerSync } from "./integrations/sale-ledger.js";
 import { ORDER_ALERT_KEY, parseOrderAlertSettings, withLegalCcList } from "./ops/order-alert-settings.js";
 import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
 import { PayDocsService } from "./paydocs/service.js";
@@ -616,6 +617,12 @@ export function createRoutes(database: Transactable) {
     const b = z.object({ reason: z.string().trim().max(500).optional().nullable() }).parse(req.body ?? {});
     res.json(await orders.dismissMailCandidate(orderId(req), z.coerce.number().int().positive().parse(req.params.cid), b.reason ?? null, actor(res)));
   }));
+  // 売買基本契約の台帳（GAS のスプレッドシート）を契約の台帳に取り込む（integrations/sale-ledger.ts）。
+  // 定期実行は /internal/jobs/sale-ledger-sync。試しに見るは書かない。
+  router.get("/jobs/sale-ledger-sync/preview", requireRole("admin", "legal"),
+    asyncRoute(async (_req, res) => { res.json(await saleLedger(database).run({ preview: true })); }));
+  router.post("/jobs/sale-ledger-sync", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (_req, res) => { res.json(await saleLedger(database).run({ actor: actor(res) })); }));
   // 発注台帳のアラート（jobs/order-alert.ts）。定期実行は /internal/jobs/order-alert（平日朝）。
   router.post("/jobs/order-alert", requireRole("admin"),
     asyncRoute(async (_req, res) => { res.json(await orderAlerts(database, dispatch).run()); }));
@@ -6081,6 +6088,12 @@ export function createRoutes(database: Transactable) {
         if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
         value = parsed.value;
       }
+      // 売買基本契約の台帳（GAS のスプレッドシート）。URL を貼られても ID に直す。
+      if (key === SALE_LEDGER_KEY) {
+        const parsed = parseSaleLedgerSettings(input.value);
+        if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
+        value = parsed.value;
+      }
       // 発注台帳のアラートも形を確かめる（宛先のメール・Slack のチャンネル ID）。
       if (key === ORDER_ALERT_KEY) {
         const parsed = parseOrderAlertSettings(input.value);
@@ -7052,6 +7065,11 @@ function orderAlerts(database: Transactable, dispatch: ReturnType<typeof buildDi
   });
 }
 
+/** 売買基本契約の台帳の取り込みを組む。認証は Drive と同じ（鍵ファイル → 実行用のサービスアカウント）。 */
+function saleLedger(database: Transactable) {
+  return new SaleLedgerSync(database, new GoogleSheetsReader(config.driveKeyFilePath));
+}
+
 /** 納期アラートを組む。画面の経路と /internal で同じものを使う。 */
 function deliveryAlerts(database: Transactable, dispatch: ReturnType<typeof buildDispatch>) {
   return new DeliveryAlertJob({
@@ -7147,6 +7165,8 @@ export function createWebhookRouter(database: Transactable) {
     "order-deemed-receipt": () => new OrdersService(database, pdfServicesFor(database).issues).deemReceipts(null, "job:order-deemed-receipt"),
     // 発注台帳のアラート（みなし受領を確かめてから知らせる）。平日朝に流す。
     "order-alert": () => orderAlerts(database, dispatch).run(),
+    // 売買基本契約の台帳（GAS のスプレッドシート）を契約の台帳に取り込む。毎朝。
+    "sale-ledger-sync": () => saleLedger(database).run(),
     "flow-notice": () => flowNoticeJob(database, dispatch,
       new MatterCommunicationService(database, dispatch), new MatterLinkService(database), intakeRequests).run(),
     "backlog-pull": (body) => new BacklogPullJob(database, buildBacklogReader(), () => ({
