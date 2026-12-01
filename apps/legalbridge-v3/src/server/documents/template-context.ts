@@ -490,6 +490,11 @@ export function deliveryLinesFrom(context: Ctx): Row[] {
         // 「2026/05/15〜2031/05/14」と期間で刷られ、納品日が読めなかった。
         term_start: serviceRow ? (event.serviceFrom ?? (condition.termStart && condition.termEnd ? condition.termStart : null)) : null,
         term_end: serviceRow ? (event.serviceTo ?? (condition.termStart && condition.termEnd ? condition.termEnd : null)) : null,
+        // 定期払いの単位と、その回の区間（根拠の行「日額 × 日数」「◯〜◯ の分」に出す：calc-basis.ts）。
+        // term_start は成果物の行では出さない（納品日を出す）ので、区間は別に持つ。
+        period_unit: condition.periodUnit ?? null,
+        period_from: event.serviceFrom ?? null,
+        period_to: event.serviceTo ?? null,
         delivery_date: event.occurredOn ?? null,
         inspection_date: event.inspectedOn ?? event.occurredOn ?? null,
         // 行を作ったときの実績の日付（A-119）。保存した行の日付がこれと同じなら人は触っていないので、

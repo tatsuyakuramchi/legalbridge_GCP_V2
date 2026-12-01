@@ -44,3 +44,13 @@ test("根拠の行：ロイヤリティは 基準価格 × 個数 × 料率。�
     "インセンティブ報酬　（売上 ¥4,200,000 − 控除 ¥200,000）× 料率 5%");
   assert.equal(calcBasisText({ calc_method: "ROYALTY", rate_pct: 5 }), "料率 5%", "数字が無ければ料率だけ");
 });
+
+test("根拠の行：定期払いの単位。日額 × 暦の日数、任意の区間、半期", () => {
+  const p = { calc_method: "SUBSCRIPTION", period_from: "2026-12-01", period_to: "2026-12-20" };
+  assert.equal(calcBasisText({ ...p, period_unit: "day", amount_ex_tax: 600000 }), "日額 ¥30,000 × 20日（2026/12/1〜12/20）");
+  assert.equal(calcBasisText({ ...p, period_unit: "day", amount_ex_tax: 600001 }), "20日分 ¥600,001（2026/12/1〜12/20）", "手で直した額は日額にしない");
+  assert.equal(calcBasisText({ calc_method: "FIXED", trigger_kind: "periodic", period_unit: "range", period_from: "2026-12-01", period_to: "2027-01-15", amount_ex_tax: 200000 }),
+    "定額 ¥200,000（2026/12/1〜2027/1/15 の分）");
+  assert.equal(calcBasisText({ ...p, period_unit: "half_year", period_to: "2027-05-31", amount_ex_tax: 900000 }), "定額 ¥900,000（半期 1回分・2026/12/1〜2027/5/31）");
+  assert.equal(calcBasisText({ ...p, amount_ex_tax: 35000 }), "定額 ¥35,000（1回分）", "単位が無ければ今までどおり");
+});

@@ -33,6 +33,16 @@ const yen = (n: number): string => `¥${Math.round(n).toLocaleString("ja-JP")}`;
 /** 数量。小数は 4 桁まで。 */
 const qty = (n: number): string => n.toLocaleString("ja-JP", { maximumFractionDigits: 4 });
 
+/** 区間（両端を含む暦の日数と「2026/12/1〜12/20」の形）。日付が 2 つとも読めなければ null。 */
+function spanOf(from: unknown, to: unknown): { days: number; label: string } | null {
+  const a = text(from).slice(0, 10), b = text(to).slice(0, 10);
+  const ta = Date.parse(`${a}T00:00:00Z`), tb = Date.parse(`${b}T00:00:00Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b) || !(tb >= ta)) return null;
+  const ymd = (s: string) => s.split("-").map(Number);
+  const [y1, m1, d1] = ymd(a), [y2, m2, d2] = ymd(b);
+  return { days: Math.round((tb - ta) / 86400000) + 1, label: `${y1}/${m1}/${d1}〜${y2 === y1 ? "" : `${y2}/`}${m2}/${d2}` };
+}
+
 /** 行の算定方式。時間精算で分けた行（sc_role）→ 料率 → 定期（計算方式か、定期の回・畳んだ行）→ 固定。 */
 export function calcKindOf(line: Row): CalcKind {
   if (text(line.sc_role)) return "time";
@@ -77,7 +87,17 @@ export function calcBasisText(line: Row, kind: CalcKind = calcKindOf(line)): str
       return `1回あたり ${yen(each)} × 全${times}回${interval ? `（${interval}）` : ""}`;
     }
     const amount = numOf(line.inspected_amount_ex_tax) ?? numOf(line.amount_ex_tax);
-    return amount !== null ? `定額 ${yen(amount)}（1回分）` : "";
+    if (amount === null) return "";
+    const unitOf = text(line.period_unit);
+    const span = spanOf(line.period_from, line.period_to);
+    if (unitOf === "day" && span) {
+      // 日額 × 暦の日数。割り切れない（回の額を手で直した）ときは日額を出さない。
+      const daily = amount / span.days;
+      return Number.isInteger(daily) ? `日額 ${yen(daily)} × ${span.days}日（${span.label}）` : `${span.days}日分 ${yen(amount)}（${span.label}）`;
+    }
+    if (unitOf === "range" && span) return `定額 ${yen(amount)}（${span.label} の分）`;
+    if (unitOf === "half_year") return `定額 ${yen(amount)}（半期 1回分${span ? `・${span.label}` : ""}）`;
+    return `定額 ${yen(amount)}（1回分）`;
   }
   // 固定：単価と数量が両方あるときだけ式にする。定額だけの行と、数量 1 の行（式にしても金額と同じ）は名前だけ。
   if (unit !== null && unit !== 0 && count !== null && count !== 0 && count !== 1) return `単価 ${yen(unit)} × 数量 ${qty(count)}`;
