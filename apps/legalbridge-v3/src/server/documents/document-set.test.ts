@@ -86,3 +86,18 @@ test("相手先の違う条件、IN と OUT の混在は断る", async () => {
   await assert.rejects(() => issueDocumentSet(harness({ condRows: [conds()[0], { ...conds()[1], counterparty_id: 6 }] }).deps, input, "x"), /相手先の違う/);
   await assert.rejects(() => issueDocumentSet(harness({ condRows: [conds()[0], { ...conds()[1], direction: "out" }] }).deps, input, "x"), /IN と OUT/);
 });
+
+test("発注書（国内）の段は下書きを作らず、発注台帳を作って第 1 版を発行する（基本契約・手入力も渡す）", async () => {
+  const h = harness();
+  const orders: Array<Record<string, unknown>> = [];
+  h.deps.issueOrder = async (x) => { orders.push(x); return { id: 901, documentNo: "ARC-PO-2026-0101" }; };
+  const r = await issueDocumentSet(h.deps, {
+    domain: "service", counterpartyId: 5, matterId: 9, master: null,
+    docs: [{ templateKey: "purchase_order", conditionIds: [1, 2], manualInputs: { SPECIAL_TERMS: "特約" }, role: "main" }]
+  }, "legal@example.test");
+  assert.equal(r.error, undefined);
+  assert.deepEqual(r.documents, [{ role: "main", templateKey: "purchase_order", id: 901, documentNo: "ARC-PO-2026-0101" }]);
+  assert.equal(h.calls.filter((c) => c.startsWith("draft:")).length, 0, "発注書の下書きは作らない");
+  assert.deepEqual(orders[0].conditionIds, [1, 2]);
+  assert.deepEqual(orders[0].manualInputs, { SPECIAL_TERMS: "特約" });
+});

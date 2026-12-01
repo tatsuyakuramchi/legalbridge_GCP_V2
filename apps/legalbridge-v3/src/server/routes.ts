@@ -492,6 +492,14 @@ export function createRoutes(database: Transactable) {
     }).parse(req.body ?? {});
     res.status(201).json(await orders.create(b, actor(res)));
   }));
+  // 条件から台帳を作る（「発注書を作る」の入口。相手先ごとに 1 冊）。
+  router.post("/orders/from-conditions", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(200),
+      matterId: z.coerce.number().int().positive().optional().nullable()
+    }).parse(req.body ?? {});
+    res.status(201).json({ orders: await orders.createFromConditions(b.conditionIds, b.matterId ?? null, actor(res)) });
+  }));
   // 既存の発注書から台帳を起こす（是正して新しい書式で出し直す）。文書の id か書類番号で指す。
   router.post("/orders/from-document", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({
@@ -5471,7 +5479,9 @@ export function createRoutes(database: Transactable) {
         },
         createDraft: (x) => issues.createDraft(x, who),
         issue: (id) => issueOne(id, [], who) as unknown as Promise<{ documentNo?: string | null }>,
-        createAgreement: (x) => agreements.create(x, who)
+        createAgreement: (x) => agreements.create(x, who),
+        // 発注書（国内）は台帳を作って第 1 版を発行する（2026-12-01 の決定）。
+        issueOrder: (x) => orders.issueForSet(x, who)
       }, { domain: input.domain, counterpartyId: input.counterpartyId, matterId: input.matterId ?? null,
            master: input.master ?? null, docs: input.docs, payeePartyId: input.payeePartyId ?? null }, who));
     }));

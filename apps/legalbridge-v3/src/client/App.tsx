@@ -261,6 +261,24 @@ export function App() {
     setCompose(null); setOpenDocument(undefined);
     openAuthor({ partyId: back.partyId, workId: back.workId ?? null });
   };
+  /** 発注書の代わりに台帳を作って開く（相手先が複数なら台帳の一覧へ）。失敗したら理由を出す。 */
+  const openOrderLedgerFor = async (conditionIds: number[], matterId: number | null, supersedesDocumentId: number | null) => {
+    try {
+      if (supersedesDocumentId) {
+        const r = await api.post<{ id: number }>("/orders/from-document", { documentId: supersedesDocumentId });
+        setConditionId(undefined); setFocus({ view: "orders", id: r.id }); setView("orders");
+        return;
+      }
+      const r = await api.post<{ orders: Array<{ id: number; orderNo: string; counterparty: string | null }> }>(
+        "/orders/from-conditions", { conditionIds, matterId });
+      setConditionId(undefined);
+      if (r.orders.length === 1) { setFocus({ view: "orders", id: r.orders[0].id }); setView("orders"); return; }
+      window.alert(`相手先ごとに発注台帳を ${r.orders.length} 冊作りました：\n${r.orders.map((o) => `${o.orderNo}（${o.counterparty ?? "相手先なし"}）`).join("\n")}`);
+      setFocus(null); setView("orders");
+    } catch (e) {
+      window.alert(`発注台帳を作れませんでした：${(e as Error).message}`);
+    }
+  };
   const startCompose = (
     conditionIds: number[], eventIds: number[] = [], matterId: number | null = null,
     templateKey: string | null = null, back: DocBack | null = null,
@@ -270,6 +288,12 @@ export function App() {
     partyId: number | null = null,
     agreementId: number | null = null
   ) => {
+    // 発注書（国内）は発注台帳から作る（2026-12-01 の決定）。新しく作るときは条件から台帳を作って開き、
+    // 既存の発注書の訂正は、その発注書から台帳を起こして開く（第 1 版に「これに代わる」旨が入る）。
+    if (templateKey === "purchase_order") {
+      void openOrderLedgerFor(conditionIds, matterId, revise?.supersedesIds[0] ?? null);
+      return;
+    }
     // 文書を作るのは作業テーブル。条件明細・作品・契約・案件・工程表の「文書を作る」は、
     // 流れの帯（契約・条件明細・作業テーブル）も訂正・台帳の戻り先も無ければ、作業テーブルの
     // ①（要る文書を決める）に条件を渡して開く。文書の画面に直接入るのは、流れの途中か訂正だけ。

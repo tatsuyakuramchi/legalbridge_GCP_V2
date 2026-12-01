@@ -146,7 +146,7 @@ export function OrderLinker(
           )}
           <div className="row" style={{ gap: 8 }}>
             <button className="btn btn-sm" disabled={!ids.length} onClick={() => onCompose(ids, [], matterId, "purchase_order")}>
-              選んだ条件 {ids.length} 本で発注書を作る（下書きへ）
+              選んだ条件 {ids.length} 本で発注台帳を作る（発注書は台帳から出す）
             </button>
           </div>
         </div>

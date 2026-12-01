@@ -280,15 +280,15 @@ test("案件を渡さずに作った下書きは、条件の載っている案�
     return undefined;
   });
   const one = build([{ matter_id: 3 }]);
-  await new DocumentIssueService(one).createDraft({ templateKey: "purchase_order", conditionIds: [5] }, "k");
+  await new DocumentIssueService(one).createDraft({ templateKey: "purchase_order", conditionIds: [5], manualInputs: { _orderLedger: true } }, "k");
   assert.equal(one.find("INSERT INTO documents")!.params[1], 3, "条件の案件に載せる");
 
   const two = build([{ matter_id: 3 }, { matter_id: 4 }]);
-  await new DocumentIssueService(two).createDraft({ templateKey: "purchase_order", conditionIds: [5] }, "k");
+  await new DocumentIssueService(two).createDraft({ templateKey: "purchase_order", conditionIds: [5], manualInputs: { _orderLedger: true } }, "k");
   assert.equal(two.find("INSERT INTO documents")!.params[1], null, "2つの案件に載っていれば決めない");
 
   const given = build([{ matter_id: 3 }]);
-  await new DocumentIssueService(given).createDraft({ templateKey: "purchase_order", conditionIds: [5], matterId: 9 }, "k");
+  await new DocumentIssueService(given).createDraft({ templateKey: "purchase_order", conditionIds: [5], matterId: 9, manualInputs: { _orderLedger: true } }, "k");
   assert.equal(given.find("INSERT INTO documents")!.params[1], 9, "渡された案件が優先");
 });
 
@@ -351,7 +351,7 @@ test("下書きを作ると、載せた条件を案件にも繋ぐ（案件の�
     return base(text);
   });
   await new DocumentIssueService(db).createDraft(
-    { templateKey: "purchase_order", conditionIds: [5], matterId: 501 }, "k");
+    { templateKey: "purchase_order", conditionIds: [5], matterId: 501, manualInputs: { _orderLedger: true } }, "k");
   const link = db.find("INSERT INTO matter_links")!;
   assert.equal(link.params[0], 501);
   assert.equal(link.params[1], "5");
@@ -514,4 +514,11 @@ test("訂正版の種類：計算書どうし・発注書どうしは同じ種�
   assert.equal(revisionFamily("royalty_statement"), revisionFamily("royalty_statement_pub"));
   assert.equal(revisionFamily("purchase_order"), revisionFamily("intl_purchase_order"));
   assert.notEqual(revisionFamily("royalty_statement"), revisionFamily("pub_license_terms"));
+});
+
+test("発注書（国内）は発注台帳から作る：台帳を通さない下書きは断る（海外向けは通す）", async () => {
+  const db = new FakeDatabase(() => undefined);
+  await assert.rejects(new DocumentIssueService(db).createDraft({ templateKey: "purchase_order", conditionIds: [5] }, "k"),
+    /発注書は発注台帳から作ります/);
+  assert.equal(db.all("INSERT INTO documents").length, 0);
 });

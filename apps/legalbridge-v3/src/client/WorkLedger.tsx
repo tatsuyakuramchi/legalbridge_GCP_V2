@@ -778,9 +778,12 @@ export function WorkLedger(
             {canWrite && <button className="btn btn-sm primary" disabled={!pickedRows.some(takesEvent)} onClick={() => startEvents(null, pickedRows)}>実績を続けて入れる（{pickedRows.filter(takesEvent).length}）</button>}
             {/* 文書の動線：発注書（条件の文書）・検収書（実績の文書）はひな形を決めて開く。
                 契約書＋発注書のセットなど、ひな形を組んで作るものは作業テーブルへ（選んだ条件を渡す）。 */}
-            <button className="btn btn-sm" onClick={() => { setBulkTemplate("purchase_order"); setBulk("docs"); }}
-                    title="選んだ条件を載せた発注書の下書きを作る（1枚にまとめる／取引先ごと／条件ごと）">
-              発注書を作る{pickedRows.some((r) => !r.order && !r.orderRef && !isLicense(r)) ? `（まだ ${pickedRows.filter((r) => !r.order && !r.orderRef && !isLicense(r)).length}）` : ""}</button>
+            {onCompose && (
+              <button className="btn btn-sm" disabled={!pickedRows.some((r) => !isLicense(r))}
+                      onClick={() => onCompose(pickedRows.filter((r) => !isLicense(r)).map((r) => r.conditionId), [], matterId, "purchase_order")}
+                      title="選んだ条件（利用許諾を除く）で発注台帳を作る（相手先ごとに 1 冊。発注書は台帳から出す）">
+                発注台帳を作る{pickedRows.some((r) => !r.order && !r.orderRef && !isLicense(r)) ? `（まだ ${pickedRows.filter((r) => !r.order && !r.orderRef && !isLicense(r)).length}）` : ""}</button>
+            )}
             <button className="btn btn-sm" disabled={!planDocs(pickedRows, "each", true).some((p) => p.rows.length)}
                     onClick={() => { setBulkTemplate("inspection_certificate"); setBulk("docs"); }}
                     title="まだ検収書に載っていない実績を回ごとに拾って、検収書・計算書の下書きを作る">
@@ -1134,7 +1137,8 @@ function BulkDocsDialog({ matterId, rows, onClose, onDone, onCompose, onOpenDocu
   onOpenDocument?: (id: number) => void;
 }) {
   const [templates, setTemplates] = useState<Array<{ templateKey: string; label: string; category: string | null }>>([]);
-  const [templateKey, setTemplateKey] = useState(initialTemplateKey ?? "purchase_order");
+  // 発注書（国内）は発注台帳から作る（2026-12-01 の決定）ので、ここでは選ばせない。
+  const [templateKey, setTemplateKey] = useState(initialTemplateKey && initialTemplateKey !== "purchase_order" ? initialTemplateKey : "inspection_certificate");
   const parties = new Set(rows.map((r) => r.counterparty?.id ?? 0));
   const [split, setSplit] = useState<Split>(parties.size > 1 ? "party" : "one");
   const [busy, setBusy] = useState(false);
@@ -1172,7 +1176,8 @@ function BulkDocsDialog({ matterId, rows, onClose, onDone, onCompose, onOpenDocu
         <div className="row" style={{ gap: 12, flexWrap: "wrap", alignItems: "end" }}>
           <label className="field" style={{ minWidth: 240 }}><span>ひな形</span>
             <select value={templateKey} onChange={(e) => setTemplateKey(e.target.value)}>
-              {(templates.length ? templates : [{ templateKey: "purchase_order", label: "発注書", category: null }, { templateKey: "inspection_certificate", label: "検収書", category: null }])
+              {(templates.length ? templates : [{ templateKey: "inspection_certificate", label: "検収書", category: null }])
+                .filter((t) => t.templateKey !== "purchase_order")
                 .map((t) => <option key={t.templateKey} value={t.templateKey}>{t.category ? `${t.category}／` : ""}{t.label}</option>)}
             </select></label>
           <div className="chips" role="radiogroup" aria-label="分け方">

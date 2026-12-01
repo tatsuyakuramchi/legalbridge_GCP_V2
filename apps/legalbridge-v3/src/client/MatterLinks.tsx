@@ -331,9 +331,9 @@ export function MatterConditions(
                   {onCompose && (
                     <span className="row" style={{ marginLeft: "auto", gap: 6 }}>
                       <button className="btn btn-sm primary" disabled={busy}
-                              title="この業務の条件をすべて載せた発注書の下書きへ。経費・その他費用の欄に打った行は、決定のときに条件になってこの業務に繋がる"
+                              title="この業務の条件をすべて載せた発注台帳を作って開く（相手先ごとに 1 冊。発注書は台帳から出す）"
                               onClick={() => onCompose(ids, [], detail.id, "purchase_order")}>
-                        この業務で発注書を作る
+                        この業務で発注台帳を作る
                       </button>
                       <button className="btn btn-sm" disabled={busy}
                               onClick={() => onCompose(ids, [], detail.id, "inspection_certificate")}>

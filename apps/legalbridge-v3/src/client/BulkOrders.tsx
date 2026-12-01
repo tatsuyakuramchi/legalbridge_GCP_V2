@@ -94,9 +94,10 @@ export function BulkOrders(
     onCreated: (batchId: number) => void;
   }
 ) {
-  const orderTemplates = templates.filter((t) => t.templateKey === "purchase_order" || t.templateKey === "intl_purchase_order");
+  // 発注書（国内）は発注台帳から作る（2026-12-01 の決定）。ここで一括で作れるのは海外向けの発注書だけ。
+  const orderTemplates = templates.filter((t) => t.templateKey === "intl_purchase_order");
   const readOnly = useReadOnly();
-  const [templateKey, setTemplateKey] = useState(orderTemplates[0]?.templateKey ?? "purchase_order");
+  const [templateKey, setTemplateKey] = useState(orderTemplates[0]?.templateKey ?? "intl_purchase_order");
   const [matterId, setMatterId] = useState(initialMatterId ? String(initialMatterId) : "");
   /** 案件から来たときは、その案件の名前を出して固定する。押せば選び直せる。 */
   const [matterLabel, setMatterLabel] = useState<string | null>(null);
@@ -222,6 +223,7 @@ export function BulkOrders(
         </div>
         <div className="panel-bd stack">
           {error && <div className="alert">{error}</div>}
+          <div className="note">発注書（国内）は発注台帳から作ります（作業台 › 発注台帳。案件の工程表・条件の「発注台帳を作る」で、相手先ごとに台帳ができます）。ここで一括で作れるのは海外向けの発注書だけです。</div>
           <div className="frow"><div className="flabel"><span>ひな形</span></div>
             <div className="fbody">
               <select value={templateKey} onChange={(e) => setTemplateKey(e.target.value)}>

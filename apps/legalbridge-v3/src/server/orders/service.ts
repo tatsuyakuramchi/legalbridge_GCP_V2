@@ -350,6 +350,58 @@ export class OrdersService {
     return { ...created, carried };
   }
 
+  /**
+   * 条件から台帳を作る（「発注書を作る」の入口。新しい発注書は全部台帳から＝2026-12-01 の決定）。
+   * 相手先ごとに 1 冊、仕様が決まっている発注（fixed）として作る。未定の事項がある発注は、台帳で「仕様を固めながら進める」に変える。
+   * 件名は案件の件名（無ければ最初の条件の名前）。相手先が複数なら相手先の名前を添える。
+   */
+  async createFromConditions(conditionIds: number[], matterId: number | null, actor: string):
+      Promise<Array<{ id: number; orderNo: string; counterparty: string | null; conditionIds: number[] }>> {
+    const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) throw new DomainError("VALIDATION", "条件を選んでください");
+    const r = await this.database.query(
+      `SELECT c.id, c.name, c.status, c.counterparty_id, p.name AS party_name
+         FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id
+        WHERE c.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], c.id)`, [ids]);
+    const rows = (r.rows as Row[]).filter((x) => String(x.status) !== "void");
+    if (!rows.length) throw new DomainError("VALIDATION", "生きている条件がありません");
+    const matter = matterId ? (await this.database.query("SELECT title FROM matters WHERE id = $1", [matterId])).rows[0] as Row | undefined : undefined;
+    const groups = new Map<string, Row[]>();
+    for (const x of rows) {
+      const k = String(int(x.counterparty_id) ?? "none");
+      groups.set(k, [...(groups.get(k) ?? []), x]);
+    }
+    const out: Array<{ id: number; orderNo: string; counterparty: string | null; conditionIds: number[] }> = [];
+    for (const g of groups.values()) {
+      const base = str(matter?.title) ?? String(g[0].name ?? "発注");
+      const party = str(g[0].party_name);
+      const created = await this.create({
+        title: groups.size > 1 && party ? `${base}（${party}）` : base, style: "fixed",
+        counterpartyId: int(g[0].counterparty_id), matterId, conditionIds: g.map((x) => Number(x.id))
+      }, actor);
+      out.push({ ...created, counterparty: party, conditionIds: g.map((x) => Number(x.id)) });
+    }
+    return out;
+  }
+
+  /**
+   * 文書のセット（基本契約＋発注書をまとめて作って決定する作業テーブルの流れ）の発注書の段：条件から台帳を作り、
+   * 基本契約と手入力の事項（台帳の発注全体の事項と同じ名前の文字）を入れて、第 1 版を発行する。相手先は 1 社の前提。
+   */
+  async issueForSet(input: { conditionIds: number[]; matterId: number | null; agreementId: number | null;
+                             manualInputs: Record<string, unknown> }, actor: string): Promise<{ id: number; documentNo: string | null; orderId: number }> {
+    const made = await this.createFromConditions(input.conditionIds, input.matterId, actor);
+    if (made.length !== 1) throw new DomainError("VALIDATION", "文書のセットの発注書は相手先が 1 社のときだけ作れます");
+    const orderId = made[0].id;
+    const title = str(input.manualInputs.PROJECT_TITLE) ?? str(input.manualInputs.title);
+    if (input.agreementId || title) await this.update(orderId, { ...(input.agreementId ? { agreementId: input.agreementId } : {}), ...(title ? { title } : {}) }, actor);
+    const carried = ORDER_FIELDS.filter((f) => f.input !== "contacts" && typeof input.manualInputs[f.key] === "string" && str(input.manualInputs[f.key]))
+      .map((f) => ({ conditionId: null, key: f.key, state: "set" as const, value: str(input.manualInputs[f.key]) }));
+    if (carried.length) await this.setFields(orderId, carried, null, actor);
+    const issued = await this.issue(orderId, actor);
+    return { id: issued.id, documentNo: issued.documentNo ?? null, orderId };
+  }
+
   /** 確かめ待ちの候補（228 を当てる前の環境では空）。 */
   private async mailCandidates(orderId: number): Promise<MailCandidate[]> {
     const t = await this.database.query("SELECT to_regclass('v3.order_mail_candidates') AS t", []);

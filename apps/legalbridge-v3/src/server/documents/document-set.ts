@@ -68,6 +68,12 @@ export interface DocumentSetDeps {
   issue: (id: number) => Promise<{ documentNo?: string | null } & Record<string, unknown>>;
   createAgreement: (input: { counterpartyId: number; direction: "in" | "out"; kind: "master"; domain: SetDomain; title: string })
     => Promise<{ id: number; agreementNo: string | null }>;
+  /**
+   * 発注書（国内）は発注台帳から出す（2026-12-01 の決定）。渡されていれば、発注書の段は下書きを作らず、
+   * 条件から台帳を作って第 1 版を発行する（基本契約・手入力の事項も台帳に引き継ぐ）。
+   */
+  issueOrder?: (input: { conditionIds: number[]; matterId: number | null; agreementId: number | null;
+                         manualInputs: Record<string, unknown> }) => Promise<{ id: number; documentNo: string | null }>;
 }
 
 /** 条件書（決定で合意を起こす）か。これには文書の合意を付けない（付けると自動の合意が立たない）。 */
@@ -159,6 +165,12 @@ export async function issueDocumentSet(deps: DocumentSetDeps, input: DocumentSet
   const out: SetResultDoc[] = [];
   for (const p of plan) {
     try {
+      if (p.templateKey === "purchase_order" && deps.issueOrder) {
+        const issued = await deps.issueOrder({ conditionIds: p.conditionIds, matterId: input.matterId,
+                                               agreementId: p.agreementId, manualInputs: p.manualInputs });
+        out.push({ role: p.role, templateKey: p.templateKey, id: issued.id, documentNo: issued.documentNo });
+        continue;
+      }
       const draft = await deps.createDraft({ templateKey: p.templateKey, conditionIds: p.conditionIds, matterId: input.matterId,
                                             agreementId: p.agreementId, manualInputs: p.manualInputs });
       const issued = await deps.issue(draft.id);

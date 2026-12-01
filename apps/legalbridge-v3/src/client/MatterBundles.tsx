@@ -94,7 +94,7 @@ function cellsOf(
   } else if (!row.order) {
     order = now({ state: "now", label: "未作成",
       action: h.onLinkOrder ? { label: "発注書を紐づける・作る", run: () => h.onLinkOrder!(row) }
-        : h.onCompose ? { label: "発注書を作る", run: () => h.onCompose!([id], [], matterId, "purchase_order") } : null });
+        : h.onCompose ? { label: "発注台帳を作る", run: () => h.onCompose!([id], [], matterId, "purchase_order") } : null });
   } else if (row.order.phase === "draft") {
     order = now({ state: "now", label: "下書き", sub: row.order.documentNo ?? null,
       action: h.onOpenDocument ? { label: "決定する", run: () => h.onOpenDocument!(row.order!.id) } : null,
