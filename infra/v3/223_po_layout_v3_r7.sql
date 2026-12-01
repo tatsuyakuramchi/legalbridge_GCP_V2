@@ -170,6 +170,13 @@ table.r7-rev td.old { color: #666; text-decoration: line-through; }
 
 /* 見出しはどの節も「■ 見出し」（p.section-mark）にそろえる。帯の注記は見出しの後ろに小さく。 */
 p.section-mark span.sm-note { font-size: 8pt; font-weight: 400; letter-spacing: 0; color: #555; }
+
+/* 見出しの番号（1. 2. …）。出る節は版の種別（暫定版・補充・変更）や中身で変わるので、番号は手で振らずに数える。
+   1 ページ目から数え、別紙（明細）は 1 からに戻す。 */
+body { counter-reset: r7sec; }
+p.r7-renum { counter-set: r7sec 0; }
+p.section-mark { counter-increment: r7sec; }
+p.section-mark::before { content: counter(r7sec) ". "; }
 $q$;
   new_body constant text := $q$<body data-layout="po-v3-2026-12r7">
 {{!-- 発注書 r7（docs/v3-outsourcing-orders.md §6.1・§14）。
@@ -183,14 +190,14 @@ $q$;
 {{!-- 補充・変更の書面の 1 ページ目（発注台帳。po7.revision は orders/ledger.ts の revisionPaper）。 --}}
 {{#with po7.revision}}
 {{#if (eq kind "change")}}
-<p class="section-mark">■ 変更の内容</p>
+<p class="section-mark">変更の内容</p>
 <table class="summary compact r7-kv">
   <tr><th>変更の区分</th><td>{{change_category}}</td></tr>
   <tr><th>変更の理由</th><td style="white-space:pre-line;">{{change_reason}}</td></tr>
   {{#if cost_text}}<tr><th>費用の扱い</th><td style="white-space:pre-line;">{{cost_text}}</td></tr>{{/if}}
 </table>
 {{#if changes.length}}
-<p class="section-mark">■ 変わる欄</p>
+<p class="section-mark">変わる欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
   <tr class="cols"><th>品目</th><th>欄</th><th>変更前</th><th>変更後</th></tr>
   {{#each changes}}<tr><td>{{item}}</td><td>{{label}}</td><td class="old">{{old}}</td><td style="white-space:pre-line;">{{now}}</td></tr>{{/each}}
@@ -200,26 +207,26 @@ $q$;
 {{#if removed.length}}<p class="r7-sm">取りやめる品目：{{#each removed}}{{this}}{{#unless @last}}、{{/unless}}{{/each}}</p>{{/if}}
 {{/if}}
 {{#if (or (eq kind "supplement") contacts_changed)}}
-<p class="section-mark">■ 担当者（通知先）{{#if contacts_changed}}<span class="sm-note">　変更があります（本書面の交付の日から）</span>{{/if}}</p>
+<p class="section-mark">担当者（通知先）{{#if contacts_changed}}<span class="sm-note">　変更があります（本書面の交付の日から）</span>{{/if}}</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
   {{#each contacts}}<tr><th>{{label}}</th><td colspan="2">{{#if changed}}<span class="r7-old">{{#if before}}{{before}}{{else}}（なし）{{/if}}</span> → {{#if after}}{{after}}{{else}}（なし）{{/if}}<span class="r7-mk r7-mk-chg">変更</span>{{else}}{{after}}{{/if}}</td></tr>{{/each}}
 </table>
 {{/if}}
 {{#if defined.length}}
-<p class="section-mark">■ 定めた欄</p>
+<p class="section-mark">定めた欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
   <tr class="cols"><th>品目</th><th>欄</th><th>定めた内容</th><th>確定の根拠</th></tr>
   {{#each defined}}<tr><td>{{item}}</td><td>{{label}}</td><td style="white-space:pre-line;">{{value}}</td><td>{{basis}}</td></tr>{{/each}}
 </table>
 {{/if}}
 {{#if extended.length}}
-<p class="section-mark">■ 予定日を延ばした欄</p>
+<p class="section-mark">予定日を延ばした欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
   <tr class="cols"><th>品目</th><th>欄</th><th>予定日</th><th>理由</th></tr>
   {{#each extended}}<tr><td>{{item}}</td><td>{{label}}</td><td><span class="r7-old">{{formatDate from}}</span> → {{formatDate to}}</td><td>{{reason}}</td></tr>{{/each}}
 </table>
 {{/if}}
-<p class="section-mark">■ なお定まっていない欄</p>
+<p class="section-mark">なお定まっていない欄</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
   {{#if still_open.length}}
   <tr class="cols"><th>品目</th><th>欄</th><th>理由</th><th>予定日</th></tr>
@@ -267,7 +274,7 @@ $q$;
 
 {{#if po7.revision}}{{> r7revision}}{{else}}
 <!-- ===== 発注の内容 ===== -->
-<p class="section-mark">■ 発注の内容</p>
+<p class="section-mark">発注の内容</p>
 <table class="summary compact r7-kv">
   <tr>
     <th>報酬（税抜）</th>
@@ -285,7 +292,7 @@ $q$;
 </table>
 
 <!-- ===== 共通の条件（全品目に適用する原則） ===== -->
-<p class="section-mark">■ 共通の条件<span class="sm-note">　明細で別に定めた品目を除き、全品目に適用</span></p>
+<p class="section-mark">共通の条件<span class="sm-note">　明細で別に定めた品目を除き、全品目に適用</span></p>
 <table class="r7-band" cellspacing="0" cellpadding="0">
   <tr><th>検査</th><td>{{po7.inspection_rule}}</td></tr>
   <tr><th>完成の条件</th><td><strong>請負</strong>：成果物を納品し、発注者の担当者が校了（確認）を通知した時に完成・受領（納期に発注者の管理下にあるものは、その日に受領）<br><strong>役務提供（準委任）</strong>：役務の提供を終えた時に受領</td></tr>
@@ -295,7 +302,7 @@ $q$;
 </table>
 
 <!-- ===== 支払情報（金融機関・名義は 2 行分の高さを確保） ===== -->
-<p class="section-mark">■ 支払情報</p>
+<p class="section-mark">支払情報</p>
 <table class="summary compact r7-kv r7-pay">
   <tr class="two"><th>金融機関・支店</th><td>{{#if BANK_NAME}}{{BANK_NAME}}　{{BRANCH_NAME}}{{else}}<span style="white-space:pre-wrap;">{{BANK_INFO}}</span>{{/if}}</td></tr>
   <tr><th>口座</th><td>{{ACCOUNT_TYPE}}　{{ACCOUNT_NUMBER}}</td></tr>
@@ -309,7 +316,7 @@ $q$;
 
 {{#if po7.is_supplement}}
 <!-- ===== 補充：受注者の承諾を要しない明示。署名欄は置かず、交付の記録を残す ===== -->
-<p class="section-mark">■ 交付の記録</p>
+<p class="section-mark">交付の記録</p>
 <table class="sign2 sign-accept" cellspacing="0" cellpadding="0">
   <tr><th style="width:40%;">交付先</th><th>交付の日・方法</th></tr>
   <tr>
@@ -325,7 +332,7 @@ $q$;
 <p class="accept-note">本書面は、補充の明示であり、受注者の承諾を要しません。本書面の内容に異議があるときは、受注者は約款第3条第3項により協議を求めることができます。</p>
 {{else}}{{#if SHOW_ORDER_SIGN_SECTION}}
 <!-- ===== 署名欄（発注者・受注者の両方が署名するとき） ===== -->
-<p class="section-mark">■ 署名欄</p>
+<p class="section-mark">署名欄</p>
 <table class="sign2 sign-both" cellspacing="0" cellpadding="0">
   <tr><th style="width:50%;">発注者</th><th style="width:50%;">受注者</th></tr>
   <tr>
@@ -347,7 +354,7 @@ $q$;
 </table>
 {{else}}
 <!-- ===== 発注内容の承諾：受注者だけが署名する ===== -->
-<p class="section-mark">■ {{#if po7.is_change}}変更内容の承諾{{else}}発注内容の承諾{{/if}}</p>
+<p class="section-mark">{{#if po7.is_change}}変更内容の承諾{{else}}発注内容の承諾{{/if}}</p>
 <table class="sign2 sign-accept" cellspacing="0" cellpadding="0">
   <tr><th style="width:40%;">受注者</th><th>署名日・署名</th></tr>
   <tr>
@@ -373,7 +380,7 @@ $q$;
 </table>
 
 <!-- ===== 2 ページ目：明細 ===== -->
-<p class="page-break" style="page-break-before:always; margin:0; height:0;"></p>
+<p class="page-break r7-renum" style="page-break-before:always; margin:0; height:0;"></p>
 <table class="sheet-title" cellspacing="0" cellpadding="0">
   <tr>
     <td class="t">発注書　別紙（明細）</td>
@@ -381,7 +388,7 @@ $q$;
   </tr>
 </table>
 
-<p class="section-mark first">■ 業務明細</p>
+<p class="section-mark first">業務明細</p>
 {{#if po7.lines}}
 {{#if po7.common}}
 <table class="r7-common" cellspacing="0" cellpadding="0">
@@ -408,7 +415,7 @@ $q$;
 {{/if}}
 
 {{#if po7.has_open}}
-<p class="section-mark">■ 定まっていない欄（明細から集めた要約）</p>
+<p class="section-mark">定まっていない欄（明細から集めた要約）</p>
 <table class="items">
   <thead><tr><th class="l">欄</th><th class="l">定まっていない理由</th><th class="l" style="width:22%;">予定日</th></tr></thead>
   <tbody>
@@ -419,7 +426,7 @@ $q$;
 
 {{#if po7.has_notice_terms}}
 <!-- ===== 通知特約（通知先の追加、外部ディレクター・CC などの取り決め） ===== -->
-<p class="section-mark">■ 通知特約</p>
+<p class="section-mark">通知特約</p>
 <table class="r7-notice" cellspacing="0" cellpadding="0">
   {{#each po7.notice_contacts}}<tr><th>{{label}}</th><td>{{name}}{{#if contact}}　{{contact}}{{/if}}</td></tr>{{/each}}
   {{#if po7.notice_note}}<tr><td colspan="2" style="white-space:pre-line;">{{po7.notice_note}}</td></tr>{{/if}}
@@ -428,7 +435,7 @@ $q$;
 
 {{#if SPECIAL_TERMS}}
 <!-- ===== 本件業務の特約（作成フォームで定型文を選ぶか、自由に書く） ===== -->
-<p class="section-mark">■ 本件業務の特約</p>
+<p class="section-mark">本件業務の特約</p>
 <table class="r7-notice r7-special" cellspacing="0" cellpadding="0">
   <tr><td style="white-space:pre-wrap;">{{SPECIAL_TERMS}}</td></tr>
 </table>
@@ -439,7 +446,7 @@ $q$;
 <!-- ===== その他手数料 ===== -->
 {{#if other_fees}}
 {{#if (gt (length other_fees) 0)}}
-<p class="section-mark">■ その他手数料（税抜・合計に加算）</p>
+<p class="section-mark">その他手数料（税抜・合計に加算）</p>
 <table class="items">
   <thead>
     <tr>
@@ -471,7 +478,7 @@ $q$;
 <!-- ===== 経費 ===== -->
 {{#if expenses}}
 {{#if (gt (length expenses) 0)}}
-<p class="section-mark">■ 経費（交通費等／税込み額）</p>
+<p class="section-mark">経費（交通費等／税込み額）</p>
 <table class="items">
   <thead>
     <tr>
@@ -505,7 +512,7 @@ $q$;
 
 <!-- ===== 利用許諾条件（権利を受注者に留保する品目があるとき。許諾ごとのカード L-1, L-2 …） ===== -->
 {{#if (or po7.has_licenses po7.license_missing)}}
-<p class="section-mark">■ 利用許諾条件（権利を受注者に留保する品目）</p>
+<p class="section-mark">利用許諾条件（権利を受注者に留保する品目）</p>
 {{#if po7.license_missing}}
 <table class="box" cellspacing="0" cellpadding="0"><tr><td>利用許諾の条件は別途定める。</td></tr></table>
 {{/if}}
@@ -524,7 +531,7 @@ $q$;
 
 <!-- ===== 備考 ===== -->
 {{#if REMARKS}}
-<p class="section-mark">■ 備考</p>
+<p class="section-mark">備考</p>
 <table class="box" cellspacing="0" cellpadding="0"><tr><td>
   {{#if REMARKS_FIXED}}<p style="white-space:pre-wrap; margin:0;">{{REMARKS_FIXED}}</p>{{/if}}
   {{#if REMARKS_FREE}}<p style="white-space:pre-wrap; margin:{{#if REMARKS_FIXED}}8px{{else}}0{{/if}} 0 0;">{{REMARKS_FREE}}</p>{{/if}}
