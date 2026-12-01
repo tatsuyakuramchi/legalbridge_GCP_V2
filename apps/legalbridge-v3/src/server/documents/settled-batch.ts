@@ -539,3 +539,16 @@ export function rawRows(text: string): Array<Record<string, string>> {
 }
 
 export { SETTLED_COLUMNS, pick };
+
+/**
+ * 決済の組（同じ検収日・支払の行）を決済する文書のひな形。契約の種類だけで決める（2026-12-01：
+ * 請負 → 検収書、準委任 → 役務提供完了通知書。settlement-docs.ts と同じ決め方）。
+ * 1 枚の中に請負と準委任は混ぜられないので、混ざっていれば断る（条件名を分ければ別の束＝別の紙になる）。
+ */
+export function settlementTemplateOf(contractForms: Array<string | null | undefined>): "inspection_certificate" | "service_completion_notice" {
+  const quasi = contractForms.filter((f) => /準委任|quasi[- ]mandate/i.test(String(f ?? ""))).length;
+  if (quasi === 0) return "inspection_certificate";
+  if (quasi === contractForms.length) return "service_completion_notice";
+  throw new DomainError("VALIDATION",
+    "同じ検収日・支払の行に、請負と準委任が混ざっています。検収書（請負）と役務提供完了通知書（準委任）は別の紙なので、条件名を分けてください");
+}

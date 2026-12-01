@@ -441,3 +441,10 @@ test("束は旧分を持つ", () => {
 test("rawRows も見出しを検査する（差分で別物の CSV が「全部消える」と出ない）", () => {
   assert.throws(() => rawRows("a,b,c\n1,2,3\n"), /見出しが雛形と合いません/);
 });
+
+test("決済の組のひな形：請負 → 検収書、準委任 → 役務提供完了通知書。混ざっていれば断る", async () => {
+  const { settlementTemplateOf } = await import("./settled-batch.js");
+  assert.equal(settlementTemplateOf(["請負", null, "委任"]), "inspection_certificate");
+  assert.equal(settlementTemplateOf(["準委任", "準委任"]), "service_completion_notice");
+  assert.throws(() => settlementTemplateOf(["請負", "準委任"]), /請負と準委任が混ざっています/);
+});

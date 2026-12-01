@@ -54,3 +54,53 @@ export function settlementDocFor(
   if (kind === "service" && quasi) return { label: "役務提供完了通知書", templateKey: SERVICE_COMPLETION_KEY };
   return { label: "検収書", templateKey: "inspection_certificate" };
 }
+
+/** 決済文書に載せる条件（ひな形の決め方に要るものだけ）。 */
+export interface SettlementCondition {
+  id: number; name?: string | null; kind: string | null | undefined; contractForm?: string | null;
+  counterpartyId?: number | null; counterpartyName?: string | null;
+}
+
+/**
+ * ひな形と契約の種類が合わない条件（2026-12-01：検収書は請負だけ、役務提供完了通知書は準委任だけ）。
+ * 見るのは委託料（kind = service）の条件だけ。実費・手数料の条件は委託料の紙に一緒に載るので見ない。
+ * 国内の 2 つのひな形だけが対象（海外向けの検収書・計算書は別）。合っていれば null、合わなければ断る文。
+ */
+export function contractTypeMismatch(templateKey: string, conditions: SettlementCondition[]): string | null {
+  if (templateKey !== "inspection_certificate" && templateKey !== SERVICE_COMPLETION_KEY) return null;
+  const wrong = conditions.filter((c) => c.kind === "service"
+    && settlementDocFor({ kind: c.kind, contractForm: c.contractForm ?? null }).templateKey !== templateKey);
+  if (!wrong.length) return null;
+  const names = wrong.slice(0, 3).map((c) => c.name || `条件 ${c.id}`).join("・") + (wrong.length > 3 ? ` ほか ${wrong.length - 3} 件` : "");
+  return templateKey === SERVICE_COMPLETION_KEY
+    ? `役務提供完了通知書は準委任の条件だけに使います。${names} は準委任ではないので、検収書で作ってください（準委任なら条件明細の契約形式を「準委任」にする）`
+    : `検収書は請負の条件だけに使います。${names} は準委任なので、役務提供完了通知書で作ってください`;
+}
+
+/**
+ * 選んだ条件を、決済文書 1 通ずつのまとまりに分ける：相手先 × ひな形（＝契約の種類）。
+ * 請負と準委任を一緒に選んだら、検収書と役務提供完了通知書の 2 通になる。
+ * 委託料でない条件（実費・手数料）は、同じ相手先の最初のまとまりに付ける（委託料が無ければ検収書）。
+ */
+export function settlementGroups(conditions: SettlementCondition[]): Array<{
+  templateKey: string; label: string; counterpartyId: number | null; counterpartyName: string | null; conditionIds: number[];
+}> {
+  const groups = new Map<string, { templateKey: string; label: string; counterpartyId: number | null; counterpartyName: string | null; conditionIds: number[] }>();
+  const extras: SettlementCondition[] = [];
+  for (const c of conditions) {
+    if (c.kind !== "service") { extras.push(c); continue; }
+    const doc = settlementDocFor({ kind: c.kind, contractForm: c.contractForm ?? null });
+    const key = `${c.counterpartyId ?? 0}:${doc.templateKey}`;
+    const g = groups.get(key) ?? { ...doc, counterpartyId: c.counterpartyId ?? null, counterpartyName: c.counterpartyName ?? null, conditionIds: [] };
+    g.conditionIds.push(c.id); groups.set(key, g);
+  }
+  for (const c of extras) {
+    const home = [...groups.values()].find((g) => g.counterpartyId === (c.counterpartyId ?? null));
+    if (home) { home.conditionIds.push(c.id); continue; }
+    const doc = settlementDocFor(c.kind);
+    const key = `${c.counterpartyId ?? 0}:${doc.templateKey}`;
+    const g = groups.get(key) ?? { ...doc, counterpartyId: c.counterpartyId ?? null, counterpartyName: c.counterpartyName ?? null, conditionIds: [] };
+    g.conditionIds.push(c.id); groups.set(key, g);
+  }
+  return [...groups.values()];
+}

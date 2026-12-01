@@ -46,7 +46,7 @@ import { ConditionBundleService } from "./conditions/bundle-service.js";
 import { MatterGraphService } from "./matters/graph-service.js";
 import { WorkCreditService } from "./works/credits.js";
 import { WorkMatrixService } from "./works/matrix.js";
-import { settlesEvents } from "./documents/settlement-docs.js";
+import { settlementGroups, settlesEvents } from "./documents/settlement-docs.js";
 import { settlementEventRows } from "./documents/settlement-conditions.js";
 import { draftInputFromOrder, OrderSettlementService } from "./documents/from-order.js";
 import { WorkRepository } from "./works/repository.js";
@@ -5285,6 +5285,21 @@ export function createRoutes(database: Transactable) {
     // 訂正版の下書き・作成中のプレビュー。紙に出る番号（本体＋改訂の印）を先に見せるために受ける。
     supersedesId: z.coerce.number().int().positive().nullable().optional()
   });
+  // 選んだ条件を、決済文書 1 通ずつのまとまり（相手先 × ひな形＝契約の種類）に分ける。
+  // 請負と準委任を一緒に選んだら、検収書と役務提供完了通知書の 2 通になる（documents/settlement-docs.ts）。
+  router.post("/documents/settlement-groups", asyncRoute(async (req, res) => {
+    const b = z.object({ conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(500) }).parse(req.body ?? {});
+    const r = await database.query(
+      `SELECT c.id, c.name, c.kind, c.contract_form, c.counterparty_id, p.name AS party_name
+         FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id
+        WHERE c.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], c.id)`, [b.conditionIds]);
+    const rows = (r.rows as Array<Record<string, any>>).map((x) => ({
+      id: Number(x.id), name: x.name ?? null, kind: x.kind ?? null, contractForm: x.contract_form ?? null,
+      counterpartyId: x.counterparty_id === null || x.counterparty_id === undefined ? null : Number(x.counterparty_id),
+      counterpartyName: x.party_name ?? null }));
+    const groups = settlementGroups(rows);
+    res.json({ groups, templateOf: Object.fromEntries(groups.flatMap((g) => g.conditionIds.map((id) => [id, g.templateKey]))) });
+  }));
   router.post("/documents/preview",
     requireRole("admin", "legal"),
     asyncRoute(async (req, res) => {

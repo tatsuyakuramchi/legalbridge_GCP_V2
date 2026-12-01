@@ -122,7 +122,7 @@ const RES_LABEL = { resolved: "取引先 1件に決定", ambiguous: "候補が�
 const WORK_LABEL = { none: "作品なし", resolved: "作品 1件に決定",
                      ambiguous: "作品の候補が複数", missing: "作品が未登録" } as const;
 const TEMPLATE_LABEL: Record<string, string> = {
-  purchase_order: "発注書", inspection_certificate: "検収書"
+  purchase_order: "発注書", inspection_certificate: "検収書", service_completion_notice: "役務提供完了通知書"
 };
 
 export function SettledImport(

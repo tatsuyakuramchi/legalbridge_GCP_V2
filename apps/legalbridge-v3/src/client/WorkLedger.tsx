@@ -1100,7 +1100,11 @@ function DuplicateDialog({ matterId, group, onClose, onDone, onOpenCondition }: 
 }
 
 type Split = "one" | "party" | "each";
-interface Plan { key: string; partyName: string; rows: GridRow[]; eventIds: number[]; skipped: string[] }
+interface Plan { key: string; partyName: string; rows: GridRow[]; eventIds: number[]; skipped: string[];
+  /** この 1 枚のひな形。検収書・役務提供完了通知書は契約の種類で決まる（請負 → 検収書、準委任 → 通知書）。 */
+  templateKey?: string }
+/** 契約の種類でひな形が決まる 2 つ（国内の検収書・役務提供完了通知書）。 */
+const CONTRACT_TYPED = new Set(["inspection_certificate", "service_completion_notice"]);
 
 /**
  * 選んだ条件から文書をまとめて作る（下書きまで）。
@@ -1109,7 +1113,7 @@ interface Plan { key: string; partyName: string; rows: GridRow[]; eventIds: numb
  *   条件ごとに1枚 …… 1本ずつ
  * 検収書のひな形なら、まだ検収書に載っていない実績を回ごとに拾って載せる。
  */
-export function planDocs(rows: GridRow[], split: Split, settle: boolean): Plan[] {
+export function planDocs(rows: GridRow[], split: Split, settle: boolean, templateOf?: Record<number, string>): Plan[] {
   const unbilled = (r: GridRow) => {
     const rounds = (r.rounds ?? []).filter((x) => x.eventId !== null && !x.doc).map((x) => x.eventId!);
     if (rounds.length || (r.rounds ?? []).some((x) => x.eventId !== null)) return rounds;
@@ -1117,8 +1121,13 @@ export function planDocs(rows: GridRow[], split: Split, settle: boolean): Plan[]
   };
   const groups = new Map<string, Plan>();
   for (const r of rows) {
-    const key = split === "one" ? "one" : split === "party" ? `p${r.counterparty?.id ?? "none"}` : `c${r.conditionId}`;
-    const g = groups.get(key) ?? { key, partyName: r.counterparty?.name ?? "（相手先なし）", rows: [], eventIds: [], skipped: [] };
+    // 条件ごとのひな形（請負＝検収書・準委任＝役務提供完了通知書）が渡されていれば、それでも分ける。
+    // 請負と準委任を一緒に選んだら、同じ宛先でも 2 枚になる。
+    const tk = templateOf?.[r.conditionId];
+    const base = split === "one" ? "one" : split === "party" ? `p${r.counterparty?.id ?? "none"}` : `c${r.conditionId}`;
+    const key = tk ? `${base}:${tk}` : base;
+    const g = groups.get(key) ?? { key, partyName: r.counterparty?.name ?? "（相手先なし）", rows: [], eventIds: [], skipped: [],
+                                   ...(tk ? { templateKey: tk } : {}) };
     if (settle) {
       const ev = unbilled(r);
       if (!ev.length) { g.skipped.push(`${r.conditionNo ?? `#${r.conditionId}`}（検収書に載せる実績がない）`); groups.set(key, g); continue; }
@@ -1148,7 +1157,19 @@ function BulkDocsDialog({ matterId, rows, onClose, onDone, onCompose, onOpenDocu
       .then((r) => setTemplates(r.templates)).catch(() => setTemplates([]));
   }, []);
   const settle = SETTLE_KEYS.has(templateKey);
-  const plans = planDocs(rows, split, settle);
+  // 検収書・役務提供完了通知書は、条件の契約の種類で決まる（選んだひな形ではなく）。条件ごとのひな形をサーバーに聞く。
+  const [templateOf, setTemplateOf] = useState<Record<number, string> | null>(null);
+  const typed = CONTRACT_TYPED.has(templateKey);
+  const idsKey = rows.map((r) => r.conditionId).join(",");
+  useEffect(() => {
+    if (!typed || !rows.length) { setTemplateOf(null); return; }
+    let live = true;
+    api.post<{ templateOf: Record<number, string> }>("/documents/settlement-groups", { conditionIds: rows.map((r) => r.conditionId) })
+      .then((r) => { if (live) setTemplateOf(r.templateOf); }).catch(() => { if (live) setTemplateOf(null); });
+    return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typed, idsKey]);
+  const plans = planDocs(rows, split, settle, typed ? templateOf ?? undefined : undefined);
   const oneBlocked = split === "one" && parties.size > 1;
   const makeable = plans.filter((p) => p.rows.length);
 
@@ -1158,7 +1179,7 @@ function BulkDocsDialog({ matterId, rows, onClose, onDone, onCompose, onOpenDocu
     for (const p of makeable) {
       try {
         const r = await api.post<{ id: number }>("/documents", {
-          templateKey, conditionIds: p.rows.map((x) => x.conditionId), matterId,
+          templateKey: p.templateKey ?? templateKey, conditionIds: p.rows.map((x) => x.conditionId), matterId,
           eventIds: p.eventIds, manualInputs: p.eventIds.length ? { _eventIds: p.eventIds } : {}
         });
         out.push({ key: p.key, partyName: p.partyName, id: r.id });
@@ -1195,7 +1216,7 @@ function BulkDocsDialog({ matterId, rows, onClose, onDone, onCompose, onOpenDocu
                 const res = results.find((x) => x.key === p.key);
                 return (
                   <tr key={p.key}>
-                    <td><b>{p.partyName}</b></td>
+                    <td><b>{p.partyName}</b>{p.templateKey && <div className="faint">{p.templateKey === "service_completion_notice" ? "役務提供完了通知書（準委任）" : "検収書（請負）"}</div>}</td>
                     <td>{p.rows.map((r) => <div key={r.conditionId}><span className="code">{r.conditionNo ?? `#${r.conditionId}`}</span> {r.name}</div>)}
                       {p.skipped.map((s) => <div key={s} className="faint">飛ばす：{s}</div>)}</td>
                     {settle && <td className="faint">{p.eventIds.length} 件</td>}
