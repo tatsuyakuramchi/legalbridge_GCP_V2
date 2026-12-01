@@ -19,9 +19,16 @@ test("版の書類番号：第 1 版は発注番号そのもの、第 2 版か�
   assert.equal(revisionDocumentNo("ARC-PO-2027-0001", 3), "ARC-PO-2027-0001-v3");
 });
 
-test("発行を止める理由：差分なし・補充／変更（次の段階）・止める欄・必須の未入力", () => {
+test("発行を止める理由：差分なし・止める欄・必須の未入力・変更の区分と理由と費用の扱い", () => {
   assert.match(gateReason("none", [], [])!, /変わったところがありません/);
-  assert.match(gateReason("supplement", [], [])!, /補充の書面は、次の段階/);
+  assert.equal(gateReason("supplement", [], []), null, "補充は入れるものが無い（受注者の承諾も要しない）");
+  assert.match(gateReason("change", [], [], {})!, /変更の区分を選んで/);
+  assert.match(gateReason("change", [], [], { category: "spec_change" })!, /変更の理由/);
+  assert.match(gateReason("split", [], [], { category: "redo", reason: "方向の作り直し" })!, /費用の扱い/,
+    "約款第3条第2項の変更等は費用の額を明示する");
+  assert.equal(gateReason("change", [], [], { category: "redo", reason: "方向の作り直し", cost: "協議中（2/10 までに定める）" }), null);
+  assert.equal(gateReason("change", [], [], { category: "other", reason: "納品方法の変更" }), null, "その他の合意は費用の扱いを問わない");
+  assert.equal(gateReason("change", [], [], null), null, "いま発行すると では区分・理由を問わない（発行のときに聞く）");
   assert.match(gateReason("initial", [{ conditionId: 1, key: "rights", label: "権利の帰属", message: "No.1 の権利の帰属が空です" }], [])!,
     /No\.1 の権利の帰属が空です/);
   assert.match(gateReason("initial_provisional", [], ["受注者名"])!, /受注者名/);

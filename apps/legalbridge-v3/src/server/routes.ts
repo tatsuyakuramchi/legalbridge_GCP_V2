@@ -556,7 +556,12 @@ export function createRoutes(database: Transactable) {
   }));
   router.get("/orders/:id/outlook", asyncRoute(async (req, res) => { res.json(await orders.outlook(orderId(req))); }));
   router.post("/orders/:id/issue", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
-    res.json(await orders.issue(orderId(req), actor(res)));
+    const b = z.object({
+      category: z.string().trim().max(40).optional().nullable(),
+      reason: z.string().trim().max(2000).optional().nullable(),
+      cost: z.string().trim().max(1000).optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await orders.issue(orderId(req), actor(res), b));
   }));
   const taskWrites = new TaskWriteService(database,
     (requestId, text, actor) => intakeRequests.notifyRequester(requestId, text, actor));

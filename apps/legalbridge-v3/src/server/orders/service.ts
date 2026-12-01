@@ -6,7 +6,8 @@ import type { DocumentIssueService, DraftInput, IssuedDocument } from "../docume
 import { ConditionEventService } from "../conditions/event-service.js";
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
 import {
-  blockersOf, classify, KIND_LABEL, lineFieldOf, orderFieldOf, orderInputs, orderSnapshotValues, overlayLines, snapshotOf, withMarks,
+  blockersOf, classify, KIND_LABEL, lineFieldOf, orderFieldOf, orderInputs, orderSnapshotValues, overlayLines, revisionPaper,
+  snapshotOf, withMarks, CHANGE_CATEGORIES, type RevisionPaper,
   type Blocker, type Classification, type FieldRow, type FieldState, type OrderSnapshot
 } from "./ledger.js";
 
@@ -107,8 +108,13 @@ export interface OrderOutlook {
   openCount: number;
   marks: Classification["marks"];
   changes: Classification["changes"];
-  /** いまの段階で発行できるか（第 1 版で、止める欄が無い）。 */
+  /** 発行できるか（止める欄が無い。変更は区分と理由を入れれば）。 */
   canIssue: boolean;
+  /** 変更の書面になる（変更・補充と変更が混ざる）。発行のときに変更の区分・理由・費用の扱いを入れる。 */
+  needsChangeInput: boolean;
+  changeCategories: Array<{ key: string; label: string }>;
+  /** 補充・変更の書面の 1 ページ目に出す中身。 */
+  paper: RevisionPaper | null;
   /** 発行できない理由（段階・差分なし・止める欄）。 */
   reason: string | null;
   /** 明細の行（台帳を重ねたもの）。画面の「明細」タブが紙と同じ値を出すのに使う。 */
@@ -591,7 +597,7 @@ export class OrdersService {
   }
 
   /** 台帳のいまから文書の下書きの入力を組む（明細は条件の種に台帳を重ね、前回の版と比べた印を付ける）。 */
-  private async compose(id: number) {
+  private async compose(id: number, change: ChangeInput = {}) {
     const order = await this.get(id);
     const fields: FieldRow[] = order.fields;
     const conditionIds = order.lines.map((l) => l.conditionId);
@@ -606,7 +612,9 @@ export class OrdersService {
     // _orderLedger：明細を条件そのもので組む（受領で立てた予定の回から組まない。documents/issue-service.ts の chosenRefs）。
     // 発注者の担当者（社員）は _ownerStaffId で渡す（文書の担当者の選び方と同じ。STAFF_* に出る）。
     const ledgerInputs = { ...orderInputs(fields), ...(order.contactStaff ? { _ownerStaffId: order.contactStaff.id } : {}) };
-    const inputs = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs };
+    // 写しには担当者の名前も残す（補充の書面で 変更前 → 変更後 を名前で出す）。
+    const staffLabel = order.contactStaff ? [order.contactStaff.department, order.contactStaff.name].filter(Boolean).join("　") : "";
+    const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs };
     const base: DraftInput = {
       templateKey: "purchase_order", conditionIds,
       matterId: order.matterId, agreementId: order.agreementId, manualInputs: inputs
@@ -615,26 +623,47 @@ export class OrdersService {
     const seeded = conditionIds.length ? await this.documents.preview(base) : null;
     const seeds = (seeded?.lines.find((l) => l.name === "items")?.rows ?? []) as Row[];
     const lines = overlayLines(seeds, fields);
-    const cur = snapshotOf(lines, orderSnapshotValues(ledgerInputs));
+    const cur = snapshotOf(lines, orderSnapshotValues({ ...ledgerInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }));
     const cls = classify(prevSnapshot, cur);
     const marked = withMarks(lines, cls.marks);
+    // 補充・変更の書面（前回の版があって差分があるとき）。補充と変更が混ざれば変更として出す（承諾で確定もまとめて受ける）。
+    let paper: RevisionPaper | null = null;
+    if (prevSnapshot && (cls.kind === "supplement" || cls.kind === "change" || cls.kind === "split")) {
+      const first = await this.database.query(
+        `SELECT document_no, issued_at FROM documents WHERE order_id = $1 AND status = 'issued' ORDER BY revision_no LIMIT 1`, [id]);
+      const f = first.rows[0] as Row | undefined;
+      const basis = new Map<string, string>();
+      for (const fr of (await this.database.query(
+        `SELECT condition_id, field_key, confirm_basis FROM order_fields WHERE order_id = $1 AND confirm_basis IS NOT NULL`, [id])).rows as Row[]) {
+        basis.set(`${fr.condition_id}:${fr.field_key}`, String((fr.confirm_basis as Row)?.basis ?? ""));
+      }
+      paper = revisionPaper(prevSnapshot, cur, cls, {
+        kind: cls.kind === "supplement" ? "supplement" : "change", revisionNo: nextRevisionNo,
+        baseNo: String(f?.document_no ?? order.orderNo), baseDate: dateOnly(f?.issued_at) ?? "",
+        basis, changeCategory: change.category ?? null, changeReason: change.reason ?? null, costText: change.cost ?? null
+      });
+      inputs._revision = paper;
+      inputs.ORDER_KIND = paper.kind === "supplement" ? "補充" : "変更";
+    }
     const draft: DraftInput = { ...base, manualInputs: { ...inputs, items: marked } };
-    return { order, fields, lines: marked, cur, cls, draft, nextRevisionNo };
+    return { order, fields, lines: marked, cur, cls, draft, nextRevisionNo, paper };
   }
 
   /** いま発行すると（§5 の右の欄）。種別・止めている欄・紙のプレビュー。 */
   async outlook(id: number): Promise<OrderOutlook> {
     try {
-      const { order, fields, lines, cls, draft, nextRevisionNo } = await this.compose(id);
+      const { order, fields, lines, cls, draft, nextRevisionNo, paper } = await this.compose(id);
       const blockers = blockersOf(order.style, lines, fields);
       const preview = order.lines.length ? await this.documents.preview(draft) : null;
       const missing = (preview?.binding.missing ?? []).map((m: unknown) =>
         typeof m === "string" ? m : String((m as { label?: string; name?: string }).label ?? (m as { name?: string }).name ?? ""));
-      const reason = gateReason(cls.kind, blockers, missing);
+      // 変更の区分・理由は発行のときに入れるので、ここでは止めない（画面が入力欄を出す）。
+      const reason = gateReason(cls.kind, blockers, missing, null);
       return {
         kind: cls.kind, kindLabel: KIND_LABEL[cls.kind], blockers, missing,
         openCount: cls.openCount, marks: cls.marks, changes: cls.changes,
         canIssue: reason === null, reason, lines,
+        needsChangeInput: cls.kind === "change" || cls.kind === "split", changeCategories: CHANGE_CATEGORIES, paper,
         html: preview?.html ?? null,
         nextRevisionNo, nextDocumentNo: revisionDocumentNo(order.orderNo, nextRevisionNo)
       };
@@ -642,21 +671,23 @@ export class OrdersService {
   }
 
   /**
-   * 発行する（いまの段階は第 1 版：暫定版・発注書）。文書の下書きを作って決定し、
-   * 台帳の写しを文書に残す。決定に失敗したら下書きは捨てる。
+   * 発行する。第 1 版（暫定版・発注書）、補充（受注者の承諾を要しない明示。署名なし）、変更（変更の区分・理由・費用の扱いを
+   * 入れ、受注者の承諾の署名）。補充と変更が混ざれば変更として出す。文書の下書きを作って決定し、台帳の写しを文書に残す。
+   * 決定に失敗したら下書きは捨てる。
    */
-  async issue(id: number, actor: string): Promise<IssuedDocument & { revisionNo: number; kind: string }> {
-    const { order, fields, lines, cur, cls, draft, nextRevisionNo } = await this.compose(id);
+  async issue(id: number, actor: string, change: ChangeInput = {}): Promise<IssuedDocument & { revisionNo: number; kind: string }> {
+    const { order, fields, lines, cur, cls, draft, nextRevisionNo, paper } = await this.compose(id, change);
     if (order.state === "void" || order.state === "closed") throw new DomainError("CONFLICT", "この台帳は発行できません");
     const blockers = blockersOf(order.style, lines, fields);
-    const reason = gateReason(cls.kind, blockers, []);
+    const reason = gateReason(cls.kind, blockers, [], change);
     if (reason) throw new DomainError("VALIDATION", reason);
+    const revisionKind = paper ? paper.kind : "initial";
     const created = await this.documents.createDraft(draft, actor);
     let issued: IssuedDocument;
     try {
       issued = await this.documents.issue(created.id, actor, {
         orderLink: { orderId: id, documentNo: revisionDocumentNo(order.orderNo, nextRevisionNo),
-                     revisionNo: nextRevisionNo, revisionKind: "initial", snapshot: cur }
+                     revisionNo: nextRevisionNo, revisionKind, snapshot: cur }
       });
     } catch (error) {
       await this.documents.discardDraft(created.id, "発注台帳からの発行に失敗したため捨てる", actor).catch(() => undefined);
@@ -669,7 +700,8 @@ export class OrdersService {
           `INSERT INTO order_events (order_id, event_type, occurred_on, actor_email, via, detail)
            VALUES ($1, 'issue', (now() AT TIME ZONE 'Asia/Tokyo')::date, $2, 'legal', $3::jsonb)`,
           [id, actor, JSON.stringify({ documentId: issued.id, documentNo: issued.documentNo, revisionNo: nextRevisionNo,
-                                       kind: cls.kind, openCount: cls.openCount })]);
+                                       kind: cls.kind, revisionKind, openCount: cls.openCount,
+                                       ...(paper?.kind === "change" ? { changeCategory: change.category ?? null, changeReason: change.reason ?? null } : {}) })]);
         await recordAudit(client, { actor, action: "order.issue", targetType: "order", targetId: id,
           detail: { documentId: issued.id, documentNo: issued.documentNo, revisionNo: nextRevisionNo, kind: cls.kind } });
       });
@@ -678,14 +710,26 @@ export class OrdersService {
   }
 }
 
-/** 発行を止める理由。止めなければ null。 */
-export function gateReason(kind: Classification["kind"], blockers: Blocker[], missing: string[]): string | null {
+/** 変更の書面に入れるもの（発行のとき）。 */
+export interface ChangeInput { category?: string | null; reason?: string | null; cost?: string | null }
+
+/**
+ * 発行を止める理由。止めなければ null。
+ * change に null を渡すと変更の区分・理由を見ない（「いま発行すると」。画面が発行のときに聞く）。
+ */
+export function gateReason(kind: Classification["kind"], blockers: Blocker[], missing: string[],
+                           change: ChangeInput | null = {}): string | null {
   if (kind === "none") return "前回の版から変わったところがありません";
-  if (kind === "supplement" || kind === "change" || kind === "split") {
-    return `${KIND_LABEL[kind]}の書面は、次の段階で出せるようにします（いまは判定まで）`;
-  }
   if (blockers.length) return `発行できません：${blockers.map((b) => b.message).join("。")}`;
   if (missing.length) return `発行できません：必須の欄が空です（${missing.join("、")}）`;
+  if ((kind === "change" || kind === "split") && change) {
+    if (!CHANGE_CATEGORIES.some((c) => c.key === change.category)) return "変更の区分を選んでください（約款第3条）";
+    if (!str(change.reason)) return "変更の理由を入れてください";
+    // 約款第3条第2項の変更等は、費用の額と納期の変更を協議して定め、書面で明示する。
+    if (change.category !== "other" && !str(change.cost)) {
+      return "費用の扱いを入れてください（額。協議中なら「協議中（◯月◯日までに定める）」）";
+    }
+  }
   return null;
 }
 

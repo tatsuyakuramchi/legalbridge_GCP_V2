@@ -204,7 +204,7 @@ export function orderSnapshotValues(inputs: Record<string, unknown>): Record<str
 
 /** 変えても補充（通知）で足りる発注全体の値：担当者・通知先・通知特約。 */
 export const NOTICE_KEYS = new Set<string>([
-  ...ORDER_FIELDS.filter((f) => f.notice).map((f) => f.key), "_ownerStaffId"
+  ...ORDER_FIELDS.filter((f) => f.notice).map((f) => f.key), "_ownerStaffId", "_ownerStaff"
 ]);
 
 export interface Blocker { conditionId: number | null; key: string; label: string; message: string }
@@ -344,13 +344,19 @@ export function classify(prev: OrderSnapshot | null, cur: OrderSnapshot): Classi
   return { kind, marks, supplements, changes, openCount };
 }
 
+/** 紙に出す欄の値（写しは比べるための素の値。単価は円で出す）。 */
+export function displayText(key: string, text: string): string {
+  if (key === "price" && /^-?\d+(\.\d+)?$/.test(text.trim())) return `¥ ${Number(text).toLocaleString("ja-JP")}`;
+  return text;
+}
+
 /** 印を明細の行に付ける（r7 の明細が「v◯で確定」などを出す）。 */
 export function withMarks(lines: Row[], marks: Mark[]): Row[] {
   return lines.map((row) => {
     const mine = marks.filter((m) => m.conditionId === Number(row.condition_id));
     if (!mine.length) return row;
     const out: Row = { ...(row.marks ?? {}) };
-    for (const m of mine) out[m.key] = { mark: m.mark, old: m.old };
+    for (const m of mine) out[m.key] = { mark: m.mark, old: displayText(m.key, m.old) };
     return { ...row, marks: out };
   });
 }
@@ -360,6 +366,120 @@ export const KIND_LABEL: Record<RevisionKind, string> = {
   initial: "発注書（第1版）",
   supplement: "補充",
   change: "変更",
-  split: "補充と変更（分けて出す）",
+  split: "補充と変更（変更として出す）",
   none: "差分なし（出さない）"
 };
+
+// ── 補充・変更の書面（§6.1 の表の 1 ページ目） ──
+
+/** 変更の区分（約款第3条第2項の「変更等」と、それ以外の合意による変更）。 */
+export const CHANGE_CATEGORIES: Array<{ key: string; label: string }> = [
+  { key: "spec_change", label: "発注者の都合による仕様の変更（約款第3条第2項）" },
+  { key: "redo", label: "提出物の作り直し（約款第3条第2項）" },
+  { key: "addition", label: "発注書等にない品目・案の追加（約款第3条第2項）" },
+  { key: "other", label: "その他、当事者の合意による条件の変更" }
+];
+
+export interface RevisionPaper {
+  kind: "supplement" | "change";
+  revision_no: number;
+  base_no: string;
+  base_date: string;
+  /** 定めた欄（未定 → 値あり）。根拠つき。 */
+  defined: Array<{ item: string; label: string; value: string; basis: string }>;
+  /** 予定日を延ばした欄。 */
+  extended: Array<{ item: string; label: string; from: string; to: string; reason: string }>;
+  /** なお定まっていない欄。 */
+  still_open: Array<{ item: string; label: string; reason: string; due: string }>;
+  /** 担当者・通知先のカード（補充では変わらなくても出す）。 */
+  contacts: Array<{ label: string; before: string; after: string; changed: boolean }>;
+  contacts_changed: boolean;
+  /** 変わる欄（変更）。 */
+  changes: Array<{ item: string; label: string; old: string; now: string }>;
+  added: string[];
+  removed: string[];
+  change_category: string;
+  change_reason: string;
+  cost_text: string;
+  /** 変更の書面で明細に出す品目（条件 id）。補充は全品目。 */
+  affected: number[];
+}
+
+const ORDER_LABEL: Record<string, string> = Object.fromEntries(ORDER_FIELDS.map((f) => [f.key, f.label]));
+const contactsText = (json: string | undefined): string => {
+  if (!json) return "";
+  try {
+    return noticeContactsOf(JSON.parse(json)).map((c) => [c.label && `${c.label}：`, c.name, c.contact && `（${c.contact}）`]
+      .filter(Boolean).join("")).join("、");
+  } catch { return json; }
+};
+const vendorText = (o: Record<string, string>) =>
+  [o.VENDOR_CONTACT_NAME, o.VENDOR_EMAIL, o.VENDOR_CONTACT_PHONE].filter(Boolean).join("　");
+
+/**
+ * 補充・変更の書面に出す中身を、前回の版の写しと台帳のいまから組む。
+ * 項目名は「No.n 品目名」（いまの明細の並び。外した品目は前回の名前）。
+ */
+export function revisionPaper(prev: OrderSnapshot, cur: OrderSnapshot, cls: Classification, opts: {
+  kind: "supplement" | "change"; revisionNo: number; baseNo: string; baseDate: string;
+  basis?: Map<string, string>; changeCategory?: string | null; changeReason?: string | null; costText?: string | null;
+}): RevisionPaper {
+  const no = new Map(cur.lines.map((l, i) => [l.conditionId, `No.${i + 1} ${l.name}`]));
+  const itemOf = (id: number) => no.get(id) ?? prev.lines.find((l) => l.conditionId === id)?.name ?? `条件 ${id}`;
+  const label = (k: string) => lineFieldOf(k)?.label.replace(/（.*?）$/, "") ?? ORDER_LABEL[k] ?? k;
+  const curField = (id: number, k: LineKey) => cur.lines.find((l) => l.conditionId === id)?.fields[k];
+  const prevField = (id: number, k: LineKey) => prev.lines.find((l) => l.conditionId === id)?.fields[k];
+
+  const defined = cls.supplements.filter((m) => m.mark === "conf").map((m) => ({
+    item: itemOf(m.conditionId), label: label(m.key), value: displayText(m.key, curField(m.conditionId, m.key)?.text ?? ""),
+    basis: opts.basis?.get(`${m.conditionId}:${m.key}`) ?? ""
+  }));
+  const extended = cls.supplements.filter((m) => m.mark === "ext").map((m) => ({
+    item: itemOf(m.conditionId), label: label(m.key), from: prevField(m.conditionId, m.key)?.due ?? m.old,
+    to: curField(m.conditionId, m.key)?.due ?? "", reason: curField(m.conditionId, m.key)?.reason ?? ""
+  }));
+  const stillOpen: RevisionPaper["still_open"] = [];
+  for (const l of cur.lines) {
+    for (const def of LINE_FIELDS) {
+      const f = l.fields[def.key];
+      if (f?.state === "open") stillOpen.push({ item: itemOf(l.conditionId), label: label(def.key), reason: f.reason ?? "", due: f.due ?? "" });
+    }
+  }
+  const contactRow = (lab: string, before: string, after: string) => ({ label: lab, before, after, changed: before !== after });
+  const contacts = [
+    contactRow("発注者の担当者", prev.order._ownerStaff ?? "", cur.order._ownerStaff ?? ""),
+    contactRow("受注者の担当者", vendorText(prev.order), vendorText(cur.order)),
+    contactRow("通知先の追加", contactsText(prev.order.notice_contacts), contactsText(cur.order.notice_contacts)),
+    contactRow("通知特約", prev.order.NOTICE_TERMS ?? "", cur.order.NOTICE_TERMS ?? "")
+  ].filter((r) => r.before || r.after);
+
+  const changes: RevisionPaper["changes"] = [];
+  const added: string[] = [];
+  const removed: string[] = [];
+  const affected = new Set<number>();
+  for (const c of cls.changes) {
+    if (c.key === "line") {
+      if (c.mark === "added") { added.push(itemOf(c.conditionId)); affected.add(c.conditionId); }
+      else removed.push(c.old || itemOf(c.conditionId));
+      continue;
+    }
+    if (c.conditionId === 0) {
+      changes.push({ item: "発注全体", label: label(c.key), old: c.old, now: cur.order[c.key] ?? "" });
+      continue;
+    }
+    const nowF = curField(c.conditionId, c.key as LineKey);
+    changes.push({ item: itemOf(c.conditionId), label: label(c.key), old: c.old ? displayText(c.key, c.old) : "（なし）",
+                   now: nowF?.state === "open" ? `未定（${nowF.reason ?? ""}／${nowF.due ?? ""}まで）`
+                     : nowF?.text ? displayText(c.key, nowF.text) : "（なし）" });
+    affected.add(c.conditionId);
+  }
+  // 変更の書面に確定・延長も載せる（補充と変更が混ざったとき）。明細はその品目も出す。
+  if (opts.kind === "change") for (const m of cls.supplements) affected.add(m.conditionId);
+  const category = CHANGE_CATEGORIES.find((x) => x.key === opts.changeCategory)?.label ?? "";
+  return {
+    kind: opts.kind, revision_no: opts.revisionNo, base_no: opts.baseNo, base_date: opts.baseDate,
+    defined, extended, still_open: stillOpen, contacts, contacts_changed: contacts.some((r) => r.changed),
+    changes, added, removed, change_category: category, change_reason: str(opts.changeReason), cost_text: str(opts.costText),
+    affected: [...affected]
+  };
+}

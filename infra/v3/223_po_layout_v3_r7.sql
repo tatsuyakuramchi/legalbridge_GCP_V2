@@ -163,6 +163,15 @@ DECLARE
   .r7-mk-conf { background: #d5f5e1; color: #0b4d2a; }
   .r7-mk-ext { background: #fde7c8; color: #7a3a00; }
   .r7-mk-chg { background: #dbe7f7; color: #1e3f6b; }
+
+/* 補充・変更の書面（1 ページ目の表） */
+table.r7-rev { width: 100%; border-collapse: collapse; margin-top: 6px; border: 1px solid #222; font-size: 8.5pt; }
+table.r7-rev td.h { background: #222; color: #fff; font-weight: 700; padding: 3px 8px; }
+table.r7-rev td.h span { font-weight: 400; font-size: 8pt; }
+table.r7-rev tr.cols th { background: #f4f4f2; font-weight: 600; text-align: left; padding: 2px 6px; border-top: 1px solid #d9d9d9; }
+table.r7-rev th { width: 22%; background: #f4f4f2; text-align: left; font-weight: 600; padding: 3px 6px; border-top: 1px solid #d9d9d9; vertical-align: top; }
+table.r7-rev td { padding: 3px 6px; border-top: 1px solid #d9d9d9; vertical-align: top; }
+table.r7-rev td.old { color: #666; text-decoration: line-through; }
 $q$;
   new_body constant text := $q$<body data-layout="po-v3-2026-12r7">
 {{!-- 発注書 r7（docs/v3-outsourcing-orders.md §6.1・§14）。
@@ -171,6 +180,56 @@ $q$;
      署名欄はクラウドサインの入力枠を座標で置くので、1 ページ目の下端から動かさない（1 ページ目は高さ固定の表で組む）。
      Word に貼っても枠が再現できるよう、枠と罫線は表で組む。 --}}
 {{#*inline "r7field"}}{{#if tag}}<span class="r7-ptag">{{tag}}</span>{{/if}}{{#if open}}<span class="r7-open">未定</span><span class="r7-why">（{{open.reason}}／{{open.due}}まで{{#if open.hint}}。見込み {{open.hint}}{{/if}}）</span>{{else}}{{#if (eq mark "chg")}}<span class="r7-old">{{old}}</span> → {{/if}}<span style="white-space:pre-line;">{{value}}</span>{{/if}}{{#if mark}}<span class="r7-mk r7-mk-{{mark}}">{{mark_label}}</span>{{/if}}{{/inline}}
+
+{{#*inline "r7revision"}}
+{{!-- 補充・変更の書面の 1 ページ目（発注台帳。po7.revision は orders/ledger.ts の revisionPaper）。 --}}
+{{#with po7.revision}}
+{{#if (eq kind "change")}}
+<p class="section-mark">■ 変更の内容</p>
+<table class="summary compact r7-kv">
+  <tr><th>変更の区分</th><td>{{change_category}}</td></tr>
+  <tr><th>変更の理由</th><td style="white-space:pre-line;">{{change_reason}}</td></tr>
+  {{#if cost_text}}<tr><th>費用の扱い</th><td style="white-space:pre-line;">{{cost_text}}</td></tr>{{/if}}
+</table>
+{{#if changes.length}}
+<table class="r7-rev" cellspacing="0" cellpadding="0">
+  <tr><td class="h" colspan="4">変わる欄</td></tr>
+  <tr class="cols"><th>品目</th><th>欄</th><th>変更前</th><th>変更後</th></tr>
+  {{#each changes}}<tr><td>{{item}}</td><td>{{label}}</td><td class="old">{{old}}</td><td style="white-space:pre-line;">{{now}}</td></tr>{{/each}}
+</table>
+{{/if}}
+{{#if added.length}}<p class="r7-sm">追加する品目：{{#each added}}{{this}}{{#unless @last}}、{{/unless}}{{/each}}（明細は次ページ）</p>{{/if}}
+{{#if removed.length}}<p class="r7-sm">取りやめる品目：{{#each removed}}{{this}}{{#unless @last}}、{{/unless}}{{/each}}</p>{{/if}}
+{{/if}}
+{{#if (or (eq kind "supplement") contacts_changed)}}
+<table class="r7-rev" cellspacing="0" cellpadding="0">
+  <tr><td class="h" colspan="3">担当者（通知先）{{#if contacts_changed}}<span>　変更があります（本書面の交付の日から）</span>{{/if}}</td></tr>
+  {{#each contacts}}<tr><th>{{label}}</th><td colspan="2">{{#if changed}}<span class="r7-old">{{#if before}}{{before}}{{else}}（なし）{{/if}}</span> → {{#if after}}{{after}}{{else}}（なし）{{/if}}<span class="r7-mk r7-mk-chg">変更</span>{{else}}{{after}}{{/if}}</td></tr>{{/each}}
+</table>
+{{/if}}
+{{#if defined.length}}
+<table class="r7-rev" cellspacing="0" cellpadding="0">
+  <tr><td class="h" colspan="4">定めた欄</td></tr>
+  <tr class="cols"><th>品目</th><th>欄</th><th>定めた内容</th><th>確定の根拠</th></tr>
+  {{#each defined}}<tr><td>{{item}}</td><td>{{label}}</td><td style="white-space:pre-line;">{{value}}</td><td>{{basis}}</td></tr>{{/each}}
+</table>
+{{/if}}
+{{#if extended.length}}
+<table class="r7-rev" cellspacing="0" cellpadding="0">
+  <tr><td class="h" colspan="4">予定日を延ばした欄</td></tr>
+  <tr class="cols"><th>品目</th><th>欄</th><th>予定日</th><th>理由</th></tr>
+  {{#each extended}}<tr><td>{{item}}</td><td>{{label}}</td><td><span class="r7-old">{{formatDate from}}</span> → {{formatDate to}}</td><td>{{reason}}</td></tr>{{/each}}
+</table>
+{{/if}}
+<table class="r7-rev" cellspacing="0" cellpadding="0">
+  <tr><td class="h" colspan="4">なお定まっていない欄</td></tr>
+  {{#if still_open.length}}
+  <tr class="cols"><th>品目</th><th>欄</th><th>理由</th><th>予定日</th></tr>
+  {{#each still_open}}<tr><td>{{item}}</td><td>{{label}}</td><td>{{reason}}</td><td>{{formatDate due}}まで</td></tr>{{/each}}
+  {{else}}<tr><td colspan="4">ありません（本書面で、当初の発注で定まっていなかった事項はすべて定まりました）</td></tr>{{/if}}
+</table>
+{{/with}}
+{{/inline}}
 
 <table class="r7-p1" cellspacing="0" cellpadding="0">
 <tr><td class="r7-top">
@@ -206,8 +265,9 @@ $q$;
 </table>
 
 {{#if PROJECT_TITLE}}<p class="r7-subject">件名：<strong>{{PROJECT_TITLE}}</strong></p>{{/if}}
-{{#if po7.has_open}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>本発注は、仕様の検討を含む業務の<strong>当初の発注</strong>です。明細で「未定」とした欄は、記載の予定日までに補充の書面で明示します。</td></tr></table>{{/if}}
+{{#if po7.revision}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>{{#if po7.is_supplement}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）で定まっていなかった事項等を<strong>補充</strong>して明示するもので、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{else}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）の内容を<strong>変更</strong>するもので、受注者の承諾により成立し、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{/if}}</td></tr></table>{{else}}{{#if po7.has_open}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>本発注は、仕様の検討を含む業務の<strong>当初の発注</strong>です。明細で「未定」とした欄は、記載の予定日までに補充の書面で明示します。</td></tr></table>{{/if}}{{/if}}
 
+{{#if po7.revision}}{{> r7revision}}{{else}}
 <!-- ===== 発注の内容 ===== -->
 <p class="section-mark">■ 発注の内容</p>
 <table class="summary compact r7-kv">
@@ -244,11 +304,28 @@ $q$;
   <tr class="two"><th>口座名義</th><td>{{ACCOUNT_HOLDER_KANA}}</td></tr>
   <tr><th>源泉徴収</th><td>{{#if WITHHOLDING_TAX}}{{WITHHOLDING_TAX}}{{else}}—{{/if}}</td></tr>
 </table>
+{{/if}}
 
 </td></tr>
 <tr><td class="r7-bottom">
 
-{{#if SHOW_ORDER_SIGN_SECTION}}
+{{#if po7.is_supplement}}
+<!-- ===== 補充：受注者の承諾を要しない明示。署名欄は置かず、交付の記録を残す ===== -->
+<p class="section-mark">■ 交付の記録</p>
+<table class="sign2 sign-accept" cellspacing="0" cellpadding="0">
+  <tr><th style="width:40%;">交付先</th><th>交付の日・方法</th></tr>
+  <tr>
+    <td style="height:20mm;"><p class="who">{{VENDOR_NAME}}</p>{{#if VENDOR_CONTACT_NAME}}<p class="muted">担当: {{VENDOR_CONTACT_NAME}}</p>{{/if}}</td>
+    <td style="height:20mm;">
+      <table class="sign-lines" cellspacing="0" cellpadding="0">
+        <tr><td class="lbl">交付日</td><td class="ul date"></td><td class="pad"></td></tr>
+        <tr><td class="lbl">方法</td><td class="ul name" colspan="2">{{#if VENDOR_EMAIL}}電子メール（{{VENDOR_EMAIL}}）{{/if}}</td></tr>
+      </table>
+    </td>
+  </tr>
+</table>
+<p class="accept-note">本書面は、補充の明示であり、受注者の承諾を要しません。本書面の内容に異議があるときは、受注者は約款第3条第3項により協議を求めることができます。</p>
+{{else}}{{#if SHOW_ORDER_SIGN_SECTION}}
 <!-- ===== 署名欄（発注者・受注者の両方が署名するとき） ===== -->
 <p class="section-mark">■ 署名欄</p>
 <table class="sign2 sign-both" cellspacing="0" cellpadding="0">
@@ -272,7 +349,7 @@ $q$;
 </table>
 {{else}}
 <!-- ===== 発注内容の承諾：受注者だけが署名する ===== -->
-<p class="section-mark">■ 発注内容の承諾</p>
+<p class="section-mark">■ {{#if po7.is_change}}変更内容の承諾{{else}}発注内容の承諾{{/if}}</p>
 <table class="sign2 sign-accept" cellspacing="0" cellpadding="0">
   <tr><th style="width:40%;">受注者</th><th>署名日・署名</th></tr>
   <tr>
@@ -290,8 +367,9 @@ $q$;
   </tr>
 </table>
 {{/if}}
-<p class="accept-note">{{#if HAS_BASE_CONTRACT}}本発注書は基本契約{{#if MASTER_CONTRACT_REF}}（{{MASTER_CONTRACT_REF}}）{{/if}}に基づき発行され、定めのない事項は当該基本契約の定めによります。{{else}}本契約は、受注者が本発注書に署名した時に成立し、別紙「業務委託基本契約約款（スポット契約用）」が適用されます。{{/if}}</p>
-<p class="foot-note">※ 業務明細{{#if po7.has_open}}・定まっていない欄{{/if}}{{#if po7.has_notice_terms}}・通知特約{{/if}}{{#if SPECIAL_TERMS}}・特約{{/if}}は次ページ。{{#unless HAS_BASE_CONTRACT}}約款は末尾に添付。{{/unless}}</p>
+<p class="accept-note">{{#if po7.is_change}}本変更は、受注者が本書面に署名した時に成立します。{{else}}{{#if HAS_BASE_CONTRACT}}本発注書は基本契約{{#if MASTER_CONTRACT_REF}}（{{MASTER_CONTRACT_REF}}）{{/if}}に基づき発行され、定めのない事項は当該基本契約の定めによります。{{else}}本契約は、受注者が本発注書に署名した時に成立し、別紙「業務委託基本契約約款（スポット契約用）」が適用されます。{{/if}}{{/if}}</p>
+{{/if}}
+<p class="foot-note">※ 業務明細{{#if po7.has_open}}・定まっていない欄{{/if}}{{#if po7.has_notice_terms}}・通知特約{{/if}}{{#if SPECIAL_TERMS}}・特約{{/if}}は次ページ。{{#unless po7.revision}}{{#unless HAS_BASE_CONTRACT}}約款は末尾に添付。{{/unless}}{{/unless}}</p>
 
 </td></tr>
 </table>
@@ -458,9 +536,9 @@ $q$;
 
 {{!-- 基本契約なしの場合は約款第2版（terms_spot_2026_r2。署名で成立・全15条）を別紙としてPDF末尾に添付。
      r6 までの発注書は第1版（terms_spot_2026）のまま（部品は描画のときの版が入るので、キーを分けている） --}}
-{{#unless HAS_BASE_CONTRACT}}
+{{#unless po7.revision}}{{#unless HAS_BASE_CONTRACT}}
 {{> terms_spot_2026_r2}}
-{{/unless}}
+{{/unless}}{{/unless}}
 </body>$q$;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM v3.document_templates t

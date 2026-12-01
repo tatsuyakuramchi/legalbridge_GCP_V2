@@ -89,6 +89,10 @@ export interface PoSheet {
   has_notice_terms: boolean;
   subtotal: string;
   subtotal_label: string;
+  /** 補充・変更の書面の中身（無ければ null＝第 1 版）。 */
+  revision: Row | null;
+  is_supplement: boolean;
+  is_change: boolean;
 }
 
 export type FieldKey =
@@ -310,9 +314,17 @@ export interface PoSheetOptions {
   kind?: string;
   /** 利用許諾条件（licenseTermRows の行）。 */
   licenses?: PoSheetLicenseInput[];
+  /**
+   * 補充・変更の書面（発注台帳。orders/ledger.ts の revisionPaper）。1 ページ目の中身になる。
+   * 変更の書面では、明細は変わる品目（affected）だけを出す。
+   */
+  revision?: Row | null;
 }
 
-export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
+export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
+  const revision = opts.revision && typeof opts.revision === "object" ? opts.revision : null;
+  const affected = revision?.kind === "change" && Array.isArray(revision.affected) ? (revision.affected as unknown[]).map(Number) : null;
+  const items = affected ? allItems.filter((r) => affected.includes(Number(r.condition_id))) : allItems;
   const place = str(opts.receiptPlace) || DEFAULT_RECEIPT_PLACE;
   const payDay = str(opts.payDay) || "末日";
   const licenseIn = (opts.licenses ?? []).map((l, i) => ({
@@ -455,6 +467,9 @@ export function buildPoSheet(items: Row[], opts: PoSheetOptions): PoSheet {
     has_open: openCount > 0,
     open_count: openCount,
     kind_label: kind || (openCount > 0 ? "暫定版" : ""),
+    revision,
+    is_supplement: revision?.kind === "supplement",
+    is_change: revision?.kind === "change",
     pay_day: payDay,
     pay_lines: payLines,
     inspection_rule: str(opts.inspectionRule) || DEFAULT_INSPECTION_RULE,

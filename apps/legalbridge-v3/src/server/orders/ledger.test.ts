@@ -138,3 +138,38 @@ test("担当者・通知先の変更は補充（受注者の承諾を要しな�
   const pay = classify(prev, snapshotOf([seed()], orderSnapshotValues({ _ownerStaffId: 2, PAYMENT_DAY: "20日" })));
   assert.equal(pay.kind, "split", "支払日の変更は変更、担当者の変更は補充");
 });
+
+test("補充の書面：定めた欄（根拠つき）・延長・なお定まっていない欄・担当者のカード（変わらなくても出す）", async () => {
+  const { revisionPaper, orderSnapshotValues } = await import("./ledger.js");
+  const two = [seed(), seed({ condition_id: 12, item_name: "ロゴ" })];
+  const prev = snap([openSpec, { ...f("qty", "open", null, { reason: "点数を検討中", dueOn: "2027-01-10" }), conditionId: 12 }],
+    orderSnapshotValues({ _ownerStaff: "制作部　浅井", NOTICE_TERMS: "CC に法務" }), two);
+  const cur = snap([{ ...openSpec, dueOn: "2027-02-15" }, { ...f("qty", "set", { quantity: 3, unit: "案" }), conditionId: 12 }],
+    orderSnapshotValues({ _ownerStaff: "制作部　浅井", NOTICE_TERMS: "CC に法務" }), two);
+  const cls = classify(prev, cur);
+  assert.equal(cls.kind, "supplement");
+  const p = revisionPaper(prev, cur, cls, { kind: "supplement", revisionNo: 2, baseNo: "ARC-PO-2027-0001", baseDate: "2027-01-05",
+    basis: new Map([["12:qty", "1/8 のメール"]]) });
+  assert.deepEqual(p.defined, [{ item: "No.2 ロゴ", label: "数量", value: "3 案", basis: "1/8 のメール" }]);
+  assert.deepEqual(p.extended, [{ item: "No.1 キービジュアル", label: "仕様", from: "2027-01-15", to: "2027-02-15", reason: "仕様の検討中" }]);
+  assert.deepEqual(p.still_open, [{ item: "No.1 キービジュアル", label: "仕様", reason: "仕様の検討中", due: "2027-02-15" }]);
+  assert.deepEqual(p.contacts.map((c) => [c.label, c.after, c.changed]), [["発注者の担当者", "制作部　浅井", false], ["通知特約", "CC に法務", false]]);
+  assert.equal(p.contacts_changed, false);
+  assert.deepEqual(p.affected, []);
+});
+
+test("変更の書面：変わる欄（単価は円で）・区分の名前・明細に出す品目。確定が混ざればその品目も出す", async () => {
+  const { revisionPaper, withMarks: marksOn } = await import("./ledger.js");
+  const two = [seed(), seed({ condition_id: 12, item_name: "ロゴ" })];
+  const prev = snap([openSpec, { ...f("price", "set", 50000), conditionId: 12 }], {}, two);
+  const cur = snap([f("spec", "set", "A4 縦"), { ...f("price", "set", 80000), conditionId: 12 }], {}, two);
+  const cls = classify(prev, cur);
+  assert.equal(cls.kind, "split");
+  const p = revisionPaper(prev, cur, cls, { kind: "change", revisionNo: 3, baseNo: "ARC-PO-2027-0001", baseDate: "2027-01-05",
+    changeCategory: "spec_change", changeReason: "色数を増やす", costText: "単価を増額" });
+  assert.deepEqual(p.changes, [{ item: "No.2 ロゴ", label: "単価", old: "¥ 50,000", now: "¥ 80,000" }]);
+  assert.match(p.change_category, /発注者の都合による仕様の変更/);
+  assert.deepEqual(p.affected.sort(), [11, 12], "確定（No.1）も変更の書面の明細に出す");
+  const marked = marksOn(overlayLines(two, [{ ...f("price", "set", 80000), conditionId: 12 }]), cls.marks);
+  assert.equal(marked[1].marks.price.old, "¥ 50,000", "明細の印の旧値も円で");
+});

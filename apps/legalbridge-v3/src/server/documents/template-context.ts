@@ -1488,7 +1488,8 @@ function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>, lic
     noticeNote: text(manual.NOTICE_TERMS),
     noticeContacts: rows(manual.notice_contacts),
     kind: text(manual.ORDER_KIND),
-    licenses: withTriggers(licenses, (context.licenseTerms ?? []) as Ctx[])
+    licenses: withTriggers(licenses, (context.licenseTerms ?? []) as Ctx[]),
+    revision: manual._revision && typeof manual._revision === "object" ? manual._revision as Row : null
   });
 }
 

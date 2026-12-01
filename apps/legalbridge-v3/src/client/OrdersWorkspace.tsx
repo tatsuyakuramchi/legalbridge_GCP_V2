@@ -195,6 +195,18 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
   }, [load]);
 
   const setField = (body: Record<string, unknown>) => run(() => api.post(`/orders/${id}/fields`, body));
+  /**
+   * 発行する（第 1 版・補充・変更）。変更は区分・理由・費用の扱いを添える。
+   * 文書から条件明細へ書き戻せなかった値（実績・支払のある条件の金額など）は、条件明細で改訂するよう知らせる。
+   */
+  const issue = (body: Record<string, unknown> = {}) => run(async () => {
+    const r = await api.post<{ documentNo: string; kind: string;
+      writeBack?: { skipped?: Array<{ label: string; reason: string }> } }>(`/orders/${id}/issue`, body);
+    const skipped = r.writeBack?.skipped ?? [];
+    const labels = [...new Set(skipped.map((x) => x.label))].join("・");
+    return { warning: `発行しました（${r.documentNo}）。版のタブに出ます`
+      + (skipped.length ? `。条件明細の${labels}は自動で直していません（${skipped[0].reason}）` : "") };
+  });
 
   if (!order) return <div className="stack"><button className="btn btn-sm" onClick={onBack}>← 一覧へ</button>{error && <div className="alert">{error}</div>}</div>;
   const locked = readOnly || order.state === "void" || order.state === "closed";
@@ -214,7 +226,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
       {notice && <div className="note ok">{notice}</div>}
       {/* 明細（表）は横に広いので、右の欄を上の帯にして表に幅を渡す。 */}
       {tab === "lines" && <OutlookStrip outlook={outlook} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
-        onIssue={() => run(() => api.post(`/orders/${id}/issue`), "発行しました。版のタブに出ます")} />}
+        onIssue={issue} />}
       <div style={{ display: "grid", gridTemplateColumns: tab === "lines" ? "minmax(0, 1fr)" : "minmax(0, 1fr) 340px", gap: 12, alignItems: "start" }}>
         <div className="panel">
           <div className="panel-bd">
@@ -262,7 +274,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
           </div>
         </div>
         {tab !== "lines" && <OutlookPanel outlook={outlook} lines={order.lines} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
-          onIssue={() => run(() => api.post(`/orders/${id}/issue`), "発行しました。版のタブに出ます")} />}
+          onIssue={issue} />}
       </div>
     </div>
   );
@@ -271,12 +283,12 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
 /** 明細（表）のときの「いま発行すると」：1 行の帯。止めている欄は数と先頭だけ、紙は下に開く。 */
 function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue }: {
   outlook: OrderOutlook | null; busy: boolean; locked: boolean; showPaper: boolean;
-  setShowPaper: (v: boolean) => void; onIssue: () => void;
+  setShowPaper: (v: boolean) => void; onIssue: IssueFn;
 }) {
   if (!outlook) return null;
   const stops = [...outlook.blockers.map((b) => b.message), ...outlook.missing.map((m) => `必須の欄が空：${m}`)];
   return (
-    <div className="panel">
+    <div className="panel" style={{ position: "relative" }}>
       <div className="panel-bd row" style={{ gap: 12 }}>
         <b>いま発行すると</b>
         <span className="tag" style={{ background: KIND_TONE[outlook.kind], borderColor: "transparent", fontWeight: 700 }}>{outlook.kindLabel}</span>
@@ -287,7 +299,7 @@ function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue 
         {!stops.length && outlook.reason && <span className="faint">{outlook.reason}</span>}
         <span style={{ flex: 1 }} />
         <button className="btn btn-sm" disabled={!outlook.html} onClick={() => setShowPaper(!showPaper)}>{showPaper ? "紙を閉じる" : "紙を見る"}</button>
-        {!locked && <button className="btn btn-sm primary" disabled={busy || !outlook.canIssue} onClick={onIssue}>発行する</button>}
+        {!locked && <IssueControl outlook={outlook} busy={busy} onIssue={onIssue} />}
       </div>
       {showPaper && outlook.html && <div className="panel-bd" style={{ paddingTop: 0 }}>
         <iframe className="preview" title="発注書のプレビュー" srcDoc={outlook.html} style={{ width: "100%", minHeight: 640 }} /></div>}
@@ -298,7 +310,7 @@ function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue 
 /** 右の欄：いま発行すると（§5）。 */
 function OutlookPanel({ outlook, lines, busy, locked, showPaper, setShowPaper, onIssue }: {
   outlook: OrderOutlook | null; lines: OrderDetail["lines"]; busy: boolean; locked: boolean; showPaper: boolean;
-  setShowPaper: (v: boolean) => void; onIssue: () => void;
+  setShowPaper: (v: boolean) => void; onIssue: IssueFn;
 }) {
   if (!outlook) return <div className="panel"><div className="panel-bd faint">読み込み中…</div></div>;
   return (
@@ -329,10 +341,48 @@ function OutlookPanel({ outlook, lines, busy, locked, showPaper, setShowPaper, o
         <div className="row">
           <button className="btn btn-sm" disabled={!outlook.html} onClick={() => setShowPaper(!showPaper)}>{showPaper ? "紙を閉じる" : "紙を見る"}</button>
           <span style={{ flex: 1 }} />
-          {!locked && <button className="btn btn-sm primary" disabled={busy || !outlook.canIssue} onClick={onIssue}>発行する</button>}
+          {!locked && <IssueControl outlook={outlook} busy={busy} onIssue={onIssue} />}
         </div>
         {showPaper && outlook.html && <iframe className="preview" title="発注書のプレビュー" srcDoc={outlook.html} style={{ width: "100%", minHeight: 560 }} />}
       </div>
+    </div>
+  );
+}
+
+type IssueFn = (body?: Record<string, unknown>) => Promise<void>;
+
+/**
+ * 発行のボタン。補充はそのまま出す（受注者の承諾を要しない）。変更（補充と変更が混ざるときも変更として出す）は、
+ * 約款第3条の区分・理由・費用の扱いを聞いてから出す（受注者の承諾の署名欄が付く）。
+ */
+function IssueControl({ outlook, busy, onIssue }: { outlook: OrderOutlook; busy: boolean; onIssue: IssueFn }) {
+  const [asking, setAsking] = useState(false);
+  const [category, setCategory] = useState("");
+  const [reason, setReason] = useState("");
+  const [cost, setCost] = useState("");
+  const label = outlook.kind === "supplement" ? "補充を発行する" : outlook.needsChangeInput ? "変更を発行する…" : "発行する";
+  if (!outlook.needsChangeInput || !asking) {
+    return <button className="btn btn-sm primary" disabled={busy || !outlook.canIssue}
+      onClick={() => (outlook.needsChangeInput ? setAsking(true) : void onIssue())}>{label}</button>;
+  }
+  const needCost = category !== "" && category !== "other";
+  const ok = category && reason.trim() && (!needCost || cost.trim());
+  return (
+    <div className="mx-edit mx-pop" style={{ position: "absolute", right: 12, top: "100%", zIndex: 6, width: 380 }}>
+      <b style={{ fontSize: 12 }}>変更の書面（受注者の承諾の署名が付きます）</b>
+      {outlook.kind === "split" && <span className="faint" style={{ fontSize: 11.5 }}>確定・延長も、この変更の書面にまとめて載せます</span>}
+      <select value={category} onChange={(e) => setCategory(e.target.value)} style={{ width: "100%" }}>
+        <option value="">変更の区分を選ぶ</option>
+        {outlook.changeCategories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+      </select>
+      <textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="変更の理由" style={{ width: "100%" }} />
+      <input value={cost} onChange={(e) => setCost(e.target.value)} style={{ width: "100%" }}
+        placeholder={needCost ? "費用の扱い（額と納期の変更。協議中なら「協議中（◯月◯日までに定める）」）" : "費用の扱い（任意）"} />
+      <span className="row" style={{ gap: 4 }}>
+        <button className="btn btn-sm primary" disabled={busy || !ok}
+          onClick={() => void onIssue({ category, reason, cost }).then(() => setAsking(false))}>変更を発行する</button>
+        <button className="btn btn-sm" onClick={() => setAsking(false)}>やめる</button>
+      </span>
     </div>
   );
 }

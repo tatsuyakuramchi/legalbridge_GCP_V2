@@ -282,3 +282,40 @@ test("r7 は基本契約なしのとき約款第2版（全15条）を末尾に�
   assert.match(r6, /\{\{> terms_spot_2026\}\}/, "r6 までは第1版のまま");
   assert.doesNotMatch(r7, /\{\{> terms_spot_2026\}\}/);
 });
+
+// 補充・変更の書面（発注台帳）。1 ページ目は po7.revision、変更は変わる品目だけ明細に出す。約款は第 1 版にだけ付ける。
+test("r7：補充は署名欄の代わりに交付の記録、約款を付けない。変更は承諾の署名と変わる品目だけ", () => {
+  const terms2 = "<section>約款第2版 第15条（</section>";
+  const base = buildTemplateContext("purchase_order", {}, { items: [study, card] });
+  const items = [study, card].map((r, i) => ({ ...r, condition_id: 100 + i }));
+  const revision = (kind: string) => ({
+    kind, revision_no: 2, base_no: "ARC-PO-2027-0050", base_date: "2027-01-05",
+    defined: [{ item: "No.2 カード", label: "数量", value: "12 点", basis: "1/10 のメール" }], extended: [],
+    still_open: [], contacts: [{ label: "発注者の担当者", before: "", after: "制作部　浅井", changed: false }], contacts_changed: false,
+    changes: kind === "change" ? [{ item: "No.1 研究", label: "単価", old: "¥ 150,000", now: "¥ 180,000" }] : [],
+    added: [], removed: [], change_category: "その他、当事者の合意による条件の変更", change_reason: "納品方法の変更", cost_text: "",
+    affected: kind === "change" ? [100] : []
+  });
+  const render = (kind: string) => {
+    const ctx = buildTemplateContext("purchase_order", {}, { items, _revision: revision(kind), ORDER_KIND: kind === "change" ? "変更" : "補充" });
+    return renderDocumentHtml(r7, { ...base, ...ctx, HAS_BASE_CONTRACT: false, ORDER_NO: "ARC-PO-2027-0050-v2", VENDOR_EMAIL: "v@example.test" },
+      { terms_spot_2026_r2: terms2 });
+  };
+  const sup = render("supplement");
+  assert.match(sup, /<strong>補充<\/strong>して明示するもので/);
+  assert.match(sup, /■ 交付の記録/);
+  assert.match(sup, /電子メール（v@example\.test）/);
+  assert.doesNotMatch(sup, /■ 発注内容の承諾|■ 変更内容の承諾/);
+  assert.match(sup, /定めた欄[\s\S]*12 点[\s\S]*1\/10 のメール/);
+  assert.match(sup, /本書面で、当初の発注で定まっていなかった事項はすべて定まりました/);
+  assert.doesNotMatch(sup, /約款第2版/, "約款は第 1 版にだけ付ける");
+  assert.doesNotMatch(sup, /■ 発注の内容/, "第 1 版の報酬・共通の条件・支払情報は出さない");
+  const chg = render("change");
+  assert.match(chg, /■ 変更内容の承諾/);
+  assert.match(chg, /本変更は、受注者が本書面に署名した時に成立します/);
+  assert.match(chg, /変わる欄[\s\S]*¥ 150,000[\s\S]*¥ 180,000/);
+  assert.doesNotMatch(chg, /colspan="3">担当者（通知先）/, "担当者が変わらない変更の書面にはカードを出さない");
+  assert.match(sup, /colspan="3">担当者（通知先）/, "補充の書面には変わらなくても出す");
+  const sheet = buildPoSheet(items, { payDay: "末日", revision: revision("change") });
+  assert.deepEqual(sheet.lines.map((l) => l.no), ["No.1"], "明細は変わる品目だけ");
+});
