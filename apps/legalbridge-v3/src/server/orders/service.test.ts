@@ -160,13 +160,17 @@ test("補充の書面の送付：受注者の担当者へ、CC に発注者の�
 
 test("既存の発注書から台帳を起こす：発注書だけ・台帳から出したものは断る・同じ発注書から二重に起こさない", async () => {
   const doc = (over: Record<string, unknown> = {}) => (t: string) =>
-    t.includes("FROM documents d JOIN document_template_versions v") ? [{ id: 12, document_no: "ARC-PO-2026-0091", status: "issued",
+    t.includes("FROM documents d LEFT JOIN document_template_versions v") ? [{ id: 12, document_no: "ARC-PO-2026-0091", status: "issued",
       matter_id: 3, agreement_id: null, order_id: null, manual_inputs: {}, template_key: "purchase_order", ...over }] : undefined;
   await assert.rejects(svc(doc({ template_key: "inspection_certificate" })).s.createFromDocument(12, "a"), /発注書の文書から/);
   await assert.rejects(svc(doc({ order_id: 5 })).s.createFromDocument(12, "a"), /もう発注台帳から出したもの/);
   await assert.rejects(svc((t) => doc()(t) ?? (t.includes("WHERE supersedes_document_id = $1") ? [{ order_no: "ARC-PO-2027-0003" }] : undefined))
     .s.createFromDocument(12, "a"), /台帳 ARC-PO-2027-0003 を起こしています/);
   await assert.rejects(svc(doc()).s.createFromDocument(12, "a"), /生きている条件が載っていません/);
+  // 取り込んで登録した発注書（ひな形なし・文書の種類が「発注書」）も起こせる。ひな形も種類も無い文書は断る。
+  await assert.rejects(svc(doc({ template_key: null, manual_inputs: { documentKind: "発注書" } })).s.createFromDocument(12, "a"),
+    /生きている条件が載っていません/, "発注書かどうかの確認は通る");
+  await assert.rejects(svc(doc({ template_key: null, manual_inputs: { documentKind: "検収書" } })).s.createFromDocument(12, "a"), /発注書の文書から/);
 });
 
 test("案件の発注台帳：案件で作った台帳と、案件の条件が載っている台帳。まだ台帳に載っていない条件を分ける", async () => {

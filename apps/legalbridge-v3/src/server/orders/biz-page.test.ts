@@ -122,3 +122,12 @@ test("納期の確定は 2027/1/31 の形を日付（2027-01-31）にそろえ�
   assert.match(html, /data-input="date_or_text"/);
   assert.match(html, /data-for="longtext"[\s\S]*data-for="line"/);
 });
+
+test("発注全体の未定の事項は、台帳の欄の名前で出す（内部の名前 OVERALL_DUE を出さない）", async () => {
+  const s = stub({ fields: [{ conditionId: null, key: "OVERALL_DUE", state: "open", reason: "全体の日程を調整中", dueOn: "2027-01-31", extendedCount: 0, value: null }] });
+  const v = await bizView(s.svc, 5);
+  assert.equal(v.orderOpen[0].label, "全体の校了予定");
+  const html = bizPageHtml(makeBizToken(SECRET, 5), v, "2027-01-08");
+  assert.match(html, /全体の校了予定：未定/);
+  assert.doesNotMatch(html, /OVERALL_DUE：/);
+});

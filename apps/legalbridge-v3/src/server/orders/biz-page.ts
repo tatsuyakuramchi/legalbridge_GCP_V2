@@ -2,7 +2,7 @@ import express, { Router } from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { dateStr, int, str, type Queryable, type Transactable } from "../core/db.js";
 import { DomainError, statusFor } from "../core/errors.js";
-import { lineFieldOf } from "./ledger.js";
+import { lineFieldOf, orderFieldOf } from "./ledger.js";
 import type { OrdersService } from "./service.js";
 
 /**
@@ -97,7 +97,8 @@ export async function bizView(orders: OrdersService, orderId: number, database?:
     return i >= 0 ? `No.${i + 1} ${o.lines[i].name}` : "発注全体";
   };
   const openOf = (cid: number | null) => o.fields.filter((f) => f.state === "open" && (f.conditionId ?? null) === cid).map((f) => {
-    const def = lineFieldOf(f.key);
+    // 品目の事項は明細の欄、発注全体の事項（全体の校了予定・別紙仕様書）は台帳の欄から名前を引く。
+    const def = cid === null ? orderFieldOf(f.key) : lineFieldOf(f.key);
     return { key: f.key, label: (def?.label ?? f.key).replace(/（.*?）$/, ""), reason: f.reason ?? "", due: f.dueOn ?? "",
              extended: f.extendedCount, input: def?.input ?? "text" };
   });
