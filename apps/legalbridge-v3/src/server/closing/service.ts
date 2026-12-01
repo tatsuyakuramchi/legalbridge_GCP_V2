@@ -577,7 +577,8 @@ export function periodRow(row: any, today: string, unplanned: boolean): PeriodRo
     paidOn: dateStr(row.paid_on),
     paidAmount: Number(row.allocated_amount ?? 0),
     step,
-    state: stateLabel({ step, pricingModel: row.pricing_model, kind, timeSettlement: row.time_settlement === true, closingOn, today }),
+    state: stateLabel({ step, pricingModel: row.pricing_model, kind, timeSettlement: row.time_settlement === true,
+                        contractForm: str(row.contract_form), closingOn, today }),
     due,
     monthKey: monthKeyOf(closingOn),
     // 浮いた実績に締め日は無い（due_on に実績日を入れてある）。実績日からの

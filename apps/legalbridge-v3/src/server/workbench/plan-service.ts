@@ -322,14 +322,15 @@ export class WorkbenchPlanService {
     let settlement = SETTLEMENT_DOC[p];
     let settlementOptions = settlement ? [settlement] : [];
     if (p === "service" && settlement) {
-      // 準委任の時間精算（A-073）の条件が載っていれば、決済文書は検収書ではなく役務提供完了通知書。
+      // 準委任（契約形式）の条件が載っていれば、決済文書は検収書ではなく役務提供完了通知書（請負は検収書。
+      // 時間精算かどうかでは変えない：documents/settlement-docs.ts）。
       // どちらも選べるようにし、既定を条件から決める。回から来たときはその条件だけを見る。
       const ids = ctx.round ? [ctx.round.conditionId] : conditionIds;
       // 準委任（契約形式）も同じ（仕事の完成が無いので検収ではなく役務の完了を通知する）。
       const timeSettled = ids.length
         ? ((await this.database.query(
-            "SELECT time_settlement, contract_form FROM conditions WHERE id = ANY($1::bigint[])", [ids])).rows as Array<{ time_settlement?: boolean; contract_form?: string | null }>)
-            .some((r) => r.time_settlement === true || isQuasiMandate(r.contract_form))
+            "SELECT contract_form FROM conditions WHERE id = ANY($1::bigint[])", [ids])).rows as Array<{ contract_form?: string | null }>)
+            .some((r) => isQuasiMandate(r.contract_form))
         : false;
       settlementOptions = timeSettled ? [SERVICE_COMPLETION_DOC, settlement] : [settlement, SERVICE_COMPLETION_DOC];
       if (timeSettled) settlement = SERVICE_COMPLETION_DOC;

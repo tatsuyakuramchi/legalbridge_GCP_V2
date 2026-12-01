@@ -140,8 +140,9 @@ test("本文：登録番号ありなら「兼 仕入明細書」、枠どおり�
   assert.doesNotMatch(out, /<div class="page-break annex">/, "枠どおりなら 2 ページ目は無い");
 });
 
-test("決済文書の振り分け：時間精算の委託料だけ役務提供完了通知書", () => {
-  assert.equal(settlementDocFor({ kind: "service", timeSettlement: true }).templateKey, SERVICE_COMPLETION_KEY);
+test("決済文書の振り分け：準委任の委託料だけ役務提供完了通知書（時間精算だけでは変わらない）", () => {
+  assert.equal(settlementDocFor({ kind: "service", timeSettlement: true, contractForm: "準委任" }).templateKey, SERVICE_COMPLETION_KEY);
+  assert.equal(settlementDocFor({ kind: "service", timeSettlement: true }).templateKey, "inspection_certificate");
   assert.equal(settlementDocFor({ kind: "service", timeSettlement: false }).templateKey, "inspection_certificate");
   assert.equal(settlementDocFor("service").templateKey, "inspection_certificate");
   assert.equal(settlementDocFor({ kind: "license", timeSettlement: true }).templateKey, "royalty_statement");

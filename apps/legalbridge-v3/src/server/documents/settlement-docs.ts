@@ -36,19 +36,21 @@ export function settlesEvents(templateKey: string | null | undefined): boolean {
 /**
  * 条件ごとに、実績を決済する文書の呼び名とひな形。
  *   許諾・製品 … 計算書
- *   委託料で 準委任（契約形式）か時間精算（A-073） … 役務提供完了通知書
+ *   委託料で 準委任（契約形式） … 役務提供完了通知書
  *     （準委任は仕事の完成を約束しないので「検収」は無い。役務の提供が完了したことを通知する）
  *   それ以外の業務委託（請負など） … 検収書
- * 種類の文字だけを渡す古い呼び方も通す（契約形式・時間精算は見ない）。
+ * ひな形は契約の種類だけで決める（2026-12-01 の決定：検収書は請負、役務提供完了通知書は準委任）。
+ * 算定方式（固定・定期払い・売上連動・時間精算）では変えない。請負で時間精算の発注は検収書で、
+ * 包括枠・超過・控除は明細の行に分けて出す（template-context.ts の timeSettledLines）。
+ * 種類の文字だけを渡す古い呼び方も通す（契約形式は見ない＝検収書）。timeSettlement は呼ぶ側のために残すが見ない。
  */
 export function settlementDocFor(
   c: string | null | undefined
     | { kind: string | null | undefined; timeSettlement?: boolean | null; contractForm?: string | null }
 ): { label: string; templateKey: string } {
   const kind = typeof c === "string" || c === null || c === undefined ? c : c.kind;
-  const time = typeof c === "object" && c !== null ? c.timeSettlement === true : false;
   const quasi = typeof c === "object" && c !== null ? isQuasiMandate(c.contractForm) : false;
   if (kind === "license" || kind === "product") return { label: "計算書", templateKey: "royalty_statement" };
-  if (kind === "service" && (time || quasi)) return { label: "役務提供完了通知書", templateKey: SERVICE_COMPLETION_KEY };
+  if (kind === "service" && quasi) return { label: "役務提供完了通知書", templateKey: SERVICE_COMPLETION_KEY };
   return { label: "検収書", templateKey: "inspection_certificate" };
 }
