@@ -66,7 +66,11 @@ export interface PoSheet {
   lines: SheetLine[];
   common: Array<{ label: string; value: string }>;
   open_summary: Array<{ items: string; reason: string; due: string }>;
+  /** 発注全体の欄（全体の校了予定・別紙仕様書）。値か未定のあるものだけ。 */
+  overall: Array<{ label: string; value: string; open: { reason: string; due: string } | null }>;
   has_open: boolean;
+  /** 数量・単価が未定の品目がある（報酬に「＋ 未定分」を出す）。発注全体の未定だけなら false。 */
+  has_amount_open: boolean;
   open_count: number;
   kind_label: string;
   pay_day: string;
@@ -319,6 +323,11 @@ export interface PoSheetOptions {
    * 変更の書面では、明細は変わる品目（affected）だけを出す。
    */
   revision?: Row | null;
+  /**
+   * 発注全体の欄（全体の校了予定・別紙仕様書。発注台帳の ORDER_FIELDS の未定にできる欄）。
+   * 値か未定（理由・予定日）があるものだけ、1 ページ目の「発注の内容」に出す。未定は未定の一覧にも入れる。
+   */
+  overall?: Array<{ label: string; value?: string; open?: { reason: string; due: string } | null }>;
 }
 
 export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
@@ -401,6 +410,16 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
 
   // 未定の欄の要約（理由と予定日が同じものを 1 行に）。
   const groups = new Map<string, { items: string[]; reason: string; due: string }>();
+  // 発注全体の未定の欄を先に（明細の品目より前に読む）。
+  const overall = (opts.overall ?? [])
+    .map((o) => ({ label: str(o.label), value: str(o.value), open: o.open && (str(o.open.reason) || str(o.open.due)) ? { reason: str(o.open.reason), due: str(o.open.due) } : null }))
+    .filter((o) => o.label && (o.value || o.open));
+  for (const o of overall) {
+    if (!o.open) continue;
+    const k = `${o.open.reason}|${o.open.due}`;
+    if (!groups.has(k)) groups.set(k, { items: [], reason: o.open.reason, due: o.open.due });
+    groups.get(k)!.items.push(`発注全体の${o.label}`);
+  }
   built.forEach(({ row, i, fields }) => {
     for (const f of fields) {
       if (!f.open) continue;
@@ -410,7 +429,7 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
     }
   });
   const openSummary = [...groups.values()].map((g) => ({ items: g.items.join("、"), reason: g.reason, due: g.due }));
-  const openCount = built.reduce((n, b) => n + b.fields.filter((f) => f.open).length, 0);
+  const openCount = built.reduce((n, b) => n + b.fields.filter((f) => f.open).length, 0) + overall.filter((o) => o.open).length;
 
   const fixedTotal = items.reduce((sum, row, i) => {
     if (built[i].fields.some((f) => (f.key === "qty" || f.key === "price") && f.open)) return sum;
@@ -464,7 +483,9 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
       value: built[0].fields.find((f) => f.key === key)!.value
     })),
     open_summary: openSummary,
+    overall,
     has_open: openCount > 0,
+    has_amount_open: lines.some((l) => l.amount_open),
     open_count: openCount,
     kind_label: kind || (openCount > 0 ? "暫定版" : ""),
     revision,
@@ -484,7 +505,7 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
     notice_contacts: noticeContacts,
     has_notice_terms: Boolean(str(opts.noticeNote) || noticeContacts.length),
     subtotal: yen(fixedTotal),
-    subtotal_label: openCount > 0 ? "確定額 小計（税抜）" : "小計（税抜）"
+    subtotal_label: lines.some((l) => l.amount_open) ? "確定額 小計（税抜）" : "小計（税抜）"
   };
 }
 

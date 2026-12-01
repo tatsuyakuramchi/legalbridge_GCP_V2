@@ -239,7 +239,7 @@ export class OrderAlertJob {
         .replace(/（.*?）$/, "");
       return {
         rule: "open_item" as const, orderId: Number(x.order_id), ref: `${x.order_id}:${cid}:${x.field_key}`, base: dateStr(x.due_on),
-        what: `${x.item ? `${x.item} の` : ""}${label}（未定）`, detail: `定められない理由：${x.reason ?? ""}`
+        what: `${x.item ? `${x.item} の` : cid ? "" : "発注全体の"}${label}（未定）`, detail: `定められない理由：${x.reason ?? ""}`
       };
     });
   }

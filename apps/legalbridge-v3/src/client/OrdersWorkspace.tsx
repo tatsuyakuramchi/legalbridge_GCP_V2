@@ -432,7 +432,11 @@ function ContentTab({ order, locked, busy, setField, onUpdate }: {
     <tr key={def.key}>
       <td style={{ width: 190 }}>{def.label}</td>
       <td className="faint" style={{ width: 110 }}>{CLASS_LABEL[def.cls]}</td>
-      <td>{def.input === "contacts"
+      <td>{def.cls === "deferrable"
+        ? <DeferrableEditor field={fieldOf(order, null, def.key)} disabled={locked || busy} fixed={order.style === "fixed"} issued={issued}
+            onSet={(v) => setField({ conditionId: null, key: def.key, state: "set", value: v })}
+            onOpen={(reason, dueOn) => setField({ conditionId: null, key: def.key, state: "open", reason, dueOn })} />
+        : def.input === "contacts"
         ? <ContactsEditor value={valueOf(def.key)} disabled={locked || busy}
             onSave={(rows) => setField({ conditionId: null, key: def.key, state: "set", value: rows })} />
         : <TextEditor multiline={def.input === "longtext"} value={String(valueOf(def.key) ?? "")}
@@ -489,6 +493,42 @@ function ContentTab({ order, locked, busy, setField, onUpdate }: {
         <tbody>{termDefs.map(row)}</tbody>
       </table>
       <p className="faint">修正と変更の扱いは約款第3条によります（固定文言）。報酬に含む修正の回数を入れると、発注書に括弧書きで添えます。</p>
+    </div>
+  );
+}
+
+/**
+ * 発注全体の未定にできる欄（全体の校了予定・別紙仕様書）。値を入れるか、理由と予定日を付けて未定にする。
+ * 未定の確定・延長は「未定事項」のタブ（明細の未定と同じ）。発行後に未定にすると変更になる。
+ */
+function DeferrableEditor({ field, disabled, fixed, issued, onSet, onOpen }: {
+  field: OrderDetail["fields"][number] | null | undefined; disabled?: boolean; fixed: boolean; issued: boolean;
+  onSet: (v: string) => Promise<void> | void; onOpen: (reason: string, dueOn: string) => Promise<void> | void;
+}) {
+  const [opening, setOpening] = useState(false);
+  const [reason, setReason] = useState("");
+  const [due, setDue] = useState("");
+  if (field?.state === "open") {
+    return <span><span className="tag warn">未定</span> {field.reason}（{field.dueOn} までに定める）
+      <span className="faint" style={{ marginLeft: 6, fontSize: 12 }}>確定・延長は「未定事項」のタブで</span></span>;
+  }
+  if (opening) {
+    return (
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="定められない理由" style={{ flex: 1, minWidth: 200 }} />
+        <input type="date" value={due} onChange={(e) => setDue(e.target.value)} title="定める予定期日" />
+        <button className="btn btn-sm" onClick={() => setOpening(false)}>やめる</button>
+        <button className="btn btn-sm primary" disabled={!reason.trim() || !due}
+                onClick={() => void Promise.resolve(onOpen(reason.trim(), due)).then(() => setOpening(false))}>未定にする</button>
+      </div>
+    );
+  }
+  return (
+    <div className="row" style={{ gap: 6 }}>
+      <div style={{ flex: 1 }}><TextEditor value={field?.state === "set" ? String(field.value ?? "") : ""} disabled={disabled} onSave={onSet}
+        placeholder="空なら紙に出しません" /></div>
+      {!disabled && !fixed && <button className="btn btn-sm" title={issued ? "発行後に未定にすると変更（受注者の承諾が要る）になります" : "理由と予定日を付けて未定にする"}
+        onClick={() => { setOpening(true); setReason(""); setDue(""); }}>未定にする</button>}
     </div>
   );
 }
@@ -808,7 +848,7 @@ function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked
       <thead><tr><th>品目</th><th>欄</th><th>理由</th><th>予定日</th><th className="num">延長</th><th /></tr></thead>
       <tbody>
         {open.map((f) => {
-          const label = LINE_FIELDS.find((d) => d.key === f.key)?.label ?? f.key;
+          const label = (f.conditionId === null ? ORDER_FIELDS.find((d) => d.key === f.key)?.label : LINE_FIELDS.find((d) => d.key === f.key)?.label) ?? f.key;
           const here = acting && acting.key === f.key && acting.conditionId === f.conditionId;
           const overdue = (f.dueOn ?? "") < today();
           return (

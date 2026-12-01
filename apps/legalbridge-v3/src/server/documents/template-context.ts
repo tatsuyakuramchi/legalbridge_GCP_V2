@@ -1476,6 +1476,9 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
  * （個人は翌月20日、法人は翌月末日）。適用される法令も手入力が先で、無ければ個人はフリーランス法、
  * 法人は中小受託取引適正化法を仮に置く（相手の資本金・従業員数は台帳に無いので、法務が確かめて直す）。
  */
+/** 発注書の 1 ページ目「発注の内容」に出す発注全体の欄（発注台帳の ORDER_FIELDS の未定にできる欄と同じキー）。 */
+const OVERALL_KEYS = [{ key: "OVERALL_DUE", label: "全体の校了予定" }, { key: "SPEC_ANNEX", label: "別紙仕様書" }];
+
 function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>, licenses: LicenseTermRow[] = []) {
   const kind = context.condition?.counterparty?.kind;
   const text = (v: unknown) => String(v ?? "").trim();
@@ -1489,7 +1492,12 @@ function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>, lic
     noticeContacts: rows(manual.notice_contacts),
     kind: text(manual.ORDER_KIND),
     licenses: withTriggers(licenses, (context.licenseTerms ?? []) as Ctx[]),
-    revision: manual._revision && typeof manual._revision === "object" ? manual._revision as Row : null
+    revision: manual._revision && typeof manual._revision === "object" ? manual._revision as Row : null,
+    // 発注全体の欄（発注台帳。未定は _orderOpen に理由と予定日）。
+    overall: OVERALL_KEYS.map(({ key, label }) => {
+      const open = (Array.isArray(manual._orderOpen) ? manual._orderOpen as Row[] : []).find((o) => o.key === key);
+      return { label, value: text(manual[key]), open: open ? { reason: text(open.reason), due: text(open.due) } : null };
+    })
   });
 }
 

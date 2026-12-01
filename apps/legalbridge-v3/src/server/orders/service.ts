@@ -7,7 +7,7 @@ import { ConditionEventService } from "../conditions/event-service.js";
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
 import { NoPageFit, pageFitMessage, type PageFit, type PageFitChecker } from "../documents/page-fit-core.js";
 import {
-  blockersOf, classify, KIND_LABEL, lineFieldOf, orderFieldOf, orderInputs, orderSnapshotValues, overlayLines, revisionPaper,
+  blockersOf, classify, KIND_LABEL, lineFieldOf, orderFieldOf, orderInputs, orderOpenOf, orderSnapshotValues, overlayLines, revisionPaper,
   snapshotOf, withMarks, CHANGE_CATEGORIES, type RevisionPaper,
   type Blocker, type Classification, type FieldRow, type FieldState, type OrderSnapshot
 } from "./ledger.js";
@@ -731,7 +731,10 @@ export class OrdersService {
     const ledgerInputs = { ...orderInputs(fields), ...(order.contactStaff ? { _ownerStaffId: order.contactStaff.id } : {}) };
     // 写しには担当者の名前も残す（補充の書面で 変更前 → 変更後 を名前で出す）。
     const staffLabel = order.contactStaff ? [order.contactStaff.department, order.contactStaff.name].filter(Boolean).join("　") : "";
-    const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs };
+    // 発注全体の未定の欄は紙の「発注の内容」と未定の一覧に出す（documents/po-sheet.ts の orderOpen）。
+    const orderOpen = orderOpenOf(fields);
+    const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs,
+                                              ...(orderOpen.length ? { _orderOpen: orderOpen } : {}) };
     const base: DraftInput = {
       templateKey: "purchase_order", conditionIds,
       matterId: order.matterId, agreementId: order.agreementId, manualInputs: inputs
@@ -740,7 +743,7 @@ export class OrdersService {
     const seeded = conditionIds.length ? await this.documents.preview(base) : null;
     const seeds = (seeded?.lines.find((l) => l.name === "items")?.rows ?? []) as Row[];
     const lines = overlayLines(seeds, fields);
-    const cur = snapshotOf(lines, orderSnapshotValues({ ...ledgerInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }));
+    const cur = snapshotOf(lines, orderSnapshotValues({ ...ledgerInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }), orderOpen);
     const cls = classify(prevSnapshot, cur);
     const marked = withMarks(lines, cls.marks);
     // 補充・変更の書面（前回の版があって差分があるとき）。補充と変更が混ざれば変更として出す（承諾で確定もまとめて受ける）。

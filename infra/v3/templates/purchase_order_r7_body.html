@@ -90,7 +90,7 @@
 </table>
 
 {{#if PROJECT_TITLE}}<p class="r7-subject">件名：<strong>{{PROJECT_TITLE}}</strong></p>{{/if}}
-{{#if po7.revision}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>{{#if po7.is_supplement}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）で内容が定められなかった事項等を<strong>補充</strong>して明示するもので、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{else}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）の内容を<strong>変更</strong>するもので、受注者の承諾により成立し、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{/if}}</td></tr></table>{{else}}{{#if po7.has_open}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>本発注は、仕様の検討を含む業務の<strong>当初の発注</strong>です。明細で「未定」とした事項（内容が定められない事項）は、記載の定める予定期日までに補充の書面で明示します。</td></tr></table>{{/if}}{{/if}}
+{{#if po7.revision}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>{{#if po7.is_supplement}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）で内容が定められなかった事項等を<strong>補充</strong>して明示するもので、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{else}}本書面は、{{formatDate po7.revision.base_date}}付け発注書（発注番号 {{po7.revision.base_no}}）の内容を<strong>変更</strong>するもので、受注者の承諾により成立し、同発注書と<strong>一体</strong>として効力を有します。本書面に記載のない事項は、同発注書（その後の補充・変更を含みます）のとおりです。{{/if}}</td></tr></table>{{else}}{{#if po7.has_open}}<table class="r7-decl" cellspacing="0" cellpadding="0"><tr><td>本発注は、仕様の検討を含む業務の<strong>当初の発注</strong>です。本書面で「未定」とした事項（内容が定められない事項）は、記載の定める予定期日までに補充の書面で明示します。</td></tr></table>{{/if}}{{/if}}
 
 {{#if po7.revision}}{{> r7revision}}{{else}}
 <!-- ===== 発注の内容 ===== -->
@@ -99,8 +99,8 @@
   <tr>
     <th>報酬（税抜）</th>
     <td>
-      {{#if (gt grandTotalExTax 0)}}{{#if po7.has_open}}<strong class="total-amount">{{po7.subtotal}}</strong><strong>　＋ 未定分</strong>{{else}}<strong class="total-amount">¥ {{formatCurrency grandTotalExTax}}</strong>{{/if}}
-      {{#if po7.has_open}}<div class="amount-note">確定した品目の額です。数量が未定の品目は明細の単価で算定します。{{#if other_fees_count}}その他手数料は別に加算します。{{/if}}</div>{{/if}}
+      {{#if (gt grandTotalExTax 0)}}{{#if po7.has_amount_open}}<strong class="total-amount">{{po7.subtotal}}</strong><strong>　＋ 未定分</strong>{{else}}<strong class="total-amount">¥ {{formatCurrency grandTotalExTax}}</strong>{{/if}}
+      {{#if po7.has_amount_open}}<div class="amount-note">確定した品目の額です。数量が未定の品目は明細の単価で算定します。{{#if other_fees_count}}その他手数料は別に加算します。{{/if}}</div>{{/if}}
       {{#if po7.reward_note}}<div class="amount-note">＋ {{po7.reward_note}}</div>{{/if}}
       {{else}}{{#if has_performance_incentive}}<strong>報酬はインセンティブ報酬による</strong><span class="amount-note">／ 計算方法は明細のとおり</span>{{else}}<strong>報酬は利用許諾料に含む</strong><span class="amount-note">／ 算定方法は明細記載の計算方法のとおり</span>{{/if}}{{/if}}
     </td>
@@ -109,6 +109,10 @@
     <th>明細</th>
     <td>業務 {{items_count}} 件{{#if other_fees_count}}・その他手数料 {{other_fees_count}} 件{{/if}}{{#if expenses_count}}・経費 {{expenses_count}} 件{{/if}}（次ページ）。品目ごとの契約形態・権利の帰属・対価の計算・数量・納期・仕様は明細のとおり{{#if po7.has_licenses}}（利用許諾条件は明細の下）{{/if}}</td>
   </tr>
+  {{#each po7.overall}}<tr>
+    <th>{{label}}</th>
+    <td>{{#if open}}<strong>未定</strong>（{{open.reason}}。{{formatDate open.due}}までに定める）{{else}}{{value}}{{/if}}</td>
+  </tr>{{/each}}
 </table>
 
 <!-- ===== 共通の条件（全品目に適用する原則） ===== -->
@@ -227,7 +231,7 @@
   {{#if spec}}<tr class="spec"><th>{{spec.label}}</th><td colspan="3">{{> r7field spec}}</td></tr>{{/if}}
 </table>
 {{/each}}
-<p class="r7-subtotal">{{po7.subtotal_label}}　<strong>{{po7.subtotal}}</strong>{{#if po7.has_open}}<span class="r7-sm">　未定の品目は補充の書面で確定</span>{{/if}}</p>
+<p class="r7-subtotal">{{po7.subtotal_label}}　<strong>{{po7.subtotal}}</strong>{{#if po7.has_amount_open}}<span class="r7-sm">　未定の品目は補充の書面で確定</span>{{/if}}</p>
 {{else}}
 <table class="r7-line" cellspacing="0" cellpadding="0"><colgroup><col class="k"><col class="v"><col class="k"><col class="v"></colgroup>
   <tr class="lh"><td colspan="3"><strong>No.1　{{ITEM_NAME}}</strong></td><td class="amt">¥ {{formatCurrency grandTotalExTax}}</td></tr>

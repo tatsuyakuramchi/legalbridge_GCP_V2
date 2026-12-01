@@ -67,6 +67,9 @@ export const ORDER_FIELDS: OrderFieldDef[] = [
   { key: "NOTICE_TERMS", label: "通知特約", cls: "optional", input: "longtext", notice: true },
   // 通知先の追加（外部ディレクター・CC 先など）。明細ページの通知特約のカードに出る。
   { key: "notice_contacts", label: "通知先の追加", cls: "optional", input: "contacts", notice: true },
+  // 発注全体の「未定にできる」欄（§3 の表）。紙の 1 ページ目「発注の内容」に出す。未定なら理由と予定日。
+  { key: "OVERALL_DUE", label: "全体の校了予定", cls: "deferrable", input: "text" },
+  { key: "SPEC_ANNEX", label: "別紙仕様書", cls: "deferrable", input: "text" },
   { key: "REVISION_COUNT_INCLUDED", label: "報酬に含む修正の回数", cls: "optional", input: "text" },
   { key: "SPECIAL_TERMS", label: "本件業務の特約", cls: "optional", input: "longtext" },
   { key: "REMARKS", label: "備考", cls: "optional", input: "longtext" }
@@ -202,6 +205,14 @@ export function orderSnapshotValues(inputs: Record<string, unknown>): Record<str
   return out;
 }
 
+/** 発注全体の未定の欄（紙の「発注の内容」と未定の一覧、写しに使う）。並びは目録の順。 */
+export function orderOpenOf(fields: FieldRow[]): Array<{ key: string; label: string; reason: string; due: string }> {
+  return ORDER_FIELDS.flatMap((def) => {
+    const f = fields.find((x) => x.conditionId === null && x.key === def.key && x.state === "open");
+    return f ? [{ key: def.key, label: def.label, reason: str(f.reason), due: str(f.dueOn) }] : [];
+  });
+}
+
 /** 変えても補充（通知）で足りる発注全体の値：担当者・通知先・通知特約。 */
 export const NOTICE_KEYS = new Set<string>([
   ...ORDER_FIELDS.filter((f) => f.notice).map((f) => f.key), "_ownerStaffId", "_ownerStaff"
@@ -250,10 +261,14 @@ export interface SnapshotField { state: "set" | "open"; text: string; reason?: s
 export interface OrderSnapshot {
   lines: Array<{ conditionId: number; name: string; fields: Partial<Record<LineKey, SnapshotField>> }>;
   order: Record<string, string>;
+  /** 発注全体の未定の欄（理由と予定日）。この項目の無い古い写しは、未定なしとして読む。 */
+  orderOpen?: Record<string, { reason: string; due: string }>;
 }
 
-export function snapshotOf(lines: Row[], order: Record<string, string>): OrderSnapshot {
+export function snapshotOf(lines: Row[], order: Record<string, string>,
+                           orderOpen: Array<{ key: string; reason: string; due: string }> = []): OrderSnapshot {
   return {
+    ...(orderOpen.length ? { orderOpen: Object.fromEntries(orderOpen.map((o) => [o.key, { reason: o.reason, due: o.due }])) } : {}),
     lines: lines.map((row) => {
       const fields: Partial<Record<LineKey, SnapshotField>> = {};
       for (const def of LINE_FIELDS) {
@@ -284,7 +299,11 @@ export interface Classification {
 }
 
 const openCountOf = (s: OrderSnapshot) =>
-  s.lines.reduce((n, l) => n + Object.values(l.fields).filter((f) => f?.state === "open").length, 0);
+  s.lines.reduce((n, l) => n + Object.values(l.fields).filter((f) => f?.state === "open").length, 0)
+  + Object.keys(s.orderOpen ?? {}).length;
+
+/** 発注全体の印は条件 0 に付ける（明細の行には付かない）。 */
+export const ORDER_LEVEL = 0;
 
 /**
  * 前回の版の写しと台帳のいまを比べて、出す書面の種別と欄の印を決める（§6 の表）。
@@ -330,9 +349,26 @@ export function classify(prev: OrderSnapshot | null, cur: OrderSnapshot): Classi
   for (const p of prev.lines) {
     if (!after.has(p.conditionId)) changes.push({ conditionId: p.conditionId, key: "line", mark: "removed", old: p.name });
   }
+  // 発注全体の未定にできる欄：未定 → 値あり（確定）・予定日の変更（延長）は補充、値あり → 未定 は変更。
+  const prevOpen = prev.orderOpen ?? {};
+  const curOpen = cur.orderOpen ?? {};
+  for (const k of new Set([...Object.keys(prevOpen), ...Object.keys(curOpen)])) {
+    const a = prevOpen[k];
+    const b = curOpen[k];
+    if (a && b) {
+      if (a.due !== b.due || a.reason !== b.reason) supplements.push({ conditionId: ORDER_LEVEL, key: k as LineKey, mark: "ext", old: a.due });
+    } else if (a && !b) {
+      if (str(cur.order[k])) supplements.push({ conditionId: ORDER_LEVEL, key: k as LineKey, mark: "conf", old: "" });
+      else changes.push({ conditionId: ORDER_LEVEL, key: k as LineKey, mark: "chg", old: `未定（${a.reason}／${a.due}まで）` });
+    } else if (!a && b) {
+      changes.push({ conditionId: ORDER_LEVEL, key: k as LineKey, mark: "chg", old: str(prev.order[k]) });
+    }
+  }
   const orderKeys = new Set([...Object.keys(prev.order), ...Object.keys(cur.order)]);
   let noticeChanged = false;
   for (const k of orderKeys) {
+    // 前回か今回に未定だった欄は、上で見た。
+    if (prevOpen[k] || curOpen[k]) continue;
     if (str(prev.order[k]) === str(cur.order[k])) continue;
     // 担当者・通知先の変更は受注者の承諾を要しない通知（補充に数える）。
     if (NOTICE_KEYS.has(k)) { noticeChanged = true; continue; }
@@ -430,15 +466,22 @@ export function revisionPaper(prev: OrderSnapshot, cur: OrderSnapshot, cls: Clas
   const curField = (id: number, k: LineKey) => cur.lines.find((l) => l.conditionId === id)?.fields[k];
   const prevField = (id: number, k: LineKey) => prev.lines.find((l) => l.conditionId === id)?.fields[k];
 
-  const defined = cls.supplements.filter((m) => m.mark === "conf").map((m) => ({
-    item: itemOf(m.conditionId), label: label(m.key), value: displayText(m.key, curField(m.conditionId, m.key)?.text ?? ""),
-    basis: opts.basis?.get(`${m.conditionId}:${m.key}`) ?? ""
-  }));
-  const extended = cls.supplements.filter((m) => m.mark === "ext").map((m) => ({
-    item: itemOf(m.conditionId), label: label(m.key), from: prevField(m.conditionId, m.key)?.due ?? m.old,
-    to: curField(m.conditionId, m.key)?.due ?? "", reason: curField(m.conditionId, m.key)?.reason ?? ""
-  }));
-  const stillOpen: RevisionPaper["still_open"] = [];
+  const whole = (id: number) => id === ORDER_LEVEL;
+  const defined = cls.supplements.filter((m) => m.mark === "conf").map((m) => whole(m.conditionId)
+    ? { item: "発注全体", label: label(m.key), value: str(cur.order[m.key]), basis: opts.basis?.get(`null:${m.key}`) ?? "" }
+    : {
+      item: itemOf(m.conditionId), label: label(m.key), value: displayText(m.key, curField(m.conditionId, m.key)?.text ?? ""),
+      basis: opts.basis?.get(`${m.conditionId}:${m.key}`) ?? ""
+    });
+  const extended = cls.supplements.filter((m) => m.mark === "ext").map((m) => whole(m.conditionId)
+    ? { item: "発注全体", label: label(m.key), from: prev.orderOpen?.[m.key]?.due ?? m.old,
+        to: cur.orderOpen?.[m.key]?.due ?? "", reason: cur.orderOpen?.[m.key]?.reason ?? "" }
+    : {
+      item: itemOf(m.conditionId), label: label(m.key), from: prevField(m.conditionId, m.key)?.due ?? m.old,
+      to: curField(m.conditionId, m.key)?.due ?? "", reason: curField(m.conditionId, m.key)?.reason ?? ""
+    });
+  const stillOpen: RevisionPaper["still_open"] = Object.entries(cur.orderOpen ?? {})
+    .map(([k, o]) => ({ item: "発注全体", label: label(k), reason: o.reason, due: o.due }));
   for (const l of cur.lines) {
     for (const def of LINE_FIELDS) {
       const f = l.fields[def.key];
@@ -463,8 +506,10 @@ export function revisionPaper(prev: OrderSnapshot, cur: OrderSnapshot, cls: Clas
       else removed.push(c.old || itemOf(c.conditionId));
       continue;
     }
-    if (c.conditionId === 0) {
-      changes.push({ item: "発注全体", label: label(c.key), old: c.old, now: cur.order[c.key] ?? "" });
+    if (c.conditionId === ORDER_LEVEL) {
+      const o = cur.orderOpen?.[c.key];
+      changes.push({ item: "発注全体", label: label(c.key), old: c.old || "（なし）",
+                     now: o ? `未定（${o.reason}／${o.due}まで）` : cur.order[c.key] ?? "（なし）" });
       continue;
     }
     const nowF = curField(c.conditionId, c.key as LineKey);
@@ -474,7 +519,7 @@ export function revisionPaper(prev: OrderSnapshot, cur: OrderSnapshot, cls: Clas
     affected.add(c.conditionId);
   }
   // 変更の書面に確定・延長も載せる（補充と変更が混ざったとき）。明細はその品目も出す。
-  if (opts.kind === "change") for (const m of cls.supplements) affected.add(m.conditionId);
+  if (opts.kind === "change") for (const m of cls.supplements) if (!whole(m.conditionId)) affected.add(m.conditionId);
   const category = CHANGE_CATEGORIES.find((x) => x.key === opts.changeCategory)?.label ?? "";
   return {
     kind: opts.kind, revision_no: opts.revisionNo, base_no: opts.baseNo, base_date: opts.baseDate,

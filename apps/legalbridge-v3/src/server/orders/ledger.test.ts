@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  blockersOf, classify, LINE_FIELDS, orderInputs, overlayLines, snapshotOf, withMarks, type FieldRow
+  blockersOf, classify, LINE_FIELDS, orderInputs, orderOpenOf, overlayLines, revisionPaper, snapshotOf, withMarks, type FieldRow
 } from "./ledger.js";
 import { buildPoSheet } from "../documents/po-sheet.js";
 
@@ -172,4 +172,51 @@ test("変更の書面：変わる欄（単価は円で）・区分の名前・�
   assert.deepEqual(p.affected.sort(), [11, 12], "確定（No.1）も変更の書面の明細に出す");
   const marked = marksOn(overlayLines(two, [{ ...f("price", "set", 80000), conditionId: 12 }]), cls.marks);
   assert.equal(marked[1].marks.price.old, "¥ 50,000", "明細の印の旧値も円で");
+});
+
+test("発注全体の未定：未定 → 値は補充（確定）、予定日の変更は補充（延長）、値 → 未定は変更。未定の数に入れる", () => {
+  const line = { conditionId: 7, name: "キービジュアル", fields: {} };
+  const open = { OVERALL_DUE: { reason: "全体の日程を調整中", due: "2027-01-31" } };
+  const v1 = { lines: [line], order: {}, orderOpen: open };
+  const fields = [{ conditionId: null, key: "OVERALL_DUE", state: "open" as const, value: null, reason: "全体の日程を調整中", dueOn: "2027-01-31" }];
+  assert.deepEqual(orderOpenOf(fields), [{ key: "OVERALL_DUE", label: "全体の校了予定", reason: "全体の日程を調整中", due: "2027-01-31" }]);
+  assert.equal(classify(null, v1).kind, "initial_provisional", "発注全体だけ未定でも暫定版");
+  assert.equal(classify(null, v1).openCount, 1);
+
+  const confirmed = classify(v1, { lines: [line], order: { OVERALL_DUE: "2027-02-20" } });
+  assert.equal(confirmed.kind, "supplement");
+  assert.deepEqual(confirmed.supplements.map((m) => [m.conditionId, m.key, m.mark]), [[0, "OVERALL_DUE", "conf"]]);
+  const paper = revisionPaper(v1, { lines: [line], order: { OVERALL_DUE: "2027-02-20" } }, confirmed,
+    { kind: "supplement", revisionNo: 2, baseNo: "ARC-PO-2027-0001", baseDate: "2027-01-10", basis: new Map([["null:OVERALL_DUE", "2/1 のメール"]]) });
+  assert.deepEqual(paper.defined, [{ item: "発注全体", label: "全体の校了予定", value: "2027-02-20", basis: "2/1 のメール" }]);
+  assert.deepEqual(paper.affected, []);
+
+  const ext = classify(v1, { lines: [line], order: {}, orderOpen: { OVERALL_DUE: { reason: "全体の日程を調整中", due: "2027-02-28" } } });
+  assert.equal(ext.kind, "supplement");
+  const extPaper = revisionPaper(v1, { lines: [line], order: {}, orderOpen: { OVERALL_DUE: { reason: "全体の日程を調整中", due: "2027-02-28" } } }, ext,
+    { kind: "supplement", revisionNo: 2, baseNo: "x", baseDate: "" });
+  assert.deepEqual(extPaper.extended, [{ item: "発注全体", label: "全体の校了予定", from: "2027-01-31", to: "2027-02-28", reason: "全体の日程を調整中" }]);
+  assert.deepEqual(extPaper.still_open.map((o) => [o.item, o.label]), [["発注全体", "全体の校了予定"]]);
+
+  const reopened = classify({ lines: [line], order: { SPEC_ANNEX: "別紙1" } },
+    { lines: [line], order: {}, orderOpen: { SPEC_ANNEX: { reason: "差し替え中", due: "2027-03-01" } } });
+  assert.equal(reopened.kind, "change", "決めた欄を未定に戻すのは変更");
+  assert.deepEqual(reopened.changes.map((c) => [c.conditionId, c.key, c.old]), [[0, "SPEC_ANNEX", "別紙1"]]);
+  // 古い写し（orderOpen が無い）は未定なしとして読む。
+  assert.equal(classify({ lines: [line], order: {} }, { lines: [line], order: {} }).kind, "none");
+});
+
+test("発注全体の未定は紙の「発注の内容」と未定の一覧に出す（品目より前）", () => {
+  const sheet = buildPoSheet([], { payDay: "末日", overall: [
+    { label: "全体の校了予定", value: "", open: { reason: "全体の日程を調整中", due: "2027-01-31" } },
+    { label: "別紙仕様書", value: "別紙1（2027-01-05 版）", open: null },
+    { label: "空の欄", value: "", open: null }
+  ] });
+  assert.deepEqual(sheet.overall.map((o) => [o.label, o.value, Boolean(o.open)]),
+    [["全体の校了予定", "", true], ["別紙仕様書", "別紙1（2027-01-05 版）", false]]);
+  assert.deepEqual(sheet.open_summary, [{ items: "発注全体の全体の校了予定", reason: "全体の日程を調整中", due: "2027-01-31" }]);
+  assert.equal(sheet.has_open, true);
+  assert.equal(sheet.kind_label, "暫定版");
+  assert.equal(sheet.has_amount_open, false, "発注全体だけの未定では、報酬に「＋ 未定分」を出さない");
+  assert.equal(sheet.subtotal_label, "小計（税抜）");
 });
