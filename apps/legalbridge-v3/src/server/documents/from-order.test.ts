@@ -142,3 +142,19 @@ test("作る画面の候補：決定した発注書と、締結済みの単体�
   assert.deepEqual(r.map((x) => [x.source, x.id]), [["order", 50], ["agreement", 77]]);
   assert.ok(db.find("FROM agreements a")!.text.includes("a.status = 'executed' AND a.direction = 'in'"));
 });
+
+test("発注書から作る決済文書：ひな形は載せる委託料の契約の種類に合わせる。合わなければ断る。請負と準委任は 1 通にしない", () => {
+  const line = (id: number, form: string, eventId: number) => ({ conditionId: id, conditionNo: null, name: `品目${id}`, kind: "service", currency: "JPY",
+    amount: 100000, timeSettlement: false, contractForm: form, events: [{ id: eventId, documentNo: null }], openEvents: 1, settled: false });
+  const plan = (lines: unknown[]) => ({ order: { id: 1, source: "order", matterId: null, agreementId: null }, templateKey: "inspection_certificate",
+    templateLabel: "検収書", lines, extras: [], warnings: [] }) as never;
+  assert.equal(draftInputFromOrder(plan([line(7, "請負", 71)]), { templateKey: "inspection_certificate", eventIds: [71], extras: [] }).templateKey, "inspection_certificate");
+  assert.equal(draftInputFromOrder(plan([line(8, "準委任", 81)]), { templateKey: "service_completion_notice", eventIds: [81], extras: [] }).templateKey, "service_completion_notice");
+  assert.throws(() => draftInputFromOrder(plan([line(8, "準委任", 81)]), { templateKey: "inspection_certificate", eventIds: [81], extras: [] }),
+    /準委任の品目です。「作る文書」を役務提供完了通知書に/);
+  assert.throws(() => draftInputFromOrder(plan([line(7, "請負", 71), line(8, "準委任", 81)]), { templateKey: "inspection_certificate", eventIds: [71, 81], extras: [] }),
+    /請負と準委任の実績が混ざっています/);
+  // 混ざった発注でも、契約の種類ごとに実績を選べば作れる。
+  assert.equal(draftInputFromOrder(plan([line(7, "請負", 71), line(8, "準委任", 81)]), { templateKey: "service_completion_notice", eventIds: [81], extras: [] }).templateKey,
+    "service_completion_notice");
+});

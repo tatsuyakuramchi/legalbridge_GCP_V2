@@ -5290,7 +5290,8 @@ export function createRoutes(database: Transactable) {
   // 選んだ条件を、決済文書 1 通ずつのまとまり（相手先 × ひな形＝契約の種類）に分ける。
   // 請負と準委任を一緒に選んだら、検収書と役務提供完了通知書の 2 通になる（documents/settlement-docs.ts）。
   router.post("/documents/settlement-groups", asyncRoute(async (req, res) => {
-    const b = z.object({ conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(500) }).parse(req.body ?? {});
+    const b = z.object({ conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(500),
+                         eventIds: z.array(z.coerce.number().int().positive()).max(2000).optional() }).parse(req.body ?? {});
     const r = await database.query(
       `SELECT c.id, c.name, c.kind, c.contract_form, c.counterparty_id, p.name AS party_name
          FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id
@@ -5299,7 +5300,12 @@ export function createRoutes(database: Transactable) {
       id: Number(x.id), name: x.name ?? null, kind: x.kind ?? null, contractForm: x.contract_form ?? null,
       counterpartyId: x.counterparty_id === null || x.counterparty_id === undefined ? null : Number(x.counterparty_id),
       counterpartyName: x.party_name ?? null }));
-    const groups = settlementGroups(rows);
+    // 実績を渡されたら、まとまりごとに振り分ける（その条件の実績）。
+    const ev = b.eventIds?.length
+      ? ((await database.query("SELECT id, condition_id FROM condition_events WHERE id = ANY($1::bigint[])", [b.eventIds])).rows as Array<Record<string, any>>)
+      : [];
+    const groups = settlementGroups(rows).map((g) => ({ ...g,
+      eventIds: ev.filter((e) => g.conditionIds.includes(Number(e.condition_id))).map((e) => Number(e.id)) }));
     res.json({ groups, templateOf: Object.fromEntries(groups.flatMap((g) => g.conditionIds.map((id) => [id, g.templateKey]))) });
   }));
   router.post("/documents/preview",
