@@ -33,11 +33,12 @@ export function LedgerHub({ orders, works, conditionIds, matterId, defaultTitle,
   onError: (message: string | null) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const create = async () => {
+  /** 条件から（相手先ごとに 1 冊）か、件名だけの新しい台帳（相手先と明細は台帳で入れる）。 */
+  const create = async (fromConditions: boolean) => {
     if (!onOpenOrder) return;
     setBusy(true); onError(null);
     try {
-      if (conditionIds.length) {
+      if (fromConditions && conditionIds.length) {
         const r = await api.post<{ orders: Array<{ id: number }> }>("/orders/from-conditions",
           { conditionIds, matterId: matterId ?? null });
         onOpenOrder(r.orders[0].id);
@@ -73,15 +74,18 @@ export function LedgerHub({ orders, works, conditionIds, matterId, defaultTitle,
                 <button className="btn btn-sm primary" onClick={() => onOpenOrder!(o.id)}>発注台帳を開く</button>
               </div>
             ))}
-            {orders !== null && canCreateOrder && canWrite && (conditionIds.length > 0 || !list.length) && (
-              <div className="row" style={{ gap: 8, alignItems: "center" }}>
+            {orders !== null && canCreateOrder && canWrite && (
+              <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <span className="faint">
-                  {list.length ? "別の相手先にも発注するなら、" : ""}
-                  {conditionIds.length ? `台帳にまだ載っていない条件 ${conditionIds.length} 本で、相手先ごとに台帳を作ります`
-                    : "条件がまだ無いので、件名だけの空の台帳を作ります（相手先と明細は台帳で入れる）"}
+                  {conditionIds.length ? `台帳にまだ載っていない条件が ${conditionIds.length} 本あります。条件から相手先ごとに作るか、新しく作ります`
+                    : "新しい発注台帳を作ります（件名は「" + defaultTitle + "」。相手先と明細は台帳で入れる）"}
                 </span>
                 <span style={{ flex: 1 }} />
-                <button className={`btn btn-sm${list.length ? "" : " primary"}`} disabled={busy} onClick={() => void create()}>発注台帳を作る</button>
+                {conditionIds.length > 0 && (
+                  <button className={`btn btn-sm${list.length ? "" : " primary"}`} disabled={busy} onClick={() => void create(true)}>条件から発注台帳を作る</button>
+                )}
+                <button className={`btn btn-sm${list.length || conditionIds.length ? "" : " primary"}`} disabled={busy}
+                        onClick={() => void create(false)}>新しく発注台帳を作る</button>
               </div>
             )}
             {orders !== null && !list.length && !canWrite && <span className="faint">発注台帳はまだありません</span>}
@@ -108,10 +112,10 @@ export function LedgerHub({ orders, works, conditionIds, matterId, defaultTitle,
 
 /**
  * 案件の画面の「台帳でタスクを進める」。案件の発注台帳（GET /matters/:id/order-ledgers）と、案件の作品。
- * 業務案件か、台帳がもうある案件なら、発注台帳を作る口を出す（まだ台帳に載っていない条件で、相手先ごとに）。
+ * どの案件からでも発注台帳を新しく作れる。まだ台帳に載っていない条件があれば、条件から相手先ごとにも作れる。
  */
-export function MatterLedgerHub({ matterId, matterTitle, matterKind, works, reloadKey, canWrite, onOpenOrder, onOpenWork, onError }: {
-  matterId: number; matterTitle: string; matterKind: string;
+export function MatterLedgerHub({ matterId, matterTitle, works, reloadKey, canWrite, onOpenOrder, onOpenWork, onError }: {
+  matterId: number; matterTitle: string;
   works: Array<{ id: number; title: string; workCode?: string | null }>;
   reloadKey?: number; canWrite: boolean;
   onOpenOrder?: (orderId: number) => void;
@@ -128,12 +132,10 @@ export function MatterLedgerHub({ matterId, matterTitle, matterKind, works, relo
       .catch(() => { if (live) setData({ orders: [], conditionIds: [], freeConditionIds: [] }); });
     return () => { live = false; };
   }, [matterId, reloadKey, onOpenOrder]);
-  // 作品案件の条件はライセンスなどのことが多いので、発注台帳を作る口は業務案件か、台帳がもうある案件だけ。
-  const canCreateOrder = matterKind === "outsourcing" || (data?.orders.length ?? 0) > 0;
   return (
     <LedgerHub orders={onOpenOrder ? data?.orders ?? null : []} works={works.map((w) => ({ id: w.id, title: w.title, code: w.workCode ?? null }))}
                conditionIds={data?.freeConditionIds ?? []} matterId={matterId} defaultTitle={matterTitle}
-               canWrite={canWrite} canCreateOrder={canCreateOrder} onOpenOrder={onOpenOrder} onOpenWork={onOpenWork}
+               canWrite={canWrite} onOpenOrder={onOpenOrder} onOpenWork={onOpenWork}
                onError={onError} />
   );
 }

@@ -183,3 +183,20 @@ test("案件の発注台帳：案件で作った台帳と、案件の条件が�
   assert.match(q.text, /o\.matter_id = \$1 OR EXISTS/);
   assert.deepEqual(q.params, [40]);
 });
+
+test("台帳から元の作業へ：案件（開いているタスクの数）・明細の条件を繋いだデイリータスク・明細の作品", async () => {
+  const db = new FakeDatabase((t) => {
+    if (t.includes("FROM matters m")) return [{ id: 40, matter_no: "M-2026-0040", title: "SS大富豪", status: "active", open_tasks: 2 }];
+    if (t.includes("FROM tasks t") && t.includes("intake_request_links")) return [{ id: 9, title: "背景美術の追加発注", status: "doing", due_on: "2026-12-10" }];
+    if (t.includes("JOIN works w")) return [{ id: 3, title: "SS大富豪", work_code: "W-0003" }];
+    return undefined;
+  });
+  const r = await new OrdersService(db, {} as never).origins(6);
+  assert.deepEqual(r, {
+    matters: [{ id: 40, matterNo: "M-2026-0040", title: "SS大富豪", status: "active", openTasks: 2 }],
+    tasks: [{ id: 9, title: "背景美術の追加発注", status: "doing", dueOn: "2026-12-10" }],
+    works: [{ id: 3, title: "SS大富豪", code: "W-0003" }]
+  });
+  assert.match(db.find("JOIN intake_request_links rl")!.text, /t\.matter_id IS NULL/, "案件に移した作業は案件から");
+  assert.match(db.find("FROM matters m")!.text, /ml\.target_ref = l\.condition_id::text/);
+});

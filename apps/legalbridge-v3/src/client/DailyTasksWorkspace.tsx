@@ -267,7 +267,7 @@ export function DailyTasksWorkspace(
                   return (
                     <LedgerHub orders={h.orders} works={h.works} conditionIds={h.conditionIds}
                                defaultTitle={detail.request.title || detail.task.title} canWrite={canWrite}
-                               canCreateOrder={h.isOrder} onOpenOrder={onOpenOrder} onOpenWork={onOpenWork}
+                               onOpenOrder={onOpenOrder} onOpenWork={onOpenWork}
                                onError={setError} />
                   );
                 })()}
@@ -620,14 +620,12 @@ function TaskPanel(
 }
 
 /**
- * 台帳でタスクを進める（LedgerHub）に渡す形。発注の作業（業務委託の依頼・台帳がもうある・ひな形やその他で条件が繋がっている）
- * なら発注台帳を作る口を出す。作品は繋いだ条件と回の作品（作家の名前を添える）。
+ * 台帳でタスクを進める（LedgerHub）に渡す形。発注台帳はどの作業からでも新しく作れる。
+ * 作品は繋いだ条件と回の作品（作家の名前を添える）。
  */
 function hubOf(detail: Detail) {
   const orders = detail.orders ?? [];
   const conditionIds = detail.conditions.map((c) => c.id);
-  const isOrder = orders.length > 0 || detail.request.kind === "outsourcing"
-    || ((detail.task.purpose === "template" || detail.task.purpose === "other") && conditionIds.length > 0);
   const works = new Map<number, { id: number; title: string; parties: Set<string> }>();
   for (const c of detail.conditions) if (c.workId) works.set(c.workId, works.get(c.workId) ?? { id: c.workId, title: c.workTitle ?? `作品 #${c.workId}`, parties: new Set() });
   for (const l of detail.ledgers) {
@@ -636,7 +634,7 @@ function hubOf(detail: Detail) {
     works.set(l.workId, w);
   }
   return {
-    orders, isOrder, conditionIds: detail.freeConditionIds ?? conditionIds,
+    orders, conditionIds: detail.freeConditionIds ?? conditionIds,
     works: [...works.values()].map((w) => ({ id: w.id, title: w.title, note: w.parties.size ? [...w.parties].join("・") : null }))
   };
 }

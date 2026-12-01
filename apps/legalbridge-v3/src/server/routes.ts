@@ -518,6 +518,8 @@ export function createRoutes(database: Transactable) {
     res.status(201).json(await orders.createFromDocument(Number(documentId), actor(res)));
   }));
   router.get("/orders/:id", asyncRoute(async (req, res) => { res.json(await orders.get(orderId(req))); }));
+  // 台帳から元の作業へ戻る（案件・デイリータスク・作品台帳）。
+  router.get("/orders/:id/origins", asyncRoute(async (req, res) => { res.json(await orders.origins(orderId(req))); }));
   // 案件の発注台帳（案件の画面の「台帳でタスクを進める」）。
   router.get("/matters/:id/order-ledgers", asyncRoute(async (req, res) => {
     res.json(await orders.forMatter(z.coerce.number().int().positive().parse(req.params.id)));
