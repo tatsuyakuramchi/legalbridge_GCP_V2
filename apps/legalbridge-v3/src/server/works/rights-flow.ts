@@ -6,6 +6,7 @@ import { timingOf, type Timing } from "../royalty/ledger-service.js";
 import { ppmToPct } from "../royalty/economics.js";
 import { isBroadRegionLabel } from "../core/rights-scope.js";
 import type { RoyaltyReceiptService } from "../royalty/receipts.js";
+import { titleKeySql } from "./dedupe.js";
 
 /**
  * 作品 › 権利とお金の流れ（docs/navigation.md §5）。
@@ -24,6 +25,8 @@ export interface FlowIn {
   usageType: string | null; usageLabel: string; pricingModel: string;
   ratePct: number | null; unitAmount: number | null; timing: Timing;
   targetPartyId: number | null; targetPartyName: string | null;
+  /** 許諾料の計算書に載る条件か（料率・単価）。定額などは行に出すが、払いの計算には入らない。 */
+  inStatement: boolean;
 }
 export interface FlowOut {
   id: number; conditionNo: string | null; name: string;
@@ -32,6 +35,22 @@ export interface FlowOut {
   agreementNo: string | null;
   /** この許諾先の入金で払いが出る作者の条件。 */
   covers: number[];
+  /** 利用区分が空（再許諾・他社販売のどちらか決まっていない）。払いの計算に乗らない。 */
+  usageMissing: boolean;
+}
+
+/** 題名が同じ別の作品（重複の候補）。条件が分かれていると、見ている作品によって「条件なし」と出る。 */
+export interface FlowDuplicate { id: number; workCode: string | null; title: string; conditionCount: number }
+
+/**
+ * マッピングの行：お金の入り口（作者の条件の利用区分）ごとに、作者（IN）と許諾先・販路（OUT）を並べる。
+ * needsOut：入金が許諾先・販売先から来る入り口（再許諾・他社販売・出版の再許諾）。自社販売・自社出版は要らない。
+ */
+export interface FlowRoute {
+  key: string; label: string; note: string; needsOut: boolean;
+  ins: number[]; outs: number[];
+  /** 作者へ払う計算書のひな形。 */
+  statementTemplate: "royalty_statement" | "royalty_statement_pub";
 }
 export interface FlowMoney {
   outId: number;
@@ -53,6 +72,39 @@ export interface RightsFlow {
   ins: FlowIn[]; outs: FlowOut[];
   money: FlowMoney[];
   warnings: FlowWarning[];
+  routes: FlowRoute[];
+  duplicates: FlowDuplicate[];
+}
+
+const ROUTE_DEFS: Array<Omit<FlowRoute, "ins" | "outs">> = [
+  { key: "in_house", label: "自社製造・自社販売", note: "当社の販売報告から", needsOut: false, statementTemplate: "royalty_statement" },
+  { key: "oem", label: "自社製造・他社販売", note: "販売先（卸先）からの入金", needsOut: true, statementTemplate: "royalty_statement" },
+  { key: "sublicense", label: "再許諾", note: "許諾先からの入金", needsOut: true, statementTemplate: "royalty_statement" },
+  { key: "pub_print", label: "出版（紙）", note: "当社・版元の刊行から", needsOut: false, statementTemplate: "royalty_statement_pub" },
+  { key: "pub_digital", label: "出版（電子）", note: "当社・版元の配信から", needsOut: false, statementTemplate: "royalty_statement_pub" },
+  { key: "pub_sub_print", label: "再許諾（紙）", note: "再許諾先からの入金", needsOut: true, statementTemplate: "royalty_statement_pub" },
+  { key: "pub_sub_digital", label: "再許諾（電子）", note: "再許諾先からの入金", needsOut: true, statementTemplate: "royalty_statement_pub" },
+  { key: "none", label: "利用区分なし", note: "条件明細で利用区分を入れてください", needsOut: false, statementTemplate: "royalty_statement" }
+];
+
+/**
+ * マッピングの行を組む（純粋関数）。作者の条件はその利用区分の行。許諾先の条件は、払いが出る作者の条件の行
+ * （無ければ自分の利用区分の行）。利用区分が空の許諾先は「利用区分なし」の行。条件の無い行は出さない。
+ */
+export function flowRoutes(ins: FlowIn[], outs: FlowOut[]): FlowRoute[] {
+  const rows = new Map<string, { ins: number[]; outs: number[] }>();
+  const at = (key: string) => {
+    const k = ROUTE_DEFS.some((d) => d.key === key) ? key : "none";
+    if (!rows.has(k)) rows.set(k, { ins: [], outs: [] });
+    return rows.get(k)!;
+  };
+  for (const c of ins) at(c.usageType ?? "none").ins.push(c.id);
+  for (const o of outs) {
+    if (o.usageMissing) { at("none").outs.push(o.id); continue; }
+    const keys = [...new Set(ins.filter((c) => o.covers.includes(c.id)).map((c) => c.usageType ?? "none"))];
+    for (const k of keys.length ? keys : [o.usageType ?? "none"]) at(k).outs.push(o.id);
+  }
+  return ROUTE_DEFS.filter((d) => rows.has(d.key)).map((d) => ({ ...d, ...rows.get(d.key)! }));
 }
 
 /**
@@ -76,8 +128,13 @@ export function coversOf(out: Pick<FlowOut, "usageType" | "workId" | "partyId"> 
 /** 確かめてほしいこと（純粋関数）。 */
 export function flowWarnings(ins: FlowIn[], outs: FlowOut[]): FlowWarning[] {
   const out: FlowWarning[] = [];
-  const authors = [...new Map(ins.map((c) => [c.partyId, c.partyName])).entries()];
+  const authors = [...new Map(ins.filter((c) => c.inStatement).map((c) => [c.partyId, c.partyName])).entries()];
   for (const o of outs) {
+    if (o.usageMissing) {
+      out.push({ kind: "uncovered", conditionIds: [o.id],
+        message: `許諾先 ${o.partyName}（${o.conditionNo ?? `#${o.id}`}）は利用区分が空です。再許諾・他社販売のどちらかを入れないと、入金があっても作者に払いが出ません` });
+      continue;
+    }
     if (!o.covers.length) {
       out.push({ kind: "uncovered", conditionIds: [o.id],
         message: `許諾先 ${o.partyName}（${o.usageLabel}）に効く作者の条件がありません。入金があっても作者に払いが出ません` });
@@ -85,7 +142,7 @@ export function flowWarnings(ins: FlowIn[], outs: FlowOut[]): FlowWarning[] {
     }
     // ほかの利用形態では許諾料をもらっている作者に、この許諾先からは払いが出ない（条件の入れ忘れのことがある）。
     const covered = new Set(ins.filter((c) => o.covers.includes(c.id)).map((c) => c.partyId));
-    const missing = authors.filter(([id]) => !covered.has(id) && ins.some((c) => c.partyId === id && c.usageType !== o.usageType));
+    const missing = authors.filter(([id]) => !covered.has(id) && ins.some((c) => c.inStatement && c.partyId === id && c.usageType !== o.usageType));
     for (const [id, name] of missing) {
       out.push({ kind: "missing_author", conditionIds: [o.id, ...ins.filter((c) => c.partyId === id).map((c) => c.id)],
         message: `許諾先 ${o.partyName}（${o.usageLabel}）の入金は ${name} に払いが出ません（${name} に${o.usageLabel}の条件がありません）` });
@@ -144,7 +201,7 @@ export class WorkRightsFlowService {
            LEFT JOIN parties tp ON tp.id = c.target_party_id
            LEFT JOIN works w ON w.id = c.work_id
           WHERE c.direction = 'in' AND c.kind = 'license' AND c.status IN ('active', 'scheduled')
-            AND c.pricing_model IN ('revenue_rate', 'unit_rate') AND c.work_id = ANY($1::bigint[])
+            AND c.work_id = ANY($1::bigint[])
           ORDER BY p.name, c.condition_no NULLS LAST, c.id`, [upIds])).rows as Array<Record<string, any>>;
       const ins: FlowIn[] = inRows.map((c) => ({
         id: Number(c.id), conditionNo: str(c.condition_no), name: String(c.name ?? ""),
@@ -153,8 +210,11 @@ export class WorkRightsFlowService {
         usageType: str(c.usage_type), usageLabel: conditionUsageLabel(c.usage_type), pricingModel: String(c.pricing_model),
         ratePct: c.rate_ppm === null ? null : ppmToPct(Number(c.rate_ppm)), unitAmount: int(c.unit_amount),
         timing: timingOf(c.statement_timing, c.usage_type, c.settlement_mode),
-        targetPartyId: int(c.target_party_id), targetPartyName: str(c.target_party_name)
+        targetPartyId: int(c.target_party_id), targetPartyName: str(c.target_party_name),
+        inStatement: c.pricing_model === "revenue_rate" || c.pricing_model === "unit_rate"
       }));
+      // 払いの計算（どの入金がどの作者の払いになるか）は料率・単価の条件だけ。台帳・入金と同じ。
+      const payIns = ins.filter((c) => c.inStatement);
 
       const outRows = (await q.query(
         `SELECT c.id, c.condition_no, c.name, c.counterparty_id, p.name AS party_name, c.work_id, w.title AS work_title,
@@ -169,7 +229,8 @@ export class WorkRightsFlowService {
            LEFT JOIN agreements m_d ON m_d.id = c.agreement_id
            LEFT JOIN agreements m ON m.id = CASE WHEN m_d.kind IN ('supplement', 'termination') THEN m_d.parent_id ELSE m_d.id END
           WHERE c.direction = 'out' AND c.status IN ('active', 'scheduled')
-            AND c.usage_type IN ('sublicense', 'oem') AND c.work_id = ANY($1::bigint[])
+            AND (c.usage_type IN ('sublicense', 'oem') OR (c.usage_type IS NULL AND c.kind = 'license'))
+            AND c.work_id = ANY($1::bigint[])
           ORDER BY p.name, c.condition_no NULLS LAST, c.id`, [downIds])).rows as Array<Record<string, any>>;
       // 派生作品の祖先は「この作品の祖先 ＋ この作品から派生作品までの道」。親子の表から作品ごとに引く。
       const links = (await q.query(
@@ -198,7 +259,8 @@ export class WorkRightsFlowService {
           usageType: str(o.usage_type), usageLabel: conditionUsageLabel(o.usage_type),
           languages: strip(o.languages, "全言語"), regions: strip(o.regions, "全世界"), agreementNo: str(o.agreement_no)
         };
-        return { ...base, covers: coversOf(base, ins, lineageOf, pubOuts) };
+        const usageMissing = base.usageType === null;
+        return { ...base, usageMissing, covers: usageMissing ? [] : coversOf(base, payIns, lineageOf, pubOuts) };
       });
 
       // 直近 12 か月のお金。入金は OUT 条件（改訂の全版）に割り当てた入金済みの額、作者への額はその許諾先からの報告の許諾料。
@@ -237,9 +299,23 @@ export class WorkRightsFlowService {
         });
       }
 
+      // 題名が同じ別の作品（重複の候補）。
+      const dupRows = (await q.query(
+        `SELECT w.id, w.work_code, w.title,
+                (SELECT count(*)::int FROM conditions c WHERE c.work_id = w.id AND c.kind = 'license'
+                    AND c.status IN ('active', 'scheduled')) AS n
+           FROM works w, works me
+          WHERE me.id = $1 AND w.id <> me.id AND w.merged_into_id IS NULL AND w.status <> 'archived'
+            AND ${titleKeySql("w.title")} = ${titleKeySql("me.title")}
+            AND ${titleKeySql("me.title")} <> ''
+          ORDER BY n DESC, w.id LIMIT 20`, [workId])).rows as Array<Record<string, any>>;
+      const duplicates: FlowDuplicate[] = dupRows.map((d) => ({
+        id: Number(d.id), workCode: str(d.work_code), title: String(d.title ?? ""), conditionCount: Number(d.n ?? 0)
+      }));
+
       return {
         work: { id: workId, title: String(self.title) }, ancestors, descendants,
-        ins, outs, money, warnings: flowWarnings(ins, outs)
+        ins, outs, money, warnings: flowWarnings(ins, outs), routes: flowRoutes(ins, outs), duplicates
       };
     } catch (error) { throw translate(error); }
   }

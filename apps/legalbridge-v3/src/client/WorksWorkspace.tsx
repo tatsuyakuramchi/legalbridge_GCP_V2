@@ -858,7 +858,9 @@ export function WorksWorkspace(
           )}
           {work && pane === "rights" && (
             <WorkRightsFlow workId={work.id} onOpenCondition={onOpenCondition} onOpenWork={(id) => setSelected(id)}
-                            onOpenCheck={onOpenCheck} />
+                            onOpenCheck={onOpenCheck}
+                            onCompose={(ids, templateKey) => onCompose?.(ids, [], null, templateKey)}
+                            onChanged={() => { void reloadWork(); void reloadTree(); }} />
           )}
           {work && pane === "matrix" && (
             <WorkRightsMatrix workId={work.id} onOpenCondition={onOpenCondition} onOpenWork={(id) => setSelected(id)} />
