@@ -130,7 +130,9 @@ export interface CalculationPreview {
     withholdingParty?: WithholdingParty | null;
   };
   /** 保存するときの値（最小通貨単位）。 */
-  amounts: { grossMinor: number; netMinor: number; taxMinor: number; agOffsetMinor: number; mgTopupMinor: number };
+  amounts: { grossMinor: number; netMinor: number; taxMinor: number; agOffsetMinor: number; mgTopupMinor: number;
+             /** 制作報酬の充当（初版の計算書だけ。A-077）。無ければ 0。 */
+             feeCreditMinor?: number };
   agConsumedBefore: number;
   /**
    * 実際に計算に使った版。渡した条件と違うときは、契約変更の適用開始日を
@@ -624,13 +626,13 @@ export class RoyaltyStatementService {
     const statement = await client.query(
       `INSERT INTO statements
          (document_id, condition_id, period, currency, gross_amount, mg_topup, ag_offset,
-          net_amount, tax_amount, payee_party_id, share_ppm)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          net_amount, tax_amount, payee_party_id, share_ppm, fee_credit)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        RETURNING id`,
       [input.documentId, conditionId, calcInput.period, result.condition.currency,
        result.amounts.grossMinor, result.amounts.mgTopupMinor, result.amounts.agOffsetMinor,
        result.amounts.netMinor, result.amounts.taxMinor,
-       payee?.partyId ?? null, payee?.sharePpm ?? null]
+       payee?.partyId ?? null, payee?.sharePpm ?? null, result.amounts.feeCreditMinor ?? 0]
     );
     const statementId = Number((statement.rows[0] as { id: number }).id);
 
@@ -711,6 +713,7 @@ export class RoyaltyStatementService {
         eventIds: events.map((e) => e.eventId),
         gross: result.amounts.grossMinor, net: result.amounts.netMinor,
         agOffset: result.amounts.agOffsetMinor, mgTopup: result.amounts.mgTopupMinor,
+        ...(result.amounts.feeCreditMinor ? { feeCredit: result.amounts.feeCreditMinor } : {}),
         formula: result.fee.formula_breakdown,
         ...(payee ? { payee: { partyId: payee.partyId, sharePpm: payee.sharePpm }, whole: result.whole } : {})
       }
@@ -769,9 +772,14 @@ export class RoyaltyStatementService {
     const usedId = resolved?.id ?? input.conditionId;
     const condition = await this.loadCondition(client, usedId, { historical: Boolean(resolved) });
     const agConsumedBefore = await this.agConsumedBefore(client, usedId);
+    // 初版の利用許諾料を兼ねる制作報酬（A-077）：初版の計算書なら、発注書で払った制作報酬を差し引く。
+    const feeCreditMinor = await this.inLieuFeeCredit(client, usedId, events);
 
     const terms = buildFeeTerms(condition, input.reported);
-    const adjustments = buildAdjustments(condition, input.reported, agConsumedBefore);
+    const adjustments = {
+      ...buildAdjustments(condition, input.reported, agConsumedBefore),
+      ...(feeCreditMinor > 0 ? { fee_credit: toMajor(feeCreditMinor, condition.currency) } : {})
+    };
     const fee = calculateFee(terms, adjustments, taxRateFor(condition));
 
     const withholdingEnabled = resolveWithholdingEnabled({
@@ -808,7 +816,8 @@ export class RoyaltyStatementService {
         netMinor: toMinor(fee.actual_ex_tax, currency),
         taxMinor: toMinor(fee.tax_amount, currency),
         agOffsetMinor: toMinor(fee.ag_offset_this_time, currency),
-        mgTopupMinor: toMinor(fee.mg_topup_this_time, currency)
+        mgTopupMinor: toMinor(fee.mg_topup_this_time, currency),
+        feeCreditMinor: toMinor(fee.fee_credit_offset_this_time ?? 0, currency)
       },
       agConsumedBefore,
       appliedVersion: resolved
@@ -871,6 +880,7 @@ export class RoyaltyStatementService {
     const netMinor = pick(whole.amounts.netMinor);
     const mgTopupMinor = pick(whole.amounts.mgTopupMinor);
     const agOffsetMinor = pick(whole.amounts.agOffsetMinor);
+    const feeCreditMinor = pick(whole.amounts.feeCreditMinor ?? 0);
     const taxRate = taxRateFor(condition);
     const net = toMajor(netMinor, currency);
     const taxAmount = taxOf(net, taxRate);
@@ -881,6 +891,8 @@ export class RoyaltyStatementService {
       after_acceptance: toMajor(pick(toMinor(whole.fee.after_acceptance, currency)), currency),
       mg_topup_this_time: toMajor(mgTopupMinor, currency),
       ag_offset_this_time: toMajor(agOffsetMinor, currency),
+      ...(whole.fee.fee_credit_offset_this_time !== undefined
+        ? { fee_credit_offset_this_time: toMajor(feeCreditMinor, currency) } : {}),
       actual_ex_tax: net,
       tax_amount: taxAmount,
       total_inc_tax: net + taxAmount,
@@ -908,7 +920,7 @@ export class RoyaltyStatementService {
       ...whole,
       fee,
       payment: { ...payment, withholdingEnabled, withholdingParty: payeeParty },
-      amounts: { grossMinor, netMinor, taxMinor: toMinor(taxAmount, currency), agOffsetMinor, mgTopupMinor },
+      amounts: { grossMinor, netMinor, taxMinor: toMinor(taxAmount, currency), agOffsetMinor, mgTopupMinor, feeCreditMinor },
       events,
       payee: { partyId: share.partyId, name: share.partyName, sharePpm: share.sharePpm,
                ...(share.via.length ? { via: share.via } : {}) },
@@ -990,6 +1002,54 @@ export class RoyaltyStatementService {
    *
    * void のイベントは数えない。deductions 列に AG 相殺分を積んでいる。
    */
+  /**
+   * 制作報酬の充当額（最小通貨単位）。初版の利用許諾料を兼ねる制作報酬（A-077）の発注で、
+   * 発注書で払った制作報酬（仮計算額）を、初版の計算書 1 回だけ利用許諾料から差し引く。
+   *
+   *   ・対象：許諾料の扱いが in_lieu の条件のうち、対象の明細（condition_fee_covers）を持つもの。
+   *     同じ明細を対象にする in_lieu の条件が複数あるとき（紙と電子など）は、初版の算定の基礎を持つ 1 本
+   *     （無ければ id の小さい方）だけに充当する（二重に差し引かない）。
+   *   ・額：対象の明細の条件の定額（無ければ 単価 × 数量）の合計＝発注書の仮計算額。
+   *   ・初版の計算書：この条件の系列でいちばん早い実績（発生日 → id）を含む計算書。実績を渡されない
+   *     （計算書から実績を立てる近道）ときは、系列にまだ実績が無ければ初版。
+   * 初版の利用許諾料が制作報酬を下回っても、差し引くのはその計算書の額まで（返還も繰越もしない）。
+   */
+  private async inLieuFeeCredit(client: Queryable, conditionId: number, events: StatementBasis[]): Promise<number> {
+    const r = await client.query(
+      `WITH me AS (
+         SELECT c.id, COALESCE(c.series_id, c.id) AS series_id, c.license_fee_basis
+           FROM conditions c WHERE c.id = $1
+       ), svc AS (
+         SELECT DISTINCT f.service_condition_id AS id
+           FROM condition_fee_covers f
+           JOIN conditions lc ON lc.id = f.license_condition_id
+          WHERE COALESCE(lc.series_id, lc.id) = (SELECT series_id FROM me)
+       ), head AS (
+         SELECT COALESCE(lc.series_id, lc.id) AS series_id
+           FROM condition_fee_covers f
+           JOIN conditions lc ON lc.id = f.license_condition_id
+          WHERE f.service_condition_id IN (SELECT id FROM svc)
+            AND lc.license_fee_basis = 'in_lieu' AND lc.status <> 'void'
+          ORDER BY (lc.first_edition_copies IS NULL), lc.id
+          LIMIT 1
+       )
+       SELECT (SELECT license_fee_basis FROM me) AS basis,
+              ((SELECT series_id FROM head) = (SELECT series_id FROM me)) AS is_head,
+              COALESCE((SELECT SUM(COALESCE(sc.flat_amount, sc.unit_amount * COALESCE(sc.quantity, 1), 0))
+                          FROM conditions sc WHERE sc.id IN (SELECT id FROM svc)), 0)::bigint AS credit,
+              (SELECT e.id FROM condition_events e JOIN conditions c ON c.id = e.condition_id
+                WHERE COALESCE(c.series_id, c.id) = (SELECT series_id FROM me) AND e.status = 'active'
+                ORDER BY e.occurred_on, e.id LIMIT 1) AS first_event_id`, [conditionId]);
+    const row = r.rows[0] as { basis?: string | null; is_head?: boolean | null; credit?: string | number | null;
+                               first_event_id?: string | number | null } | undefined;
+    if (!row || row.basis !== "in_lieu" || !row.is_head) return 0;
+    const credit = Number(row.credit ?? 0);
+    if (!(credit > 0)) return 0;
+    const firstId = row.first_event_id === null || row.first_event_id === undefined ? null : Number(row.first_event_id);
+    const isFirst = events.length ? firstId !== null && events.some((e) => e.eventId === firstId) : firstId === null;
+    return isFirst ? credit : 0;
+  }
+
   private async agConsumedBefore(client: Queryable, conditionId: number): Promise<number> {
     const r = await client.query(
       `SELECT COALESCE(SUM(e.deductions), 0)::bigint AS consumed

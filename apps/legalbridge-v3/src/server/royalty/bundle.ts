@@ -60,6 +60,9 @@ export function basisNoteOf(preview: CalculationPreview): string {
     notes.push(`${Math.max(0, quantity - sample).toLocaleString("ja-JP")}個 × 基準価格${price ? ` ${price}` : ""}`);
   }
   if (preview.fee.mg_floor_applied) notes.push(`MG適用 +${fmtYen(preview.fee.mg_topup_this_time)}`);
+  if ((preview.fee.fee_credit_offset_this_time ?? 0) > 0) {
+    notes.push(`制作報酬充当 −${fmtYen(preview.fee.fee_credit_offset_this_time ?? 0)}`);
+  }
   if (preview.fee.ag_offset_this_time > 0) {
     notes.push(`AG充当 −${fmtYen(preview.fee.ag_offset_this_time)}`);
   }

@@ -146,6 +146,13 @@ import { IntakeRepository, type IntakeTab } from "./intake/repository.js";
 import { intakeViewHtml } from "./intake/view-page.js";
 import { WorkbenchPlanService } from "./workbench/plan-service.js";
 import { DealsService } from "./deals/service.js";
+import { MANUAL_EVENT_TYPES, OrdersService } from "./orders/service.js";
+import { ChromiumPageFit, NoPageFit } from "./documents/page-fit.js";
+import { bizLink } from "./orders/biz-page.js";
+import { OrderAlertJob } from "./jobs/order-alert.js";
+import { NotificationService } from "./notifications/service.js";
+import { ORDER_ALERT_KEY, parseOrderAlertSettings } from "./ops/order-alert-settings.js";
+import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
 import { PayDocsService } from "./paydocs/service.js";
 import { periodicLines } from "./conditions/write-service.js";
 import { payDateFromTerms } from "./conditions/payment-terms.js";
@@ -420,11 +427,13 @@ export function createRoutes(database: Transactable) {
       matterId: z.coerce.number().int().positive().optional(),
       workId: z.coerce.number().int().positive().optional(),
       conditionId: z.coerce.number().int().positive().optional(),
+      orderId: z.coerce.number().int().positive().optional(),
       kind: z.enum(["service", "license"]).optional(),
       q: z.string().trim().max(100).optional()
     }).parse(req.query);
     res.json(await deals.list({ partyId: q.partyId ?? null, matterId: q.matterId ?? null, workId: q.workId ?? null,
-                                conditionId: q.conditionId ?? null, kind: q.kind ?? null, q: q.q ?? null }, q.view));
+                                conditionId: q.conditionId ?? null, orderId: q.orderId ?? null,
+                                kind: q.kind ?? null, q: q.q ?? null }, q.view));
   }));
   /**
    * 期間で決まる型の回を、周期と契約期間から並べる（A-071）。
@@ -453,6 +462,183 @@ export function createRoutes(database: Transactable) {
       const result = await conditionSchedules.replace(conditionId, lines, actor(res));
       res.status(201).json({ lines: lines.length, result });
     }));
+  // 発注台帳（docs/v3-outsourcing-orders.md）：台帳に欄・未定事項・経過を積み、いつでもその時点で発注書を出す。
+  // 発行は文書の決定と同じもの（PDF の作り置きも同じ）を使う。
+  // 1 ページ目が収まるかは PDF と同じ Chromium で測る（PDF を描かない環境では測らない）。
+  const orders = new OrdersService(database, pdfServicesFor(database).issues,
+    process.env.PDF_RENDERER === "memory" ? new NoPageFit() : new ChromiumPageFit());
+  const orderId = (req: Request) => z.coerce.number().int().positive().parse(req.params.id);
+  router.get("/orders/catalog", (_req, res) => {
+    res.json({ lineFields: LINE_FIELDS, orderFields: ORDER_FIELDS, manualEventTypes: MANUAL_EVENT_TYPES });
+  });
+  router.get("/orders", asyncRoute(async (req, res) => {
+    const q = z.object({
+      state: z.enum(["open", "drafting", "active", "closed", "void"]).optional(),
+      q: z.string().trim().max(100).optional()
+    }).parse(req.query);
+    res.json(await orders.list({ state: q.state ?? null, q: q.q ?? null }));
+  }));
+  router.post("/orders", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      title: z.string().trim().min(1).max(200),
+      style: z.enum(["evolving", "fixed"]).optional(),
+      counterpartyId: z.coerce.number().int().positive().optional().nullable(),
+      matterId: z.coerce.number().int().positive().optional().nullable(),
+      agreementId: z.coerce.number().int().positive().optional().nullable(),
+      contactEmail: z.string().trim().max(200).optional().nullable(),
+      contactStaffId: z.coerce.number().int().positive().optional().nullable(),
+      conditionIds: z.array(z.coerce.number().int().positive()).max(100).optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await orders.create(b, actor(res)));
+  }));
+  router.get("/orders/:id", asyncRoute(async (req, res) => { res.json(await orders.get(orderId(req))); }));
+  router.patch("/orders/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      title: z.string().trim().max(200).optional(),
+      style: z.enum(["evolving", "fixed"]).optional(),
+      contactEmail: z.string().trim().max(200).optional().nullable(),
+      contactStaffId: z.coerce.number().int().positive().optional().nullable(),
+      directorRule: z.string().trim().max(2000).optional().nullable(),
+      counterpartyId: z.coerce.number().int().positive().optional().nullable(),
+      matterId: z.coerce.number().int().positive().optional().nullable(),
+      agreementId: z.coerce.number().int().positive().optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await orders.update(orderId(req), b, actor(res)));
+  }));
+  router.post("/orders/:id/lines", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({ conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(100) }).parse(req.body ?? {});
+    res.json(await orders.addLines(orderId(req), b.conditionIds, actor(res)));
+  }));
+  router.post("/orders/:id/lines/:conditionId/remove", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const conditionId = z.coerce.number().int().positive().parse(req.params.conditionId);
+      res.json(await orders.removeLine(orderId(req), conditionId, actor(res)));
+    }));
+  router.post("/orders/:id/fields", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      conditionId: z.coerce.number().int().positive().optional().nullable(),
+      key: z.string().trim().min(1).max(60),
+      state: z.enum(["set", "open", "blank"]),
+      value: z.unknown().optional(),
+      reason: z.string().trim().max(500).optional().nullable(),
+      dueOn: z.string().trim().max(10).optional().nullable(),
+      basis: z.string().trim().max(500).optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await orders.setField(orderId(req), b, actor(res)));
+  }));
+  router.post("/orders/:id/fields/batch", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const field = z.object({
+      conditionId: z.coerce.number().int().positive().optional().nullable(),
+      key: z.string().trim().min(1).max(60),
+      state: z.enum(["set", "open", "blank"]),
+      value: z.unknown().optional(),
+      reason: z.string().trim().max(500).optional().nullable(),
+      dueOn: z.string().trim().max(10).optional().nullable()
+    });
+    const b = z.object({ fields: z.array(field).min(1).max(500), basis: z.string().trim().max(500).optional().nullable() })
+      .parse(req.body ?? {});
+    res.json(await orders.setFields(orderId(req), b.fields, b.basis ?? null, actor(res)));
+  }));
+  router.post("/orders/:id/events", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      type: z.enum(["submission", "change_request", "consult_request", "final_notice", "note"]),
+      conditionId: z.coerce.number().int().positive().optional().nullable(),
+      occurredOn: z.string().trim().max(10),
+      detail: z.record(z.string(), z.unknown()).optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await orders.addEvent(orderId(req), b, actor(res)));
+  }));
+  router.post("/orders/:id/events/:eventId/void", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const eventId = z.coerce.number().int().positive().parse(req.params.eventId);
+      const { reason } = z.object({ reason: z.string().trim().min(1).max(500) }).parse(req.body ?? {});
+      res.json(await orders.voidEvent(orderId(req), eventId, reason, actor(res)));
+    }));
+  router.post("/orders/:id/deemed-receipts", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    res.json(await orders.deemReceipts(orderId(req), actor(res)));
+  }));
+  router.post("/orders/:id/void", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const { reason } = z.object({ reason: z.string().trim().min(1).max(500) }).parse(req.body ?? {});
+    res.json(await orders.voidOrder(orderId(req), reason, actor(res)));
+  }));
+  // 事業部の入力ページのリンク（発注者の担当者に送る。30 日）。
+  router.get("/orders/:id/biz-link", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const id = orderId(req);
+    await orders.get(id);
+    res.json(bizLink({ secret: config.uploadSigningSecret, publicBaseUrl: config.publicBaseUrl }, id));
+  }));
+  router.get("/orders/:id/outlook", asyncRoute(async (req, res) => { res.json(await orders.outlook(orderId(req))); }));
+  router.post("/orders/:id/issue", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      category: z.string().trim().max(40).optional().nullable(),
+      reason: z.string().trim().max(2000).optional().nullable(),
+      cost: z.string().trim().max(1000).optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await orders.issue(orderId(req), actor(res), b));
+  }));
+  // メールの CC から拾った提出の候補（orders/mail-candidates.ts）。人が確かめて提出にするか、見送る。
+  router.post("/orders/:id/mail-candidates/:cid/accept", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      conditionId: z.coerce.number().int().positive(),
+      occurredOn: z.string().date(),
+      stage: z.enum(["review", "final_candidate"]).optional(),
+      note: z.string().trim().max(1000).optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await orders.acceptMailCandidate(orderId(req), z.coerce.number().int().positive().parse(req.params.cid), b, actor(res)));
+  }));
+  router.post("/orders/:id/mail-candidates/:cid/dismiss", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({ reason: z.string().trim().max(500).optional().nullable() }).parse(req.body ?? {});
+    res.json(await orders.dismissMailCandidate(orderId(req), z.coerce.number().int().positive().parse(req.params.cid), b.reason ?? null, actor(res)));
+  }));
+  // 発注台帳のアラート（jobs/order-alert.ts）。定期実行は /internal/jobs/order-alert（平日朝）。
+  router.post("/jobs/order-alert", requireRole("admin"),
+    asyncRoute(async (_req, res) => { res.json(await orderAlerts(database, dispatch).run()); }));
+  router.get("/jobs/order-alert/preview", requireRole("admin", "legal"),
+    asyncRoute(async (_req, res) => { res.json(await orderAlerts(database, dispatch).run({ preview: true })); }));
+  // アプリの中の通知（画面の鈴）。自分宛てと、法務なら法務の全員宛て。
+  const notifications = new NotificationService(database);
+  const isLegalUser = (res: Response) => ["legal", "admin"].includes(String(res.locals.currentUser?.role ?? ""));
+  router.get("/notifications", asyncRoute(async (_req, res) => {
+    res.json(await notifications.list(actor(res), isLegalUser(res)));
+  }));
+  router.post("/notifications/read", asyncRoute(async (req, res) => {
+    const b = z.object({ ids: z.array(z.coerce.number().int().positive()).max(500).optional().nullable() }).parse(req.body ?? {});
+    res.json(await notifications.markRead(actor(res), isLegalUser(res), b.ids ?? null));
+  }));
+  // 通知に付いたメールの下書きを送る（法務が押す）。宛先は下書きのまま、件名・本文は直してから送れる。
+  router.post("/notifications/:id/send-mail", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const b = z.object({
+      subject: z.string().max(300).optional().nullable(),
+      body: z.string().max(20000).optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await notifications.sendMail(id, actor(res), b, async (mail, who) => {
+      // 文書を付ける下書き（補充の書面）は、その文書の PDF を添付して文書の送付として送る（案件があればやり取りにも残る）。
+      if (mail.documentId) {
+        const { document, attachment } = await pdfOf(mail.documentId);
+        const out = document.matterId
+          ? (await communications.sendEmail(document.matterId, {
+              to: mail.to, cc: mail.cc, subject: mail.subject, body: mail.body, documentId: mail.documentId, attachment
+            }, who)).outcome
+          : await dispatch.dispatch({
+              channel: "gmail", targetType: "document", targetId: mail.documentId, actor: who,
+              request: { recipient: mail.to.join(", "), cc: mail.cc, subject: mail.subject, body: mail.body, attachment }
+            });
+        if (out.sent && mail.orderId) {
+          // 台帳の経過にも残す（いつ・誰に交付したか）。完了・無効の台帳では残さない。
+          await orders.addEvent(mail.orderId, { type: "note", occurredOn: tokyoToday(), via: "legal",
+            detail: { note: `${document.documentNo ?? "書面"} をメールで送付（${[...mail.to, ...mail.cc.map((c) => `CC ${c}`)].join("、")}）` } }, who)
+            .catch(() => undefined);
+        }
+        return { sent: out.sent, reason: out.sent ? null : (out.gate?.reasons ?? []).join("・") || null };
+      }
+      const out = await dispatch.dispatch({
+        channel: "gmail", targetType: mail.orderId ? "order" : "notification", targetId: mail.orderId ?? id, actor: who,
+        request: { recipient: mail.to[0], cc: [...mail.to.slice(1), ...mail.cc], subject: mail.subject, body: mail.body }
+      });
+      return { sent: out.sent, reason: out.sent ? null : (out.gate?.reasons ?? []).join("・") || null };
+    }));
+  }));
   const taskWrites = new TaskWriteService(database,
     (requestId, text, actor) => intakeRequests.notifyRequester(requestId, text, actor));
   const backlogPull = new BacklogPullJob(database, buildBacklogReader(), () => ({
@@ -5862,6 +6048,12 @@ export function createRoutes(database: Transactable) {
         if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
         value = parsed.value;
       }
+      // 発注台帳のアラートも形を確かめる（宛先のメール・Slack のチャンネル ID）。
+      if (key === ORDER_ALERT_KEY) {
+        const parsed = parseOrderAlertSettings(input.value);
+        if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
+        value = parsed.value;
+      }
       // メールの文面も形を確かめる。知らない {差込} はそのまま相手に届いてしまう。
       if (key === MAIL_TEMPLATES_KEY) {
         const parsed = parseMailTemplates(input.value);
@@ -6786,6 +6978,33 @@ export function buildUploads(database: Transactable, drive: DriveStorage | null 
   });
 }
 
+/**
+ * 発注台帳のアラートを組む。画面の経路と /internal で同じものを使う。
+ * アプリの通知で知らせる。メールは下書きを通知に付けるだけで、送るのは法務（通知の「送信」）。
+ * Slack は入り口だけ（設定の slack.enabled を true にするまで送らない）。
+ */
+function orderAlerts(database: Transactable, dispatch: ReturnType<typeof buildDispatch>) {
+  const orders = new OrdersService(database, pdfServicesFor(database).issues);
+  const notifications = new NotificationService(database);
+  return new OrderAlertJob({
+    database,
+    baseUrl: config.publicBaseUrl,
+    // 担当者宛てのメールには、事業部の入力ページのリンクを毎回新しく付ける（期限切れの前に届き直す）。
+    contactLink: (orderId) => bizLink({ secret: config.uploadSigningSecret, publicBaseUrl: config.publicBaseUrl }, orderId).url,
+    deem: (today) => orders.deemReceipts(null, "system:order-alert", today),
+    delivery: {
+      // メールは送らない。法務宛ての通知に下書きを付け、法務が通知から送る（/notifications/:id/send-mail）。
+      app: ({ audience, email, kind, title, body, orderId, key, mail }) => notifications.create({
+        audience, recipientEmail: email, kind, title, body, link: { view: "orders", id: orderId }, idempotencyKey: key, mail
+      }),
+      slack: async ({ orderId, recipient, body }) => (await dispatch.dispatch({
+        channel: "slack", targetType: "order", targetId: orderId, actor: "system:order-alert",
+        request: { recipient, body }
+      })).sent
+    }
+  });
+}
+
 /** 納期アラートを組む。画面の経路と /internal で同じものを使う。 */
 function deliveryAlerts(database: Transactable, dispatch: ReturnType<typeof buildDispatch>) {
   return new DeliveryAlertJob({
@@ -6877,6 +7096,10 @@ export function createWebhookRouter(database: Transactable) {
   });
   const jobs: Record<string, (body: any) => Promise<unknown>> = {
     "delivery-alert": () => deliveryAlerts(database, dispatch).run(),
+    // 発注台帳のみなし受領（校了予定日に提出があり、校了の通知が無い品目を受領にして支払期日を立てる）。
+    "order-deemed-receipt": () => new OrdersService(database, pdfServicesFor(database).issues).deemReceipts(null, "job:order-deemed-receipt"),
+    // 発注台帳のアラート（みなし受領を確かめてから知らせる）。平日朝に流す。
+    "order-alert": () => orderAlerts(database, dispatch).run(),
     "flow-notice": () => flowNoticeJob(database, dispatch,
       new MatterCommunicationService(database, dispatch), new MatterLinkService(database), intakeRequests).run(),
     "backlog-pull": (body) => new BacklogPullJob(database, buildBacklogReader(), () => ({

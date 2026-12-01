@@ -466,3 +466,71 @@ test("実績を渡さないときは期間が必須（今までどおり実績�
   await royalty.finalize({ conditionId: 5, period: "2026上期", reported: { salesInput: 4896000 }, documentId: 6 }, "k");
   assert.equal(db.all("INSERT INTO condition_events").length, 1);
 });
+
+// ── 制作報酬の充当（初版の利用許諾料を兼ねる制作報酬。A-077） ──
+// 発注書で払った制作報酬（仮計算額）を、初版の計算書 1 回だけ利用許諾料から差し引き、差額だけを払う。
+const inLieu = (rows: Array<Record<string, unknown>>, credit: Record<string, unknown>, options: Options = {}) => {
+  const base = responder(options);
+  const db = new FakeDatabase((text, params) => {
+    if (text.includes("condition_fee_covers") && text.includes("first_event_id")) return [credit];
+    if (text.includes("FROM condition_events e JOIN conditions c") && text.includes("e.id = ANY")) {
+      const ids = (params[0] as number[]).map(Number);
+      return rows.filter((r) => ids.includes(Number(r.id)));
+    }
+    return base(text);
+  });
+  return { db, service: new RoyaltyStatementService(db) };
+};
+const head = { basis: "in_lieu", is_head: true, credit: 400000, first_event_id: 41 };
+
+test("制作報酬の充当：初版の計算書では制作報酬を差し引き、差額だけを払う", async () => {
+  // 総額 62.5万（500万 × 12.5%）− 制作報酬 40万 ＝ 差額 22.5万
+  const { db, service: royalty } = inLieu(eventRows(), head);
+  const r = await royalty.finalize({ conditionId: 5, eventIds: [41, 42], documentId: 6 }, "kuramochi");
+  assert.equal(r.netMinor, 225000);
+  const statement = db.find("INSERT INTO statements")!;
+  assert.equal(statement.params[11], 400000, "充当額を fee_credit に残す");
+  assert.equal(statement.params[6], 0, "AG の欄には入れない");
+  const linked = db.all("UPDATE condition_events SET document_id");
+  assert.deepEqual(linked.map((q) => q.params[2]), [0, 0], "AG の消化（deductions）には積まない");
+  const audit = db.find("INSERT INTO audit_events")!;
+  assert.match(String(audit.params[5]), /"feeCredit":400000/);
+});
+
+test("制作報酬の充当：初版の利用許諾料が下回っても差し引くのはその額まで（繰越しない）", async () => {
+  const { service: royalty } = inLieu(eventRows(), { ...head, credit: 900000 });
+  const p = await royalty.preview({ conditionId: 5, eventIds: [41, 42] });
+  assert.equal(p.amounts.feeCreditMinor, 625000);
+  assert.equal(p.amounts.netMinor, 0);
+});
+
+test("制作報酬の充当：AG があれば、制作報酬を差し引いた残りに AG を充てる", async () => {
+  const { service: royalty } = inLieu(eventRows(), head, { ag: 100000 });
+  const p = await royalty.preview({ conditionId: 5, eventIds: [41, 42] });
+  assert.equal(p.amounts.feeCreditMinor, 400000);
+  assert.equal(p.amounts.agOffsetMinor, 100000);
+  assert.equal(p.amounts.netMinor, 125000);
+});
+
+test("制作報酬の充当：初版でない計算書・in_lieu でない条件・充当先でない系列では差し引かない", async () => {
+  for (const credit of [
+    { ...head, first_event_id: 30 },          // 系列の最初の実績を含まない（2 版目以降）
+    { ...head, basis: null },                 // 通常の利用許諾
+    { ...head, is_head: false }               // 同じ明細を対象にする別の条件（電子など）
+  ]) {
+    const { service: royalty } = inLieu(eventRows(), credit);
+    const p = await royalty.preview({ conditionId: 5, eventIds: [41, 42] });
+    assert.equal(p.amounts.feeCreditMinor, 0, JSON.stringify(credit));
+    assert.equal(p.amounts.netMinor, 625000);
+    assert.equal(p.fee.fee_credit_offset_this_time, undefined, "充当が無ければ項目ごと無い");
+  }
+});
+
+test("制作報酬の充当：実績を渡さない近道では、系列にまだ実績が無ければ初版", async () => {
+  const first = inLieu([], { ...head, first_event_id: null });
+  const p1 = await first.service.preview({ conditionId: 5, period: "2026上期", reported: { salesInput: 5000000 } });
+  assert.equal(p1.amounts.feeCreditMinor, 400000);
+  const later = inLieu([], { ...head, first_event_id: 41 });
+  const p2 = await later.service.preview({ conditionId: 5, period: "2026下期", reported: { salesInput: 5000000 } });
+  assert.equal(p2.amounts.feeCreditMinor, 0);
+});

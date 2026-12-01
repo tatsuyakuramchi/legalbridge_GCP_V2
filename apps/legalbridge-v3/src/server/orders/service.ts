@@ -1,0 +1,987 @@
+import { type Queryable, type Transactable, inTransaction, int, str } from "../core/db.js";
+import { DomainError, translate } from "../core/errors.js";
+import { recordAudit } from "../core/audit.js";
+import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix } from "../documents/numbering.js";
+import type { DocumentIssueService, DraftInput, IssuedDocument } from "../documents/issue-service.js";
+import { ConditionEventService } from "../conditions/event-service.js";
+import { NotificationService } from "../notifications/service.js";
+import { ORDER_ALERT_KEY, readOrderAlertSettings } from "../ops/order-alert-settings.js";
+import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
+import { NoPageFit, pageFitMessage, type PageFit, type PageFitChecker } from "../documents/page-fit-core.js";
+import {
+  blockersOf, classify, KIND_LABEL, supplementOnlyItems, supplementsOnly, lineFieldOf, orderFieldOf, orderInputs, orderOpenOf, orderSnapshotValues, overlayLines, revisionPaper,
+  snapshotOf, withMarks, CHANGE_CATEGORIES, type RevisionPaper,
+  type Blocker, type Classification, type FieldRow, type FieldState, type OrderSnapshot
+} from "./ledger.js";
+
+/**
+ * 発注台帳（docs/v3-outsourcing-orders.md）。
+ *
+ * 台帳が正本で、発注書はその時点の写し。欄の値と未定事項を積み上げ、どの段階でも
+ * 「いま発行すると」を出せる。発行は文書の作成・発行（documents/issue-service.ts）をそのまま使い、
+ * 明細の行に台帳の欄（値・未定・印）を重ねて渡す。
+ *
+ * いまの段階（§15 の 2）で出せるのは第 1 版（暫定版・発注書）だけ。補充・変更は判定まで出し、
+ * 書面は次の段階で開く（判定の結果は「いま発行すると」に出る）。
+ */
+
+export type OrderStyle = "evolving" | "fixed";
+export type OrderState = "drafting" | "active" | "closed" | "void";
+export type OrderEventType =
+  | "submission" | "confirm" | "extend" | "change_request" | "consult_request" | "final_notice" | "deemed_receipt" | "issue" | "note";
+
+/** 法務が手で入れる経過（発行・みなし受領はシステムが入れる）。 */
+export const MANUAL_EVENT_TYPES: OrderEventType[] =
+  ["submission", "change_request", "consult_request", "final_notice", "note"];
+
+export const EVENT_LABEL: Record<OrderEventType, string> = {
+  submission: "提出", confirm: "確定", extend: "延長", change_request: "変更の求め",
+  consult_request: "協議の申出", final_notice: "校了の通知", deemed_receipt: "みなし受領", issue: "発行", note: "記録"
+};
+
+export interface OrderSummary {
+  id: number;
+  orderNo: string;
+  title: string;
+  style: OrderStyle;
+  state: OrderState;
+  counterparty: { id: number; name: string } | null;
+  matterId: number | null;
+  lineCount: number;
+  openCount: number;
+  /** 未定の欄でいちばん近い予定日。 */
+  nextDue: string | null;
+  revisions: number;
+  updatedAt: string;
+}
+
+export interface OrderLine {
+  conditionId: number;
+  lineNo: number;
+  conditionNo: string | null;
+  name: string;
+  kind: string | null;
+  status: string | null;
+}
+
+export interface OrderEvent {
+  id: number;
+  conditionId: number | null;
+  type: OrderEventType;
+  label: string;
+  occurredOn: string;
+  actor: string | null;
+  via: string;
+  detail: Record<string, unknown>;
+  status: "active" | "void";
+}
+
+export interface OrderRevision {
+  documentId: number;
+  documentNo: string | null;
+  revisionNo: number;
+  revisionKind: string;
+  status: string;
+  issuedAt: string | null;
+}
+
+export interface OrderDetail extends OrderSummary {
+  agreementId: number | null;
+  contactEmail: string | null;
+  matter: { id: number; title: string; matterNo: string | null } | null;
+  /** 発注者の担当者（社員）。紙の発注者欄の担当。 */
+  contactStaff: { id: number; name: string; email: string | null; department: string | null } | null;
+  directorRule: string | null;
+  createdAt: string;
+  createdBy: string | null;
+  lines: OrderLine[];
+  fields: Array<FieldRow & { source: string; extendedCount: number; updatedAt: string | null; updatedBy: string | null }>;
+  events: OrderEvent[];
+  revisionList: OrderRevision[];
+  /** メールの CC から拾った提出の候補（確かめ待ち。228）。 */
+  mailCandidates: MailCandidate[];
+}
+
+/** メールから拾った提出の候補（orders/mail-candidates.ts）。 */
+export interface MailCandidate {
+  id: number;
+  fromEmail: string | null;
+  fromName: string | null;
+  subject: string;
+  excerpt: string;
+  receivedAt: string | null;
+  attachments: Array<{ filename: string; mimeType: string }>;
+  links: string[];
+  guessConditionId: number | null;
+}
+
+export interface OrderOutlook {
+  kind: Classification["kind"];
+  kindLabel: string;
+  /** 発行を止めている欄（空欄にできない欄・未定の書き方）。 */
+  blockers: Blocker[];
+  /** テンプレートの必須の未入力（文書の束縛が見つけたもの）。 */
+  missing: string[];
+  /** 紙に出る未定の欄の数・印（確定・延長・変更）。 */
+  openCount: number;
+  marks: Classification["marks"];
+  changes: Classification["changes"];
+  /** 発行できるか（止める欄が無い。変更は区分と理由を入れれば）。 */
+  canIssue: boolean;
+  /** 変更の書面になる（変更・補充と変更が混ざる）。発行のときに変更の区分・理由・費用の扱いを入れる。 */
+  needsChangeInput: boolean;
+  changeCategories: Array<{ key: string; label: string }>;
+  /** 補充・変更の書面の 1 ページ目に出す中身。 */
+  paper: RevisionPaper | null;
+  /** 発行できない理由（段階・差分なし・止める欄）。 */
+  reason: string | null;
+  /** 明細の行（台帳を重ねたもの）。画面の「明細」タブが紙と同じ値を出すのに使う。 */
+  lines: Array<Record<string, unknown>>;
+  html: string | null;
+  /** 1 ページ目の高さ（r7。署名欄が下端に収まるか）。測れなければ null。 */
+  pageFit: PageFit | null;
+  nextRevisionNo: number;
+  nextDocumentNo: string;
+}
+
+type Row = Record<string, any>;
+const dateOnly = (v: unknown): string | null => {
+  if (v === null || v === undefined || v === "") return null;
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  return String(v).slice(0, 10);
+};
+const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v ?? ""));
+const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/** 版の書類番号。第 1 版は発注番号そのもの、第 2 版から枝番（ARC-PO-2026-0091-v2）。訂正版の -R2 とは別。 */
+export const revisionDocumentNo = (orderNo: string, revisionNo: number): string =>
+  revisionNo <= 1 ? orderNo : `${orderNo}-v${revisionNo}`;
+
+export class OrdersService {
+  private readonly events: ConditionEventService;
+  constructor(private readonly database: Transactable, private readonly documents: DocumentIssueService,
+              /** 1 ページ目が収まるかを測る（documents/page-fit.ts）。PDF を描かない環境では測らない。 */
+              private readonly pageFit: PageFitChecker = new NoPageFit()) {
+    this.events = new ConditionEventService(database);
+  }
+
+  /** 1 ページ目の高さ。測れなければ null（発行は止めない）。 */
+  private async fitOf(html: string | null | undefined): Promise<PageFit | null> {
+    if (!html) return null;
+    try { return await this.pageFit.firstPage(html); } catch { return null; }
+  }
+
+  async list(filter: { state?: OrderState | "open" | null; q?: string | null } = {}): Promise<OrderSummary[]> {
+    const r = await this.database.query(
+      `SELECT o.id, o.order_no, o.title, o.style, o.state, o.matter_id, o.updated_at,
+              p.id AS party_id, p.name AS party_name,
+              (SELECT count(*) FROM order_lines l WHERE l.order_id = o.id)::int AS line_count,
+              (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open')::int AS open_count,
+              (SELECT min(f.due_on) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open') AS next_due,
+              (SELECT count(*) FROM documents d WHERE d.order_id = o.id AND d.status <> 'void')::int AS revisions
+         FROM orders o
+         LEFT JOIN parties p ON p.id = o.counterparty_id
+        WHERE ($1::text IS NULL OR ($1 = 'open' AND o.state IN ('drafting', 'active')) OR o.state = $1)
+          AND ($2::text IS NULL OR o.order_no ILIKE '%' || $2 || '%' OR o.title ILIKE '%' || $2 || '%'
+               OR p.name ILIKE '%' || $2 || '%')
+        ORDER BY o.updated_at DESC, o.id DESC
+        LIMIT 300`, [filter.state ?? null, str(filter.q)]);
+    return r.rows.map((row) => this.summary(row as Row));
+  }
+
+  private summary(row: Row): OrderSummary {
+    return {
+      id: Number(row.id), orderNo: String(row.order_no), title: String(row.title ?? ""),
+      style: row.style as OrderStyle, state: row.state as OrderState,
+      counterparty: row.party_id ? { id: Number(row.party_id), name: String(row.party_name ?? "") } : null,
+      matterId: int(row.matter_id),
+      lineCount: Number(row.line_count ?? 0), openCount: Number(row.open_count ?? 0),
+      nextDue: dateOnly(row.next_due), revisions: Number(row.revisions ?? 0), updatedAt: iso(row.updated_at)
+    };
+  }
+
+  /**
+   * 台帳を作る。発注番号は作った時点で振る（未発行でもメールの件名に書けるように。§4.1）。
+   * 番号は発注書と同じ系列（ARC-PO-YYYY-NNNN）。第 1 版の発注書はこの番号で出る。
+   */
+  async create(input: {
+    title: string; style?: OrderStyle; counterpartyId?: number | null; matterId?: number | null;
+    agreementId?: number | null; contactEmail?: string | null; contactStaffId?: number | null; conditionIds?: number[];
+  }, actor: string): Promise<{ id: number; orderNo: string }> {
+    const title = str(input.title);
+    if (!title) throw new DomainError("VALIDATION", "件名を入れてください");
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const prefix = await this.poPrefix(client);
+        const year = currentYearInTokyo();
+        const orderNo = formatDocumentNumber(prefix, year, await nextSequence(client, prefix, year));
+        const inserted = await client.query(
+          `INSERT INTO orders (order_no, title, style, counterparty_id, matter_id, agreement_id, contact_email, contact_staff_id, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+          [orderNo, title, input.style ?? "evolving", input.counterpartyId ?? null, input.matterId ?? null,
+           input.agreementId ?? null, str(input.contactEmail), input.contactStaffId ?? null, actor]);
+        const id = Number((inserted.rows[0] as { id: number }).id);
+        if (input.conditionIds?.length) await this.insertLines(client, id, input.conditionIds, actor);
+        await recordAudit(client, { actor, action: "order.create", targetType: "order", targetId: id,
+                                    detail: { orderNo, title, conditions: input.conditionIds ?? [] } });
+        return { id, orderNo };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /** 発注書の採番の接頭辞（ひな形の設定。無ければ PO）。 */
+  private async poPrefix(client: Queryable): Promise<string> {
+    const r = await client.query(
+      "SELECT number_prefix FROM document_templates WHERE template_key = 'purchase_order'", []);
+    return normalizePrefix(str((r.rows[0] as Row | undefined)?.number_prefix)) ?? "PO";
+  }
+
+  async get(id: number): Promise<OrderDetail> {
+    const head = await this.database.query(
+      `SELECT o.*, p.id AS party_id, p.name AS party_name,
+              s.name AS staff_name, s.email AS staff_email, s.department AS staff_department,
+              m.title AS matter_title, m.matter_no,
+              (SELECT count(*) FROM order_lines l WHERE l.order_id = o.id)::int AS line_count,
+              (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open')::int AS open_count,
+              (SELECT min(f.due_on) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open') AS next_due,
+              (SELECT count(*) FROM documents d WHERE d.order_id = o.id AND d.status <> 'void')::int AS revisions
+         FROM orders o LEFT JOIN parties p ON p.id = o.counterparty_id
+         LEFT JOIN staff s ON s.id = o.contact_staff_id
+         LEFT JOIN matters m ON m.id = o.matter_id
+        WHERE o.id = $1`, [id]);
+    const row = head.rows[0] as Row | undefined;
+    if (!row) throw new DomainError("NOT_FOUND", `発注台帳 ${id} が見つかりません`);
+    const [lines, fields, events, revisions] = await Promise.all([
+      this.database.query(
+        `SELECT l.condition_id, l.line_no, c.condition_no, c.name, c.kind, c.status
+           FROM order_lines l JOIN conditions c ON c.id = l.condition_id
+          WHERE l.order_id = $1 ORDER BY l.line_no, l.condition_id`, [id]),
+      this.fieldRows(this.database, id),
+      this.database.query(
+        `SELECT id, condition_id, event_type, occurred_on, actor_email, via, detail, status
+           FROM order_events WHERE order_id = $1 ORDER BY occurred_on DESC, id DESC`, [id]),
+      this.database.query(
+        `SELECT id, document_no, revision_no, revision_kind, status, issued_at
+           FROM documents WHERE order_id = $1 ORDER BY revision_no, id`, [id])
+    ]);
+    return {
+      ...this.summary(row),
+      agreementId: int(row.agreement_id), contactEmail: str(row.contact_email), directorRule: str(row.director_rule),
+      contactStaff: row.contact_staff_id ? { id: Number(row.contact_staff_id), name: String(row.staff_name ?? ""),
+                                             email: str(row.staff_email), department: str(row.staff_department) } : null,
+      matter: row.matter_id ? { id: Number(row.matter_id), title: String(row.matter_title ?? ""), matterNo: str(row.matter_no) } : null,
+      createdAt: iso(row.created_at), createdBy: str(row.created_by),
+      lines: lines.rows.map((l) => ({
+        conditionId: Number((l as Row).condition_id), lineNo: Number((l as Row).line_no),
+        conditionNo: str((l as Row).condition_no), name: String((l as Row).name ?? ""),
+        kind: str((l as Row).kind), status: str((l as Row).status)
+      })),
+      fields,
+      events: events.rows.map((e) => {
+        const x = e as Row;
+        const type = x.event_type as OrderEventType;
+        return { id: Number(x.id), conditionId: int(x.condition_id), type, label: EVENT_LABEL[type] ?? type,
+                 occurredOn: dateOnly(x.occurred_on) ?? "", actor: str(x.actor_email), via: String(x.via ?? "legal"),
+                 detail: (x.detail ?? {}) as Record<string, unknown>, status: x.status === "void" ? "void" : "active" };
+      }),
+      mailCandidates: await this.mailCandidates(id),
+      revisionList: revisions.rows.map((d) => {
+        const x = d as Row;
+        return { documentId: Number(x.id), documentNo: str(x.document_no), revisionNo: Number(x.revision_no ?? 0),
+                 revisionKind: String(x.revision_kind ?? ""), status: String(x.status), issuedAt: x.issued_at ? iso(x.issued_at) : null };
+      })
+    };
+  }
+
+  /** 確かめ待ちの候補（228 を当てる前の環境では空）。 */
+  private async mailCandidates(orderId: number): Promise<MailCandidate[]> {
+    const t = await this.database.query("SELECT to_regclass('v3.order_mail_candidates') AS t", []);
+    if (!(t.rows[0] as Row | undefined)?.t) return [];
+    const r = await this.database.query(
+      `SELECT id, from_email, from_name, subject, excerpt, received_at, attachments, links, guess_condition_id
+         FROM order_mail_candidates WHERE order_id = $1 AND state = 'pending'
+        ORDER BY received_at DESC NULLS LAST, id DESC`, [orderId]);
+    return r.rows.map((c) => {
+      const x = c as Row;
+      return { id: Number(x.id), fromEmail: str(x.from_email), fromName: str(x.from_name), subject: String(x.subject ?? ""),
+               excerpt: String(x.excerpt ?? ""), receivedAt: x.received_at ? iso(x.received_at) : null,
+               attachments: Array.isArray(x.attachments) ? x.attachments : [], links: Array.isArray(x.links) ? x.links : [],
+               guessConditionId: int(x.guess_condition_id) };
+    });
+  }
+
+  /**
+   * メールの候補を提出として記録する（経過の submission、via = mail、元のメールを mail_message_id で持つ）。
+   * 品目は人が選ぶ（当て推量はあくまで既定値）。提出は受領ではない（校了の通知は別に記録する）。
+   */
+  async acceptMailCandidate(id: number, candidateId: number,
+                            input: { conditionId: number; occurredOn: string; stage?: "review" | "final_candidate"; note?: string | null },
+                            actor: string) {
+    if (!isDate(str(input.occurredOn) ?? "")) throw new DomainError("VALIDATION", "日付は 2027-01-31 の形で入れてください");
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const order = await this.lockOrder(client, id);
+        if (order.state !== "active") throw new DomainError("VALIDATION", "発行前の台帳には提出を記録できません");
+        const c = await client.query(
+          `SELECT * FROM order_mail_candidates WHERE id = $1 AND order_id = $2 FOR UPDATE`, [candidateId, id]);
+        const cand = c.rows[0] as Row | undefined;
+        if (!cand) throw new DomainError("NOT_FOUND", "この台帳にその候補はありません");
+        if (cand.state !== "pending") throw new DomainError("CONFLICT", "この候補はもう確かめ済みです");
+        const line = await client.query("SELECT 1 FROM order_lines WHERE order_id = $1 AND condition_id = $2", [id, input.conditionId]);
+        if (!line.rows[0]) throw new DomainError("VALIDATION", "品目を選んでください（台帳の明細の品目）");
+        const detail = {
+          note: str(input.note) ?? String(cand.subject ?? ""),
+          stage: input.stage === "final_candidate" ? "校了の候補" : "検討用",
+          from: cand.from_name ? `${cand.from_name} <${cand.from_email}>` : cand.from_email,
+          subject: cand.subject, attachments: (cand.attachments ?? []).map((a: Row) => a.filename), links: cand.links ?? [],
+          candidateId
+        };
+        const e = await client.query(
+          `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, mail_message_id, detail)
+           VALUES ($1, $2, 'submission', $3::date, $4, 'mail', $5, $6::jsonb) RETURNING id`,
+          [id, input.conditionId, input.occurredOn, actor, cand.mail_message_id, JSON.stringify(detail)]);
+        const eventId = Number((e.rows[0] as Row).id);
+        await client.query(
+          `UPDATE order_mail_candidates SET state = 'accepted', event_id = $2, decided_by = $3, decided_at = now() WHERE id = $1`,
+          [candidateId, eventId, actor]);
+        await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
+        await recordAudit(client, { actor, action: "order.mail_candidate_accept", targetType: "order", targetId: id,
+                                    detail: { candidateId, eventId, conditionId: input.conditionId } });
+        return { id: eventId };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /** 候補を見送る（提出ではなかった）。見送った理由を残す。 */
+  async dismissMailCandidate(id: number, candidateId: number, reason: string | null, actor: string) {
+    try {
+      return await inTransaction(this.database, async (client) => {
+        await this.lockOrder(client, id);
+        const r = await client.query(
+          `UPDATE order_mail_candidates SET state = 'dismissed', decided_by = $3, decided_at = now(), decided_note = $4
+            WHERE id = $1 AND order_id = $2 AND state = 'pending' RETURNING id`, [candidateId, id, actor, str(reason)]);
+        if (!r.rows[0]) throw new DomainError("NOT_FOUND", "確かめ待ちの候補が見つかりません");
+        await recordAudit(client, { actor, action: "order.mail_candidate_dismiss", targetType: "order", targetId: id,
+                                    detail: { candidateId, reason: str(reason) } });
+        return { dismissed: candidateId };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  private async fieldRows(client: Queryable, orderId: number): Promise<OrderDetail["fields"]> {
+    const r = await client.query(
+      `SELECT condition_id, field_key, state, value, source, reason, due_on, extended_count, updated_at, updated_by
+         FROM order_fields WHERE order_id = $1 ORDER BY condition_id NULLS FIRST, field_key`, [orderId]);
+    return r.rows.map((f) => {
+      const x = f as Row;
+      return { conditionId: int(x.condition_id), key: String(x.field_key), state: x.state as FieldState,
+               value: x.value ?? null, reason: str(x.reason), dueOn: dateOnly(x.due_on), source: String(x.source ?? "manual"),
+               extendedCount: Number(x.extended_count ?? 0), updatedAt: x.updated_at ? iso(x.updated_at) : null,
+               updatedBy: str(x.updated_by) };
+    });
+  }
+
+  private async lockOrder(client: Queryable, id: number): Promise<Row> {
+    const r = await client.query("SELECT id, order_no, style, state FROM orders WHERE id = $1 FOR UPDATE", [id]);
+    const row = r.rows[0] as Row | undefined;
+    if (!row) throw new DomainError("NOT_FOUND", `発注台帳 ${id} が見つかりません`);
+    if (row.state === "void" || row.state === "closed") {
+      throw new DomainError("CONFLICT", `この台帳は${row.state === "void" ? "無効" : "完了"}です。変えられません`);
+    }
+    return row;
+  }
+
+  async update(id: number, input: { title?: string; style?: OrderStyle; contactEmail?: string | null; contactStaffId?: number | null;
+                                     directorRule?: string | null; counterpartyId?: number | null;
+                                     matterId?: number | null; agreementId?: number | null }, actor: string) {
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const order = await this.lockOrder(client, id);
+        if (input.style === "fixed" && order.style !== "fixed") {
+          const open = await client.query("SELECT count(*)::int AS n FROM order_fields WHERE order_id = $1 AND state = 'open'", [id]);
+          if (Number((open.rows[0] as Row).n) > 0) {
+            throw new DomainError("VALIDATION", "未定の事項があるうちは「仕様が決まっている発注」にできません");
+          }
+        }
+        if (input.title !== undefined && !str(input.title)) throw new DomainError("VALIDATION", "件名を空にはできません");
+        await client.query(
+          `UPDATE orders SET
+              title = COALESCE($2, title), style = COALESCE($3, style),
+              contact_email = CASE WHEN $4::boolean THEN $5 ELSE contact_email END,
+              director_rule = CASE WHEN $6::boolean THEN $7 ELSE director_rule END,
+              counterparty_id = CASE WHEN $8::boolean THEN $9 ELSE counterparty_id END,
+              matter_id = CASE WHEN $10::boolean THEN $11 ELSE matter_id END,
+              agreement_id = CASE WHEN $12::boolean THEN $13 ELSE agreement_id END,
+              contact_staff_id = CASE WHEN $14::boolean THEN $15 ELSE contact_staff_id END,
+              updated_at = now()
+            WHERE id = $1`,
+          [id, str(input.title), input.style ?? null,
+           input.contactEmail !== undefined, str(input.contactEmail),
+           input.directorRule !== undefined, str(input.directorRule),
+           input.counterpartyId !== undefined, input.counterpartyId ?? null,
+           input.matterId !== undefined, input.matterId ?? null,
+           input.agreementId !== undefined, input.agreementId ?? null,
+           input.contactStaffId !== undefined, input.contactStaffId ?? null]);
+        if (input.matterId) await this.linkLinesToMatter(client, id);
+        await recordAudit(client, { actor, action: "order.update", targetType: "order", targetId: id, detail: input });
+        return { id };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  private async insertLines(client: Queryable, orderId: number, conditionIds: number[], actor: string): Promise<number[]> {
+    const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!ids.length) return [];
+    const found = await client.query(
+      "SELECT id, status FROM conditions WHERE id = ANY($1::bigint[])", [ids]);
+    const byId = new Map(found.rows.map((r) => [Number((r as Row).id), String((r as Row).status ?? "")]));
+    const missing = ids.filter((i) => !byId.has(i));
+    if (missing.length) throw new DomainError("NOT_FOUND", `条件が見つかりません（${missing.join("、")}）`);
+    const dead = ids.filter((i) => byId.get(i) === "void");
+    if (dead.length) throw new DomainError("VALIDATION", `無効の条件は明細にできません（${dead.join("、")}）`);
+    await client.query(
+      `INSERT INTO order_lines (order_id, condition_id, line_no, added_by)
+       SELECT $1, x.id, (SELECT COALESCE(max(line_no), 0) FROM order_lines WHERE order_id = $1) + x.ord, $3
+         FROM unnest($2::bigint[]) WITH ORDINALITY AS x(id, ord)
+       ON CONFLICT (order_id, condition_id) DO NOTHING`, [orderId, ids, actor]);
+    await this.linkLinesToMatter(client, orderId);
+    return ids;
+  }
+
+  /**
+   * 台帳の案件に、明細の条件を繋ぐ（案件の工程表に台帳の品目が出るように）。繋がっていれば何もしない。
+   * 案件を変えたときは新しい案件にも繋ぐ（前の案件の繋がりは外さない。他の画面で繋いだものと区別できないため）。
+   */
+  private async linkLinesToMatter(client: Queryable, orderId: number) {
+    await client.query(
+      `INSERT INTO matter_links (matter_id, target_type, target_ref, relation, snapshot)
+       SELECT o.matter_id, 'condition', l.condition_id::text, 'covers', jsonb_build_object('orderNo', o.order_no)
+         FROM orders o JOIN order_lines l ON l.order_id = o.id
+        WHERE o.id = $1 AND o.matter_id IS NOT NULL
+       ON CONFLICT (matter_id, target_type, target_ref) DO NOTHING`, [orderId]);
+  }
+
+  async addLines(id: number, conditionIds: number[], actor: string) {
+    try {
+      return await inTransaction(this.database, async (client) => {
+        await this.lockOrder(client, id);
+        const added = await this.insertLines(client, id, conditionIds, actor);
+        await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
+        await recordAudit(client, { actor, action: "order.lines_add", targetType: "order", targetId: id, detail: { added } });
+        return { added };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /** 明細の行を外す。発行済みの版にある行を外すと、次の発行は変更になる（判定に出る）。 */
+  async removeLine(id: number, conditionId: number, actor: string) {
+    try {
+      return await inTransaction(this.database, async (client) => {
+        await this.lockOrder(client, id);
+        const r = await client.query("DELETE FROM order_lines WHERE order_id = $1 AND condition_id = $2 RETURNING condition_id",
+          [id, conditionId]);
+        if (!r.rows[0]) throw new DomainError("NOT_FOUND", `この台帳に条件 ${conditionId} の行はありません`);
+        await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
+        await recordAudit(client, { actor, action: "order.line_remove", targetType: "order", targetId: id, detail: { conditionId } });
+        return { removed: conditionId };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /**
+   * 欄の値・状態を入れる（D4・D5）。
+   *   ・set：値を入れる。値を空にすると条件の値に戻す（明細の欄）
+   *   ・open：未定にする。未定にできる欄だけ、理由と予定日が必須。仕様が決まっている発注では置けない
+   *   ・blank：任意の欄を空のまま出す
+   * 発行済みの台帳では、未定 → 値ありを「確定」、未定の予定日の変更を「延長」として経過にも残す。
+   */
+  async setField(id: number, input: FieldInput, actor: string) {
+    checkField(input);
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const order = await this.lockOrder(client, id);
+        const r = await this.applyField(client, id, order, input, actor);
+        await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
+        return r;
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /**
+   * 表（明細のマトリックス）で直した欄をまとめて入れる。1 つのトランザクションで当て、どれかが通らなければ何も変えない。
+   * 確定の根拠（basis）は、確定にあたる欄にだけ使う。
+   */
+  async setFields(id: number, inputs: FieldInput[], basis: string | null, actor: string) {
+    if (!inputs.length) throw new DomainError("VALIDATION", "直した事項がありません");
+    inputs.forEach((input, i) => {
+      try { checkField(input); }
+      catch (error) { throw new DomainError("VALIDATION", `${i + 1} 件目：${(error as Error).message}`); }
+    });
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const order = await this.lockOrder(client, id);
+        const results = [];
+        for (const input of inputs) {
+          results.push(await this.applyField(client, id, order, { ...input, basis: input.basis ?? basis }, actor));
+        }
+        await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
+        const warnings = results.map((r) => r.warning).filter((w): w is string => Boolean(w));
+        return {
+          count: results.length,
+          extended: results.filter((r) => r.extended).length,
+          confirmed: results.filter((r) => r.confirmed).length,
+          warning: warnings.length ? warnings.join("。") : null
+        };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  private async applyField(client: Queryable, id: number, order: Row, input: FieldInput, actor: string) {
+    const conditionId = input.conditionId ?? null;
+    const def = (conditionId === null ? orderFieldOf(input.key) : lineFieldOf(input.key))!;
+    const reason = str(input.reason);
+    const dueOn = str(input.dueOn);
+    if (input.state === "open" && order.style === "fixed") {
+      throw new DomainError("VALIDATION", "仕様が決まっている発注には未定の事項を置けません。台帳の種類を変えてから");
+    }
+    if (conditionId !== null) {
+      const on = await client.query("SELECT 1 FROM order_lines WHERE order_id = $1 AND condition_id = $2", [id, conditionId]);
+      if (!on.rows[0]) throw new DomainError("VALIDATION", `この台帳の明細に条件 ${conditionId} はありません`);
+    }
+    const prevR = await client.query(
+      `SELECT state, due_on, reason, extended_count FROM order_fields
+        WHERE order_id = $1 AND COALESCE(condition_id, 0) = COALESCE($2::bigint, 0) AND field_key = $3`,
+      [id, conditionId, input.key]);
+    const prev = prevR.rows[0] as Row | undefined;
+    const issued = order.state === "active";
+    const prevDue = dateOnly(prev?.due_on);
+    const extending = issued && prev?.state === "open" && input.state === "open" && prevDue !== dueOn;
+    const confirming = issued && prev?.state === "open" && input.state === "set";
+    const value = input.state === "set" ? normalizeValue(input.value) : null;
+    await client.query(
+      `INSERT INTO order_fields (order_id, condition_id, field_key, state, value, source, reason, due_on,
+                                 extended_count, extension_log, confirm_basis, updated_at, updated_by)
+       VALUES ($1, $2, $3, $4, $5::jsonb, 'manual', $6, $7::date, $8, $9::jsonb, $10::jsonb, now(), $11)
+       ON CONFLICT (order_id, (COALESCE(condition_id, 0)), field_key) DO UPDATE SET
+         state = EXCLUDED.state, value = EXCLUDED.value, source = 'manual',
+         reason = EXCLUDED.reason, due_on = EXCLUDED.due_on,
+         extended_count = order_fields.extended_count + $12,
+         extension_log = order_fields.extension_log || EXCLUDED.extension_log,
+         confirm_basis = COALESCE(EXCLUDED.confirm_basis, order_fields.confirm_basis),
+         updated_at = now(), updated_by = EXCLUDED.updated_by`,
+      [id, conditionId, input.key, input.state, value === null ? null : JSON.stringify(value),
+       input.state === "open" ? reason : null, input.state === "open" ? dueOn : null,
+       extending ? 1 : 0,
+       JSON.stringify(extending ? [{ from: prevDue, to: dueOn, reason, at: new Date().toISOString(), by: actor }] : []),
+       confirming && str(input.basis) ? JSON.stringify({ basis: str(input.basis), at: new Date().toISOString() }) : null,
+       actor, extending ? 1 : 0]);
+    if (extending || confirming) {
+      await client.query(
+        `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, detail)
+         VALUES ($1, $2, $3, (now() AT TIME ZONE 'Asia/Tokyo')::date, $4, $6, $5::jsonb)`,
+        [id, conditionId, extending ? "extend" : "confirm", actor,
+         JSON.stringify(extending ? { key: input.key, from: prevDue, to: dueOn, reason }
+                                  : { key: input.key, value, basis: str(input.basis) }), input.via ?? "legal"]);
+    }
+    await recordAudit(client, { actor, action: "order.field", targetType: "order", targetId: id,
+      detail: { conditionId, key: input.key, state: input.state, ...(extending ? { extend: { from: prevDue, to: dueOn } } : {}),
+                ...(confirming ? { confirm: true } : {}) } });
+    const extendedCount = Number(prev?.extended_count ?? 0) + (extending ? 1 : 0);
+    return { key: input.key, conditionId, state: input.state, extended: extending, confirmed: confirming,
+             // D13：延長は 1 回まで。2 回目は法務の判断（品目を外して別に発注するか）。
+             warning: extending && extendedCount >= 2
+               ? `${def.label}の延長は ${extendedCount} 回目です。品目を外して別に発注するかを判断してください` : null };
+  }
+
+  /** 経過を手で入れる（提出・変更の求め・協議の申出・校了の通知・記録）。 */
+  async addEvent(id: number, input: { type: OrderEventType; conditionId?: number | null; occurredOn: string;
+                                      detail?: Record<string, unknown>; via?: EventVia }, actor: string) {
+    if (!MANUAL_EVENT_TYPES.includes(input.type)) {
+      throw new DomainError("VALIDATION", `${EVENT_LABEL[input.type] ?? input.type}は手で入れられません`);
+    }
+    if (!isDate(str(input.occurredOn) ?? "")) throw new DomainError("VALIDATION", "日付は 2027-01-31 の形で入れてください");
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const order = await this.lockOrder(client, id);
+        // 校了の通知は、その品目の受領日。条件の実績（納品）と支払期日を同じ取引で立てる（§7）。
+        let receipt: ReceiptResult | null = null;
+        if (input.type === "final_notice") {
+          if (!input.conditionId) throw new DomainError("VALIDATION", "校了の通知は品目を選んで記録してください（品目ごとの受領日になります）");
+          if (order.state === "drafting") throw new DomainError("VALIDATION", "発行前の台帳には校了の通知を記録できません。先に発注書を出してください");
+          receipt = await recordReceipt(client, this.events, { orderId: id, conditionId: input.conditionId, receiptOn: input.occurredOn, actor });
+        }
+        const r = await client.query(
+          `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, detail)
+           VALUES ($1, $2, $3, $4::date, $5, $7, $6::jsonb) RETURNING id`,
+          [id, input.conditionId ?? null, input.type, input.occurredOn, actor,
+           JSON.stringify({ ...(input.detail ?? {}), ...(receipt ?? {}) }), input.via ?? "legal"]);
+        await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
+        const eventId = Number((r.rows[0] as Row).id);
+        await recordAudit(client, { actor, action: "order.event", targetType: "order", targetId: id,
+                                    detail: { eventId, type: input.type, conditionId: input.conditionId ?? null } });
+        return { id: eventId, receipt,
+                 warning: receipt?.over60 ? `支払期日 ${receipt.payOn} は受領日から 60 日を超えます（月単位の締めの運用か確かめてください）` : null };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /**
+   * みなし受領（§7・D11）。最後に発行した版の校了予定日が来ていて、その品目に提出があり、校了の通知がまだの品目を、
+   * 校了予定日で受領にする（実績・支払期日まで）。提出の無い品目は「未提出のまま過ぎた」で返す（書かない）。
+   * orderId を渡せばその台帳だけ、渡さなければ進行中の台帳すべて（ジョブ）。
+   */
+  async deemReceipts(orderId: number | null, actor: string, today = tokyoToday()) {
+    const ids = orderId ? [orderId] : (await this.database.query(
+      "SELECT id FROM orders WHERE state = 'active' ORDER BY id")).rows.map((r) => Number((r as Row).id));
+    const deemed: Array<ReceiptResult & { orderId: number; name: string }> = [];
+    const missing: Array<{ orderId: number; conditionId: number; due: string; name: string }> = [];
+    const failed: Array<{ orderId: number; conditionId: number; message: string }> = [];
+    for (const oid of ids) {
+      const snapR = await this.database.query(
+        `SELECT order_snapshot FROM documents WHERE order_id = $1 AND status = 'issued'
+          ORDER BY revision_no DESC LIMIT 1`, [oid]);
+      const snapshot = ((snapR.rows[0] as Row | undefined)?.order_snapshot ?? null) as OrderSnapshot | null;
+      if (!snapshot) continue;
+      const evR = await this.database.query(
+        `SELECT condition_id, event_type FROM order_events
+          WHERE order_id = $1 AND status = 'active' AND condition_id IS NOT NULL
+            AND event_type IN ('submission', 'final_notice', 'deemed_receipt')`, [oid]);
+      const submitted = new Set<number>();
+      const received = new Set<number>();
+      for (const e of evR.rows as Row[]) {
+        (e.event_type === "submission" ? submitted : received).add(Number(e.condition_id));
+      }
+      const c = deemedCandidates(snapshot, today, submitted, received);
+      missing.push(...c.missing.map((m) => ({ orderId: oid, ...m })));
+      for (const d of c.deem) {
+        try {
+          const r = await inTransaction(this.database, async (client) => {
+            await this.lockOrder(client, oid);
+            const receipt = await recordReceipt(client, this.events,
+              { orderId: oid, conditionId: d.conditionId, receiptOn: d.due, actor, deemed: true });
+            await client.query(
+              `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, detail)
+               VALUES ($1, $2, 'deemed_receipt', $3::date, $4, 'job', $5::jsonb)`,
+              [oid, d.conditionId, d.due, actor, JSON.stringify({ ...receipt, note: "校了予定日に提出があり、校了の通知が無かったため" })]);
+            return receipt;
+          });
+          deemed.push({ ...r, orderId: oid, name: d.name });
+        } catch (error) {
+          failed.push({ orderId: oid, conditionId: d.conditionId, message: (translate(error) as Error).message });
+        }
+      }
+    }
+    return { deemed, missing, failed };
+  }
+
+  /** 誤記録の経過を無効にする（消さない）。 */
+  async voidEvent(id: number, eventId: number, reason: string, actor: string) {
+    if (!str(reason)) throw new DomainError("VALIDATION", "無効にする理由を入れてください");
+    try {
+      // 受領（校了の通知・みなし受領）なら、立てた実績（納品）も取り消す。検収書・支払に繋がっていれば
+      // 実績の取り消しが断る（先に検収書・支払を直す）。
+      const ev = (await this.database.query(
+        "SELECT event_type, condition_id, detail FROM order_events WHERE id = $1 AND order_id = $2 AND status = 'active'",
+        [eventId, id])).rows[0] as Row | undefined;
+      const conditionEventId = int((ev?.detail as Row | undefined)?.conditionEventId);
+      if (ev && conditionEventId && (ev.event_type === "final_notice" || ev.event_type === "deemed_receipt")) {
+        await this.events.void(Number(ev.condition_id), conditionEventId, `発注台帳の受領を無効にした：${reason}`, actor);
+      }
+      return await inTransaction(this.database, async (client) => {
+        const r = await client.query(
+          `UPDATE order_events SET status = 'void', detail = detail || jsonb_build_object('void_reason', $3::text, 'void_by', $4::text)
+            WHERE id = $2 AND order_id = $1 AND status = 'active' RETURNING id`, [id, eventId, reason, actor]);
+        if (!r.rows[0]) throw new DomainError("NOT_FOUND", `経過 ${eventId} は無いか、すでに無効です`);
+        await recordAudit(client, { actor, action: "order.event_void", targetType: "order", targetId: id, detail: { eventId, reason } });
+        return { id: eventId };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /** 台帳を無効にする（発行した版が無いときだけ。発行後は版ごとに文書の無効で扱う）。 */
+  async voidOrder(id: number, reason: string, actor: string) {
+    if (!str(reason)) throw new DomainError("VALIDATION", "無効にする理由を入れてください");
+    try {
+      return await inTransaction(this.database, async (client) => {
+        await this.lockOrder(client, id);
+        const docs = await client.query("SELECT count(*)::int AS n FROM documents WHERE order_id = $1 AND status = 'issued'", [id]);
+        if (Number((docs.rows[0] as Row).n) > 0) {
+          throw new DomainError("CONFLICT", "発行した版がある台帳は無効にできません。版の文書を先に無効にしてください");
+        }
+        await client.query("UPDATE orders SET state = 'void', updated_at = now() WHERE id = $1", [id]);
+        await recordAudit(client, { actor, action: "order.void", targetType: "order", targetId: id, detail: { reason } });
+        return { id };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /** 台帳のいまから文書の下書きの入力を組む（明細は条件の種に台帳を重ね、前回の版と比べた印を付ける）。 */
+  private async compose(id: number, change: ChangeInput = {}, opts: { supplementOnly?: boolean } = {}) {
+    const order = await this.get(id);
+    const fields: FieldRow[] = order.fields;
+    const conditionIds = order.lines.map((l) => l.conditionId);
+    const prev = await this.database.query(
+      `SELECT revision_no, order_snapshot FROM documents
+        WHERE order_id = $1 AND status = 'issued' ORDER BY revision_no DESC LIMIT 1`, [id]);
+    const prevRow = prev.rows[0] as Row | undefined;
+    const prevSnapshot = (prevRow?.order_snapshot ?? null) as OrderSnapshot | null;
+    const maxR = await this.database.query(
+      "SELECT COALESCE(max(revision_no), 0)::int AS n FROM documents WHERE order_id = $1 AND status <> 'void'", [id]);
+    const nextRevisionNo = Number((maxR.rows[0] as Row | undefined)?.n ?? 0) + 1;
+    // _orderLedger：明細を条件そのもので組む（受領で立てた予定の回から組まない。documents/issue-service.ts の chosenRefs）。
+    // 発注者の担当者（社員）は _ownerStaffId で渡す（文書の担当者の選び方と同じ。STAFF_* に出る）。
+    const ledgerInputs = { ...orderInputs(fields), ...(order.contactStaff ? { _ownerStaffId: order.contactStaff.id } : {}) };
+    // 写しには担当者の名前も残す（補充の書面で 変更前 → 変更後 を名前で出す）。
+    const staffLabel = order.contactStaff ? [order.contactStaff.department, order.contactStaff.name].filter(Boolean).join("　") : "";
+    // 発注全体の未定の欄は紙の「発注の内容」と未定の一覧に出す（documents/po-sheet.ts の orderOpen）。
+    const orderOpen = orderOpenOf(fields);
+    const alertSettings = await this.database.query("SELECT value FROM settings WHERE key = $1", [ORDER_ALERT_KEY]);
+    const mailCc = readOrderAlertSettings((alertSettings.rows[0] as Row | undefined)?.value).mailCc;
+    const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs,
+                                              ...(mailCc ? { _orderMailCc: mailCc } : {}),
+                                              ...(orderOpen.length ? { _orderOpen: orderOpen } : {}) };
+    const base: DraftInput = {
+      templateKey: "purchase_order", conditionIds,
+      matterId: order.matterId, agreementId: order.agreementId, manualInputs: inputs
+    };
+    // 種（条件から組んだ明細）を引く。手入力の items を渡さないと、文書は条件から行を組む。
+    const seeded = conditionIds.length ? await this.documents.preview(base) : null;
+    const seeds = (seeded?.lines.find((l) => l.name === "items")?.rows ?? []) as Row[];
+    const lines = overlayLines(seeds, fields);
+    let cur = snapshotOf(lines, orderSnapshotValues({ ...ledgerInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }), orderOpen);
+    let cls = classify(prevSnapshot, cur);
+    // 補充と変更が混ざったら分けて出す（先に補充）。補充の版は、補充にあたるところだけを当てた写しで組む。
+    let onlyItems: number[] | null = null;
+    if (opts.supplementOnly && prevSnapshot && cls.kind === "split") {
+      onlyItems = supplementOnlyItems(cls);
+      cur = supplementsOnly(prevSnapshot, cur, cls);
+      cls = classify(prevSnapshot, cur);
+    }
+    const marked = withMarks(lines, cls.marks);
+    // 補充・変更の書面（前回の版があって差分があるとき）。補充と変更が混ざれば変更として出す（承諾で確定もまとめて受ける）。
+    let paper: RevisionPaper | null = null;
+    if (prevSnapshot && (cls.kind === "supplement" || cls.kind === "change" || cls.kind === "split")) {
+      const first = await this.database.query(
+        `SELECT document_no, issued_at FROM documents WHERE order_id = $1 AND status = 'issued' ORDER BY revision_no LIMIT 1`, [id]);
+      const f = first.rows[0] as Row | undefined;
+      const basis = new Map<string, string>();
+      for (const fr of (await this.database.query(
+        `SELECT condition_id, field_key, confirm_basis FROM order_fields WHERE order_id = $1 AND confirm_basis IS NOT NULL`, [id])).rows as Row[]) {
+        basis.set(`${fr.condition_id}:${fr.field_key}`, String((fr.confirm_basis as Row)?.basis ?? ""));
+      }
+      paper = revisionPaper(prevSnapshot, cur, cls, {
+        kind: cls.kind === "supplement" ? "supplement" : "change", revisionNo: nextRevisionNo,
+        baseNo: String(f?.document_no ?? order.orderNo), baseDate: dateOnly(f?.issued_at) ?? "",
+        basis, changeCategory: change.category ?? null, changeReason: change.reason ?? null, costText: change.cost ?? null
+      });
+      if (onlyItems) { paper.affected = onlyItems; paper.only_affected = true; }
+      inputs._revision = paper;
+      inputs.ORDER_KIND = paper.kind === "supplement" ? "補充" : "変更";
+    }
+    const draft: DraftInput = { ...base, manualInputs: { ...inputs, items: marked } };
+    return { order, fields, lines: marked, cur, cls, draft, nextRevisionNo, paper };
+  }
+
+  /** いま発行すると（§5 の右の欄）。種別・止めている欄・紙のプレビュー。 */
+  async outlook(id: number): Promise<OrderOutlook> {
+    try {
+      const { order, fields, lines, cls, draft, nextRevisionNo, paper } = await this.compose(id);
+      const blockers = blockersOf(order.style, lines, fields);
+      const preview = order.lines.length ? await this.documents.preview(draft) : null;
+      // 1 ページ目が収まらなければ止める（署名欄が押し出され、クラウドサインの入力枠の位置がずれる）。
+      const pageFit = await this.fitOf(preview?.html);
+      if (pageFit?.overflow) blockers.push({ conditionId: null, key: "page1", label: "1ページ目", message: pageFitMessage(pageFit) });
+      const missing = (preview?.binding.missing ?? []).map((m: unknown) =>
+        typeof m === "string" ? m : String((m as { label?: string; name?: string }).label ?? (m as { name?: string }).name ?? ""));
+      // 変更の区分・理由は発行のときに入れるので、ここでは止めない（画面が入力欄を出す）。
+      const reason = gateReason(cls.kind, blockers, missing, null);
+      return {
+        kind: cls.kind, kindLabel: KIND_LABEL[cls.kind], blockers, missing,
+        openCount: cls.openCount, marks: cls.marks, changes: cls.changes,
+        canIssue: reason === null, reason, lines,
+        needsChangeInput: cls.kind === "change" || cls.kind === "split", changeCategories: CHANGE_CATEGORIES, paper,
+        html: preview?.html ?? null,
+        pageFit,
+        nextRevisionNo, nextDocumentNo: revisionDocumentNo(order.orderNo, nextRevisionNo)
+      };
+    } catch (error) { throw translate(error); }
+  }
+
+  /**
+   * 発行する。第 1 版（暫定版・発注書）、補充（受注者の承諾を要しない明示。署名なし）、変更（変更の区分・理由・費用の扱いを
+   * 入れ、受注者の承諾の署名）。補充と変更が混ざれば変更として出す。文書の下書きを作って決定し、台帳の写しを文書に残す。
+   * 決定に失敗したら下書きは捨てる。
+   */
+  async issue(id: number, actor: string, change: ChangeInput = {}, via: EventVia = "legal",
+              opts: { supplementOnly?: boolean } = {}): Promise<IssuedDocument & { revisionNo: number; kind: string; supplement?: { documentNo: string | null; revisionNo: number } }> {
+    // 補充と変更が混ざっていれば分けて出す：先に補充（署名なし）、続けて変更（受注者の承諾）。
+    // supplementOnly なら補充だけ出して止める（事業部の入力ページの「補充の書面を出す」）。
+    const first = await this.compose(id, change);
+    if (first.cls.kind === "split") {
+      if (!opts.supplementOnly) {
+        // 変更の区分・理由・費用の扱いが無ければ、補充も出さずに止める（片方だけ出て止まらないように）。
+        const reason = gateReason("change", blockersOf(first.order.style, first.lines, first.fields), [], change);
+        if (reason) throw new DomainError("VALIDATION", reason);
+      }
+      const sup = await this.issueOne(id, actor, {}, via, { supplementOnly: true });
+      if (opts.supplementOnly) return sup;
+      const chg = await this.issueOne(id, actor, change, via);
+      return { ...chg, supplement: { documentNo: sup.documentNo ?? null, revisionNo: sup.revisionNo } };
+    }
+    return this.issueOne(id, actor, change, via);
+  }
+
+  private async issueOne(id: number, actor: string, change: ChangeInput, via: EventVia,
+                         opts: { supplementOnly?: boolean } = {}): Promise<IssuedDocument & { revisionNo: number; kind: string }> {
+    const { order, fields, lines, cur, cls, draft, nextRevisionNo, paper } = await this.compose(id, change, opts);
+    if (order.state === "void" || order.state === "closed") throw new DomainError("CONFLICT", "この台帳は発行できません");
+    const blockers = blockersOf(order.style, lines, fields);
+    const reason = gateReason(cls.kind, blockers, [], change);
+    if (reason) throw new DomainError("VALIDATION", reason);
+    // 1 ページ目が収まるか（発行する本文そのもので測る）。
+    const fit = await this.fitOf((await this.documents.preview(draft)).html);
+    if (fit?.overflow) throw new DomainError("VALIDATION", `発行できません：${pageFitMessage(fit)}`);
+    const revisionKind = paper ? paper.kind : "initial";
+    const created = await this.documents.createDraft(draft, actor);
+    let issued: IssuedDocument;
+    try {
+      issued = await this.documents.issue(created.id, actor, {
+        orderLink: { orderId: id, documentNo: revisionDocumentNo(order.orderNo, nextRevisionNo),
+                     revisionNo: nextRevisionNo, revisionKind, snapshot: cur }
+      });
+    } catch (error) {
+      await this.documents.discardDraft(created.id, "発注台帳からの発行に失敗したため捨てる", actor).catch(() => undefined);
+      throw error;
+    }
+    try {
+      await inTransaction(this.database, async (client) => {
+        await client.query("UPDATE orders SET state = 'active', updated_at = now() WHERE id = $1 AND state = 'drafting'", [id]);
+        await client.query(
+          `INSERT INTO order_events (order_id, event_type, occurred_on, actor_email, via, detail)
+           VALUES ($1, 'issue', (now() AT TIME ZONE 'Asia/Tokyo')::date, $2, $4, $3::jsonb)`,
+          [id, actor, JSON.stringify({ documentId: issued.id, documentNo: issued.documentNo, revisionNo: nextRevisionNo,
+                                       kind: cls.kind, revisionKind, openCount: cls.openCount,
+                                       ...(paper?.kind === "change" ? { changeCategory: change.category ?? null, changeReason: change.reason ?? null } : {}) }), via]);
+        await recordAudit(client, { actor, action: "order.issue", targetType: "order", targetId: id,
+          detail: { documentId: issued.id, documentNo: issued.documentNo, revisionNo: nextRevisionNo, kind: cls.kind } });
+      });
+    } catch (error) { throw translate(error); }
+    // 補充の書面は署名が要らないので、メールで交付する。送るメールの下書きを法務の通知に付ける（送るのは法務。§15 の 7）。
+    // 下書きを作れなくても発行は済んでいるので止めない（通知に理由を出す）。
+    if (revisionKind === "supplement") {
+      await this.noteSupplementMail({ orderId: id, order, fields, paper, documentId: issued.id,
+                                      documentNo: issued.documentNo ?? revisionDocumentNo(order.orderNo, nextRevisionNo),
+                                      revisionNo: nextRevisionNo }).catch(() => undefined);
+    }
+    return { ...issued, revisionNo: nextRevisionNo, kind: cls.kind };
+  }
+
+  /**
+   * 補充の書面を送るメールの下書き（法務の通知に付ける。notifications/service.ts の sendMail で送る）。
+   * 宛先は受注者の担当者のメール（台帳の VENDOR_EMAIL）。CC は発注者の担当者と、法務のメールの宛先（発注台帳のアラートの設定）。
+   * 受注者のメールが無ければ、下書きを付けずに「メールを入れてから送ってください」と知らせる。
+   */
+  private async noteSupplementMail(x: { orderId: number; order: OrderDetail; fields: FieldRow[]; paper: RevisionPaper | null;
+                                        documentId: number; documentNo: string; revisionNo: number }) {
+    const inputs = orderInputs(x.fields);
+    const vendorEmail = typeof inputs.VENDOR_EMAIL === "string" ? inputs.VENDOR_EMAIL.trim() : "";
+    const vendorName = typeof inputs.VENDOR_CONTACT_NAME === "string" ? inputs.VENDOR_CONTACT_NAME.trim() : "";
+    const stored = await this.database.query("SELECT value FROM settings WHERE key = $1", [ORDER_ALERT_KEY]);
+    const legal = readOrderAlertSettings((stored.rows[0] as Row | undefined)?.value).legalEmails;
+    const staffEmail = x.order.contactStaff?.email?.trim() || null;
+    const cc = [...new Set([...(staffEmail ? [staffEmail] : []), ...legal].map((e) => e.toLowerCase()))]
+      .filter((e) => e !== vendorEmail.toLowerCase());
+    const p = x.paper;
+    const subject = `【補充】発注書 ${x.documentNo} のご送付（${x.order.title}）`;
+    const body = [
+      x.order.counterparty?.name ?? "", vendorName ? `${vendorName} 様` : "ご担当者様", "",
+      "いつもお世話になっております。",
+      `発注書（発注番号 ${x.order.orderNo}）で内容が定められなかった事項を補充する書面をお送りします。`, "",
+      `書類番号：${x.documentNo}（第${x.revisionNo}版）`,
+      ...(p?.defined.length ? ["", "■ 定めた事項", ...p.defined.map((d) => `・${d.item} の${d.label}：${d.value}`)] : []),
+      ...(p?.extended.length ? ["", "■ 定める予定期日の変更", ...p.extended.map((d) => `・${d.item} の${d.label}：${d.from} → ${d.to}`)] : []),
+      ...(p?.contacts_changed ? ["", "■ 担当者・通知先の変更（書面のとおり）"] : []),
+      ...(p?.still_open.length ? ["", `なお、内容が定められない事項が ${p.still_open.length} 件あります（書面のとおり）。`] : []),
+      "",
+      "本書面は補充の明示であり、ご署名は不要です。",
+      "内容に異議があるときは、約款第3条第3項により協議を求めることができます。",
+      "", "よろしくお願いいたします。"
+    ].join("\n");
+    const mail = vendorEmail
+      ? { to: [vendorEmail], cc, subject, body, orderId: x.orderId, documentId: x.documentId } : null;
+    await new NotificationService(this.database).create({
+      audience: "legal", kind: "order_supplement_mail",
+      title: `【発注台帳】${x.documentNo} 補充の書面を受注者へ送ってください`,
+      body: vendorEmail
+        ? `補充の書面（第${x.revisionNo}版）を発行しました。下書きを確かめて送ってください（宛先 ${vendorEmail}${cc.length ? `、CC ${cc.join("、")}` : ""}）。`
+        : `補充の書面（第${x.revisionNo}版）を発行しました。台帳に受注者の担当者のメールが無いので、下書きを作れませんでした。文書の送付から送ってください。`,
+      link: { view: "orders", id: x.orderId },
+      idempotencyKey: `order-supplement-mail:${x.documentId}`,
+      mail
+    });
+  }
+}
+
+/** 変更の書面に入れるもの（発行のとき）。 */
+export interface ChangeInput { category?: string | null; reason?: string | null; cost?: string | null }
+
+/**
+ * 発行を止める理由。止めなければ null。
+ * change に null を渡すと変更の区分・理由を見ない（「いま発行すると」。画面が発行のときに聞く）。
+ */
+export function gateReason(kind: Classification["kind"], blockers: Blocker[], missing: string[],
+                           change: ChangeInput | null = {}): string | null {
+  if (kind === "none") return "前回の版から変わったところがありません";
+  if (blockers.length) return `発行できません：${blockers.map((b) => b.message).join("。")}`;
+  if (missing.length) return `発行できません：必須の事項が空です（${missing.join("、")}）`;
+  if ((kind === "change" || kind === "split") && change) {
+    if (!CHANGE_CATEGORIES.some((c) => c.key === change.category)) return "変更の区分を選んでください（約款第3条）";
+    if (!str(change.reason)) return "変更の理由を入れてください";
+    // 約款第3条第2項の変更等は、費用の額と納期の変更を協議して定め、書面で明示する。
+    if (change.category !== "other" && !str(change.cost)) {
+      return "費用の扱いを入れてください（額。協議中なら「協議中（◯月◯日までに定める）」）";
+    }
+  }
+  return null;
+}
+
+/** 欄の値をそろえる。文字は前後の空白を落とし、空は null（条件の値に戻す）。 */
+function normalizeValue(value: unknown): unknown {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string") return value.trim() === "" ? null : value.trim();
+  return value;
+}
+
+export interface FieldInput {
+  conditionId?: number | null; key: string; state: FieldState; value?: unknown;
+  reason?: string | null; dueOn?: string | null; basis?: string | null;
+  /** どこから入れたか（法務の画面・事業部の入力ページ）。経過の via に残る。 */
+  via?: EventVia;
+}
+
+/** 経過をどこから入れたか（order_events.via）。 */
+export type EventVia = "legal" | "biz_page" | "mail" | "job";
+
+/** 欄の入力の検め（DB を見ないぶん）。 */
+function checkField(input: FieldInput): void {
+  const conditionId = input.conditionId ?? null;
+  const def = conditionId === null ? orderFieldOf(input.key) : lineFieldOf(input.key);
+  if (!def) throw new DomainError("VALIDATION", `事項 ${input.key} はありません`);
+  const reason = str(input.reason);
+  const dueOn = str(input.dueOn);
+  if (input.state === "open") {
+    if (def.cls !== "deferrable") throw new DomainError("VALIDATION", `${def.label}は未定にできません`);
+    if (!reason || !dueOn) throw new DomainError("VALIDATION", "未定にするときは理由と予定日を入れてください（取適法 4 条）");
+    if (!isDate(dueOn)) throw new DomainError("VALIDATION", `予定日は 2027-01-31 の形で入れてください（${dueOn}）`);
+  }
+  if (input.state === "blank" && def.cls !== "optional") {
+    throw new DomainError("VALIDATION", `${def.label}は空のままにできません`);
+  }
+  if ("input" in def && def.input === "contacts" && input.state === "set"
+      && input.value !== null && input.value !== undefined && !Array.isArray(input.value)) {
+    throw new DomainError("VALIDATION", `${def.label}は行（役割・氏名・連絡先）の並びで入れてください`);
+  }
+}
+
+const tokyoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
+

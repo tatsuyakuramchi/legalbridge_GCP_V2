@@ -1,0 +1,159 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { FakeDatabase } from "../core/fake-db.js";
+import { gateReason, OrdersService, revisionDocumentNo } from "./service.js";
+
+// 文書の側は使わないテストだけ（発行の流れは手元の Postgres で確かめた）。
+const noDocs = {} as never;
+const svc = (rows: (t: string) => Array<Record<string, unknown>> | undefined = () => undefined) => {
+  const db = new FakeDatabase((t) => rows(t));
+  return { db, s: new OrdersService(db, noDocs) };
+};
+const head = (over: Record<string, unknown> = {}) => (t: string) =>
+  t.includes("FROM orders WHERE id = $1 FOR UPDATE") ? [{ id: 1, order_no: "ARC-PO-2027-0001", style: "evolving", state: "drafting", ...over }]
+  : t.includes("FROM order_lines WHERE order_id = $1 AND condition_id") ? [{ "?column?": 1 }]
+  : undefined;
+
+test("版の書類番号：第 1 版は発注番号そのもの、第 2 版から -v2（訂正版の -R2 とは別）", () => {
+  assert.equal(revisionDocumentNo("ARC-PO-2027-0001", 1), "ARC-PO-2027-0001");
+  assert.equal(revisionDocumentNo("ARC-PO-2027-0001", 3), "ARC-PO-2027-0001-v3");
+});
+
+test("発行を止める理由：差分なし・止める欄・必須の未入力・変更の区分と理由と費用の扱い", () => {
+  assert.match(gateReason("none", [], [])!, /変わったところがありません/);
+  assert.equal(gateReason("supplement", [], []), null, "補充は入れるものが無い（受注者の承諾も要しない）");
+  assert.match(gateReason("change", [], [], {})!, /変更の区分を選んで/);
+  assert.match(gateReason("change", [], [], { category: "spec_change" })!, /変更の理由/);
+  assert.match(gateReason("split", [], [], { category: "redo", reason: "方向の作り直し" })!, /費用の扱い/,
+    "約款第3条第2項の変更等は費用の額を明示する");
+  assert.equal(gateReason("change", [], [], { category: "redo", reason: "方向の作り直し", cost: "協議中（2/10 までに定める）" }), null);
+  assert.equal(gateReason("change", [], [], { category: "other", reason: "納品方法の変更" }), null, "その他の合意は費用の扱いを問わない");
+  assert.equal(gateReason("change", [], [], null), null, "いま発行すると では区分・理由を問わない（発行のときに聞く）");
+  assert.match(gateReason("initial", [{ conditionId: 1, key: "rights", label: "権利の帰属", message: "No.1 の権利の帰属が空です" }], [])!,
+    /No\.1 の権利の帰属が空です/);
+  assert.match(gateReason("initial_provisional", [], ["受注者名"])!, /受注者名/);
+  assert.equal(gateReason("initial_provisional", [], []), null);
+});
+
+test("未定にできるのは未定にできる欄だけ。理由と予定日が必須で、予定日は日付", async () => {
+  const { s, db } = svc(head());
+  await assert.rejects(s.setField(1, { conditionId: 5, key: "rights", state: "open", reason: "x", dueOn: "2027-01-01" }, "a"),
+    /権利の帰属は未定にできません/);
+  await assert.rejects(s.setField(1, { conditionId: 5, key: "spec", state: "open", reason: "検討中" }, "a"), /理由と予定日/);
+  await assert.rejects(s.setField(1, { conditionId: 5, key: "spec", state: "open", reason: "検討中", dueOn: "1月末" }, "a"), /2027-01-31 の形/);
+  await assert.rejects(s.setField(1, { conditionId: null, key: "PAYMENT_DAY", state: "blank" }, "a"), /空のままにできません/);
+  await assert.rejects(s.setField(1, { conditionId: null, key: "NOPE", state: "set", value: "x" }, "a"), /事項 NOPE はありません/);
+  assert.equal(db.all("INSERT INTO order_fields").length, 0, "どれも書かない");
+});
+
+test("仕様が決まっている発注には未定を置けない", async () => {
+  const { s } = svc(head({ style: "fixed" }));
+  await assert.rejects(s.setField(1, { conditionId: 5, key: "spec", state: "open", reason: "検討中", dueOn: "2027-01-15" }, "a"),
+    /仕様が決まっている発注/);
+});
+
+test("未発行の台帳で未定にしても延長・確定の経過は残さない。発行後の予定日の変更は延長として残す", async () => {
+  const draft = svc(head());
+  const r1 = await draft.s.setField(1, { conditionId: 5, key: "spec", state: "open", reason: "検討中", dueOn: "2027-01-15" }, "a");
+  assert.equal(r1.extended, false);
+  assert.equal(draft.db.all("INSERT INTO order_events").length, 0);
+  const prevOpen = (t: string) => t.includes("SELECT state, due_on, reason, extended_count")
+    ? [{ state: "open", due_on: "2027-01-15", reason: "検討中", extended_count: 1 }] : head({ state: "active" })(t);
+  const issued = svc(prevOpen);
+  const r2 = await issued.s.setField(1, { conditionId: 5, key: "spec", state: "open", reason: "検討中", dueOn: "2027-02-15" }, "a");
+  assert.equal(r2.extended, true);
+  assert.match(r2.warning ?? "", /延長は 2 回目/, "延長は 1 回まで（D13）");
+  const ev = issued.db.find("INSERT INTO order_events")!;
+  assert.equal(ev.params[2], "extend");
+  const confirm = svc(prevOpen);
+  const r3 = await confirm.s.setField(1, { conditionId: 5, key: "spec", state: "set", value: "A4 縦", basis: "1/20 のメール" }, "a");
+  assert.equal(r3.confirmed, true);
+  assert.equal(confirm.db.find("INSERT INTO order_events")!.params[2], "confirm");
+});
+
+test("明細に無い条件の欄は入れられない。完了・無効の台帳は変えられない", async () => {
+  const { s } = svc((t) => t.includes("FOR UPDATE") ? head()(t) : undefined);
+  await assert.rejects(s.setField(1, { conditionId: 99, key: "spec", state: "set", value: "x" }, "a"), /明細に条件 99 はありません/);
+  const closed = svc(head({ state: "closed" }));
+  await assert.rejects(closed.s.setField(1, { conditionId: null, key: "REMARKS", state: "set", value: "x" }, "a"), /完了/);
+});
+
+test("手で入れられる経過は提出・変更の求め・協議の申出・校了の通知・記録だけ", async () => {
+  const { s } = svc(head());
+  await assert.rejects(s.addEvent(1, { type: "deemed_receipt", occurredOn: "2027-01-10" }, "a"), /みなし受領は手で入れられません/);
+  await assert.rejects(s.addEvent(1, { type: "submission", occurredOn: "1/10" }, "a"), /日付は/);
+});
+
+test("表でまとめて保存：1 つのトランザクションで当て、通らない欄があれば何件目かを示して何も書かない", async () => {
+  const bad = svc(head());
+  await assert.rejects(bad.s.setFields(1, [
+    { conditionId: 5, key: "spec", state: "set", value: "A4" },
+    { conditionId: 5, key: "rights", state: "open", reason: "x", dueOn: "2027-01-01" }
+  ], null, "a"), /2 件目：権利の帰属は未定にできません/);
+  assert.equal(bad.db.all("INSERT INTO order_fields").length, 0);
+  const ok = svc(head());
+  const r = await ok.s.setFields(1, [
+    { conditionId: 5, key: "spec", state: "set", value: "A4" },
+    { conditionId: 5, key: "qty", state: "open", reason: "検討中", dueOn: "2027-01-15" }
+  ], null, "a");
+  assert.equal(r.count, 2);
+  assert.equal(ok.db.all("INSERT INTO order_fields").length, 2);
+  assert.equal(ok.db.all("FOR UPDATE").length, 1, "台帳のロックは 1 回");
+  assert.ok(ok.db.find("BEGIN") && ok.db.find("COMMIT"));
+  await assert.rejects(ok.s.setFields(1, [], null, "a"), /直した事項がありません/);
+});
+
+test("通知先の追加は行の並びで入れる", async () => {
+  const { s } = svc(head());
+  await assert.rejects(s.setField(1, { conditionId: null, key: "notice_contacts", state: "set", value: "◯◯" }, "a"), /行（役割・氏名・連絡先）の並び/);
+  const ok = svc(head());
+  await ok.s.setField(1, { conditionId: null, key: "notice_contacts", state: "set", value: [{ label: "CC", name: "法務", contact: "x@y" }] }, "a");
+  assert.equal(ok.db.all("INSERT INTO order_fields").length, 1);
+});
+
+test("明細を足すと、台帳の案件に条件を繋ぐ（案件の工程表に出るように）。案件を付けたときも繋ぐ", async () => {
+  const { db, s } = svc((t) => head()(t) ?? (t.includes("SELECT id, status FROM conditions") ? [{ id: 7, status: "active" }] : undefined));
+  await s.addLines(1, [7], "legal@example.test");
+  const link = db.find("INSERT INTO matter_links")!;
+  assert.match(link.text, /o\.matter_id IS NOT NULL/, "案件の無い台帳では繋がない");
+  assert.match(link.text, /ON CONFLICT \(matter_id, target_type, target_ref\) DO NOTHING/);
+  const b = svc(head());
+  await b.s.update(1, { matterId: 3 }, "legal@example.test");
+  assert.ok(b.db.find("INSERT INTO matter_links"));
+  const c = svc(head());
+  await c.s.update(1, { title: "件名" }, "legal@example.test");
+  assert.equal(c.db.find("INSERT INTO matter_links"), undefined, "案件を変えないときは何もしない");
+});
+
+test("補充の書面の送付：受注者の担当者へ、CC に発注者の担当者と法務。下書きを法務の通知に付ける（送るのは法務）", async () => {
+  const mk = () => new FakeDatabase((t) => {
+    if (t.includes("FROM settings WHERE key")) return [{ value: { legalEmails: ["legal@example.test", "VENDOR@studio.example"] } }];
+    if (t.includes("INSERT INTO notifications")) return [{ id: 1 }];
+    return undefined;
+  });
+  const order = { orderNo: "ARC-PO-2027-0001", title: "SS大富豪", counterparty: { id: 4, name: "テスト社" },
+                  contactStaff: { id: 1, name: "浅井", email: "asai@example.test", department: null } };
+  const paper = { defined: [{ item: "No.1 キービジュアル", label: "仕様", value: "A4 縦", basis: "" }],
+                  extended: [{ item: "発注全体", label: "全体の校了予定", from: "2027-01-31", to: "2027-02-28", reason: "" }],
+                  still_open: [], contacts_changed: false };
+  const fields = [{ conditionId: null, key: "VENDOR_EMAIL", state: "set", value: "vendor@studio.example", reason: null, dueOn: null },
+                  { conditionId: null, key: "VENDOR_CONTACT_NAME", state: "set", value: "山田", reason: null, dueOn: null }];
+  const db = mk();
+  await (new OrdersService(db, noDocs) as any).noteSupplementMail({ orderId: 1, order, fields, paper, documentId: 77,
+    documentNo: "ARC-PO-2027-0001-v2", revisionNo: 2 });
+  const ins = db.find("INSERT INTO notifications")!;
+  const mail = JSON.parse(String(ins.params[7]));
+  assert.deepEqual(mail.to, ["vendor@studio.example"]);
+  assert.deepEqual(mail.cc, ["asai@example.test", "legal@example.test"], "受注者のアドレスは CC に重ねない");
+  assert.equal(mail.documentId, 77);
+  assert.match(mail.subject, /【補充】発注書 ARC-PO-2027-0001-v2/);
+  assert.match(mail.body, /山田 様[\s\S]*No\.1 キービジュアル の仕様：A4 縦[\s\S]*全体の校了予定：2027-01-31 → 2027-02-28[\s\S]*ご署名は不要/);
+  assert.equal(ins.params[6], "order-supplement-mail:77");
+
+  const none = mk();
+  await (new OrdersService(none, noDocs) as any).noteSupplementMail({ orderId: 1, order, fields: [], paper, documentId: 78,
+    documentNo: "ARC-PO-2027-0001-v3", revisionNo: 3 });
+  const n = none.find("INSERT INTO notifications")!;
+  assert.equal(n.params[7], null, "受注者のメールが無ければ下書きを付けない");
+  assert.match(String(n.params[4]), /受注者の担当者のメールが無い/);
+});

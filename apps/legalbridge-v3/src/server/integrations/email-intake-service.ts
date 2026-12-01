@@ -4,6 +4,7 @@ import { recordAudit } from "../core/audit.js";
 import { allocateNumber } from "../core/numbering.js";
 import { describeMail, readMail, type InboundMail, type MailReading } from "./email-intake.js";
 import { recordCommunication } from "../matters/communication-service.js";
+import { noteOrderMail, type CandidateNote } from "../orders/mail-candidates.js";
 
 /** 受け取ったメールを案件のやり取りとして残す。本文と添付の一覧が証憑。 */
 async function keepMail(client: Queryable, matterId: number, mail: InboundMail, reading: MailReading) {
@@ -61,6 +62,8 @@ export interface MailIntakeResult {
   requestId?: number | null;
   requestNo?: string | null;
   reason?: string;
+  /** 発注台帳への提出の候補にしたとき（docs/v3-outsourcing-orders.md §8.2）。 */
+  orderCandidate?: CandidateNote | null;
 }
 
 export class EmailIntakeService {
@@ -90,13 +93,15 @@ export class EmailIntakeService {
         }
 
         const existing = await this.findMatter(client, mail, reading);
-        if (existing) return await this.link(client, mail, reading, existing);
-        return await this.queue(client, mail, reading);
+        const result = existing ? await this.link(client, mail, reading, existing) : await this.queue(client, mail, reading);
+        // 発注台帳の発注番号があり、社外から添付・リンクの付いたメールは、台帳の提出の候補にもする。
+        const orderCandidate = await noteOrderMail(client, mail, reading);
+        return orderCandidate ? { ...result, orderCandidate } : result;
       });
     } catch (error) { throw translate(error); }
   }
 
-  /** 既にある案件を探す。スレッド → 案件番号 → 文書番号 の順に確かめる。 */
+  /** 既にある案件を探す。スレッド → 案件番号 → 文書番号 → 発注台帳の発注番号 の順に確かめる。 */
   private async findMatter(
     client: Queryable, mail: InboundMail, reading: MailReading
   ): Promise<{ id: number; matter_no: string | null } | null> {
@@ -116,6 +121,13 @@ export class EmailIntakeService {
         `SELECT m.id, m.matter_no FROM documents d JOIN matters m ON m.id = d.matter_id
           WHERE d.document_no = $1 LIMIT 1`, [reading.documentNo]);
       if (byDoc.rows[0]) return byDoc.rows[0] as any;
+      // 発注台帳の発注番号（版の枝番 -v2 は読み飛ばしている）。台帳に付けた案件へ。
+      // 226 を当てる前の環境では表が無い（失敗するとトランザクションごと止まるので、先に確かめる）。
+      const ledger = await client.query("SELECT to_regclass('v3.orders') AS t", []);
+      const byOrder = (ledger.rows[0] as any)?.t ? await client.query(
+        `SELECT m.id, m.matter_no FROM orders o JOIN matters m ON m.id = o.matter_id
+          WHERE o.order_no = $1 LIMIT 1`, [reading.documentNo]) : { rows: [] as any[] };
+      if (byOrder.rows[0]) return byOrder.rows[0] as any;
     }
     return null;
   }

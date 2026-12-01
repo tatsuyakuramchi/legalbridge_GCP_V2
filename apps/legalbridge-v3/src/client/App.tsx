@@ -23,6 +23,8 @@ import { IntakeWorkspace } from "./IntakeWorkspace.js";
 import { DailyTasksWorkspace, type TaskCtx } from "./DailyTasksWorkspace.js";
 import { WorkbenchWorkspace, WORKBENCH_STEPS, newWorkbenchState, loadWorkbenchState, type BulkMode, type WorkbenchEntry, type WorkbenchState } from "./WorkbenchWorkspace.js";
 import { DealsWorkspace } from "./DealsWorkspace.js";
+import { OrdersWorkspace } from "./OrdersWorkspace.js";
+import { NotificationBell } from "./NotificationBell.js";
 import { PayDocsWorkspace, type AuthorTarget, type PayDocsPane } from "./PayDocsWorkspace.js";
 import type { PayDocTile } from "../server/paydocs/rows.js";
 import { RingiWorkspace } from "./RingiWorkspace.js";
@@ -454,6 +456,11 @@ export function App() {
         </button>
         <div className="wordmark"><b>LegalBridge</b><span>Core</span></div>
         <GlobalSearch onOpen={openHit} />
+        {/* アプリの中の通知（発注台帳のアラートなど）。押すとその台帳へ。 */}
+        <NotificationBell slim={railSlim} onOpen={(link) => {
+          if (link.id) setFocus({ view: link.view as View, id: Number(link.id) });
+          setView(link.view as View);
+        }} />
         {NAV.map((group, gi) => (
           <div key={group.section ?? `g${gi}`}>
             {group.section && <div className="nav-sec">{group.section}</div>}
@@ -599,11 +606,18 @@ export function App() {
             }}
             onCountsChange={(c) => setDailyCount(c.open)} onSelectId={pickFor("daily")} />
         )}
+        {view === "orders" && (
+          <OrdersWorkspace key={focus?.view === "orders" ? `o${focus.id}` : "o"} onOpenDocument={(id) => openDocumentAt(id)} onOpenCondition={openCondition} onIssueRound={issueRound}
+            onComposeDocument={(conditionIds, eventIds, templateKey) => startCompose(conditionIds, eventIds, null, templateKey)}
+            initialId={focus?.view === "orders" ? focus.id : null} />
+        )}
         {view === "deals" && (
           <DealsWorkspace onOpenCondition={openCondition} onOpenDocument={openDocumentAt}
             onOpenMatter={(id) => openEntity("matter", id)}
             // 決済文書は作業テーブルで作る（この回の実績を渡す）。決定したら取引管理へ戻れる。
-            onIssueDocument={issueRound} />
+            onIssueDocument={issueRound}
+            // 選んだ実績（複数の条件）で 1 通。相手先 × 検収書／役務提供完了通知書 ごと。
+            onComposeDocument={(conditionIds, eventIds, templateKey) => startCompose(conditionIds, eventIds, null, templateKey)} />
         )}
         {view === "paydocs" && (
           <PayDocsWorkspace key={`pd${payTile ?? ""}${payPane ?? ""}${payOrder ? `${payOrder.kind}${payOrder.id}` : ""}`} initialTile={payTile} initialPane={payPane} initialSource={payOrder} onOpenCondition={openCondition} onOpenDocument={openDocumentAt}

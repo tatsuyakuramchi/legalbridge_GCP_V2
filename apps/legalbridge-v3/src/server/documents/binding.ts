@@ -185,6 +185,18 @@ export function withImpliedVariables(templateKey: string, variables: TemplateVar
     implied.push({ name: "INSPECTION_DATE", label: "検収日（頭書き）", type: "date", group: "I. 検収概要",
                    helpText: "自動は今回検収する行のいちばん遅い検収日（実績の検収日。無ければ納品日）。別の日を書くならここで上書き" });
   }
+  // 発注書の件名・特約・備考。発注台帳（orders/service.ts）は台帳の件名と欄をこの名前の手入力で渡す。
+  // 宣言の無い版だと手入力が束縛されず、件名が明細の品目名で出ていた（空なら今までどおり案件・条件から）。
+  if (templateKey === "purchase_order") {
+    implied.push({ name: "PROJECT_TITLE", label: "件名", group: "I. 発注概要",
+                   helpText: "空なら案件の件名。発注台帳から出すときは台帳の件名が入る" });
+    implied.push({ name: "SPECIAL_TERMS", label: "本件業務の特約", type: "textarea", group: "I. 発注概要" });
+    implied.push({ name: "REMARKS", label: "備考", type: "textarea", group: "I. 発注概要" });
+    // 受注者の担当（紙の受注者欄）。担当者マスタからは自動で入れない（legacy-variables）。台帳から手入力で渡す。
+    implied.push({ name: "VENDOR_CONTACT_NAME", label: "受注者の担当者", group: "I. 発注概要" });
+    implied.push({ name: "VENDOR_EMAIL", label: "受注者の担当者のメール", group: "I. 発注概要" });
+    implied.push({ name: "VENDOR_CONTACT_PHONE", label: "受注者の担当者の電話", group: "I. 発注概要" });
+  }
   // 計算書の支払予定日。自動は 実績に立つ支払の期日 → 納品日からの既定。入金から計算書は
   // 作者の支払条件から出した日をここに入れる（下書きにも入り、決定の支払はこの日になる）。
   if (/^royalty_statement/.test(templateKey)) {

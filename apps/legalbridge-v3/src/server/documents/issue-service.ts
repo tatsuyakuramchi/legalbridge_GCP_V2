@@ -395,6 +395,12 @@ export class DocumentIssueService {
        * 「なぜ9月の紙が今日決定になっているのか」を誰も説明できない。
        */
       issuedOn?: string | null;
+      /**
+       * 発注台帳から出す版（orders/service.ts）。番号は台帳の発注番号（第 2 版からは枝番 -v2 …）を使い、
+       * 文書に台帳・版の番号・種別・台帳の写しを同じトランザクションで書く。訂正版とは併せない。
+       */
+      orderLink?: { orderId: number; documentNo: string; revisionNo: number;
+                    revisionKind: "initial" | "supplement" | "change"; snapshot: unknown } | null;
     } = {}
   ): Promise<IssuedDocument> {
     const issuedOn = readIssuedOn(extra.issuedOn);
@@ -510,7 +516,11 @@ export class DocumentIssueService {
         // 作品ごとに番号を持つ条件書は、改定でも紙の番号（PUBS）を新しく振る（元の条件書の番号は作品の番号として一覧に残る）。
         const multiTerms = template.templateKey === MULTI_TERMS_TEMPLATE_KEY;
         const supersedesNo = int(row.supersedes_id) && !multiTerms ? str(prior?.document_no) : null;
-        const documentNo = supersedesNo
+        if (extra.orderLink && row.supersedes_id) {
+          throw new DomainError("VALIDATION", "発注台帳の版は訂正版として出せません。誤記は台帳の版の訂正で直してください");
+        }
+        const documentNo = extra.orderLink ? extra.orderLink.documentNo
+          : supersedesNo
           ? await nextRevisionNumber(client, supersedesNo)
           : formatDocumentNumber(prefix, year, await nextSequence(client, prefix, year));
         // 紙に印字する番号は本体（枝番なし）。改訂の印「（改訂 n）」は訂正版ごとの選択で添える。
@@ -568,6 +578,13 @@ export class DocumentIssueService {
         const binding = bindVariables(withImpliedVariables(template.templateKey, template.variables), context, manual,
           { templateKey: template.templateKey, computed, suggested });
         assertComplete(binding);
+        // r7 の発注書（A-xxx）：業績連動だけで、前払保証も制作報酬も無い品目は発行しない
+        // （受領日から 60 日以内に払う額が無い。docs/v3-outsourcing-orders.md）。
+        const po7 = (computed as { po7?: { blocks?: string[] } }).po7;
+        if (template.templateKey === "purchase_order" && String(template.htmlSource ?? "").includes("po-v3-2026-12r7")
+            && po7?.blocks?.length) {
+          throw new DomainError("VALIDATION", `発行できません：${po7.blocks.join("。")}`);
+        }
 
         // 焼き付けるのは計算ブロックも含めた一式。本文は明細表も合計も
         // ここから差す。宣言のある変数だけを保存すると、あとで組み直した
@@ -607,6 +624,13 @@ export class DocumentIssueService {
           [documentId, documentNo, JSON.stringify(frozen), actor, issuedOn]
         );
         if (!updated.rows[0]) throw new DomainError("CONFLICT", "発行中に他の操作と競合しました");
+        if (extra.orderLink) {
+          await client.query(
+            `UPDATE documents SET order_id = $2, revision_no = $3, revision_kind = $4, order_snapshot = $5::jsonb
+              WHERE id = $1`,
+            [documentId, extra.orderLink.orderId, extra.orderLink.revisionNo, extra.orderLink.revisionKind,
+             JSON.stringify(extra.orderLink.snapshot ?? null)]);
+        }
 
         // 訂正版なら、ここで元と入れ替える。作るときではなく発行の瞬間に退かせる
         // ので、下書きを捨てても元は有効なまま残る。人が2手に分けてやることでは
@@ -1217,6 +1241,7 @@ export class DocumentIssueService {
       eventIds: input.eventIds ?? [],
       royalty: input.royalty ?? null,
       taxRounding: refs.taxRounding ?? null,
+      ...(refs.orderLedger ? { skipSchedules: true } : {}),
       issuedOn,
       documentNumber
     }, client);
@@ -1314,6 +1339,11 @@ export class DocumentIssueService {
 /** 文書フォームで人が選んだ番号（manual_inputs の内部の名前）。 */
 export interface ChosenRefs {
   parentPoNo?: string | null; termsNo?: string | null;
+  /**
+   * 発注台帳から作る文書（manual_inputs._orderLedger）。明細は条件そのもので組み、予定の回（condition_schedules）からは
+   * 組まない。台帳は受領のたびに回を立てるので、回から組むと発注書の明細が受領の回に化ける（orders/receipt.ts）。
+   */
+  orderLedger?: boolean;
   /** 共著の取り分（A-068）。計算書の受取人（manual_inputs._payeePartyId）。宛名・口座・源泉がこの人になる。 */
   payeePartyId?: number | null;
   /**
@@ -1337,5 +1367,6 @@ export function chosenRefs(manual: Record<string, unknown> | null | undefined): 
   return { parentPoNo: text(manual?._parentPoNo), termsNo: text(manual?._termsNo),
            payeePartyId: int(manual?._payeePartyId), partyId: int(manual?._partyId),
            refNoMode: manual?._refNoMode === undefined ? null : refNoModeOf(manual._refNoMode),
-           taxRounding: taxRoundingOf(manual?.[TAX_ROUNDING_INPUT]) };
+           taxRounding: taxRoundingOf(manual?.[TAX_ROUNDING_INPUT]),
+           ...(manual?._orderLedger === true ? { orderLedger: true } : {}) };
 }

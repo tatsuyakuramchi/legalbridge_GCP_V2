@@ -51,8 +51,37 @@ export interface GridDocument {
   paymentOn: string | null;
 }
 
+/**
+ * 発注台帳での進み具合（docs/v3-outsourcing-orders.md §15 の 4）。仕様を固めながら進める発注は、
+ * 工程表の行（条件）だけでは「仕様の確定 → 制作 → 校了・受領」が見えない。台帳の明細になっている条件には、
+ * 台帳の番号・版・未定の事項・提出・受領を添える。受領（校了の通知・みなし受領）で実績が立つので、
+ * 台帳の行は実績を手で足さず、台帳から入れる。
+ */
+export interface GridLedger {
+  orderId: number;
+  orderNo: string;
+  /** drafting 未発行／active 進行中／closed 完了。 */
+  state: string;
+  /** 発行した版の番号（最新）。未発行なら null。 */
+  revisionNo: number | null;
+  /** この品目の未定の事項の数と、いちばん近い定める予定期日。 */
+  open: number;
+  nextDue: string | null;
+  /** 延長を使った事項がある（2 回目は判断）。 */
+  extended: number;
+  /** 提出の数。 */
+  submissions: number;
+  /** 受領日（校了の通知・みなし受領）。まだなら null。 */
+  receivedOn: string | null;
+  deemed: boolean;
+  /** 変更の求め（この品目か発注全体）で、まだ変更の書面を出していないもの。 */
+  changeRequests: number;
+}
+
 export interface GridRow {
   conditionId: number;
+  /** 発注台帳の明細なら、台帳での進み具合。 */
+  ledger?: GridLedger | null;
   /**
    * 条件に控えた外部の発注番号（旧システム・紙で出した発注書）。発注書の文書が
    * 無くても、これがあれば発注は済んでいる（文書を取り込めば文書に変わる）。
@@ -210,11 +239,12 @@ export function isPending(row: GridRow, stage: Stage): boolean {
 }
 
 export type GridFilter =
-  | "all" | "order" | "event" | "settlementDoc" | "payment" | "settled" | "drift";
+  | "all" | "order" | "openItems" | "event" | "settlementDoc" | "payment" | "settled" | "drift";
 
 export const GRID_FILTER_LABEL: Record<GridFilter, string> = {
   all: "すべて",
   order: "発注書がまだ",
+  openItems: "仕様が未定",
   event: "実績がまだ",
   settlementDoc: "検収書がまだ",
   payment: "支払がまだ",
@@ -229,6 +259,8 @@ export function applyFilter(rows: GridRow[], filter: GridFilter): GridRow[] {
   // 食い違いは段の進み具合と別の軸。払い切った条件でも、焼き付いた額と
   // 今の条件が違えば出す（むしろ払ったあとに気づくほうが困る）。
   if (filter === "drift") return rows.filter(hasDrift);
+  // 発注台帳で未定の事項が残る品目（仕様の確定を待っている）。
+  if (filter === "openItems") return rows.filter((r) => !r.settlement.done && (r.ledger?.open ?? 0) > 0);
   // 払い切った条件は、どの段が空でも「まだ」には数えない（もう作らない）。
   return rows.filter((r) => !r.settlement.done && isPending(r, filter));
 }
@@ -238,6 +270,7 @@ export function filterCounts(rows: GridRow[]): Record<GridFilter, number> {
   return {
     all: rows.length,
     order: applyFilter(rows, "order").length,
+    openItems: applyFilter(rows, "openItems").length,
     event: applyFilter(rows, "event").length,
     settlementDoc: applyFilter(rows, "settlementDoc").length,
     payment: applyFilter(rows, "payment").length,

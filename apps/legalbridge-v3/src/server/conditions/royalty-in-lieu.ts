@@ -104,7 +104,7 @@ export function laterExemptText(pctValue: number | null | undefined): string {
 export function inLieuShortNote(firstExempt: number | null | undefined, laterPct: number | null | undefined,
                                 coverName?: string | null): string {
   const reward = String(coverName ?? "").trim() ? `${String(coverName).trim()}報酬` : "制作報酬";
-  const first = `初版は明細の${reward}で支払済み${firstExempt ? `（非加算 ${Math.floor(firstExempt).toLocaleString("ja-JP")}部）` : ""}`;
+  const first = `初版は明細の${reward}に充当し、上回った差額を初版の計算書で支払う${firstExempt ? `（非加算 ${Math.floor(firstExempt).toLocaleString("ja-JP")}部）` : ""}`;
   const later = laterPct ? `2版以降は発行部数の${pct(laterPct)}%を非加算` : "";
   return [first, later].filter(Boolean).join("／");
 }
@@ -185,7 +185,7 @@ export function inLieuPaidNote(basis: Partial<FirstEditionBasis> | null | undefi
         priceBasis: basis.priceBasis ?? null, partyName: basis.partyName ?? null }
     : null;
   const calc = fe ? `（算定：${firstEditionBasisText(fe, "見込み", rateDigits).replace(/^算定の基礎（見込み）：/, "")}）` : "";
-  return `初版の出版に係る利用許諾料は、発注書の制作報酬（初版利用許諾料）として支払済み${calc}。本条件書の料率は第2版以降の出版および電子版に適用する。`;
+  return `初版の出版に係る利用許諾料は、発注書の制作報酬（仮計算額）に充当し、上回った差額を利用許諾料として初版の計算書で支払う${calc}。本条件書の料率は、初版（制作報酬に充当）、第2版以降の出版および電子版に適用する。`;
 }
 
 /** 発注書と併せて出す条件書。ひな形は既存のもの。 */
@@ -269,10 +269,10 @@ export function inLieuSpecialTerms(input: InLieuTermsInput): string {
     : "";
   const credit = String(input.creditNotice ?? "").trim();
   const clauses: string[][] = [
-    [`本業務のうち${subject}（以下「本制作」）の対価（制作報酬）は、受注者が著作権を有する成果物の初版の出版に係る利用許諾料の算定方法により算定した額（以下「初版利用許諾料」）とし、当該報酬には成果物の初版の出版に係る利用許諾の対価を含む。発注者は、これと別に制作報酬または初版の利用許諾料を支払わない。本制作の業務期間は${periodText(input.servicePeriod) ?? "本発注書記載の期間（納期まで）"}とし、成果物の利用許諾の期間は${periodText(input.licensePeriod) ?? "本発注書の利用許諾条件に定める期間"}とする。本制作の対価については、本特約が業務委託基本契約約款に優先する。`],
+    [`本業務のうち${subject}（以下「本制作」）の対価（制作報酬）は、受注者が著作権を有する成果物の初版の出版に係る利用許諾料（以下「初版利用許諾料」）の算定方法により見込んだ次項の仮計算額とし、制作報酬は初版利用許諾料に充当する。発注者は、次項以下に定めるほか、制作報酬または初版利用許諾料を支払わない。本制作の業務期間は${periodText(input.servicePeriod) ?? "本発注書記載の期間（納期まで）"}とし、成果物の利用許諾の期間は${periodText(input.licensePeriod) ?? "本発注書の利用許諾条件に定める期間"}とする。本制作の対価については、本特約が業務委託基本契約約款に優先する。`],
     [`初版利用許諾料の算定方法は、${firstEditionFormulaText(fe)} とする。本発注書記載の金額（金${yen(provisional)}円。以下「仮計算額」）は、${fe.priceBasis === "receipts" ? `受領する再許諾料${fe.price.toLocaleString("ja-JP")}円` : `${fe.priceBasis === "supply" ? "卸価格" : "本体価格"}${fe.price.toLocaleString("ja-JP")}円・初版${fe.copies.toLocaleString("ja-JP")}部`}の見込みによる仮計算である${breakdown}。`],
-    [`発注者は、成果物を受領した日から${days}日以内に、${fe.priceBasis === "receipts" ? "受領する再許諾料の額" : `${fe.priceBasis === "supply" ? "卸価格" : "本体価格"}および初版発行部数`}を受注者に書面（電磁的方法を含む）で通知し、受注者の確認を得て初版利用許諾料の額を確定する。確定した額が仮計算額より多いときは確定した額を、確定した額が仮計算額より少ないときは仮計算額を、それぞれ支払額とする（仮計算額より減額しない）。`],
-    [`発注者は、成果物を受領した日から60日以内である${due}までに、前項の支払額を支払う。同日までに確定していないときは、同日までに仮計算額を支払い、確定した額が仮計算額より多いときは、その差額を確定の日から30日以内に追加して支払う。初版利用許諾料は、初版の発行の有無および時期にかかわらず支払うものとし、受注者は返還を要しない。`],
+    [`発注者は、成果物を受領した日から${days}日以内に、${fe.priceBasis === "receipts" ? "受領する再許諾料の額" : `${fe.priceBasis === "supply" ? "卸価格" : "本体価格"}および初版発行部数`}を受注者に書面（電磁的方法を含む）で通知し、受注者の確認を得て初版利用許諾料の額を確定する。確定した額が仮計算額より少ないときも、制作報酬は仮計算額とし、減額しない。`],
+    [`発注者は、成果物を受領した日から60日以内である${due}までに、制作報酬（仮計算額）を支払う。確定した初版利用許諾料が仮計算額より多いときは、その差額を利用許諾料として、初版の利用許諾料計算書により支払う。制作報酬は、初版の発行の有無および時期にかかわらず支払うものとし、受注者は返還を要しない。`],
     [laterClause + sublicenseClause + companionClause],
     ...(credit ? [[`発注者は、成果物を利用するに際し、次のクレジット表記を行う。表記の変更は発注者と受注者の協議の上で定める。\n　${credit}`]] : []),
     ["発注者の都合により、成果物の受領前に本制作の全部または一部を取り消し、または変更する場合、発注者は受注者と協議の上、履行済みの割合および受注者が要した費用を考慮した相当額を支払う。"],

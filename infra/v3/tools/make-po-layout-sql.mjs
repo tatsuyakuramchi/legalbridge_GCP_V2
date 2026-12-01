@@ -11,6 +11,49 @@ const root = join(here, "..");
 
 const TARGETS = [
   {
+    // r7（223）：台帳のマッピングから描く発注書（docs/v3-outsourcing-orders.md §6.1・§14）。
+    // 1 ページ目は高さ固定の表で組み、署名欄を下端に固定（クラウドサインの入力枠の座標をそろえる）。
+    // 明細は品目 × 欄（値はアプリが po7 として差す。documents/po-sheet.ts）。186（r6）はそのまま残し、223 が置き換える。
+    // 約款第2版（terms_spot_2026_r2。225 で登録）を登録してから流す（本文は「署名で成立」を前提にしている）。
+    // 無ければ止める（部品が無いと描画で落ちる）。
+    no: "223", key: "purchase_order", label: "発注書",
+    body: "templates/purchase_order_r7_body.html", css: "templates/purchase_order_r7_css.txt",
+    mark: 'data-layout="po-v3-2026-12r7"', family: 'data-layout="po-v3',
+    out: "223_po_layout_v3_r7.sql",
+    // r7 はまだ直す（発注台帳の欄を足すなど）。目印があっても本文が違えば新しい版として入れ直す。
+    refresh: true,
+    versionComment: "r7（品目 × 欄の明細・共通の条件の帯・未定の欄・通知特約・署名欄を下端に固定）",
+    termsPlaceholder: null,
+    requiresPartial: { key: "terms_spot_2026_r2", sql: "225_terms_spot_2026_r2.sql" },
+    title: "発注書のひな形 r7：明細を品目 × 欄で描き、共通の条件の帯・未定の欄・通知特約、署名欄は 1 ページ目の下端に固定",
+    intro: `--   1 ページ目：当事者と担当者（住所は 2 行分の高さ、登録番号・代表者は次の行）→ 件名 →（暫定版）
+--   当初の発注である旨 → 発注の内容（報酬・明細の件数）→ 共通の条件の帯（検査・完成の条件・
+--   支払方法・生成AIの利用・適用される法令）→ 支払情報（金融機関・口座・名義・源泉徴収。
+--   金融機関と名義は 2 行分の高さ）→ 署名欄。1 ページ目は高さ固定の表で、署名欄は下端に固定。
+--   2 ページ目：明細（品目ごとに契約形態・仕様・数量・単価・納期…。全品目で同じ欄は「共通の条件」に
+--   1 回だけ。未定の欄は理由と予定日）→ 定まっていない欄の要約 → 通知特約 → 手数料・経費・
+--   利用許諾条件・特約・備考 → 約款。
+--
+--   ・「受領確認（承諾）」は「発注内容の承諾」「署名日」に改め、着手による承諾の文言は削る。
+--   ・末尾の「通知先」節は、当事者の欄の下の担当者に移す。
+--   ・新しい手入力（PAYMENT_DAY・APPLICABLE_LAW・AI_POLICY・INSPECTION_RULE・RECEIPT_PLACE・
+--     NOTICE_TERMS・REVISION_COUNT_INCLUDED・ORDER_KIND）は項目の宣言に足す（無ければ既定で出る）。`,
+    checks: `       (strpos(v.html_source, '■ 発注内容の承諾') > 0) AS 承諾欄,
+       (strpos(v.html_source, 'r7-band') > 0) AS 共通の条件,
+       (strpos(v.html_source, 'po7.lines') > 0) AS 品目x欄,
+       (strpos(v.html_source, '通知特約') > 0) AS 通知特約,`,
+    addVariables: [
+      { name: "PAYMENT_DAY", label: "支払日（受領月の翌月の何日。空なら個人は20日・法人は末日）", type: "text", group: "支払" },
+      { name: "APPLICABLE_LAW", label: "適用される法令（空なら個人はフリーランス法・法人は取適法を仮に置く）", type: "text", group: "取引条件" },
+      { name: "AI_POLICY", label: "生成AIの利用（空なら事前の承諾が必要）", type: "text", group: "取引条件" },
+      { name: "INSPECTION_RULE", label: "検査（空なら受領日から10営業日以内）", type: "text", group: "取引条件" },
+      { name: "RECEIPT_PLACE", label: "受領の場所（空なら発注者が指定する場所）", type: "text", group: "取引条件" },
+      { name: "NOTICE_TERMS", label: "通知特約（外部ディレクターの扱い・連絡の CC など）", type: "textarea", group: "通知" },
+      { name: "REVISION_COUNT_INCLUDED", label: "報酬に含む修正の回数（決まっているときだけ）", type: "number", group: "取引条件" },
+      { name: "ORDER_KIND", label: "種別の表示（補充・変更。空なら未定の欄の有無で 暫定版／なし）", type: "text", group: "基本情報" }
+    ]
+  },
+  {
     // r4（180）：初版の利用許諾料を報酬として払う発注（A-077）。確定額に仮計算の注記、明細の報酬名に
     // 「（仮計算。確定は特約第3項）」、利用許諾条件の表に対象の明細・非加算・個別契約・クレジット表記。
     // 147（r2）・176（r3）の SQL はそのまま残し、180 が置き換える。
@@ -133,7 +176,8 @@ ${t.intro}
 --   やり方は 120・137 と同じ。現行版の <head>（CSS）を残して </style> の前に
 --   CSS を足し、<body>…</body> を丸ごと置き換えた新しい版を作って
 --   current_version_id を差し替える。項目の宣言（variables）は現行版のまま。
---   適用済み（本文に ${t.mark} がある）なら何もしない。同じレイアウトの
+${t.refresh ? `--   適用済み（本文に ${t.mark} がある）でも、組み直した本文が現行版と違えば新しい版として入れ直す
+--   （r7 を直したら、このファイルを流し直すだけでよい）。同じなら何もしない。同じレイアウトの` : `--   適用済み（本文に ${t.mark} がある）なら何もしない。同じレイアウトの`}
 --   古い改訂が入っていれば、${t.no} より前の版の head を下敷きにして
 --   新しい改訂に置き換える（手で前の版に戻さなくてよい）。
 --
@@ -151,7 +195,7 @@ BEGIN;
 DO $do$
 DECLARE
   src text;
-  head text;
+${t.refresh ? "  cur_src text;\n" : ""}  head text;
   new_html text;
   body_text text;
   terms_partial text;
@@ -168,17 +212,21 @@ ${css}
 $q$;
   new_body constant text := $q$${body}$q$;
 BEGIN
-  SELECT t.id, v.id, v.version_no, v.html_source INTO tpl_id, from_version, from_no, src
+${t.requiresPartial ? `  IF NOT EXISTS (SELECT 1 FROM v3.document_templates t
+                  WHERE t.template_key = '${t.requiresPartial.key}' AND t.current_version_id IS NOT NULL) THEN
+    RAISE EXCEPTION '部品 ${t.requiresPartial.key} がありません。先に infra/v3/${t.requiresPartial.sql} を流してください';
+  END IF;
+` : ""}  SELECT t.id, v.id, v.version_no, v.html_source INTO tpl_id, from_version, from_no, src
     FROM v3.document_templates t
     JOIN v3.document_template_versions v ON v.id = t.current_version_id
    WHERE t.template_key = '${t.key}';
   IF src IS NULL THEN
     RAISE EXCEPTION '${t.key} のひな形が見つかりません';
   END IF;
-  IF strpos(src, '${t.mark}') > 0 THEN
+${t.refresh ? "  cur_src := src;\n" : `  IF strpos(src, '${t.mark}') > 0 THEN
     RAISE NOTICE '${t.no}: 適用済み（本文に ${t.mark} がある）。何もしません';
     RETURN;
-  END IF;
+  END IF;`}
   -- 同じレイアウトの古い改訂が入っていれば、${t.no} より前の版（元の head/CSS を
   -- 持つ版）を下敷きにして置き換える。手で前の版に戻す必要はない。
   IF strpos(src, '${t.family}') > 0 THEN
@@ -201,12 +249,19 @@ BEGIN
   END IF;
   body_text := new_body;${termsSql}
   new_html := replace(head, '</style>', css_add || E'\\n</style>') || body_text || E'\\n</html>\\n';
-
+${t.refresh ? `  IF new_html = cur_src THEN
+    RAISE NOTICE '${t.no}: 適用済み（現行版 % の本文と同じ）。何もしません', from_no;
+    RETURN;
+  END IF;
+` : ""}
   SELECT COALESCE(max(version_no), 0) + 1 INTO next_no
     FROM v3.document_template_versions WHERE template_id = tpl_id;
   INSERT INTO v3.document_template_versions (template_id, version_no, html_source, variables, comment, created_by)
-  SELECT tpl_id, next_no, new_html, v.variables,
-         format('${t.no}: 1 ページ目固定・明細は 2 ページ目から・署名式・利用許諾条件（%s 版の項目を引き継ぎ）', from_no),
+  SELECT tpl_id, next_no, new_html, ${t.addVariables ? `(SELECT COALESCE(v.variables, '[]'::jsonb) || COALESCE(jsonb_agg(n.x), '[]'::jsonb)
+            FROM jsonb_array_elements($q$${JSON.stringify(t.addVariables)}$q$::jsonb) AS n(x)
+           WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(v.variables, '[]'::jsonb)) AS o(y)
+                              WHERE o.y->>'name' = n.x->>'name'))` : 'v.variables'},
+         format('${t.no}: ${t.versionComment ?? "1 ページ目固定・明細は 2 ページ目から・署名式・利用許諾条件"}（%s 版の項目を引き継ぎ）', from_no),
          'sql:${t.no}'
     FROM v3.document_template_versions v WHERE v.id = from_version
   RETURNING id INTO new_id;

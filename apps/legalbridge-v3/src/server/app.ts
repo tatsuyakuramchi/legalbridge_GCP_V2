@@ -10,6 +10,9 @@ import { PrimaryProbe } from "./db/probe.js";
 import type { Transactable } from "./core/db.js";
 import { buildUploads, createRoutes, createWebhookRouter, errorHandler } from "./routes.js";
 import { createUploadRouter } from "./intake/upload-page.js";
+import { createOrderBizRouter } from "./orders/biz-page.js";
+import { OrdersService } from "./orders/service.js";
+import { DocumentIssueService } from "./documents/issue-service.js";
 import { createGoogleLoginRouter } from "./integrations/google-login-routes.js";
 import { googleLogin } from "./integrations/factory.js";
 
@@ -75,6 +78,9 @@ export function createApp(database: Transactable | null = getPool() as Transacta
     // 依頼者の資料アップロード（A-055）。1 ファイル 30MB まで受けるので、/internal の
     // 2MB の上限より手前に置く。署名付きのリンクで守る（依頼者は V3 に入れない）。
     app.use("/internal/upload", createUploadRouter(database, buildUploads(database)));
+    // 事業部の入力ページ（発注台帳。署名付きリンク）。発注者の担当者は V3 に入れないので認証の外。
+    app.use("/internal/orders", createOrderBizRouter(database,
+      new OrdersService(database, new DocumentIssueService(database)), config.uploadSigningSecret));
     app.use("/internal", express.raw({ type: "*/*", limit: "2mb" }), createWebhookRouter(database));
   }
 

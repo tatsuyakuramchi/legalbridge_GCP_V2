@@ -41,6 +41,8 @@ import { isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } from "./settlement-docs
 import { hoursText, isTimeSettled, settleHours, timeSettlementLabel, type TimeSettlementTerms } from "../conditions/time-settlement.js";
 import { addBusinessDays } from "../core/business-days.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, taxWithRounding, type TaxRounding } from "../core/rounding.js";
+import { buildPoSheet, defaultPayDay, LAW_FREELANCE, LAW_TORITEKI } from "./po-sheet.js";
+import { timingOf } from "../royalty/ledger-service.js";
 
 type Ctx = Record<string, any>;
 
@@ -1079,6 +1081,8 @@ export interface LicenseTermRow {
   contract: string;
   /** クレジット表記（A-076）。作品の表記を引用する条件は文書の日付時点の作品の表記。無ければ空。 */
   credit: string;
+  /** この利用許諾料が対象とする明細の条件 id（covers の元）。r7 の明細が利用許諾条件の番号を指すのに使う。 */
+  cover_ids?: number[];
 }
 
 const compactDate = (value: unknown): string => {
@@ -1136,6 +1140,12 @@ const moneyOf = (amount: unknown, currency: string, lang: "ja" | "en" = "ja"): s
  * 料率・額は許諾料の扱い（A-048）で出し分ける。「業務委託報酬に含む」は
  * 追加の許諾料が 0 円という意味なので、率や額の代わりにその旨を書く。
  */
+/** 利用許諾条件が対象とする明細の条件 id。無ければ項目ごと出さない（行の形を変えない）。 */
+const coverIdsOf = (t: Ctx): { cover_ids?: number[] } => {
+  const ids = ((t.covers ?? []) as unknown[]).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+  return ids.length ? { cover_ids: ids } : {};
+};
+
 export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: Row[] = []): LicenseTermRow[] {
   const en = lang === "en";
   // 並びは利用形態の定義順（自社製造・自社販売 → 再許諾 → … → 出版）。
@@ -1172,7 +1182,8 @@ export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: R
         ? (en ? `, on the supply price${String(t.targetPartyName ?? "").trim() ? ` to ${String(t.targetPartyName).trim()}` : ""}`
               : `・${priceBasisText("supply", t.targetPartyName).replace("・税抜", "")}基準`)
         : "";
-      fee = en ? `${t.ratePct} % (from the 2nd printing${basisTag})` : `${t.ratePct} %（2版目以降${basisTag}）`;
+      // 初版分は制作報酬に充当し、上回った差額を初版の計算書で払う（2 版目以降はこの料率のとおり）。
+      fee = en ? `${t.ratePct} % (first printing credited against the production fee${basisTag})` : `${t.ratePct} %（初版は制作報酬に充当${basisTag}）`;
     } else if (t.ratePct !== null && t.ratePct !== undefined && String(t.pricingModel) === "revenue_rate") {
       fee = `${t.ratePct} %`;
     } else if (String(t.pricingModel) === "unit_rate" && t.unitAmount !== null && t.unitAmount !== undefined) {
@@ -1225,7 +1236,8 @@ export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: R
       ? (en ? `Individual contract under ${agreementRef}` : `${agreementRef} の個別契約`)
       : "";
     return { usage, fee, guarantee, term, scope, condition_no: String(t.conditionNo ?? ""),
-             covers: coversText(t), note, contract, credit: String(t.creditNotice ?? "").trim() };
+             covers: coversText(t), note, contract, credit: String(t.creditNotice ?? "").trim(),
+             ...coverIdsOf(t) };
   });
 }
 
@@ -1391,8 +1403,8 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
     .flatMap((t) => ((t.covers ?? []) as unknown[]).map(Number)));
   for (const r of items) if (provisionalIds.has(Number(r.condition_id))) r.provisional = true;
   const provisionalNote = items.some((r) => r.provisional)
-    ? (intl ? "Rows marked “provisional” are estimated amounts. They are finalized after delivery per the Special Terms, and the estimated amount is the minimum: it will not be reduced. "
-            : "「仮計算額」と記した行は見込みの額です。納品後に特約のとおり確定し、見込みの額より少なくなることはありません（減額しません）。")
+    ? (intl ? "Rows marked “provisional” are production fees fixed at the estimated amount and will not be reduced. If the first-printing license fee turns out higher, the difference is paid as a license fee on the first-printing royalty statement. "
+            : "「仮計算額」と記した行の制作報酬は、見込みの額で確定し、減額しません。初版の利用許諾料が上回ったときは、その差額を利用許諾料として初版の計算書で支払います。")
     : "";
   const paymentTermsSummary = distinctJoin(((context.conditions ?? []) as Ctx[])
     .filter((c) => !isSettlementKind(c.kind)).map((c) => c.paymentTerms));
@@ -1443,6 +1455,9 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
     // 明細も手数料も無い発注書は総額を手入力する運用が残っている。
     // 行があるときだけ計算値で上書きする。
     ...(items.length || otherFees.length ? { grandTotalExTax: totals.grandTotalExTax } : {}),
+    // r7 の紙の組み立て（明細＝品目×欄、共通の条件、未定の欄の要約。docs/v3-outsourcing-orders.md §6.1）。
+    // 国内版だけ。r6 以前の本文は使わない（差しても害はない）。
+    ...(intl ? {} : { po7: po7For(items, context, manual, licenseTerms) }),
     expensesTotalIncTax,
     expensesTotalIncTaxStr: yen(expensesTotalIncTax),
     itemsSubtotalExTaxStr: yen(totals.itemsSubtotalExTax),
@@ -1454,6 +1469,59 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
     DELIVERY_DATE: deliveryDate,
     PAYMENT_DATE: paymentDate
   };
+}
+
+/**
+ * 発注書 r7 の po7。支払日は手入力（PAYMENT_DAY）が先、無ければ相手先の法人・個人で既定
+ * （個人は翌月20日、法人は翌月末日）。適用される法令も手入力が先で、無ければ個人はフリーランス法、
+ * 法人は中小受託取引適正化法を仮に置く（相手の資本金・従業員数は台帳に無いので、法務が確かめて直す）。
+ */
+/** 発注書の 1 ページ目「発注の内容」に出す発注全体の欄（発注台帳の ORDER_FIELDS の未定にできる欄と同じキー）。 */
+const OVERALL_KEYS = [{ key: "OVERALL_DUE", label: "全体の校了予定" }, { key: "SPEC_ANNEX", label: "別紙仕様書" }];
+
+function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>, licenses: LicenseTermRow[] = []) {
+  const kind = context.condition?.counterparty?.kind;
+  const text = (v: unknown) => String(v ?? "").trim();
+  return buildPoSheet(items, {
+    payDay: text(manual.PAYMENT_DAY) || defaultPayDay(kind),
+    receiptPlace: text(manual.RECEIPT_PLACE),
+    inspectionRule: text(manual.INSPECTION_RULE),
+    aiPolicy: text(manual.AI_POLICY),
+    applicableLaw: text(manual.APPLICABLE_LAW) || (text(kind) === "individual" ? LAW_FREELANCE : LAW_TORITEKI),
+    noticeNote: text(manual.NOTICE_TERMS),
+    noticeContacts: rows(manual.notice_contacts),
+    kind: text(manual.ORDER_KIND),
+    licenses: withTriggers(licenses, (context.licenseTerms ?? []) as Ctx[]),
+    revision: manual._revision && typeof manual._revision === "object" ? manual._revision as Row : null,
+    // 連絡の方法（発注台帳から出す紙だけ。CC 先は発注台帳のアラートの設定の mailCc。orders/service.ts が _orderMailCc で渡す）。
+    mailRule: manual._orderLedger ? { cc: text(manual._orderMailCc) } : null,
+    // 発注全体の欄（発注台帳。未定は _orderOpen に理由と予定日）。
+    overall: OVERALL_KEYS.map(({ key, label }) => {
+      const open = (Array.isArray(manual._orderOpen) ? manual._orderOpen as Row[] : []).find((o) => o.key === key);
+      return { label, value: text(manual[key]), open: open ? { reason: text(open.reason), due: text(open.due) } : null };
+    })
+  });
+}
+
+/**
+ * 利用許諾条件の行に、計算の契機（イベント式・時限式）と周期・利用形態・支払条件を添える。
+ * 判定は計算書の台帳と同じ（royalty/ledger-service.ts の timingOf：決済の型 → statement_timing → 利用形態）。
+ * 行と元の条件は条件番号で当てる（番号が無ければ対象の明細で当てる）。
+ */
+function withTriggers(rows: LicenseTermRow[], terms: Ctx[]) {
+  return rows.map((row) => {
+    const t = terms.find((x) => row.condition_no && String(x.conditionNo ?? "") === row.condition_no)
+      ?? terms.find((x) => (row.cover_ids ?? []).length
+        && JSON.stringify(((x.covers ?? []) as unknown[]).map(Number)) === JSON.stringify(row.cover_ids));
+    if (!t) return row;
+    return {
+      ...row,
+      trigger: timingOf(t.statementTiming, t.usageType, t.settlementMode),
+      cycle: String(t.settlementCycle ?? "").trim(),
+      usage_type: String(t.usageType ?? "").trim(),
+      payment_terms: String(t.paymentTerms ?? "").trim()
+    };
+  });
 }
 
 /**

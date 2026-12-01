@@ -125,3 +125,13 @@ test("単体契約に直接載った条件は、発注書が無くても『発�
   assert.equal(isPending(row({}), "order"), true, "発注書の器でも単体契約でもなければ、発注書がまだ");
   assert.equal(isPending(onContract, "event"), true, "ほかの段は変わらない");
 });
+
+test("発注台帳：仕様が未定の品目で絞る（払い切りは除く）", () => {
+  const ledger = (open: number) => ({ orderId: 6, orderNo: "ARC-PO-2026-0005", state: "active", revisionNo: 2, open,
+    nextDue: open ? "2026-12-08" : null, extended: 0, submissions: 0, receivedOn: null, deemed: false, changeRequests: 0 });
+  const rows = [row({ conditionId: 1, ledger: ledger(2) }), row({ conditionId: 2, ledger: ledger(0) }), row({ conditionId: 3 }),
+                row({ conditionId: 4, ledger: ledger(1), settlement: settlement({ done: true, state: "closed" }) })];
+  assert.deepEqual(applyFilter(rows, "openItems").map((r) => r.conditionId), [1]);
+  assert.equal(filterCounts(rows).openItems, 1);
+  assert.equal(GRID_FILTER_LABEL.openItems, "仕様が未定");
+});

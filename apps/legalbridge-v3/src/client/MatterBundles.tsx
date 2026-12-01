@@ -1,3 +1,4 @@
+import { ledgerStage, ledgerSummary, openOrderLedger } from "./OrderLedgerTag.js";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { conditionAmountLabel } from "./ConditionLabel.js";
@@ -83,6 +84,10 @@ function cellsOf(
   } else if (!row.order && row.onStandalone) {
     // 単体契約（業務委託契約書に条件が直接付いたもの）は、その契約が発注書を兼ねる。
     order = { state: "ok", label: `単体契約 ${row.contract?.agreementNo ?? ""}`.trim(), sub: "契約書が発注書を兼ねる" };
+  } else if (!row.order && row.ledger) {
+    // 発注台帳で作っている（まだ発行していない）。発行すると発注書の文書ができる。
+    order = now({ state: "now", label: "台帳で作成中", sub: ledgerSummary(row.ledger),
+      action: { label: "台帳を開く", run: () => openOrderLedger(row.ledger!.orderId) } });
   } else if (!row.order && row.orderRef) {
     order = { state: "ok", label: row.orderRef, sub: "番号の控え（紙を取り込むと文書になります）",
       action: h.onLinkOrder ? { label: "取り込む", run: () => h.onLinkOrder!(row) } : null };
@@ -96,8 +101,12 @@ function cellsOf(
       open: h.onOpenDocument ? () => h.onOpenDocument!(row.order!.id) : null });
   } else {
     order = { state: "ok", label: row.order.documentNo ?? `#${row.order.id}`,
-      sub: [row.order.imported ? "取込" : "", row.order.conditionCount > 1 ? `同じ発注書（${row.order.conditionCount} 本）` : ""]
+      sub: [row.order.imported ? "取込" : "", row.order.conditionCount > 1 ? `同じ発注書（${row.order.conditionCount} 本）` : "",
+            row.ledger ? ledgerSummary(row.ledger, undefined, false) : ""]
         .filter(Boolean).join("・") || null,
+      // 未定の事項・変更の求めが残っていれば、台帳で補充・変更の書面を出す。
+      action: row.ledger && (row.ledger.open > 0 || row.ledger.changeRequests > 0) && !done
+        ? { label: "台帳を開く", run: () => openOrderLedger(row.ledger!.orderId) } : null,
       open: h.onOpenDocument ? () => h.onOpenDocument!(row.order!.id) : null,
       doc: row.order };
   }
@@ -108,6 +117,13 @@ function cellsOf(
     delivery = { state: "ok", label: md(row.events.latestOn) ?? "あり",
       sub: `${row.events.count} 件${row.schedules.total ? `・予定 ${row.schedules.done}/${row.schedules.total} 回` : ""}`,
       open: h.onRecordEvent ? () => h.onRecordEvent!(id) : null };
+  } else if (row.ledger && row.ledger.state !== "drafting") {
+    // 発注台帳の品目は、校了の通知（みなし受領）で実績が立つ。実績を手で足さず、台帳で記録する。
+    const st = ledgerStage(row.ledger);
+    delivery = now({ state: row.ledger.open > 0 ? "wait" : "now", label: st.label,
+      sub: [row.ledger.open ? `未定 ${row.ledger.open}` : "", row.ledger.submissions ? `提出 ${row.ledger.submissions}` : "",
+            row.schedules.dueOn ? `納期 ${md(row.schedules.dueOn)}` : ""].filter(Boolean).join("・") || null,
+      action: { label: "台帳で記録", run: () => openOrderLedger(row.ledger!.orderId) } });
   } else {
     delivery = now({ state: "now", label: "納品待ち",
       sub: row.schedules.dueOn ? `納期 ${md(row.schedules.dueOn)}` : null,

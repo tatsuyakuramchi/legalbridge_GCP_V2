@@ -1,3 +1,4 @@
+import { ledgerStage, OrderLedgerTag } from "./OrderLedgerTag.js";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { api, ApiError } from "./api.js";
 import { SettlementTag, StatusTag } from "./labels.js";
@@ -36,9 +37,9 @@ import type { DuplicateGroup, DuplicateView } from "../server/conditions/duplica
  * その場で無効にできる（どれを残すかは人が決める。最初から選んでおかない）。
  */
 
-type Filter = "all" | "stuck" | "unpaid" | "drift" | "dup" | "settled" | "archived";
+type Filter = "all" | "stuck" | "openItems" | "unpaid" | "drift" | "dup" | "settled" | "archived";
 const FILTER_LABEL: Record<Filter, string> = {
-  all: "すべて", stuck: "止まっている", unpaid: "未払い", drift: "金額・日付が食い違い", dup: "重複",
+  all: "すべて", stuck: "止まっている", openItems: "仕様が未定（発注台帳）", unpaid: "未払い", drift: "金額・日付が食い違い", dup: "重複",
   settled: "払い切り・完了扱い", archived: "過去分（追跡なし）"
 };
 /** 過去分として閉じた条件（199）。払い切り・完了扱いとは分けて数える。 */
@@ -232,6 +233,7 @@ export function WorkLedger(
       case "stuck": return inWork.filter(isStuck);
       case "unpaid": return inWork.filter((r) => unpaidPayments(r).length > 0);
       case "drift": return applyFilter(inWork, "drift");
+      case "openItems": return applyFilter(inWork, "openItems");
       case "settled": return applyFilter(inWork, "settled").filter((r) => !isArchived(r));
       case "archived": return inWork.filter(isArchived);
       case "dup": return inWork.filter((r) => dupOf.has(r.conditionId));
@@ -240,7 +242,7 @@ export function WorkLedger(
   const counts = useMemo(() => ({
     all: inWork.length, stuck: inWork.filter(isStuck).length,
     unpaid: inWork.filter((r) => unpaidPayments(r).length > 0).length,
-    drift: applyFilter(inWork, "drift").length, settled: applyFilter(inWork, "settled").filter((r) => !isArchived(r)).length,
+    drift: applyFilter(inWork, "drift").length, openItems: applyFilter(inWork, "openItems").length, settled: applyFilter(inWork, "settled").filter((r) => !isArchived(r)).length,
     dup: inWork.filter((r) => dupOf.has(r.conditionId)).length, archived: inWork.filter(isArchived).length
   }), [inWork, dupOf]);
 
@@ -351,6 +353,12 @@ export function WorkLedger(
           <span className="faint">{x.occurredOn ?? ""}</span>
         </div>
       )).concat(...pendingRounds(r)) as ReactNode;
+    }
+    // 発注台帳の品目は、受領（校了の通知・みなし受領）で実績が立つ。まだなら台帳での段を出す。
+    if (!r.events.count && r.ledger && r.ledger.state !== "drafting") {
+      const st = ledgerStage(r.ledger);
+      return <><span className={`tag ${st.tone}`}>{st.label}</span>
+        <div className="faint" style={{ fontSize: 11.5 }}>校了の通知は台帳で記録</div>{pendingRounds(r)}</>;
     }
     if (!r.events.count) return <><span className="faint">まだ</span>{pendingRounds(r)}</>;
     return (
@@ -594,6 +602,7 @@ export function WorkLedger(
       const order = r.order;
       return <>
         <DocLine doc={order} onOpen={onOpenDocument} /><DriftTags drift={driftOf(r)} part="order" />
+        {r.ledger && <OrderLedgerTag ledger={r.ledger} />}
         {settleable && order.phase !== "draft" && flow.settle
           && next("検収書を作る", () => flow.settle!({ kind: "order", id: order.id }), "支払文書 › 発注書から検収書 を、この発注書を選んだ状態で開く")}
       </>;
@@ -607,6 +616,8 @@ export function WorkLedger(
           && next("検収書を作る", () => flow.settle!({ kind: "agreement", id: agreementId }), "支払文書 › 発注書から検収書 を、この単体契約を選んだ状態で開く")}
       </>;
     }
+    // 発注台帳で作っている（まだ発行していない）。
+    if (r.ledger) return <OrderLedgerTag ledger={r.ledger} />;
     if (r.orderRef) return <span className="faint code">{r.orderRef}（外部）</span>;
     if (r.individual) return <>{individualLine(r)}{contractButton(r, "individual", "発注書", "既存の文書から選ぶか、発注書の PDF を登録する（無ければ番号だけ取る）")}</>;
     return <><span className="faint">まだ</span>{contractButton(r, "individual", "発注書", "既存の文書から選ぶか、発注書の PDF を登録する（無ければ番号だけ取る）")}</>;
@@ -740,7 +751,7 @@ export function WorkLedger(
       <div className="stack" style={{ gap: 10, minWidth: 0 }}>
         <div className="stagefilter">
           <span className="faint">絞る</span>
-          {(Object.keys(FILTER_LABEL) as Filter[]).filter((f) => (f !== "dup" || counts.dup > 0) && (f !== "archived" || counts.archived > 0)).map((f) => (
+          {(Object.keys(FILTER_LABEL) as Filter[]).filter((f) => (f !== "dup" || counts.dup > 0) && (f !== "archived" || counts.archived > 0) && (f !== "openItems" || counts.openItems > 0)).map((f) => (
             <button key={f} className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>{FILTER_LABEL[f]} {counts[f]}</button>
           ))}
           {onFixDrift && counts.drift > 0 && <button className="btn btn-sm" onClick={onFixDrift}>食い違いをまとめて直す画面へ</button>}
