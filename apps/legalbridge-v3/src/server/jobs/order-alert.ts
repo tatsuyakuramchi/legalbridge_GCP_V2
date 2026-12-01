@@ -108,7 +108,7 @@ export class OrderAlertJob {
 
       const targets = [
         ...await this.openItems(), ...await this.deliveries(), ...await this.inspections(), ...await this.changes(),
-        ...await this.secondExtensions()
+        ...await this.payments(), ...await this.secondExtensions()
       ].filter((t) => settings.rules[t.rule]?.on);
       const heads = await this.heads([...new Set(targets.map((t) => t.orderId))]);
       const weekday = isWeekday(today);
@@ -160,17 +160,19 @@ export class OrderAlertJob {
     // 担当者が決まっていない台帳は、担当者宛ての知らせを法務へ回す。
     const toContact = to.includes("contact") && Boolean(head.contactEmail);
     const toLegal = to.includes("legal") || (to.includes("contact") && !head.contactEmail);
-    if (settings.email) {
+    // アプリの通知だけのルール（支払）は、メール・Slack には出さない。
+    const appOnly = Boolean(ORDER_ALERT_RULES[t.rule].appOnly);
+    if (settings.email && !appOnly) {
       const emails = [...new Set([...(toContact ? [head.contactEmail!] : []), ...(toLegal ? settings.legalEmails : [])])];
       for (const email of emails) {
         if (await this.deps.delivery.email({ orderId: t.orderId, to: email, subject: title, body })) delivered.email += 1;
       }
     }
-    if (settings.app) {
+    if (settings.app || appOnly) {
       if (toLegal && await this.deps.delivery.app({ audience: "legal", email: null, kind: t.rule, title, body, orderId: t.orderId, key: `${key}:legal` })) delivered.app += 1;
       if (toContact && await this.deps.delivery.app({ audience: "user", email: head.contactEmail, kind: t.rule, title, body, orderId: t.orderId, key: `${key}:contact` })) delivered.app += 1;
     }
-    if (settings.slack.enabled) {
+    if (settings.slack.enabled && !appOnly) {
       if (settings.slack.channelId && await this.deps.delivery.slack({ orderId: t.orderId, recipient: settings.slack.channelId, body: `${title}\n${body}` })) delivered.slack += 1;
       if (settings.slack.dmContact && toContact && head.contactSlack
           && await this.deps.delivery.slack({ orderId: t.orderId, recipient: head.contactSlack, body: `${title}\n${body}` })) delivered.slack += 1;
@@ -277,6 +279,29 @@ export class OrderAlertJob {
         what: `${x.item ? `${x.item} の` : ""}変更の求め`, detail: note ? `内容：${note}` : ""
       };
     });
+  }
+
+  /**
+   * 支払：受領した品目の実績で、支払期日（予定の回の pay_on）があり、支払が立っていないもの。
+   * 立っている＝取り消していない支払がその実績に割り当てられている。
+   */
+  private async payments(): Promise<AlertTarget[]> {
+    const r = await this.deps.database.query(
+      `SELECT e.id, e.order_id, c.name AS item, s.pay_on, ce.amount, ce.document_id
+         FROM order_events e
+         JOIN orders o ON o.id = e.order_id AND o.state = 'active'
+         LEFT JOIN conditions c ON c.id = e.condition_id
+         JOIN condition_events ce ON ce.id = (e.detail ->> 'conditionEventId')::bigint AND ce.status = 'active'
+         JOIN condition_schedules s ON s.id = ce.schedule_id AND s.pay_on IS NOT NULL
+        WHERE e.status = 'active' AND e.event_type IN ('final_notice', 'deemed_receipt')
+          AND NOT EXISTS (SELECT 1 FROM payment_allocations pa JOIN payments p ON p.id = pa.payment_id
+                           WHERE pa.event_id = ce.id AND p.status <> 'canceled')`, []);
+    return (r.rows as Row[]).map((x) => ({
+      rule: "payment" as const, orderId: Number(x.order_id), ref: `${x.order_id}:${x.id}`, base: dateStr(x.pay_on),
+      what: `${x.item ?? "品目"} の支払`,
+      detail: `金額：¥ ${Number(x.amount ?? 0).toLocaleString("ja-JP")}。支払が立っていません`
+        + (x.document_id ? "（検収書は決定済み）" : "（検収書もまだです）")
+    }));
   }
 
   /** 延長 2 回目（起きたときに 1 回）。 */

@@ -134,3 +134,26 @@ test("設定の形を確かめる：知らせる日・宛先・メール・Slack
   assert.equal(bad.errors.length, 4, bad.errors.join(" / "));
   assert.equal(DEFAULT_ORDER_ALERT.slack.enabled, false);
 });
+
+test("支払：支払期日の 7 日前に、支払が立っていなければアプリの通知だけで知らせる（メール・Slack には出さない）", async () => {
+  const pay = [{ id: 41, order_id: 5, item: "カード絵柄", pay_on: "2027-01-15", amount: 360000, document_id: 77 }];
+  const db = new FakeDatabase((t) => {
+    if (t.includes("FROM settings WHERE key")) {
+      return [{ value: { legalEmails: ["legal@example.test"], slack: { enabled: true, channelId: "C0ABCDEF1", dmContact: true } } }];
+    }
+    if (t.includes("JOIN condition_schedules s ON s.id = ce.schedule_id")) return pay;
+    if (t.includes("FROM orders o LEFT JOIN staff s")) return [head];
+    return undefined;
+  });
+  const calls: string[] = [];
+  const job = new OrderAlertJob({ database: db, today: () => "2027-01-08", delivery: {
+    email: async () => { calls.push("email"); return true; },
+    app: async ({ audience }) => { calls.push(`app:${audience}`); return true; },
+    slack: async () => { calls.push("slack"); return true; }
+  } });
+  const r = await job.run();
+  const a = r.alerts.find((x) => x.rule === "payment")!;
+  assert.match(a.title, /支払（支払期日まで あと 7 日）/);
+  assert.deepEqual(calls, ["app:legal"], "メールも Slack も有効だが、支払はアプリの通知だけ");
+  assert.match(db.find("JOIN condition_schedules s ON s.id = ce.schedule_id")!.text, /p\.status <> 'canceled'/, "取り消した支払は数えない");
+});

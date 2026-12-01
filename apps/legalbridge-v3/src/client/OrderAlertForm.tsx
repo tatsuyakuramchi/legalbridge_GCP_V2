@@ -92,6 +92,7 @@ export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: ()
                     <td>
                       <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={r.on} onChange={(e) => setRule(k, { on: e.target.checked })} /><b>{meta.label}</b></label>
                       <div className="faint" style={{ fontSize: 11 }}>{meta.base}</div>
+                      {meta.appOnly && <span className="tag" style={{ fontSize: 10.5 }}>アプリの通知のみ</span>}
                     </td>
                     <td>{meta.eventOnly ? <span className="faint">起きたときに 1 回</span>
                       : <input value={offsetsText[k] ?? ""} style={{ width: 110 }} placeholder="-7, -1, 0"

@@ -7,6 +7,7 @@
  *   納品       … 納期（校了予定日）を基準に → 校了の通知を記録して受領（受領すると検収書の段へ）
  *   検収書     … 受領日 を基準に → 検収書（準委任は役務提供完了通知書）を作って送る
  *   変更の書面 … 変更の求めの日 を基準に → 変更の書面（費用・納期は協議中でもよい）を出す
+ *   支払       … 支払期日 を基準に → 支払が立っていなければ立てる（アプリの通知だけ。メール・Slack には出さない）
  *   延長 2 回目 … 起きたときに 1 回 → 品目を外して別に発注するかの判断
  *
  * 各ルールは「基準日から何日目に知らせるか（前は −）」「その後、済むまで繰り返すか（毎日・平日）・何日目から」
@@ -18,7 +19,7 @@
 
 export const ORDER_ALERT_KEY = "order_alert";
 
-export type OrderAlertRule = "open_item" | "delivery" | "inspection" | "change" | "second_extension";
+export type OrderAlertRule = "open_item" | "delivery" | "inspection" | "change" | "payment" | "second_extension";
 /** 誰に知らせるか。contact＝台帳の発注者の担当者、legal＝法務。 */
 export type AlertAudience = "contact" | "legal";
 export type RepeatCadence = "none" | "daily" | "weekdays";
@@ -47,6 +48,8 @@ export interface RuleMeta {
   stops: string;
   /** 期日の無いルール（起きたときに 1 回）。 */
   eventOnly?: boolean;
+  /** アプリの通知だけで知らせる（メール・Slack には出さない）。 */
+  appOnly?: boolean;
 }
 
 export const ORDER_ALERT_RULES: Record<OrderAlertRule, RuleMeta> = {
@@ -69,6 +72,11 @@ export const ORDER_ALERT_RULES: Record<OrderAlertRule, RuleMeta> = {
     label: "変更の書面", base: "変更の求めの日",
     action: "変更の書面を出す（費用・納期の変更は協議中でもよい。約款第3条第2項）",
     stops: "変更の書面を発行"
+  },
+  payment: {
+    label: "支払", base: "支払期日",
+    action: "支払が立っていなければ立てる（検収書から支払を立てる。取引管理の検収・支払タブ）",
+    stops: "支払を立てる（取り消した支払は数えない）", appOnly: true
   },
   second_extension: {
     label: "延長 2 回目", base: "（起きたとき）",
@@ -95,6 +103,7 @@ export const DEFAULT_ORDER_ALERT: OrderAlertSettings = {
     delivery: { on: true, offsets: [-3, 0], repeat: "weekdays", repeatFrom: 1, to: ["contact"], repeatTo: ["contact", "legal"] },
     inspection: { on: true, offsets: [0], repeat: "weekdays", repeatFrom: 5, to: ["legal"], repeatTo: ["legal", "contact"] },
     change: { on: true, offsets: [3], repeat: "weekdays", repeatFrom: 7, to: ["legal"], repeatTo: ["legal", "contact"] },
+    payment: { on: true, offsets: [-7], repeat: "none", repeatFrom: 0, to: ["legal"], repeatTo: [] },
     second_extension: { on: true, offsets: [0], repeat: "none", repeatFrom: 0, to: ["legal"], repeatTo: [] }
   },
   legalEmails: [],
