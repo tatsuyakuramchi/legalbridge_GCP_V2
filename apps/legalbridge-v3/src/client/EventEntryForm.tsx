@@ -101,6 +101,8 @@ export interface RoundDraft {
   /** 定期払いの回の対象期間。日額の回は日数が金額を決める。 */
   serviceFrom?: string;
   serviceTo?: string;
+  /** 月次業務報告書の受領日（時間積算の回。役務提供完了通知書に出る）。 */
+  reportReceivedOn?: string;
   deliverable: string;
   inspectedOn: string;
   inspectorName: string;
@@ -143,6 +145,7 @@ export async function saveRoundEvent(
     inspectorName: d.inspectorName.trim() || null, note: d.note.trim() || null,
     // 時間積算の実績時間と、定期払いの対象期間（入れてあるときだけ。空なら予定の回から継ぐ）。
     ...(d.hours?.trim() ? { hours: asNum(d.hours), eventType: "service_period" } : {}),
+    ...(d.reportReceivedOn ? { reportReceivedOn: d.reportReceivedOn } : {}),
     ...(d.serviceFrom ? { serviceFrom: d.serviceFrom } : {}), ...(d.serviceTo ? { serviceTo: d.serviceTo } : {})
   });
   return made.eventId;
@@ -166,7 +169,7 @@ export async function saveRoundEvent(
  *   意図どおり … 差分はあるが問題ない（理由だけ残す）
  */
 
-interface ReportImport {
+export interface ReportImport {
   report: { targetMonth: string | null; submittedOn: string | null; actualHours: number | null; overtimeHours: number | null;
             matters: Array<{ code: string | null; name: string; hours: number | null; outcome: string | null }>;
             expenses: Array<{ date: string | null; category: string | null; description: string; amount: number }> };

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { ApiError, money } from "./api.js";
+import { api, ApiError, money } from "./api.js";
 import { ClosingRun } from "./ClosingRun.js";
-import { newRoundDraft, saveRoundEvent, type RoundDraft } from "./EventEntryForm.js";
+import { newRoundDraft, saveRoundEvent, type ReportImport, type RoundDraft } from "./EventEntryForm.js";
 import type { CloseResult, PeriodRow } from "./closing-types.js";
 import { settleHours } from "../server/conditions/time-settlement.js";
 
@@ -39,6 +39,39 @@ export function ClosingFlow({ rows: initialRows, onOpenDocument, onRan, onDone, 
   const ids = rows.map((r) => r.scheduleId!);
 
   const set = (id: number, patch: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...patch } }));
+
+  /**
+   * 月次業務報告書（Excel）から読む（時間積算の回。A-073）。実績時間・受領日・案件別の実績（備考）を行に入れる。
+   * 何も保存しない。金額は実績時間から 基本（最低保証の月額）＋超過−控除 で出る。経費明細は「実費を登録」で実費の条件と実績にする。
+   */
+  const [reports, setReports] = useState<Record<number, ReportImport & { extrasDone?: string }>>({});
+  async function readReport(r: PeriodRow, file: File) {
+    const id = r.scheduleId!;
+    setErrors((e) => { const n = { ...e }; delete n[id]; return n; });
+    try {
+      const got = await api.postRaw<ReportImport>(`/conditions/${r.conditionId}/report-import?scheduleId=${id}`, file,
+        file.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      setReports((x) => ({ ...x, [id]: got }));
+      setDrafts((d) => ({ ...d, [id]: { ...d[id],
+        ...(got.report.actualHours !== null ? { hours: String(got.report.actualHours) } : {}),
+        ...(got.report.submittedOn && !d[id].reportReceivedOn ? { reportReceivedOn: got.report.submittedOn } : {}),
+        ...(got.matterLines && !d[id].note.trim() ? { note: got.matterLines } : {}) } }));
+    } catch (e) { setErrors((x) => ({ ...x, [id]: e instanceof ApiError ? e.message : String(e) })); }
+  }
+  async function addExpenses(r: PeriodRow) {
+    const id = r.scheduleId!; const rep = reports[id];
+    if (!rep?.report.expenses.length) return;
+    try {
+      let n = 0;
+      for (const e of rep.report.expenses) {
+        await api.post(`/conditions/${r.conditionId}/extras`, {
+          kind: "expense", name: [e.category, e.description].filter(Boolean).join(" "), amount: e.amount,
+          occurredOn: e.date ?? drafts[id].occurredOn, note: rep.report.targetMonth ? `${rep.report.targetMonth} 月次業務報告書より` : null });
+        n += 1;
+      }
+      setReports((x) => ({ ...x, [id]: { ...rep, extrasDone: `実費 ${n} 件を登録しました` } }));
+    } catch (e) { setErrors((x) => ({ ...x, [id]: e instanceof ApiError ? e.message : String(e) })); }
+  }
 
   async function saveEvents() {
     setBusy(true); setErrors({});
@@ -112,6 +145,25 @@ export function ClosingFlow({ rows: initialRows, onOpenDocument, onRan, onDone, 
                           <tr key={r.scheduleId} className={errors[r.scheduleId!] ? "overdue" : ""}>
                             <td><div>{r.conditionName}</div><div className="faint">{r.label ?? (r.seq ? `第${r.seq}回` : "")}{roy ? "（売上報告）" : ""}</div>
                               <div><span className="tag">{CALC_LABEL[kindOf(r)]}</span>{r.documentLabel ? <span className="faint">　{r.documentLabel}</span> : null}</div>
+                              {/* 時間積算の回は、月次業務報告書（Excel）から実績時間・受領日・案件別の実績を読める。 */}
+                              {kindOf(r) === "time" && (
+                                <div style={{ marginTop: 4 }}>
+                                  <label className="btn btn-sm" style={{ cursor: "pointer" }} title="月次業務報告書兼フィー精算書（Excel）。実績時間・提出日・案件別の実績を読みます（何も保存しません）">
+                                    報告書（Excel）から読む
+                                    <input type="file" accept=".xlsx,.xlsm" style={{ display: "none" }}
+                                           onChange={(e) => { const f = e.target.files?.[0]; if (f) void readReport(r, f); e.target.value = ""; }} />
+                                  </label>
+                                  {reports[r.scheduleId!] && (
+                                    <div className="faint" style={{ fontSize: 11.5, marginTop: 3 }}>
+                                      {reports[r.scheduleId!].report.targetMonth ?? ""} 実績 {reports[r.scheduleId!].report.actualHours ?? "—"} h
+                                      {reports[r.scheduleId!].warnings.map((w) => <div key={w} className="danger">{w}</div>)}
+                                      {reports[r.scheduleId!].report.expenses.length > 0 && (reports[r.scheduleId!].extrasDone
+                                        ? <div>{reports[r.scheduleId!].extrasDone}</div>
+                                        : <div><button className="linky" onClick={() => void addExpenses(r)}>経費明細 {reports[r.scheduleId!].report.expenses.length} 件を実費として登録</button></div>)}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                               {errors[r.scheduleId!] && <div className="danger">{errors[r.scheduleId!]}</div>}</td>
                             <td><input type="checkbox" checked={d.skip} disabled={roy} onChange={(e) => set(r.scheduleId!, { skip: e.target.checked })} /></td>
                             <td><input type="date" value={d.occurredOn} disabled={d.skip} onChange={(e) => set(r.scheduleId!, { occurredOn: e.target.value })} />
