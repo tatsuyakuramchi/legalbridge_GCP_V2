@@ -9,7 +9,7 @@ import { ORDER_ALERT_KEY, readOrderAlertSettings } from "../ops/order-alert-sett
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
 import { NoPageFit, pageFitMessage, type PageFit, type PageFitChecker } from "../documents/page-fit-core.js";
 import {
-  blockersOf, classify, KIND_LABEL, lineFieldOf, orderFieldOf, orderInputs, orderOpenOf, orderSnapshotValues, overlayLines, revisionPaper,
+  blockersOf, classify, KIND_LABEL, supplementOnlyItems, supplementsOnly, lineFieldOf, orderFieldOf, orderInputs, orderOpenOf, orderSnapshotValues, overlayLines, revisionPaper,
   snapshotOf, withMarks, CHANGE_CATEGORIES, type RevisionPaper,
   type Blocker, type Classification, type FieldRow, type FieldState, type OrderSnapshot
 } from "./ledger.js";
@@ -400,7 +400,7 @@ export class OrdersService {
         if (input.style === "fixed" && order.style !== "fixed") {
           const open = await client.query("SELECT count(*)::int AS n FROM order_fields WHERE order_id = $1 AND state = 'open'", [id]);
           if (Number((open.rows[0] as Row).n) > 0) {
-            throw new DomainError("VALIDATION", "未定の欄があるうちは「仕様が決まっている発注」にできません");
+            throw new DomainError("VALIDATION", "未定の事項があるうちは「仕様が決まっている発注」にできません");
           }
         }
         if (input.title !== undefined && !str(input.title)) throw new DomainError("VALIDATION", "件名を空にはできません");
@@ -512,7 +512,7 @@ export class OrdersService {
    * 確定の根拠（basis）は、確定にあたる欄にだけ使う。
    */
   async setFields(id: number, inputs: FieldInput[], basis: string | null, actor: string) {
-    if (!inputs.length) throw new DomainError("VALIDATION", "直した欄がありません");
+    if (!inputs.length) throw new DomainError("VALIDATION", "直した事項がありません");
     inputs.forEach((input, i) => {
       try { checkField(input); }
       catch (error) { throw new DomainError("VALIDATION", `${i + 1} 件目：${(error as Error).message}`); }
@@ -542,7 +542,7 @@ export class OrdersService {
     const reason = str(input.reason);
     const dueOn = str(input.dueOn);
     if (input.state === "open" && order.style === "fixed") {
-      throw new DomainError("VALIDATION", "仕様が決まっている発注には未定の欄を置けません。台帳の種類を変えてから");
+      throw new DomainError("VALIDATION", "仕様が決まっている発注には未定の事項を置けません。台帳の種類を変えてから");
     }
     if (conditionId !== null) {
       const on = await client.query("SELECT 1 FROM order_lines WHERE order_id = $1 AND condition_id = $2", [id, conditionId]);
@@ -716,7 +716,7 @@ export class OrdersService {
   }
 
   /** 台帳のいまから文書の下書きの入力を組む（明細は条件の種に台帳を重ね、前回の版と比べた印を付ける）。 */
-  private async compose(id: number, change: ChangeInput = {}) {
+  private async compose(id: number, change: ChangeInput = {}, opts: { supplementOnly?: boolean } = {}) {
     const order = await this.get(id);
     const fields: FieldRow[] = order.fields;
     const conditionIds = order.lines.map((l) => l.conditionId);
@@ -735,7 +735,10 @@ export class OrdersService {
     const staffLabel = order.contactStaff ? [order.contactStaff.department, order.contactStaff.name].filter(Boolean).join("　") : "";
     // 発注全体の未定の欄は紙の「発注の内容」と未定の一覧に出す（documents/po-sheet.ts の orderOpen）。
     const orderOpen = orderOpenOf(fields);
+    const alertSettings = await this.database.query("SELECT value FROM settings WHERE key = $1", [ORDER_ALERT_KEY]);
+    const mailCc = readOrderAlertSettings((alertSettings.rows[0] as Row | undefined)?.value).mailCc;
     const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs,
+                                              ...(mailCc ? { _orderMailCc: mailCc } : {}),
                                               ...(orderOpen.length ? { _orderOpen: orderOpen } : {}) };
     const base: DraftInput = {
       templateKey: "purchase_order", conditionIds,
@@ -745,8 +748,15 @@ export class OrdersService {
     const seeded = conditionIds.length ? await this.documents.preview(base) : null;
     const seeds = (seeded?.lines.find((l) => l.name === "items")?.rows ?? []) as Row[];
     const lines = overlayLines(seeds, fields);
-    const cur = snapshotOf(lines, orderSnapshotValues({ ...ledgerInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }), orderOpen);
-    const cls = classify(prevSnapshot, cur);
+    let cur = snapshotOf(lines, orderSnapshotValues({ ...ledgerInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }), orderOpen);
+    let cls = classify(prevSnapshot, cur);
+    // 補充と変更が混ざったら分けて出す（先に補充）。補充の版は、補充にあたるところだけを当てた写しで組む。
+    let onlyItems: number[] | null = null;
+    if (opts.supplementOnly && prevSnapshot && cls.kind === "split") {
+      onlyItems = supplementOnlyItems(cls);
+      cur = supplementsOnly(prevSnapshot, cur, cls);
+      cls = classify(prevSnapshot, cur);
+    }
     const marked = withMarks(lines, cls.marks);
     // 補充・変更の書面（前回の版があって差分があるとき）。補充と変更が混ざれば変更として出す（承諾で確定もまとめて受ける）。
     let paper: RevisionPaper | null = null;
@@ -764,6 +774,7 @@ export class OrdersService {
         baseNo: String(f?.document_no ?? order.orderNo), baseDate: dateOnly(f?.issued_at) ?? "",
         basis, changeCategory: change.category ?? null, changeReason: change.reason ?? null, costText: change.cost ?? null
       });
+      if (onlyItems) { paper.affected = onlyItems; paper.only_affected = true; }
       inputs._revision = paper;
       inputs.ORDER_KIND = paper.kind === "supplement" ? "補充" : "変更";
     }
@@ -801,8 +812,28 @@ export class OrdersService {
    * 入れ、受注者の承諾の署名）。補充と変更が混ざれば変更として出す。文書の下書きを作って決定し、台帳の写しを文書に残す。
    * 決定に失敗したら下書きは捨てる。
    */
-  async issue(id: number, actor: string, change: ChangeInput = {}, via: EventVia = "legal"): Promise<IssuedDocument & { revisionNo: number; kind: string }> {
-    const { order, fields, lines, cur, cls, draft, nextRevisionNo, paper } = await this.compose(id, change);
+  async issue(id: number, actor: string, change: ChangeInput = {}, via: EventVia = "legal",
+              opts: { supplementOnly?: boolean } = {}): Promise<IssuedDocument & { revisionNo: number; kind: string; supplement?: { documentNo: string | null; revisionNo: number } }> {
+    // 補充と変更が混ざっていれば分けて出す：先に補充（署名なし）、続けて変更（受注者の承諾）。
+    // supplementOnly なら補充だけ出して止める（事業部の入力ページの「補充の書面を出す」）。
+    const first = await this.compose(id, change);
+    if (first.cls.kind === "split") {
+      if (!opts.supplementOnly) {
+        // 変更の区分・理由・費用の扱いが無ければ、補充も出さずに止める（片方だけ出て止まらないように）。
+        const reason = gateReason("change", blockersOf(first.order.style, first.lines, first.fields), [], change);
+        if (reason) throw new DomainError("VALIDATION", reason);
+      }
+      const sup = await this.issueOne(id, actor, {}, via, { supplementOnly: true });
+      if (opts.supplementOnly) return sup;
+      const chg = await this.issueOne(id, actor, change, via);
+      return { ...chg, supplement: { documentNo: sup.documentNo ?? null, revisionNo: sup.revisionNo } };
+    }
+    return this.issueOne(id, actor, change, via);
+  }
+
+  private async issueOne(id: number, actor: string, change: ChangeInput, via: EventVia,
+                         opts: { supplementOnly?: boolean } = {}): Promise<IssuedDocument & { revisionNo: number; kind: string }> {
+    const { order, fields, lines, cur, cls, draft, nextRevisionNo, paper } = await this.compose(id, change, opts);
     if (order.state === "void" || order.state === "closed") throw new DomainError("CONFLICT", "この台帳は発行できません");
     const blockers = blockersOf(order.style, lines, fields);
     const reason = gateReason(cls.kind, blockers, [], change);
@@ -902,7 +933,7 @@ export function gateReason(kind: Classification["kind"], blockers: Blocker[], mi
                            change: ChangeInput | null = {}): string | null {
   if (kind === "none") return "前回の版から変わったところがありません";
   if (blockers.length) return `発行できません：${blockers.map((b) => b.message).join("。")}`;
-  if (missing.length) return `発行できません：必須の欄が空です（${missing.join("、")}）`;
+  if (missing.length) return `発行できません：必須の事項が空です（${missing.join("、")}）`;
   if ((kind === "change" || kind === "split") && change) {
     if (!CHANGE_CATEGORIES.some((c) => c.key === change.category)) return "変更の区分を選んでください（約款第3条）";
     if (!str(change.reason)) return "変更の理由を入れてください";
@@ -935,7 +966,7 @@ export type EventVia = "legal" | "biz_page" | "mail" | "job";
 function checkField(input: FieldInput): void {
   const conditionId = input.conditionId ?? null;
   const def = conditionId === null ? orderFieldOf(input.key) : lineFieldOf(input.key);
-  if (!def) throw new DomainError("VALIDATION", `欄 ${input.key} はありません`);
+  if (!def) throw new DomainError("VALIDATION", `事項 ${input.key} はありません`);
   const reason = str(input.reason);
   const dueOn = str(input.dueOn);
   if (input.state === "open") {

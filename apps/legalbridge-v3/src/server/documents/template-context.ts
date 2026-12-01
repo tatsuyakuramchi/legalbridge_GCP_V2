@@ -1493,6 +1493,8 @@ function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>, lic
     kind: text(manual.ORDER_KIND),
     licenses: withTriggers(licenses, (context.licenseTerms ?? []) as Ctx[]),
     revision: manual._revision && typeof manual._revision === "object" ? manual._revision as Row : null,
+    // 連絡の方法（発注台帳から出す紙だけ。CC 先は発注台帳のアラートの設定の mailCc。orders/service.ts が _orderMailCc で渡す）。
+    mailRule: manual._orderLedger ? { cc: text(manual._orderMailCc) } : null,
     // 発注全体の欄（発注台帳。未定は _orderOpen に理由と予定日）。
     overall: OVERALL_KEYS.map(({ key, label }) => {
       const open = (Array.isArray(manual._orderOpen) ? manual._orderOpen as Row[] : []).find((o) => o.key === key);

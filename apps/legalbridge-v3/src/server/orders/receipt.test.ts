@@ -80,7 +80,7 @@ test("受領にできない：明細に無い・受領済み・未定の欄が�
   await assert.rejects(run({ line: [] }), /明細に条件 8 はありません/);
   await assert.rejects(run({ received: [{ x: 1 }] }), /もう受領になっています/);
   await assert.rejects(run({ fields: [{ condition_id: 8, field_key: "spec", state: "open", reason: "x", due_on: "2027-01-01" }] }),
-    /未定の欄（仕様）が残る品目は受領にできません/);
+    /未定の事項（仕様）が残る品目は受領にできません/);
 });
 
 test("発注台帳の文書は予定の回から明細を組まない（受領の回に化けない）", () => {

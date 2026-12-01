@@ -72,7 +72,7 @@ export async function recordReceipt(client: Queryable, events: ConditionEventSer
   const open = fields.filter((f) => f.conditionId === conditionId && f.state === "open");
   if (open.length) {
     throw new DomainError("VALIDATION",
-      `未定の欄（${open.map((f) => lineFieldOf(f.key)?.label ?? f.key).join("・")}）が残る品目は受領にできません。先に確定してください（補充）`);
+      `未定の事項（${open.map((f) => lineFieldOf(f.key)?.label ?? f.key).join("・")}）が残る品目は受領にできません。先に確定してください（補充）`);
   }
   const cR = await client.query(
     `SELECT c.id, c.name, c.contract_form, c.quantity, c.unit_amount, c.flat_amount, p.kind AS party_kind

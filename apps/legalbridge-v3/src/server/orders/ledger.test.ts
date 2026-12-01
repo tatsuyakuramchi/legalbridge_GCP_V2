@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  blockersOf, classify, LINE_FIELDS, orderInputs, orderOpenOf, overlayLines, revisionPaper, snapshotOf, withMarks, type FieldRow
+  blockersOf, classify, LINE_FIELDS, orderInputs, orderOpenOf, overlayLines, revisionPaper, snapshotOf, supplementOnlyItems, supplementsOnly, withMarks, type FieldRow
 } from "./ledger.js";
 import { buildPoSheet } from "../documents/po-sheet.js";
 
@@ -219,4 +219,35 @@ test("発注全体の未定は紙の「発注の内容」と未定の一覧に�
   assert.equal(sheet.kind_label, "暫定版");
   assert.equal(sheet.has_amount_open, false, "発注全体だけの未定では、報酬に「＋ 未定分」を出さない");
   assert.equal(sheet.subtotal_label, "小計（税抜）");
+});
+
+test("連絡の方法：発注台帳から出す紙だけに、件名に発注番号・CC 先を書く（CC 先が無ければ件名のお願いだけ）", () => {
+  assert.match(buildPoSheet([], { payDay: "末日", mailRule: { cc: "po-intake@example.test" } }).mail_rule,
+    /件名に発注番号を入れ、po-intake@example\.test を CC に入れてください/);
+  assert.doesNotMatch(buildPoSheet([], { payDay: "末日", mailRule: { cc: "" } }).mail_rule, /CC/);
+  assert.equal(buildPoSheet([], { payDay: "末日" }).mail_rule, "", "台帳を使わない発注書には書かない");
+});
+
+test("補充と変更が混ざったら分けて出す：先の補充の写しは補充にあたるところだけ。次は残りの変更だけになる", () => {
+  const prev = { lines: [
+    { conditionId: 7, name: "キービジュアル", fields: { spec: { state: "open" as const, text: "", reason: "検討中", due: "2027-01-31" }, price: { state: "set" as const, text: "300000" } } },
+    { conditionId: 8, name: "カード絵柄", fields: { qty: { state: "open" as const, text: "", reason: "点数", due: "2027-01-20" } } }
+  ], order: { NOTICE_TERMS: "CC は山田さん", REMARKS: "旧" } };
+  const cur = { lines: [
+    { conditionId: 7, name: "キービジュアル", fields: { spec: { state: "set" as const, text: "A4 縦" }, price: { state: "set" as const, text: "350000" } } },
+    { conditionId: 8, name: "カード絵柄", fields: { qty: { state: "set" as const, text: "12 点" } } }
+  ], order: { NOTICE_TERMS: "CC は佐藤さん", REMARKS: "新" } };
+  const cls = classify(prev, cur);
+  assert.equal(cls.kind, "split");
+  const mid = supplementsOnly(prev, cur, cls);
+  assert.equal(mid.lines[0].fields.spec?.text, "A4 縦", "確定は当てる");
+  assert.equal(mid.lines[0].fields.price?.text, "300000", "変更（単価）は当てない");
+  assert.equal(mid.lines[1].fields.qty?.text, "12 点");
+  assert.equal(mid.order.NOTICE_TERMS, "CC は佐藤さん", "通知特約の変更は補充");
+  assert.equal(mid.order.REMARKS, "旧", "備考の変更は変更");
+  assert.equal(classify(prev, mid).kind, "supplement");
+  const rest = classify(mid, cur);
+  assert.equal(rest.kind, "change");
+  assert.deepEqual(rest.changes.map((c) => [c.conditionId, c.key]), [[7, "price"], [0, "REMARKS"]]);
+  assert.deepEqual(supplementOnlyItems(cls), [8], "変更の混ざる品目（No.1）は補充の明細に出さない");
 });

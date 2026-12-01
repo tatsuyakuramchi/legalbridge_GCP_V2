@@ -391,13 +391,16 @@ export async function bizAction(orders: OrdersService, orderId: number, body: Re
     }
     case "issue_supplement": {
       const out = await orders.outlook(orderId);
-      if (out.kind !== "supplement") {
+      // 変更が混ざっていても（split）、補充にあたるところだけを先に出せる。変更は法務が変更の書面で出す。
+      if (out.kind !== "supplement" && out.kind !== "split") {
         throw new DomainError("VALIDATION", out.kind === "none" ? "前回の書面から変わったところがありません"
-          : "変更にあたる内容が含まれるので、補充の書面は出せません。法務が変更の書面を出します");
+          : "変更にあたる内容だけなので、補充の書面はありません。法務が変更の書面を出します");
       }
-      if (!out.canIssue) throw new DomainError("VALIDATION", out.reason ?? "いまは出せません");
-      const r = await orders.issue(orderId, actor, {}, "biz_page");
-      return { message: `補充の書面（${r.documentNo}）を出しました` };
+      if (out.blockers.length) throw new DomainError("VALIDATION", out.reason ?? "いまは出せません");
+      const r = await orders.issue(orderId, actor, {}, "biz_page", { supplementOnly: true });
+      return { message: out.kind === "split"
+        ? `補充の書面（${r.documentNo}）を出しました。変更にあたる内容は、法務が変更の書面で出します`
+        : `補充の書面（${r.documentNo}）を出しました` };
     }
     default:
       throw new DomainError("VALIDATION", "この操作はできません");

@@ -68,6 +68,8 @@ export interface PoSheet {
   open_summary: Array<{ items: string; reason: string; due: string }>;
   /** 発注全体の欄（全体の校了予定・別紙仕様書）。値か未定のあるものだけ。 */
   overall: Array<{ label: string; value: string; open: { reason: string; due: string } | null }>;
+  /** 連絡の方法の文（発注台帳から出す紙だけ。無ければ空）。 */
+  mail_rule: string;
   has_open: boolean;
   /** 数量・単価が未定の品目がある（報酬に「＋ 未定分」を出す）。発注全体の未定だけなら false。 */
   has_amount_open: boolean;
@@ -328,11 +330,18 @@ export interface PoSheetOptions {
    * 値か未定（理由・予定日）があるものだけ、1 ページ目の「発注の内容」に出す。未定は未定の一覧にも入れる。
    */
   overall?: Array<{ label: string; value?: string; open?: { reason: string; due: string } | null }>;
+  /**
+   * 連絡の方法（発注台帳から出す紙だけ）。提出・確定・校了の連絡に発注番号を件名に入れ、cc を CC に入れてもらう。
+   * null なら書かない（台帳を使わない発注書）。cc が空なら件名のお願いだけ。
+   */
+  mailRule?: { cc: string } | null;
 }
 
 export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
   const revision = opts.revision && typeof opts.revision === "object" ? opts.revision : null;
-  const affected = revision?.kind === "change" && Array.isArray(revision.affected) ? (revision.affected as unknown[]).map(Number) : null;
+  // 変更の書面と、分けて出す補充の書面（only_affected）は、明細を affected の品目だけにする。
+  const affected = (revision?.kind === "change" || revision?.only_affected) && Array.isArray(revision.affected)
+    ? (revision.affected as unknown[]).map(Number) : null;
   const items = affected ? allItems.filter((r) => affected.includes(Number(r.condition_id))) : allItems;
   const place = str(opts.receiptPlace) || DEFAULT_RECEIPT_PLACE;
   const payDay = str(opts.payDay) || "末日";
@@ -484,6 +493,9 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
     })),
     open_summary: openSummary,
     overall,
+    mail_rule: opts.mailRule
+      ? `提出・仕様の確定・校了の連絡は、メールの件名に発注番号を入れ${str(opts.mailRule.cc) ? `、${str(opts.mailRule.cc)} を CC に入れて` : ""}ください。発注者が記録を確かめるために使います。`
+      : "",
     has_open: openCount > 0,
     has_amount_open: lines.some((l) => l.amount_open),
     open_count: openCount,

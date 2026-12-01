@@ -95,7 +95,7 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
       <div className="panel">
         <div className="panel-hd">
           <h2>発注台帳</h2>
-          <span className="faint">仕様を固めながら進める業務委託の発注。欄と未定事項を積み上げ、いつでもその時点で発注書を出せます</span>
+          <span className="faint">仕様を固めながら進める業務委託の発注。事項と未定の事項を積み上げ、いつでもその時点で発注書を出せます</span>
           <span style={{ flex: 1 }} />
           {!readOnly && <button className="btn btn-sm primary" onClick={() => setCreating((v) => !v)}>新しい台帳</button>}
         </div>
@@ -200,11 +200,11 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
    * 文書から条件明細へ書き戻せなかった値（実績・支払のある条件の金額など）は、条件明細で改訂するよう知らせる。
    */
   const issue = (body: Record<string, unknown> = {}) => run(async () => {
-    const r = await api.post<{ documentNo: string; kind: string;
+    const r = await api.post<{ documentNo: string; kind: string; supplement?: { documentNo: string | null } | null;
       writeBack?: { skipped?: Array<{ label: string; reason: string }> } }>(`/orders/${id}/issue`, body);
     const skipped = r.writeBack?.skipped ?? [];
     const labels = [...new Set(skipped.map((x) => x.label))].join("・");
-    return { warning: `発行しました（${r.documentNo}）。版のタブに出ます`
+    return { warning: `発行しました（${r.supplement ? `補充 ${r.supplement.documentNo ?? ""} と 変更 ` : ""}${r.documentNo}）。版のタブに出ます`
       + (skipped.length ? `。条件明細の${labels}は自動で直していません（${skipped[0].reason}）` : "") };
   });
 
@@ -300,7 +300,7 @@ function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue 
   setShowPaper: (v: boolean) => void; onIssue: IssueFn;
 }) {
   if (!outlook) return null;
-  const stops = [...outlook.blockers.map((b) => b.message), ...outlook.missing.map((m) => `必須の欄が空：${m}`)];
+  const stops = [...outlook.blockers.map((b) => b.message), ...outlook.missing.map((m) => `必須の事項が空：${m}`)];
   return (
     <div className="panel" style={{ position: "relative" }}>
       <div className="panel-bd row" style={{ gap: 12 }}>
@@ -309,7 +309,7 @@ function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue 
         <span className="faint code">{outlook.nextDocumentNo}</span>
         {outlook.openCount > 0 && <span>未定 <b>{outlook.openCount}</b> 件（理由と予定日つきで紙に出ます）</span>}
         {outlook.marks.length > 0 && <span className="faint">前回の版からの印 {outlook.marks.length} か所</span>}
-        {stops.length > 0 && <span style={{ color: "var(--out)" }} title={stops.join("\n")}>止めている欄 {stops.length}：{stops[0]}{stops.length > 1 ? " ほか" : ""}</span>}
+        {stops.length > 0 && <span style={{ color: "var(--out)" }} title={stops.join("\n")}>止めている事項 {stops.length}：{stops[0]}{stops.length > 1 ? " ほか" : ""}</span>}
         {!stops.length && outlook.reason && <span className="faint">{outlook.reason}</span>}
         <span style={{ flex: 1 }} />
         <button className="btn btn-sm" disabled={!outlook.html} onClick={() => setShowPaper(!showPaper)}>{showPaper ? "紙を閉じる" : "紙を見る"}</button>
@@ -335,7 +335,7 @@ function OutlookPanel({ outlook, lines, busy, locked, showPaper, setShowPaper, o
           <span className="tag" style={{ background: KIND_TONE[outlook.kind], borderColor: "transparent", fontWeight: 700 }}>{outlook.kindLabel}</span>
           <div className="faint" style={{ marginTop: 4 }}>書類番号 <span className="code">{outlook.nextDocumentNo}</span></div>
         </div>
-        {outlook.openCount > 0 && <div>紙に出る未定の欄：<b>{outlook.openCount}</b> 件（理由と予定日つき）</div>}
+        {outlook.openCount > 0 && <div>紙に出る未定の事項：<b>{outlook.openCount}</b> 件（理由と予定日つき）</div>}
         {outlook.marks.length > 0 && (
           <div className="stack" style={{ gap: 2 }}>
             <b>前回の版からの印</b>
@@ -346,11 +346,11 @@ function OutlookPanel({ outlook, lines, busy, locked, showPaper, setShowPaper, o
         )}
         {outlook.blockers.length > 0 && (
           <div className="alert stack" style={{ gap: 2 }}>
-            <b>発行を止めている欄</b>
+            <b>発行を止めている事項</b>
             {outlook.blockers.map((b, i) => <span key={i}>・{b.message}</span>)}
           </div>
         )}
-        {outlook.missing.length > 0 && <div className="alert">テンプレートの必須の欄が空：{outlook.missing.join("、")}</div>}
+        {outlook.missing.length > 0 && <div className="alert">テンプレートの必須の事項が空：{outlook.missing.join("、")}</div>}
         {outlook.reason && !outlook.blockers.length && !outlook.missing.length && <div className="faint">{outlook.reason}</div>}
         <div className="row">
           <button className="btn btn-sm" disabled={!outlook.html} onClick={() => setShowPaper(!showPaper)}>{showPaper ? "紙を閉じる" : "紙を見る"}</button>
@@ -366,7 +366,7 @@ function OutlookPanel({ outlook, lines, busy, locked, showPaper, setShowPaper, o
 type IssueFn = (body?: Record<string, unknown>) => Promise<void>;
 
 /**
- * 発行のボタン。補充はそのまま出す（受注者の承諾を要しない）。変更（補充と変更が混ざるときも変更として出す）は、
+ * 発行のボタン。補充はそのまま出す（受注者の承諾を要しない）。補充と変更が混ざるときは分けて 2 通（先に補充、続けて変更）。変更は、
  * 約款第3条の区分・理由・費用の扱いを聞いてから出す（受注者の承諾の署名欄が付く）。
  */
 function IssueControl({ outlook, busy, onIssue }: { outlook: OrderOutlook; busy: boolean; onIssue: IssueFn }) {
@@ -374,7 +374,7 @@ function IssueControl({ outlook, busy, onIssue }: { outlook: OrderOutlook; busy:
   const [category, setCategory] = useState("");
   const [reason, setReason] = useState("");
   const [cost, setCost] = useState("");
-  const label = outlook.kind === "supplement" ? "補充を発行する" : outlook.needsChangeInput ? "変更を発行する…" : "発行する";
+  const label = outlook.kind === "supplement" ? "補充を発行する" : outlook.kind === "split" ? "補充と変更を発行する…" : outlook.needsChangeInput ? "変更を発行する…" : "発行する";
   if (!outlook.needsChangeInput || !asking) {
     return <button className="btn btn-sm primary" disabled={busy || !outlook.canIssue}
       onClick={() => (outlook.needsChangeInput ? setAsking(true) : void onIssue())}>{label}</button>;
@@ -384,7 +384,8 @@ function IssueControl({ outlook, busy, onIssue }: { outlook: OrderOutlook; busy:
   return (
     <div className="mx-edit mx-pop" style={{ position: "absolute", right: 12, top: "100%", zIndex: 6, width: 380 }}>
       <b style={{ fontSize: 12 }}>変更の書面（受注者の承諾の署名が付きます）</b>
-      {outlook.kind === "split" && <span className="faint" style={{ fontSize: 11.5 }}>確定・延長も、この変更の書面にまとめて載せます</span>}
+      {outlook.kind === "split" && <span className="faint" style={{ fontSize: 11.5 }}>
+        確定・延長は先に補充の書面（第{outlook.nextRevisionNo}版・署名なし）で出し、続けて変更の書面（第{outlook.nextRevisionNo + 1}版）を出します。2 通になります</span>}
       <select value={category} onChange={(e) => setCategory(e.target.value)} style={{ width: "100%" }}>
         <option value="">変更の区分を選ぶ</option>
         {outlook.changeCategories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
@@ -394,7 +395,7 @@ function IssueControl({ outlook, busy, onIssue }: { outlook: OrderOutlook; busy:
         placeholder={needCost ? "費用の扱い（額と納期の変更。協議中なら「協議中（◯月◯日までに定める）」）" : "費用の扱い（任意）"} />
       <span className="row" style={{ gap: 4 }}>
         <button className="btn btn-sm primary" disabled={busy || !ok}
-          onClick={() => void onIssue({ category, reason, cost }).then(() => setAsking(false))}>変更を発行する</button>
+          onClick={() => void onIssue({ category, reason, cost }).then(() => setAsking(false))}>{outlook.kind === "split" ? "補充と変更を発行する" : "変更を発行する"}</button>
         <button className="btn btn-sm" onClick={() => setAsking(false)}>やめる</button>
       </span>
     </div>
@@ -819,7 +820,7 @@ function CellEditor({ def, order, current, seedText, onDone, onCancel }: {
       )}
       {order.lines.length > 1 && (
         <label className="row" style={{ gap: 4, fontSize: 12 }}><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
-          全品目（{order.lines.length} 行）のこの欄に入れる</label>
+          全品目（{order.lines.length} 行）のこの事項に入れる</label>
       )}
       <span className="row" style={{ gap: 4 }}>
         <button className="btn btn-sm primary" disabled={!ok} onClick={done}>入れる</button>
@@ -842,10 +843,10 @@ function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked
     const i = order.lines.findIndex((l) => l.conditionId === cid);
     return i >= 0 ? `No.${i + 1} ${order.lines[i].name}` : "発注全体";
   };
-  if (!open.length) return <p className="faint">未定の欄はありません。</p>;
+  if (!open.length) return <p className="faint">未定の事項はありません。</p>;
   return (
     <table>
-      <thead><tr><th>品目</th><th>欄</th><th>理由</th><th>予定日</th><th className="num">延長</th><th /></tr></thead>
+      <thead><tr><th>品目</th><th>事項</th><th>理由</th><th>予定日</th><th className="num">延長</th><th /></tr></thead>
       <tbody>
         {open.map((f) => {
           const label = (f.conditionId === null ? ORDER_FIELDS.find((d) => d.key === f.key)?.label : LINE_FIELDS.find((d) => d.key === f.key)?.label) ?? f.key;
@@ -1079,7 +1080,7 @@ function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links
 
 function RevisionsTab({ order, onOpenDocument }: { order: OrderDetail; onOpenDocument: (id: number) => void }) {
   const KIND: Record<string, string> = { initial: "第1版", supplement: "補充", change: "変更" };
-  if (!order.revisionList.length) return <p className="faint">発行した版はまだありません。右の「発行する」で第1版（未定の欄があれば暫定版）を出します。</p>;
+  if (!order.revisionList.length) return <p className="faint">発行した版はまだありません。右の「発行する」で第1版（未定の事項があれば暫定版）を出します。</p>;
   return (
     <table>
       <thead><tr><th>版</th><th>種別</th><th>書類番号</th><th>状態</th><th>発行</th></tr></thead>

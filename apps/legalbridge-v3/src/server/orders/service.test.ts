@@ -42,7 +42,7 @@ test("未定にできるのは未定にできる欄だけ。理由と予定日�
   await assert.rejects(s.setField(1, { conditionId: 5, key: "spec", state: "open", reason: "検討中" }, "a"), /理由と予定日/);
   await assert.rejects(s.setField(1, { conditionId: 5, key: "spec", state: "open", reason: "検討中", dueOn: "1月末" }, "a"), /2027-01-31 の形/);
   await assert.rejects(s.setField(1, { conditionId: null, key: "PAYMENT_DAY", state: "blank" }, "a"), /空のままにできません/);
-  await assert.rejects(s.setField(1, { conditionId: null, key: "NOPE", state: "set", value: "x" }, "a"), /欄 NOPE はありません/);
+  await assert.rejects(s.setField(1, { conditionId: null, key: "NOPE", state: "set", value: "x" }, "a"), /事項 NOPE はありません/);
   assert.equal(db.all("INSERT INTO order_fields").length, 0, "どれも書かない");
 });
 
@@ -100,7 +100,7 @@ test("表でまとめて保存：1 つのトランザクションで当て、通
   assert.equal(ok.db.all("INSERT INTO order_fields").length, 2);
   assert.equal(ok.db.all("FOR UPDATE").length, 1, "台帳のロックは 1 回");
   assert.ok(ok.db.find("BEGIN") && ok.db.find("COMMIT"));
-  await assert.rejects(ok.s.setFields(1, [], null, "a"), /直した欄がありません/);
+  await assert.rejects(ok.s.setFields(1, [], null, "a"), /直した事項がありません/);
 });
 
 test("通知先の追加は行の並びで入れる", async () => {

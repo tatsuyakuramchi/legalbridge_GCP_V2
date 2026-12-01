@@ -380,7 +380,7 @@ $q$;
 {{/if}}
 <p class="accept-note">{{#if po7.is_change}}本変更は、受注者が本書面に署名した時に成立します。{{else}}{{#if HAS_BASE_CONTRACT}}本発注書は基本契約{{#if MASTER_CONTRACT_REF}}（{{MASTER_CONTRACT_REF}}）{{/if}}に基づき発行され、定めのない事項は当該基本契約の定めによります。{{else}}本契約は、受注者が本発注書に署名した時に成立し、別紙「業務委託基本契約約款（スポット契約用）」が適用されます。{{/if}}{{/if}}</p>
 {{/if}}
-<p class="foot-note">※ 業務明細{{#if po7.has_open}}・内容が定められない事項{{/if}}{{#if po7.has_notice_terms}}・通知特約{{/if}}{{#if SPECIAL_TERMS}}・特約{{/if}}は次ページ。{{#unless po7.revision}}{{#unless HAS_BASE_CONTRACT}}約款は末尾に添付。{{/unless}}{{/unless}}</p>
+<p class="foot-note">※ 業務明細{{#if po7.has_open}}・内容が定められない事項{{/if}}{{#if po7.has_notice_terms}}・通知特約{{/if}}{{#if SPECIAL_TERMS}}・特約{{/if}}{{#if po7.mail_rule}}・連絡の方法{{/if}}は次ページ。{{#unless po7.revision}}{{#unless HAS_BASE_CONTRACT}}約款は末尾に添付。{{/unless}}{{/unless}}</p>
 
 </td></tr>
 </table>
@@ -414,11 +414,13 @@ $q$;
 </table>
 {{/each}}
 <p class="r7-subtotal">{{po7.subtotal_label}}　<strong>{{po7.subtotal}}</strong>{{#if po7.has_amount_open}}<span class="r7-sm">　未定の品目は補充の書面で確定</span>{{/if}}</p>
+{{else}}{{#if po7.revision}}
+<p class="r7-sm">本書面で明細を補充・変更する品目はありません（1 ページ目の事項のとおり）。</p>
 {{else}}
 <table class="r7-line" cellspacing="0" cellpadding="0"><colgroup><col class="k"><col class="v"><col class="k"><col class="v"></colgroup>
   <tr class="lh"><td colspan="3"><strong>No.1　{{ITEM_NAME}}</strong></td><td class="amt">¥ {{formatCurrency grandTotalExTax}}</td></tr>
 </table>
-{{/if}}
+{{/if}}{{/if}}
 
 {{#if po7.has_open}}
 <p class="section-mark">内容が定められない事項（明細から集めた一覧）</p>
@@ -437,6 +439,12 @@ $q$;
   {{#each po7.notice_contacts}}<tr><th>{{label}}</th><td>{{name}}{{#if contact}}　{{contact}}{{/if}}</td></tr>{{/each}}
   {{#if po7.notice_note}}<tr><td colspan="2" style="white-space:pre-line;">{{po7.notice_note}}</td></tr>{{/if}}
 </table>
+{{/if}}
+
+{{#if po7.mail_rule}}
+<!-- ===== 連絡の方法（発注台帳から出す紙。件名に発注番号、CC に取り込みのアドレス） ===== -->
+<p class="section-mark">連絡の方法</p>
+<p class="r7-sm" style="margin:2px 0 6px;">{{po7.mail_rule}}</p>
 {{/if}}
 
 {{#if SPECIAL_TERMS}}

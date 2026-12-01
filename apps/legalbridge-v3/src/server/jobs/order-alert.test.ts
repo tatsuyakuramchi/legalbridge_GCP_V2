@@ -87,14 +87,16 @@ test("納品：納期（日付のもの）が今日で受領がまだ。提出�
   assert.equal(done.alerts.filter((x) => x.rule === "delivery").length, 0);
 });
 
-test("検収書：受領日に法務へ（準委任は役務提供完了通知書）、5 日後から平日ごとに法務と担当者へ", async () => {
+test("検収書：受領日に法務へ（準委任は役務提供完了通知書）、7 日後から平日ごとに法務と担当者へ", async () => {
   const row = { id: 41, order_id: 5, condition_id: 8, event_type: "deemed_receipt", occurred_on: "2027-01-08",
                 detail: { payOn: "2027-02-28", amount: 360000 }, item: "カード絵柄", contract_form: "請負" };
   const first = await setup({ inspect: [row] }).job.run({ preview: true });
   assert.match(first.alerts[0].title, /検収書（受領日が今日）/);
   assert.deepEqual(first.alerts[0].to, ["legal"]);
   assert.match(first.alerts[0].body ?? "", /カード絵柄 の検収書[\s\S]*みなし受領[\s\S]*2027年2月28日/);
-  const later = await setup({ inspect: [{ ...row, contract_form: "準委任" }], today: "2027-01-14" }).job.run({ preview: true });
+  const six = await setup({ inspect: [row], today: "2027-01-14" }).job.run({ preview: true });
+  assert.equal(six.alerts.filter((a) => a.rule === "inspection").length, 0, "受領から 6 日目はまだ催促しない");
+  const later = await setup({ inspect: [{ ...row, contract_form: "準委任" }], today: "2027-01-15" }).job.run({ preview: true });
   assert.equal(later.alerts[0].phase, "repeat");
   assert.deepEqual(later.alerts[0].to, ["legal", "contact"]);
   assert.match(later.alerts[0].body ?? "", /役務提供完了通知書/);
@@ -187,4 +189,9 @@ test("担当者宛ての下書きには事業部の入力ページのリンク�
   const off = await run({ legalEmails: ["legal@example.test"], email: false }, { open: "2027-01-15" }); // 7 日前＝担当者だけ
   assert.equal(drafts.length, 0);
   assert.deepEqual(off.alerts[0].delivered, { app: 1, slack: 0, draft: 0 }, "下書きが無ければ、担当者だけ宛ての知らせは法務に出さない");
+});
+
+test("発注書に書く連絡の CC 先はメールの形で", () => {
+  assert.equal(parseOrderAlertSettings({ mailCc: " po-intake@example.test " }).value.mailCc, "po-intake@example.test");
+  assert.match(parseOrderAlertSettings({ mailCc: "受付" }).errors.join(), /連絡の CC 先が読めません/);
 });

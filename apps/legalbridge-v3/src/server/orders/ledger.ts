@@ -240,7 +240,7 @@ export function blockersOf(style: "evolving" | "fixed", lines: Row[], fields: Fi
       out.push({ conditionId: f.conditionId, key: f.key, label, message: `${label}の未定に理由と予定日がありません` });
     } else if (style === "fixed") {
       out.push({ conditionId: f.conditionId, key: f.key, label,
-                 message: `仕様が決まっている発注には未定の欄を置けません（${label}）` });
+                 message: `仕様が決まっている発注には未定の事項を置けません（${label}）` });
     }
   }
   lines.forEach((row, i) => {
@@ -402,7 +402,7 @@ export const KIND_LABEL: Record<RevisionKind, string> = {
   initial: "発注書（第1版）",
   supplement: "補充",
   change: "変更",
-  split: "補充と変更（変更として出す）",
+  split: "補充と変更（分けて 2 通出す）",
   none: "差分なし（出さない）"
 };
 
@@ -437,8 +437,43 @@ export interface RevisionPaper {
   change_category: string;
   change_reason: string;
   cost_text: string;
-  /** 変更の書面で明細に出す品目（条件 id）。補充は全品目。 */
+  /** 変更の書面で明細に出す品目（条件 id）。補充は全品目（分けて出す補充は only_affected で絞る）。 */
   affected: number[];
+  /** 補充と変更を分けて出すときの補充：明細は affected（変更の混ざらない品目）だけを出す。 */
+  only_affected?: boolean;
+}
+
+/**
+ * 補充と変更が混ざったとき（split）に、先に出す補充の写し：前回の写しに、補充にあたるところ（確定・延長・担当者と通知先）
+ * だけを当てたもの。これを補充の版の写しにすると、次の発行は残りの変更だけになる（§6。補充と変更は分けて出す）。
+ */
+export function supplementsOnly(prev: OrderSnapshot, cur: OrderSnapshot, cls: Classification): OrderSnapshot {
+  const mid: OrderSnapshot = JSON.parse(JSON.stringify(prev));
+  mid.orderOpen = { ...(prev.orderOpen ?? {}) };
+  for (const m of cls.supplements) {
+    if (m.conditionId === ORDER_LEVEL) {
+      const open = cur.orderOpen?.[m.key];
+      if (m.mark === "ext" && open) mid.orderOpen[m.key] = { ...open };
+      if (m.mark === "conf") { delete mid.orderOpen[m.key]; mid.order[m.key] = cur.order[m.key] ?? ""; }
+      continue;
+    }
+    const line = mid.lines.find((l) => l.conditionId === m.conditionId);
+    const now = cur.lines.find((l) => l.conditionId === m.conditionId)?.fields[m.key];
+    if (line && now) line.fields[m.key] = { ...now };
+  }
+  for (const k of NOTICE_KEYS) {
+    if (str(prev.order[k]) === str(cur.order[k])) continue;
+    if (str(cur.order[k])) mid.order[k] = cur.order[k];
+    else delete mid.order[k];
+  }
+  if (!Object.keys(mid.orderOpen).length) delete mid.orderOpen;
+  return mid;
+}
+
+/** 分けて出す補充で明細に出す品目：補充にあたる品目のうち、変更の混ざらないもの。 */
+export function supplementOnlyItems(cls: Classification): number[] {
+  const changed = new Set(cls.changes.map((c) => c.conditionId));
+  return [...new Set(cls.supplements.map((m) => m.conditionId))].filter((id) => id !== ORDER_LEVEL && !changed.has(id));
 }
 
 const ORDER_LABEL: Record<string, string> = Object.fromEntries(ORDER_FIELDS.map((f) => [f.key, f.label]));

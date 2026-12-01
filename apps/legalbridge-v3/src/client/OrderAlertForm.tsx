@@ -127,6 +127,10 @@ export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: ()
             <textarea rows={3} value={emailsText} onChange={(e) => { setEmailsText(e.target.value); setSaved(false); }} placeholder="legal@example.co.jp" />
             <span className="faint" style={{ fontSize: 11.5 }}>下書きの宛先・CC に使います（空なら担当者だけ）。アプリの通知は法務の全員に出ます</span>
           </label>
+          <label className="stack" style={{ flex: 1, minWidth: 260 }}>発注書に書く連絡の CC 先
+            <input value={draft.mailCc ?? ""} onChange={(e) => set({ mailCc: e.target.value.trim() })} placeholder="po-intake@example.co.jp" />
+            <span className="faint" style={{ fontSize: 11.5 }}>発注台帳から出す発注書の「連絡の方法」に、件名に発注番号を入れてこのアドレスを CC に入れるよう書きます（メール取込で読む受信箱）。空なら件名のお願いだけ</span>
+          </label>
           <div className="stack">
             <b style={{ fontSize: 12 }}>送り方</b>
             <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={draft.email} onChange={(e) => set({ email: e.target.checked })} />メールの下書き</label>

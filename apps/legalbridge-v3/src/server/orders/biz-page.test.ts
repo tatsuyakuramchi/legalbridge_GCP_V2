@@ -34,7 +34,7 @@ const stub = (over: Record<string, unknown> = {}, kind = "supplement") => {
     get: async () => order(over),
     setField: async (...args: unknown[]) => { calls.push({ fn: "setField", args }); return {}; },
     addEvent: async (...args: unknown[]) => { calls.push({ fn: "addEvent", args }); return {}; },
-    outlook: async () => ({ kind, canIssue: true, reason: null }),
+    outlook: async () => ({ kind, canIssue: true, reason: null, blockers: [] }),
     issue: async (...args: unknown[]) => { calls.push({ fn: "issue", args }); return { documentNo: "ARC-PO-2027-0010-v2" }; }
   } as unknown as OrdersService;
   return { svc, calls };
@@ -77,12 +77,15 @@ test("提出・校了・変更の求めは経過に（via = biz_page）。先の
   await assert.rejects(bizAction(s.svc, 5, { action: "change_request", category: "other", note: "x" }), /区分を選んで/);
 });
 
-test("補充の書面はいま出すと補充になるときだけ。変更が混ざれば断る。発行前・終わった台帳では何もしない", async () => {
+test("補充の書面：補充なら出す。変更が混ざれば補充にあたるところだけ先に出す。変更だけなら断る。発行前・終わった台帳では何もしない", async () => {
   const ok = stub();
   const r = await bizAction(ok.svc, 5, { action: "issue_supplement" });
   assert.match(r.message, /ARC-PO-2027-0010-v2/);
-  assert.deepEqual(ok.calls[0].args.slice(1), ["biz:asai@example.test", {}, "biz_page"]);
-  await assert.rejects(bizAction(stub({}, "split").svc, 5, { action: "issue_supplement" }), /変更にあたる内容/);
+  assert.deepEqual(ok.calls[0].args.slice(1), ["biz:asai@example.test", {}, "biz_page", { supplementOnly: true }]);
+  const split = stub({}, "split");
+  assert.match((await bizAction(split.svc, 5, { action: "issue_supplement" })).message, /変更にあたる内容は、法務が変更の書面で出します/);
+  assert.deepEqual(split.calls[0].args[4], { supplementOnly: true });
+  await assert.rejects(bizAction(stub({}, "change").svc, 5, { action: "issue_supplement" }), /変更にあたる内容だけ/);
   await assert.rejects(bizAction(stub({ state: "drafting" }).svc, 5, { action: "submission" }), /まだ発行されていない/);
   await assert.rejects(bizAction(stub().svc, 5, { action: "delete" }), /この操作はできません/);
 });

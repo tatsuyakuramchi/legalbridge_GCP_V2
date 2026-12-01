@@ -90,6 +90,11 @@ export interface OrderAlertSettings {
   rules: Record<OrderAlertRule, AlertRuleSettings>;
   /** 法務のメールの宛先（空ならメールは担当者だけ。アプリの通知は法務の全員に出る）。 */
   legalEmails: string[];
+  /**
+   * 発注書（発注台帳から出す紙）に書く、提出・確定・校了の連絡の CC 先（メール取込で読む受信箱のアドレス）。
+   * 空なら「件名に発注番号を入れてください」だけを書く。docs/v3-outsourcing-orders.md §8.2
+   */
+  mailCc: string;
   email: boolean;
   app: boolean;
   /** Slack（入り口だけ。enabled を true にするまで送らない）。 */
@@ -101,12 +106,13 @@ export const DEFAULT_ORDER_ALERT: OrderAlertSettings = {
   rules: {
     open_item: { on: true, offsets: [-7, -1, 0], repeat: "weekdays", repeatFrom: 1, to: ["contact"], repeatTo: ["contact", "legal"] },
     delivery: { on: true, offsets: [-3, 0], repeat: "weekdays", repeatFrom: 1, to: ["contact"], repeatTo: ["contact", "legal"] },
-    inspection: { on: true, offsets: [0], repeat: "weekdays", repeatFrom: 5, to: ["legal"], repeatTo: ["legal", "contact"] },
+    inspection: { on: true, offsets: [0], repeat: "weekdays", repeatFrom: 7, to: ["legal"], repeatTo: ["legal", "contact"] },
     change: { on: true, offsets: [3], repeat: "weekdays", repeatFrom: 7, to: ["legal"], repeatTo: ["legal", "contact"] },
     payment: { on: true, offsets: [-7], repeat: "none", repeatFrom: 0, to: ["legal"], repeatTo: [] },
     second_extension: { on: true, offsets: [0], repeat: "none", repeatFrom: 0, to: ["legal"], repeatTo: [] }
   },
   legalEmails: [],
+  mailCc: "",
   email: true,
   app: true,
   slack: { enabled: false, channelId: "", dmContact: false }
@@ -153,12 +159,14 @@ export function parseOrderAlertSettings(input: unknown): { value: OrderAlertSett
   const legalEmails = (Array.isArray(src.legalEmails) ? src.legalEmails : d.legalEmails)
     .map((x: unknown) => String(x ?? "").trim()).filter(Boolean);
   for (const e of legalEmails) if (!EMAIL.test(e)) errors.push(`法務のメールの宛先が読めません（${e}）`);
+  const mailCc = String(src.mailCc ?? d.mailCc).trim();
+  if (mailCc && !EMAIL.test(mailCc)) errors.push(`発注書に書く連絡の CC 先が読めません（${mailCc}）`);
   const slackSrc = (src.slack && typeof src.slack === "object" ? src.slack : {}) as Record<string, unknown>;
   const channelId = String(slackSrc.channelId ?? "").trim();
   if (channelId && !SLACK_CHANNEL.test(channelId)) errors.push(`Slack のチャンネル ID が読めません（${channelId}。C から始まる ID）`);
   return {
     value: {
-      enabled: bool(src.enabled, d.enabled), rules, legalEmails,
+      enabled: bool(src.enabled, d.enabled), rules, legalEmails, mailCc,
       email: bool(src.email, d.email), app: bool(src.app, d.app),
       slack: { enabled: bool(slackSrc.enabled, false), channelId, dmContact: bool(slackSrc.dmContact, false) }
     },
