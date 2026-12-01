@@ -87,13 +87,33 @@ test("補充の書面はいま出すと補充になるときだけ。変更が�
   await assert.rejects(bizAction(stub().svc, 5, { action: "delete" }), /この操作はできません/);
 });
 
-test("ページ：未定の事項（延長済みは延長のフォームを出さない）・品目・経過。値は書き換えられないよう逃がす", async () => {
+test("ページ（品目 × 段の表）：未定の事項・提出・校了。延長済みは延長のボタンを出さず、未定が残る品目は校了のボタンを出さない", async () => {
   const v = await bizView(stub().svc, 5);
-  assert.deepEqual(v.open.map((f) => [f.item, f.label, f.extended]), [["No.1 キービジュアル", "仕様", 0], ["No.2 カード絵柄", "数量", 1]]);
-  assert.deepEqual(v.lines.map((l) => l.submitted), [false, true]);
+  assert.deepEqual(v.lines.map((l) => [l.name, l.open.map((f) => [f.label, f.extended]), l.submissions]),
+    [["キービジュアル", [["仕様", 0]], 0], ["カード絵柄", [["数量", 1]], 1]]);
   const html = bizPageHtml(makeBizToken(SECRET, 5), v, "2027-01-08");
   assert.match(html, /SS大富豪 &lt;グラフィック&gt;/);
-  assert.equal((html.match(/data-action="extend"/g) ?? []).length, 1, "延長済み（1 回）の事項には延長のフォームを出さない");
-  assert.match(html, /延長は 1 回までです/);
-  assert.match(html, /data-action="final_notice"/);
+  assert.match(html, /<th>未定の事項[\s\S]*<th>提出[\s\S]*<th>校了・受領[\s\S]*<th>検収書[\s\S]*<th>支払/);
+  assert.equal((html.match(/data-open="dlg-extend"/g) ?? []).length, 1, "延長済み（1 回）の事項には延長のボタンを出さない");
+  assert.match(html, /延長は 1 回まで（法務に相談）/);
+  assert.equal((html.match(/data-open="dlg-final"/g) ?? []).length, 0, "未定が残る品目は校了にできない");
+  assert.match(html, /未定の事項を先に確定/);
+  // 受領した品目は検収書・支払の段に状態が出る（見るだけ）。
+  const received = { ...v, lines: [{ ...v.lines[0], open: [], received: "2027-01-05", deemed: false,
+    settlement: { label: "検収書", documentNo: null }, payment: { payOn: "2027-02-28", status: null, paymentNo: null } }] };
+  const h2 = bizPageHtml(makeBizToken(SECRET, 5), received, "2027-01-08");
+  assert.match(h2, /受領 2027年1月5日/);
+  assert.match(h2, /検収書：作成待ち/);
+  assert.match(h2, /期日 2027年2月28日/);
+  const closed = bizPageHtml(makeBizToken(SECRET, 5), { ...v, state: "closed" }, "2027-01-08");
+  assert.doesNotMatch(closed, /data-open=/, "終わった台帳ではボタンを出さない");
+});
+
+test("納期の確定は 2027/1/31 の形を日付（2027-01-31）にそろえる。確定の入力欄は欄の種類に合わせる", async () => {
+  const s = stub({ fields: [{ conditionId: 7, key: "due", state: "open", reason: "日程調整中", dueOn: "2027-01-15", extendedCount: 0, value: null }] });
+  await bizAction(s.svc, 5, { action: "confirm", conditionId: "7", key: "due", value: "2027/2/5", basis: "メール" });
+  assert.equal((s.calls[0].args[1] as Record<string, unknown>).value, "2027-02-05");
+  const html = bizPageHtml(makeBizToken(SECRET, 5), await bizView(s.svc, 5), "2027-01-08");
+  assert.match(html, /data-input="date_or_text"/);
+  assert.match(html, /data-for="longtext"[\s\S]*data-for="line"/);
 });
