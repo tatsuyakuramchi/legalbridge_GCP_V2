@@ -110,3 +110,17 @@ test("通知先の追加は行の並びで入れる", async () => {
   await ok.s.setField(1, { conditionId: null, key: "notice_contacts", state: "set", value: [{ label: "CC", name: "法務", contact: "x@y" }] }, "a");
   assert.equal(ok.db.all("INSERT INTO order_fields").length, 1);
 });
+
+test("明細を足すと、台帳の案件に条件を繋ぐ（案件の工程表に出るように）。案件を付けたときも繋ぐ", async () => {
+  const { db, s } = svc((t) => head()(t) ?? (t.includes("SELECT id, status FROM conditions") ? [{ id: 7, status: "active" }] : undefined));
+  await s.addLines(1, [7], "legal@example.test");
+  const link = db.find("INSERT INTO matter_links")!;
+  assert.match(link.text, /o\.matter_id IS NOT NULL/, "案件の無い台帳では繋がない");
+  assert.match(link.text, /ON CONFLICT \(matter_id, target_type, target_ref\) DO NOTHING/);
+  const b = svc(head());
+  await b.s.update(1, { matterId: 3 }, "legal@example.test");
+  assert.ok(b.db.find("INSERT INTO matter_links"));
+  const c = svc(head());
+  await c.s.update(1, { title: "件名" }, "legal@example.test");
+  assert.equal(c.db.find("INSERT INTO matter_links"), undefined, "案件を変えないときは何もしない");
+});

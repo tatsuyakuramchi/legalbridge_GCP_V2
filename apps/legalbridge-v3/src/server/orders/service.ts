@@ -329,6 +329,7 @@ export class OrdersService {
            input.matterId !== undefined, input.matterId ?? null,
            input.agreementId !== undefined, input.agreementId ?? null,
            input.contactStaffId !== undefined, input.contactStaffId ?? null]);
+        if (input.matterId) await this.linkLinesToMatter(client, id);
         await recordAudit(client, { actor, action: "order.update", targetType: "order", targetId: id, detail: input });
         return { id };
       });
@@ -350,7 +351,21 @@ export class OrdersService {
        SELECT $1, x.id, (SELECT COALESCE(max(line_no), 0) FROM order_lines WHERE order_id = $1) + x.ord, $3
          FROM unnest($2::bigint[]) WITH ORDINALITY AS x(id, ord)
        ON CONFLICT (order_id, condition_id) DO NOTHING`, [orderId, ids, actor]);
+    await this.linkLinesToMatter(client, orderId);
     return ids;
+  }
+
+  /**
+   * 台帳の案件に、明細の条件を繋ぐ（案件の工程表に台帳の品目が出るように）。繋がっていれば何もしない。
+   * 案件を変えたときは新しい案件にも繋ぐ（前の案件の繋がりは外さない。他の画面で繋いだものと区別できないため）。
+   */
+  private async linkLinesToMatter(client: Queryable, orderId: number) {
+    await client.query(
+      `INSERT INTO matter_links (matter_id, target_type, target_ref, relation, snapshot)
+       SELECT o.matter_id, 'condition', l.condition_id::text, 'covers', jsonb_build_object('orderNo', o.order_no)
+         FROM orders o JOIN order_lines l ON l.order_id = o.id
+        WHERE o.id = $1 AND o.matter_id IS NOT NULL
+       ON CONFLICT (matter_id, target_type, target_ref) DO NOTHING`, [orderId]);
   }
 
   async addLines(id: number, conditionIds: number[], actor: string) {

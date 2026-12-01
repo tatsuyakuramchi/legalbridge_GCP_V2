@@ -4,7 +4,7 @@ import { translate } from "../core/errors.js";
 import { SETTLEMENT_COLUMNS, SETTLEMENT_LATERAL_SQL, settlementOf } from "../conditions/settlement.js";
 import { phaseOf } from "../documents/repository.js";
 import { signStateOf, signStateSql } from "../documents/sign-state.js";
-import type { GridDocument, GridParty, GridRound, GridRow } from "./grid.js";
+import type { GridDocument, GridLedger, GridParty, GridRound, GridRow } from "./grid.js";
 
 /**
  * 工程表の行を引く。
@@ -311,10 +311,7 @@ export class MatterGridService {
           WHERE ml.matter_id = $1
             AND c.status NOT IN ('void', 'superseded')
           ORDER BY w.title NULLS LAST, p.name NULLS LAST, c.condition_no NULLS LAST, c.id`, [matterId]);
-      const rows = (r.rows as any[]).map(gridRowOf);
-      const rounds = await this.rounds(rows.map((x) => x.conditionId));
-      for (const row of rows) row.rounds = rounds.get(row.conditionId) ?? [];
-      return rows;
+      return await this.decorate((r.rows as any[]).map(gridRowOf));
     } catch (error) { throw translate(error); }
   }
 
@@ -331,10 +328,7 @@ export class MatterGridService {
           WHERE c.work_id = $1
             AND c.status NOT IN ('void', 'superseded')
           ORDER BY p.name NULLS LAST, c.direction, c.condition_no NULLS LAST, c.id`, [workId]);
-      const rows = (r.rows as any[]).map(gridRowOf);
-      const rounds = await this.rounds(rows.map((x) => x.conditionId));
-      for (const row of rows) row.rounds = rounds.get(row.conditionId) ?? [];
-      return rows;
+      return await this.decorate((r.rows as any[]).map(gridRowOf));
     } catch (error) { throw translate(error); }
   }
 
@@ -352,11 +346,65 @@ export class MatterGridService {
             AND c.status NOT IN ('void', 'superseded')
           ORDER BY c.updated_at DESC, c.id DESC
           LIMIT $2`, [partyId, limit]);
-      const rows = (r.rows as any[]).map(gridRowOf);
-      const rounds = await this.rounds(rows.map((x) => x.conditionId));
-      for (const row of rows) row.rounds = rounds.get(row.conditionId) ?? [];
-      return rows;
+      return await this.decorate((r.rows as any[]).map(gridRowOf));
     } catch (error) { throw translate(error); }
+  }
+
+  /** 行に回ごとの値と、発注台帳での進み具合を足す。 */
+  private async decorate(rows: GridRow[]): Promise<GridRow[]> {
+    const ids = rows.map((x) => x.conditionId);
+    const rounds = await this.rounds(ids);
+    const ledgers = await this.ledgers(ids);
+    for (const row of rows) {
+      row.rounds = rounds.get(row.conditionId) ?? [];
+      row.ledger = ledgers.get(row.conditionId) ?? null;
+    }
+    return rows;
+  }
+
+  /**
+   * 発注台帳の明細になっている条件の、台帳での進み具合（無効の台帳は除く。2 つの台帳に載っていれば新しいほう）。
+   * 226 を当てる前の台帳では空で返す（工程表は台帳なしで動く）。
+   */
+  async ledgers(conditionIds: number[]): Promise<Map<number, GridLedger>> {
+    const out = new Map<number, GridLedger>();
+    if (!conditionIds.length) return out;
+    let r;
+    try {
+      r = await this.database.query(
+        `SELECT DISTINCT ON (l.condition_id) l.condition_id, o.id AS order_id, o.order_no, o.state,
+                (SELECT max(d.revision_no) FROM documents d WHERE d.order_id = o.id AND d.status <> 'void') AS revision_no,
+                (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.condition_id = l.condition_id AND f.state = 'open')::int AS open_count,
+                (SELECT min(f.due_on) FROM order_fields f WHERE f.order_id = o.id AND f.condition_id = l.condition_id AND f.state = 'open') AS next_due,
+                (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.condition_id = l.condition_id AND f.state = 'open' AND f.extended_count > 0)::int AS extended,
+                (SELECT count(*) FROM order_events e WHERE e.order_id = o.id AND e.condition_id = l.condition_id
+                    AND e.status = 'active' AND e.event_type = 'submission')::int AS submissions,
+                (SELECT e.occurred_on FROM order_events e WHERE e.order_id = o.id AND e.condition_id = l.condition_id
+                    AND e.status = 'active' AND e.event_type IN ('final_notice', 'deemed_receipt') ORDER BY e.id DESC LIMIT 1) AS received_on,
+                EXISTS (SELECT 1 FROM order_events e WHERE e.order_id = o.id AND e.condition_id = l.condition_id
+                    AND e.status = 'active' AND e.event_type = 'deemed_receipt') AS deemed,
+                (SELECT count(*) FROM order_events e WHERE e.order_id = o.id AND (e.condition_id = l.condition_id OR e.condition_id IS NULL)
+                    AND e.status = 'active' AND e.event_type = 'change_request'
+                    AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.order_id = o.id AND d.status <> 'void'
+                                      AND d.revision_kind = 'change' AND d.created_at > e.created_at))::int AS change_requests
+           FROM order_lines l JOIN orders o ON o.id = l.order_id
+          WHERE l.condition_id = ANY($1::bigint[]) AND o.state <> 'void'
+          ORDER BY l.condition_id, o.id DESC`, [conditionIds]);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (code === "42P01" || code === "42703") return out;
+      throw error;
+    }
+    for (const x of r.rows as any[]) {
+      out.set(Number(x.condition_id), {
+        orderId: Number(x.order_id), orderNo: String(x.order_no), state: String(x.state),
+        revisionNo: x.revision_no === null || x.revision_no === undefined ? null : Number(x.revision_no),
+        open: Number(x.open_count ?? 0), nextDue: dateStr(x.next_due), extended: Number(x.extended ?? 0),
+        submissions: Number(x.submissions ?? 0), receivedOn: dateStr(x.received_on), deemed: Boolean(x.deemed),
+        changeRequests: Number(x.change_requests ?? 0)
+      });
+    }
+    return out;
   }
 
   /**
