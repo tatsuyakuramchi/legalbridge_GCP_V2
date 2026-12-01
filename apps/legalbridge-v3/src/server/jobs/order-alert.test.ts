@@ -197,3 +197,11 @@ test("発注書に書く連絡の CC 先はメールの形で", () => {
   assert.equal(parseOrderAlertSettings({ mailCc: " po-intake@example.test " }).value.mailCc, "po-intake@example.test");
   assert.match(parseOrderAlertSettings({ mailCc: "受付" }).errors.join(), /連絡の CC 先が読めません/);
 });
+
+test("法務の CC：文書を相手先へ送るときに足す。宛先・CC に既にあれば足さない（大文字小文字は見ない）", async () => {
+  const { withLegalCcList } = await import("../ops/order-alert-settings.js");
+  assert.deepEqual(withLegalCcList(["vendor@x.test"], ["asai@arclight.co.jp"], ["legal@arclight.co.jp"]),
+    ["asai@arclight.co.jp", "legal@arclight.co.jp"]);
+  assert.deepEqual(withLegalCcList(["Legal@Arclight.co.jp"], [], ["legal@arclight.co.jp"]), [], "宛先にいれば足さない");
+  assert.deepEqual(withLegalCcList(["v@x.test"], [], ["a@x.test", "A@x.test"]), ["a@x.test"], "設定の重なりも 1 つに");
+});

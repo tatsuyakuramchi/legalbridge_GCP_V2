@@ -236,7 +236,7 @@ export function SendMany(
           <RecipientPicker value={mail} onChange={setMail} initialKeyword={onePartyName}
             fields={[
               { key: "to", label: "To", hint: "宛先。1人以上" },
-              { key: "cc", label: "Cc", hint: "相手にも見える写し" },
+              { key: "cc", label: "Cc", hint: "相手にも見える写し。相手先へ送るときは、設定の法務のメールの宛先も自動で Cc に入ります" },
               { key: "bcc", label: "Bcc", hint: "相手には見えない写し" }
             ]} />
         ) : (

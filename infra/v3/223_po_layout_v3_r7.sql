@@ -174,13 +174,11 @@ table.r7-rev td.old { color: #666; text-decoration: line-through; }
 p.section-mark span.sm-note { font-size: 8pt; font-weight: 400; letter-spacing: 0; color: #555; }
 
 /* 見出しの番号（1. 2. …）。出る節は版の種別（暫定版・補充・変更）や中身で変わるので、番号は手で振らずに数える。
-   1 ページ目から数え、別紙（明細）は 1 からに戻す。 */
-body { counter-reset: r7sec; }
-p.r7-renum { counter-set: r7sec 0; }
-p.section-mark { counter-increment: r7sec; }
-p.section-mark::before { content: counter(r7sec) ". "; }
+   1 ページ目から数え、別紙（明細）は 1 からに戻す。番号は描画のあとに文字として入れる（span.r7-no。Word に貼っても残る。
+   documents/render.ts の bakeSectionNumbers）。CSS のカウンタはやめた。 */
+p.section-mark span.r7-no { font-weight: 700; }
 $q$;
-  new_body constant text := $q$<body data-layout="po-v3-2026-12r7">
+  new_body constant text := $q$<body data-layout="po-v3-2026-12r7" data-r7-num="text">
 {{!-- 発注書 r7（docs/v3-outsourcing-orders.md §6.1・§14）。
      1 ページ目：当事者と担当者 → 件名 →（暫定版）当初の発注である旨 → 発注の内容 → 共通の条件の帯 → 支払情報 → 署名欄（下端に固定）。
      2 ページ目：明細（品目 × 欄。値はアプリが po7 として組む）→ 内容が定められない事項の一覧 → 手数料・経費・利用許諾条件・特約・備考 → 約款。

@@ -195,3 +195,17 @@ export function whenToAlert(rule: AlertRuleSettings, days: number, weekday: bool
 export function describeDay(days: number): string {
   return days === 0 ? "当日" : days < 0 ? `${-days} 日前` : `${days} 日後`;
 }
+
+/**
+ * 法務の CC を足す（文書を相手先へ送るとき。2026-12-01 の決定）。宛先・CC に既にあるアドレスは足さない（大文字小文字は見ない）。
+ */
+export function withLegalCcList(to: string[], cc: string[], legal: string[]): string[] {
+  const have = new Set([...to, ...cc].map((e) => e.toLowerCase()));
+  const add: string[] = [];
+  for (const e of legal) {
+    if (have.has(e.toLowerCase())) continue;
+    have.add(e.toLowerCase());
+    add.push(e);
+  }
+  return [...cc, ...add];
+}

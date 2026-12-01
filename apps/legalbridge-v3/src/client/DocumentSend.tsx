@@ -370,7 +370,7 @@ export function DocumentSend(
         initialKeyword={docRecipients?.counterparty?.name ?? ""}
         fields={[
           { key: "to", label: "To" },
-          { key: "cc", label: "Cc", hint: "写し。事業部の担当者・経理などを足せます" }
+          { key: "cc", label: "Cc", hint: "写し。事業部の担当者・経理などを足せます。相手先へ送るときは、設定の法務のメールの宛先も自動で Cc に入ります" }
         ]} />
       <div className="frow"><div className="flabel"><span>件名</span></div>
         <div className="fbody"><input value={subject} onChange={(e) => setSubject(e.target.value)} /></div></div>

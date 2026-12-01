@@ -122,8 +122,6 @@ table.r7-rev td.old { color: #666; text-decoration: line-through; }
 p.section-mark span.sm-note { font-size: 8pt; font-weight: 400; letter-spacing: 0; color: #555; }
 
 /* 見出しの番号（1. 2. …）。出る節は版の種別（暫定版・補充・変更）や中身で変わるので、番号は手で振らずに数える。
-   1 ページ目から数え、別紙（明細）は 1 からに戻す。 */
-body { counter-reset: r7sec; }
-p.r7-renum { counter-set: r7sec 0; }
-p.section-mark { counter-increment: r7sec; }
-p.section-mark::before { content: counter(r7sec) ". "; }
+   1 ページ目から数え、別紙（明細）は 1 からに戻す。番号は描画のあとに文字として入れる（span.r7-no。Word に貼っても残る。
+   documents/render.ts の bakeSectionNumbers）。CSS のカウンタはやめた。 */
+p.section-mark span.r7-no { font-weight: 700; }
