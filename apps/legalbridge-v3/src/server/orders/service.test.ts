@@ -62,7 +62,7 @@ test("未発行の台帳で未定にしても延長・確定の経過は残さ�
   const issued = svc(prevOpen);
   const r2 = await issued.s.setField(1, { conditionId: 5, key: "spec", state: "open", reason: "検討中", dueOn: "2027-02-15" }, "a");
   assert.equal(r2.extended, true);
-  assert.match(r2.warning ?? "", /延長は 2 回目/, "延長は 1 回まで（D13）");
+  assert.match(r2.warning ?? "", /延ばしました（2 回目）。変更合意を書面にして受注者へ通知/, "延長は何回でもよいが、そのたびに変更合意を通知する");
   const ev = issued.db.find("INSERT INTO order_events")!;
   assert.equal(ev.params[2], "extend");
   const confirm = svc(prevOpen);

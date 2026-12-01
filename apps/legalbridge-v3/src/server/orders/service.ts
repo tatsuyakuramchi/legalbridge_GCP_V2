@@ -588,9 +588,9 @@ export class OrdersService {
                 ...(confirming ? { confirm: true } : {}) } });
     const extendedCount = Number(prev?.extended_count ?? 0) + (extending ? 1 : 0);
     return { key: input.key, conditionId, state: input.state, extended: extending, confirmed: confirming,
-             // D13：延長は 1 回まで。2 回目は法務の判断（品目を外して別に発注するか）。
-             warning: extending && extendedCount >= 2
-               ? `${def.label}の延長は ${extendedCount} 回目です。品目を外して別に発注するかを判断してください` : null };
+             // 延長は何回でもよい（2026-12-01 の決定）。そのたびに変更合意を書面にして受注者へメールで通知する。
+             warning: extending
+               ? `${def.label}の予定期日を延ばしました（${extendedCount} 回目）。変更合意を書面にして受注者へ通知してください（「いま発行すると」から補充を出すと、送付の下書きが通知に付きます）` : null };
   }
 
   /** 経過を手で入れる（提出・変更の求め・協議の申出・校了の通知・記録）。 */
@@ -899,7 +899,7 @@ export class OrdersService {
       `発注書（発注番号 ${x.order.orderNo}）で内容が定められなかった事項を補充する書面をお送りします。`, "",
       `書類番号：${x.documentNo}（第${x.revisionNo}版）`,
       ...(p?.defined.length ? ["", "■ 定めた事項", ...p.defined.map((d) => `・${d.item} の${d.label}：${d.value}`)] : []),
-      ...(p?.extended.length ? ["", "■ 定める予定期日の変更", ...p.extended.map((d) => `・${d.item} の${d.label}：${d.from} → ${d.to}`)] : []),
+      ...(p?.extended.length ? ["", "■ 定める予定期日の変更（合意）", ...p.extended.map((d) => `・${d.item} の${d.label}：${d.from} → ${d.to}${d.reason ? `（${d.reason}）` : ""}`)] : []),
       ...(p?.contacts_changed ? ["", "■ 担当者・通知先の変更（書面のとおり）"] : []),
       ...(p?.still_open.length ? ["", `なお、内容が定められない事項が ${p.still_open.length} 件あります（書面のとおり）。`] : []),
       "",

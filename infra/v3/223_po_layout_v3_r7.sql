@@ -222,7 +222,7 @@ $q$;
 </table>
 {{/if}}
 {{#if extended.length}}
-<p class="section-mark">定める予定期日の変更</p>
+<p class="section-mark">定める予定期日の変更（合意）</p>
 <table class="r7-rev" cellspacing="0" cellpadding="0">
   <tr class="cols"><th>品目</th><th>項目</th><th>定める予定期日</th><th>理由</th></tr>
   {{#each extended}}<tr><td>{{item}}</td><td>{{label}}</td><td><span class="r7-old">{{formatDate from}}</span> → {{formatDate to}}</td><td>{{reason}}</td></tr>{{/each}}

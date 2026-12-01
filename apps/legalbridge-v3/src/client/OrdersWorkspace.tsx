@@ -882,7 +882,7 @@ function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked
                   <div className="stack">
                     <input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
                     <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="理由" />
-                    {f.extendedCount >= 1 && <span className="alert">延長は 1 回までです。2 回目は品目を外して別に発注するかを判断してください。</span>}
+                    {<span className="faint" style={{ fontSize: 12 }}>延長は何回でもできます。延ばしたら、変更合意を書面（補充）にして受注者へ通知します{f.extendedCount >= 1 ? `（これまでに ${f.extendedCount} 回）` : ""}。</span>}
                     <div className="row"><span style={{ flex: 1 }} />
                       <button className="btn btn-sm" onClick={() => setActing(null)}>やめる</button>
                       <button className="btn btn-sm primary" disabled={!due || !reason.trim()} onClick={() => void setField({

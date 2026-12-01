@@ -8,7 +8,7 @@
  *   検収書     … 受領日 を基準に → 検収書（準委任は役務提供完了通知書）を作って送る
  *   変更の書面 … 変更の求めの日 を基準に → 変更の書面（費用・納期は協議中でもよい）を出す
  *   支払       … 支払期日 を基準に → 支払が立っていなければ立てる（アプリの通知だけ。メール・Slack には出さない）
- *   延長 2 回目 … 起きたときに 1 回 → 品目を外して別に発注するかの判断
+ *   延長 … 延長を記録するたびに 1 回 → 定める予定期日の変更の合意を、書面（署名なし）にして受注者へメールで通知する
  *
  * 各ルールは「基準日から何日目に知らせるか（前は −）」「その後、済むまで繰り返すか（毎日・平日）・何日目から」
  * 「最初の知らせの宛先」「繰り返しの宛先」を持つ。書面を出す（または記録する）と、そのルールの知らせは止まる。
@@ -19,7 +19,7 @@
 
 export const ORDER_ALERT_KEY = "order_alert";
 
-export type OrderAlertRule = "open_item" | "delivery" | "inspection" | "change" | "payment" | "second_extension";
+export type OrderAlertRule = "open_item" | "delivery" | "inspection" | "change" | "payment" | "extension";
 /** 誰に知らせるか。contact＝台帳の発注者の担当者、legal＝法務。 */
 export type AlertAudience = "contact" | "legal";
 export type RepeatCadence = "none" | "daily" | "weekdays";
@@ -78,10 +78,11 @@ export const ORDER_ALERT_RULES: Record<OrderAlertRule, RuleMeta> = {
     action: "支払が立っていなければ立てる（検収書から支払を立てる。取引管理の検収・支払タブ）",
     stops: "支払を立てる（取り消した支払は数えない）", appOnly: true
   },
-  second_extension: {
-    label: "延長 2 回目", base: "（起きたとき）",
-    action: "品目を外して別に発注するかを判断する（延長は 1 回までの運用）",
-    stops: "（1 回だけ知らせる）", eventOnly: true
+  // 延長は何回でもよいが、そのたびに変更合意を受注者へ通知する（2026-12-01 の決定。署名は取らず、legal@ からメールで送る）。
+  extension: {
+    label: "延長（変更合意の通知）", base: "（延長したとき）",
+    action: "定める予定期日の変更（合意）を書面にして、受注者へメールで送る（補充を発行すると送付の下書きが通知に付く）",
+    stops: "（延長 1 回ごとに 1 回知らせる）", eventOnly: true
   }
 };
 
@@ -109,7 +110,7 @@ export const DEFAULT_ORDER_ALERT: OrderAlertSettings = {
     inspection: { on: true, offsets: [0], repeat: "weekdays", repeatFrom: 7, to: ["legal"], repeatTo: ["legal", "contact"] },
     change: { on: true, offsets: [3], repeat: "weekdays", repeatFrom: 7, to: ["legal"], repeatTo: ["legal", "contact"] },
     payment: { on: true, offsets: [-7], repeat: "none", repeatFrom: 0, to: ["legal"], repeatTo: [] },
-    second_extension: { on: true, offsets: [0], repeat: "none", repeatFrom: 0, to: ["legal"], repeatTo: [] }
+    extension: { on: true, offsets: [0], repeat: "none", repeatFrom: 0, to: ["legal"], repeatTo: [] }
   },
   legalEmails: [],
   mailCc: "",

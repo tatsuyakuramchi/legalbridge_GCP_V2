@@ -12,7 +12,7 @@ import {
  *
  * 「期日が来たら、出すべき書面を出す」ための知らせ。ルールごとに基準日と、知らせる日・繰り返し・宛先を設定で変える。
  *   未確定事項（定める予定期日）→ 補充・変更の書面／納品（納期）→ 校了の通知の記録／検収書（受領日）→ 検収書・役務提供完了通知書／
- *   変更の書面（変更の求めの日）→ 変更の書面／延長 2 回目（起きたとき 1 回）→ 判断
+ *   変更の書面（変更の求めの日）→ 変更の書面／延長（延長のたびに 1 回）→ 変更合意を書面にしてメールで通知
  * 書面を出す（記録する）と対象から外れるので、知らせも止まる。
  *
  * 宛先は 台帳の発注者の担当者（contact）と 法務（legal）。届け方は アプリの通知（画面の鈴）。
@@ -116,7 +116,7 @@ export class OrderAlertJob {
 
       const targets = [
         ...await this.openItems(), ...await this.deliveries(), ...await this.inspections(), ...await this.changes(),
-        ...await this.payments(), ...await this.secondExtensions()
+        ...await this.payments(), ...await this.extensions()
       ].filter((t) => settings.rules[t.rule]?.on);
       const heads = await this.heads([...new Set(targets.map((t) => t.orderId))]);
       const weekday = isWeekday(today);
@@ -339,21 +339,23 @@ export class OrderAlertJob {
     }));
   }
 
-  /** 延長 2 回目（起きたときに 1 回）。 */
-  private async secondExtensions(): Promise<AlertTarget[]> {
+  /** 延長（延長を記録するたびに 1 回。回数を鍵に入れる）。延長は何回でもよいが、そのたびに変更合意を通知する。 */
+  private async extensions(): Promise<AlertTarget[]> {
     const r = await this.deps.database.query(
       `SELECT f.order_id, f.condition_id, f.field_key, f.due_on, f.extended_count, c.name AS item
          FROM order_fields f
          JOIN orders o ON o.id = f.order_id AND o.state IN ('drafting', 'active')
          LEFT JOIN conditions c ON c.id = f.condition_id
-        WHERE f.state = 'open' AND f.extended_count >= 2`, []);
+        WHERE f.state = 'open' AND f.extended_count >= 1`, []);
     return (r.rows as Row[]).map((x) => {
       const cid = int(x.condition_id) ?? 0;
-      const label = (lineFieldOf(String(x.field_key))?.label ?? String(x.field_key)).replace(/（.*?）$/, "");
+      const label = ((cid ? lineFieldOf(String(x.field_key))?.label : orderFieldOf(String(x.field_key))?.label) ?? String(x.field_key))
+        .replace(/（.*?）$/, "");
       return {
-        rule: "second_extension" as const, orderId: Number(x.order_id), ref: `${x.order_id}:${cid}:${x.field_key}:${x.extended_count}`, base: null,
-        what: `${x.item ? `${x.item} の` : ""}${label}`,
-        detail: `予定期日の延長が ${x.extended_count} 回目です（いまの予定期日 ${dateStr(x.due_on) ? jaDate(dateStr(x.due_on)!) : ""}）`
+        rule: "extension" as const, orderId: Number(x.order_id), ref: `${x.order_id}:${cid}:${x.field_key}:${x.extended_count}`, base: null,
+        what: `${x.item ? `${x.item} の` : cid ? "" : "発注全体の"}${label}`,
+        detail: `定める予定期日を延ばしました（${x.extended_count} 回目。いまの予定期日 ${dateStr(x.due_on) ? jaDate(dateStr(x.due_on)!) : ""}）。`
+          + "変更合意を書面（補充）にして、受注者へメールで送ってください"
       };
     });
   }
