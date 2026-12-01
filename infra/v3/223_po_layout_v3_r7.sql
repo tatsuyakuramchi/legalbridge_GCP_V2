@@ -17,7 +17,8 @@
 --   やり方は 120・137 と同じ。現行版の <head>（CSS）を残して </style> の前に
 --   CSS を足し、<body>…</body> を丸ごと置き換えた新しい版を作って
 --   current_version_id を差し替える。項目の宣言（variables）は現行版のまま。
---   適用済み（本文に data-layout="po-v3-2026-12r7" がある）なら何もしない。同じレイアウトの
+--   適用済み（本文に data-layout="po-v3-2026-12r7" がある）でも、組み直した本文が現行版と違えば新しい版として入れ直す
+--   （r7 を直したら、このファイルを流し直すだけでよい）。同じなら何もしない。同じレイアウトの
 --   古い改訂が入っていれば、223 より前の版の head を下敷きにして
 --   新しい改訂に置き換える（手で前の版に戻さなくてよい）。
 --
@@ -35,6 +36,7 @@ BEGIN;
 DO $do$
 DECLARE
   src text;
+  cur_src text;
   head text;
   new_html text;
   body_text text;
@@ -561,10 +563,8 @@ BEGIN
   IF src IS NULL THEN
     RAISE EXCEPTION 'purchase_order のひな形が見つかりません';
   END IF;
-  IF strpos(src, 'data-layout="po-v3-2026-12r7"') > 0 THEN
-    RAISE NOTICE '223: 適用済み（本文に data-layout="po-v3-2026-12r7" がある）。何もしません';
-    RETURN;
-  END IF;
+  cur_src := src;
+
   -- 同じレイアウトの古い改訂が入っていれば、223 より前の版（元の head/CSS を
   -- 持つ版）を下敷きにして置き換える。手で前の版に戻す必要はない。
   IF strpos(src, 'data-layout="po-v3') > 0 THEN
@@ -587,6 +587,10 @@ BEGIN
   END IF;
   body_text := new_body;
   new_html := replace(head, '</style>', css_add || E'\n</style>') || body_text || E'\n</html>\n';
+  IF new_html = cur_src THEN
+    RAISE NOTICE '223: 適用済み（現行版 % の本文と同じ）。何もしません', from_no;
+    RETURN;
+  END IF;
 
   SELECT COALESCE(max(version_no), 0) + 1 INTO next_no
     FROM v3.document_template_versions WHERE template_id = tpl_id;

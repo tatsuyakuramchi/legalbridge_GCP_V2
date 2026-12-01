@@ -20,6 +20,8 @@ const TARGETS = [
     body: "templates/purchase_order_r7_body.html", css: "templates/purchase_order_r7_css.txt",
     mark: 'data-layout="po-v3-2026-12r7"', family: 'data-layout="po-v3',
     out: "223_po_layout_v3_r7.sql",
+    // r7 はまだ直す（発注台帳の欄を足すなど）。目印があっても本文が違えば新しい版として入れ直す。
+    refresh: true,
     versionComment: "r7（品目 × 欄の明細・共通の条件の帯・未定の欄・通知特約・署名欄を下端に固定）",
     termsPlaceholder: null,
     requiresPartial: { key: "terms_spot_2026_r2", sql: "225_terms_spot_2026_r2.sql" },
@@ -174,7 +176,8 @@ ${t.intro}
 --   やり方は 120・137 と同じ。現行版の <head>（CSS）を残して </style> の前に
 --   CSS を足し、<body>…</body> を丸ごと置き換えた新しい版を作って
 --   current_version_id を差し替える。項目の宣言（variables）は現行版のまま。
---   適用済み（本文に ${t.mark} がある）なら何もしない。同じレイアウトの
+${t.refresh ? `--   適用済み（本文に ${t.mark} がある）でも、組み直した本文が現行版と違えば新しい版として入れ直す
+--   （r7 を直したら、このファイルを流し直すだけでよい）。同じなら何もしない。同じレイアウトの` : `--   適用済み（本文に ${t.mark} がある）なら何もしない。同じレイアウトの`}
 --   古い改訂が入っていれば、${t.no} より前の版の head を下敷きにして
 --   新しい改訂に置き換える（手で前の版に戻さなくてよい）。
 --
@@ -192,7 +195,7 @@ BEGIN;
 DO $do$
 DECLARE
   src text;
-  head text;
+${t.refresh ? "  cur_src text;\n" : ""}  head text;
   new_html text;
   body_text text;
   terms_partial text;
@@ -220,10 +223,10 @@ ${t.requiresPartial ? `  IF NOT EXISTS (SELECT 1 FROM v3.document_templates t
   IF src IS NULL THEN
     RAISE EXCEPTION '${t.key} のひな形が見つかりません';
   END IF;
-  IF strpos(src, '${t.mark}') > 0 THEN
+${t.refresh ? "  cur_src := src;\n" : `  IF strpos(src, '${t.mark}') > 0 THEN
     RAISE NOTICE '${t.no}: 適用済み（本文に ${t.mark} がある）。何もしません';
     RETURN;
-  END IF;
+  END IF;`}
   -- 同じレイアウトの古い改訂が入っていれば、${t.no} より前の版（元の head/CSS を
   -- 持つ版）を下敷きにして置き換える。手で前の版に戻す必要はない。
   IF strpos(src, '${t.family}') > 0 THEN
@@ -246,7 +249,11 @@ ${t.requiresPartial ? `  IF NOT EXISTS (SELECT 1 FROM v3.document_templates t
   END IF;
   body_text := new_body;${termsSql}
   new_html := replace(head, '</style>', css_add || E'\\n</style>') || body_text || E'\\n</html>\\n';
-
+${t.refresh ? `  IF new_html = cur_src THEN
+    RAISE NOTICE '${t.no}: 適用済み（現行版 % の本文と同じ）。何もしません', from_no;
+    RETURN;
+  END IF;
+` : ""}
   SELECT COALESCE(max(version_no), 0) + 1 INTO next_no
     FROM v3.document_template_versions WHERE template_id = tpl_id;
   INSERT INTO v3.document_template_versions (template_id, version_no, html_source, variables, comment, created_by)
