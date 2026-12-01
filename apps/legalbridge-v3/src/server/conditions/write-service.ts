@@ -176,8 +176,14 @@ export interface ServiceSetRow {
   kind: "service" | "expense" | "fee";
   /** 空なら業務名から付ける（「◯◯ 実費」）。委託料の行が複数なら必須（品目名）。 */
   name?: string | null;
-  /** subscription は定期払いの委託料（flatAmount が 1 回あたり）。 */
-  pricingModel?: "fixed" | "unit_rate" | "subscription";
+  /**
+   * subscription は定期払いの委託料（flatAmount が 1 回あたり）。
+   * revenue_rate はロイヤリティ型（レベニューシェア）の委託料：ratePct が料率。金額は実績の売上（または 基準価格 × 個数）に
+   * 料率を掛けて出るので、行に金額は持たない（event-service の revenueShareAmount）。
+   */
+  pricingModel?: "fixed" | "unit_rate" | "subscription" | "revenue_rate";
+  /** ロイヤリティ型の料率（%）。 */
+  ratePct?: number | null;
   flatAmount?: number | null;
   unitAmount?: number | null;
   quantity?: number | null;
@@ -271,6 +277,45 @@ export interface ServicePaymentInput {
   periodicFrom?: string | null;
   periodicTo?: string | null;
   everyMonths?: number | null;
+  /**
+   * 定期払いの単位（2026-12-01）。month=何か月ごと（既定）／half_year=半期（6 か月ごと）／
+   * day=日額（行の金額が 1 日あたり。月ごとの回に分け、回の額は 日額 × 暦の日数）／
+   * range=任意の区間（ranges の区間ごとに 1 回。行の金額が 1 回あたり）。
+   */
+  periodUnit?: PeriodUnit | null;
+  /** 任意の区間（periodUnit=range）。 */
+  ranges?: Array<{ from: string; to: string }> | null;
+}
+export type PeriodUnit = "month" | "half_year" | "day" | "range";
+export const PERIOD_UNITS: PeriodUnit[] = ["month", "half_year", "day", "range"];
+
+/** 暦の日数（両端を含む）。from > to なら 0。 */
+export function calendarDays(from: string, to: string): number {
+  const a = Date.parse(`${from}T00:00:00Z`), b = Date.parse(`${to}T00:00:00Z`);
+  return Number.isFinite(a) && Number.isFinite(b) && b >= a ? Math.round((b - a) / 86400000) + 1 : 0;
+}
+
+/**
+ * 定期払いの予定明細を単位ごとに組む。
+ *   month／half_year … periodicLines（every か月ごと。半期は 6）
+ *   day              … 月ごとの回に分け、回の額は 日額 × その回の暦の日数（端の月は日割り）
+ *   range            … 区間ごとに 1 回。額は行の金額そのまま
+ */
+export function periodicLinesFor(payment: ServicePaymentInput, amount: number, label: string): ScheduleLine[] {
+  const unit = payment.periodUnit ?? "month";
+  if (unit === "range") {
+    return (payment.ranges ?? []).filter((r) => calendarDays(r.from, r.to) > 0).slice(0, 120).map((r, i) => ({
+      seq: i + 1, label: `${label} ${r.from}〜${r.to}`, triggerKind: "periodic" as const, plannedAmount: amount,
+      dueOn: r.to, payOn: null, serviceFrom: r.from, serviceTo: r.to
+    }));
+  }
+  if (!payment.periodicFrom || !payment.periodicTo) return [];
+  if (unit === "day") {
+    return periodicLines(payment.periodicFrom, payment.periodicTo, 1, amount, label)
+      .map((l) => ({ ...l, plannedAmount: amount * calendarDays(String(l.serviceFrom), String(l.serviceTo)) }));
+  }
+  const every = unit === "half_year" ? 6 : Math.max(1, Math.trunc(Number(payment.everyMonths ?? 1) || 1));
+  return periodicLines(payment.periodicFrom, payment.periodicTo, every, amount, label);
 }
 export interface ServiceSetInput {
   matterId?: number | null;
@@ -898,6 +943,7 @@ export class ConditionWriteService {
         deliveryDue: row.deliveryDue ?? input.termEnd ?? null,
         currency: input.currency ?? "JPY",
         pricingModel: pricing,
+        ...(pricing === "revenue_rate" ? { ratePpm: Math.round(Number(row.ratePct ?? 0) * 10000) } : {}),
         flatAmount: row.flatAmount ?? null,
         unitAmount: row.unitAmount ?? null,
         quantity: row.quantity ?? null,
@@ -1180,16 +1226,24 @@ export class ConditionWriteService {
 
     // 定期払い：委託料の各条件に期ごとの予定明細。条件はもうあるので、別のトランザクションでよい。
     const payment = input.payment ?? null;
-    if (payment?.mode === "periodic" && payment.periodicFrom && payment.periodicTo) {
-      const every = Math.max(1, Math.trunc(Number(payment.everyMonths ?? 1) || 1));
+    if (payment?.mode === "periodic" && ((payment.periodicFrom && payment.periodicTo) || payment.periodUnit === "range")) {
       const schedules = new ConditionScheduleService(this.database);
       for (const [index, row] of rows.entries()) {
         if (row.kind !== "service") continue;
         const made = result.conditions[index];
         const amount = Number(row.flatAmount ?? (Number(row.unitAmount ?? 0) * Number(row.quantity ?? 1))) || 0;
-        const lines = periodicLines(payment.periodicFrom, payment.periodicTo, every, amount, inputs[index].name);
+        const lines = periodicLinesFor(payment, amount, inputs[index].name);
         if (!lines.length) continue;
         await schedules.replace(made.id, lines, actor);
+        // 単位は条件に持つ（紙の根拠の行「日額 × 日数」「◯〜◯ の分」がこれを読む）。列が無い（237 を流す前）なら持たない。
+        if (payment.periodUnit && payment.periodUnit !== "month") {
+          const col = await this.database.query(
+            `SELECT 1 FROM information_schema.columns
+              WHERE table_schema = current_schema() AND table_name = 'conditions' AND column_name = 'period_unit'`, []);
+          if (col.rows[0]) {
+            await this.database.query("UPDATE conditions SET period_unit = $2 WHERE id = $1", [made.id, payment.periodUnit]);
+          }
+        }
         result.scheduled += lines.length;
       }
     }

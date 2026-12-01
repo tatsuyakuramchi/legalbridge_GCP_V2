@@ -94,12 +94,23 @@ export interface RoundDraft {
   quantity: string;
   amount: string;            // 税抜。料率の回は売上（税抜）
   deductions: string;        // 料率の回の控除
+  /** 料率の回の基準価格（税抜）。入れると 売上 ＝ 基準価格 × 個数（数量）。空なら売上をそのまま入れる。 */
+  basePrice?: string;
+  /** 時間積算の回の実績時間。入れると金額は 基本＋超過−控除 で出す（画面で見せ、記録でも同じ式）。 */
+  hours?: string;
+  /** 定期払いの回の対象期間。日額の回は日数が金額を決める。 */
+  serviceFrom?: string;
+  serviceTo?: string;
+  /** 月次業務報告書の受領日（時間積算の回。役務提供完了通知書に出る）。 */
+  reportReceivedOn?: string;
   deliverable: string;
   inspectedOn: string;
   inspectorName: string;
   note: string;
 }
-export const newRoundDraft = (row: { closingOn: string | null; plannedAmount: number | null }, todayIso = today()): RoundDraft => ({
+export const newRoundDraft = (row: { closingOn: string | null; plannedAmount: number | null; serviceFrom?: string | null; serviceTo?: string | null },
+                              todayIso = today()): RoundDraft => ({
+  serviceFrom: row.serviceFrom ?? "", serviceTo: row.serviceTo ?? "", hours: "",
   occurredOn: row.closingOn ?? todayIso, quantity: "1",
   amount: row.plannedAmount != null ? String(row.plannedAmount) : "", deductions: "0",
   deliverable: "", inspectedOn: row.closingOn ?? todayIso, inspectorName: "", note: ""
@@ -113,12 +124,17 @@ export async function saveRoundEvent(
   row: { conditionId: number; scheduleId: number | null; pricingModel: string }, d: RoundDraft
 ): Promise<number> {
   if (row.pricingModel === "revenue_rate" || row.scheduleId === null) {
+    const royalty = row.pricingModel === "revenue_rate";
+    // 料率の回：基準価格を入れたら 基準価格 × 個数 が売上（サーバーが出す）。入れなければ売上をそのまま送る。
+    // 報酬の額は送らない（サーバーが（売上 − 控除）× 料率 で出す：conditions/event-service.ts の revenueShareAmount）。
+    const byUnit = royalty && Boolean(d.basePrice?.trim());
     const made = await api.post<{ id: number }>(`/conditions/${row.conditionId}/events`, {
-      eventType: row.pricingModel === "revenue_rate" ? "sales" : "delivery", occurredOn: d.occurredOn, scheduleId: row.scheduleId,
-      grossAmount: row.pricingModel === "revenue_rate" ? Math.round(asNum(d.amount)) : null,
-      deductions: row.pricingModel === "revenue_rate" ? Math.round(asNum(d.deductions)) : 0,
-      quantity: d.quantity.trim() ? asNum(d.quantity) : null,
-      amount: row.pricingModel === "revenue_rate" ? 0 : Math.round(asNum(d.amount)), note: d.note.trim() || null
+      eventType: royalty ? "sales" : "delivery", occurredOn: d.occurredOn, scheduleId: row.scheduleId,
+      grossAmount: royalty ? (byUnit ? null : Math.round(asNum(d.amount))) : null,
+      unitAmount: byUnit ? Math.round(asNum(d.basePrice ?? "")) : null,
+      deductions: royalty ? Math.round(asNum(d.deductions)) : 0,
+      quantity: royalty && !byUnit ? null : (d.quantity.trim() ? asNum(d.quantity) : null),
+      amount: royalty ? 0 : Math.round(asNum(d.amount)), note: d.note.trim() || null
     });
     return made.id;
   }
@@ -126,7 +142,11 @@ export async function saveRoundEvent(
     occurredOn: d.occurredOn, amount: d.amount.trim() ? Math.round(asNum(d.amount)) : null,
     quantity: d.quantity.trim() ? asNum(d.quantity) : null,
     deliverable: d.deliverable.trim() || null, inspectedOn: d.inspectedOn || null,
-    inspectorName: d.inspectorName.trim() || null, note: d.note.trim() || null
+    inspectorName: d.inspectorName.trim() || null, note: d.note.trim() || null,
+    // 時間積算の実績時間と、定期払いの対象期間（入れてあるときだけ。空なら予定の回から継ぐ）。
+    ...(d.hours?.trim() ? { hours: asNum(d.hours), eventType: "service_period" } : {}),
+    ...(d.reportReceivedOn ? { reportReceivedOn: d.reportReceivedOn } : {}),
+    ...(d.serviceFrom ? { serviceFrom: d.serviceFrom } : {}), ...(d.serviceTo ? { serviceTo: d.serviceTo } : {})
   });
   return made.eventId;
 }
@@ -149,7 +169,7 @@ export async function saveRoundEvent(
  *   意図どおり … 差分はあるが問題ない（理由だけ残す）
  */
 
-interface ReportImport {
+export interface ReportImport {
   report: { targetMonth: string | null; submittedOn: string | null; actualHours: number | null; overtimeHours: number | null;
             matters: Array<{ code: string | null; name: string; hours: number | null; outcome: string | null }>;
             expenses: Array<{ date: string | null; category: string | null; description: string; amount: number }> };

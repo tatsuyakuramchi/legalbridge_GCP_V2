@@ -31,6 +31,8 @@ interface Line {
   key: number;
   kind: "service" | "expense" | "fee";
   name: string; spec: string; quantity: string; unit: string; unitPrice: string;
+  /** 料率（%）。入れた委託料の行はロイヤリティ型（レベニューシェア）：金額は実績の売上に料率を掛けて出るので、単価は持たない。 */
+  ratePct: string;
   deliveryDue: string; contractForm: string; ownership: string; tax: string;
   /** 行の作品。"" は上と同じ、"none" は作品なし、ほかは作品 id。 */
   workId: string;
@@ -61,8 +63,10 @@ const text = (v: string) => { const s = String(v ?? "").trim(); return s || unde
 const yen = (n: number) => n.toLocaleString("ja-JP");
 let keySeq = 1;
 const blank = (kind: Line["kind"] = "service"): Line =>
-  ({ key: keySeq++, kind, name: "", spec: "", quantity: "1", unit: "式", unitPrice: "", deliveryDue: "", contractForm: "", ownership: "", tax: "", workId: "", partId: "" });
+  ({ key: keySeq++, kind, name: "", spec: "", quantity: "1", unit: "式", unitPrice: "", ratePct: "", deliveryDue: "", contractForm: "", ownership: "", tax: "", workId: "", partId: "" });
 const amountOf = (l: Line) => Math.round(num(l.quantity || "1") * num(l.unitPrice));
+/** 料率を入れた委託料の行（ロイヤリティ型）。 */
+const isRoyalty = (l: Line) => l.kind === "service" && num(l.ratePct) > 0;
 
 /** Excel／CSV の貼り付け。列は 品目・仕様・数量・単位・単価・納期 の順（足りなければ右が空）。 */
 function parsePaste(raw: string): Line[] {
@@ -154,6 +158,9 @@ export function ServiceLinesForm(
   const [periodFrom, setPeriodFrom] = useState("");
   const [periodTo, setPeriodTo] = useState("");
   const [every, setEvery] = useState("1");
+  // 定期払いの単位（月・半期・日・任意の区間）。日は行の金額が日額、任意の区間は区間ごとに 1 回。
+  const [periodUnit, setPeriodUnit] = useState<"month" | "half_year" | "day" | "range">("month");
+  const [ranges, setRanges] = useState<Array<{ from: string; to: string }>>([{ from: "", to: "" }]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -207,9 +214,9 @@ export function ServiceLinesForm(
   }, [soloKey, feOk, provisional, soloAmount]);
 
   const ready = Boolean(partyId) && title.trim() !== "" && serviceLines.length > 0
-    && serviceLines.every((l) => l.name.trim() && num(l.unitPrice) >= 0)
+    && serviceLines.every((l) => l.name.trim() && (isRoyalty(l) || num(l.unitPrice) >= 0))
     && (!hasContractor || licMode === "none" || contractorWithoutWork.length === 0)
-    && (payMode !== "periodic" || (periodFrom && periodTo))
+    && (payMode !== "periodic" || (periodUnit === "range" ? ranges.some((r) => r.from && r.to && r.from <= r.to) : (periodFrom && periodTo)))
     && timeReady && inLieuReady;
   /** 登録ボタンが押せない理由。ボタンの横に出す。 */
   const missing = [
@@ -217,9 +224,10 @@ export function ServiceLinesForm(
     title.trim() === "" ? "件名" : null,
     serviceLines.length === 0 ? "委託料の行" : null,
     ...lines.flatMap((l, i) => l.kind !== "service" ? []
-      : [!l.name.trim() ? `${i + 1} 行目の品目名` : null, String(l.unitPrice ?? "").trim() === "" ? `${i + 1} 行目の単価` : null]),
+      : [!l.name.trim() ? `${i + 1} 行目の品目名` : null, !isRoyalty(l) && String(l.unitPrice ?? "").trim() === "" ? `${i + 1} 行目の単価（ロイヤリティ型なら料率）` : null]),
     hasContractor && licMode !== "none" && contractorWithoutWork.length > 0 ? "受注者帰属の行の作品" : null,
-    payMode === "periodic" && !(periodFrom && periodTo) ? "定期払いの期間（開始・終了）" : null,
+    payMode === "periodic" && periodUnit === "range" && !ranges.some((r) => r.from && r.to && r.from <= r.to) ? "定期払いの区間（開始・終了）" : null,
+    payMode === "periodic" && periodUnit !== "range" && !(periodFrom && periodTo) ? "定期払いの期間（開始・終了）" : null,
     timeSettled && !(num(hoursIncluded) > 0) ? "月間包括枠（時間）" : null,
     timeSettled && overageUnit.trim() === "" ? "超過単価" : null,
     ...(inLieu ? check.missing : []),
@@ -290,11 +298,13 @@ export function ServiceLinesForm(
           kind: l.kind, name: text(l.name) ?? null,
           // 定期払いの委託料は定期課金（1 回あたり＝単価×数量）。台帳でも定期と分かり、
           // 発注書では期ごとの回が 1 行にまとまる。それ以外の委託料は単価×数量。
-          pricingModel: l.kind === "service" ? (payMode === "periodic" ? "subscription" : "unit_rate") : "fixed",
-          unitAmount: l.kind === "service" ? Math.round(num(l.unitPrice)) : null,
-          quantity: l.kind === "service" ? num(l.quantity || "1") : null,
+          // 料率を入れた委託料の行はロイヤリティ型（レベニューシェア）。金額は実績の売上（または 基準価格 × 個数）× 料率。
+          pricingModel: l.kind === "service" ? (isRoyalty(l) ? "revenue_rate" : payMode === "periodic" ? "subscription" : "unit_rate") : "fixed",
+          ...(isRoyalty(l) ? { ratePct: num(l.ratePct) } : {}),
+          unitAmount: l.kind === "service" && !isRoyalty(l) ? Math.round(num(l.unitPrice)) : null,
+          quantity: l.kind === "service" && !isRoyalty(l) ? num(l.quantity || "1") : null,
           flatAmount: l.kind === "service"
-            ? (payMode === "periodic" ? Math.round(num(l.unitPrice) * num(l.quantity || "1")) : null)
+            ? (!isRoyalty(l) && payMode === "periodic" ? Math.round(num(l.unitPrice) * num(l.quantity || "1")) : null)
             : amountOf(l),
           unitLabel: l.kind === "service" ? (text(l.unit) ?? null) : null,
           spec: text(l.spec) ?? null,
@@ -312,7 +322,8 @@ export function ServiceLinesForm(
         })),
         license: hasContractor ? licensePayload(lic, { workId, termStart }) : null,
         payment: { mode: payMode, periodicFrom: text(periodFrom) ?? null, periodicTo: text(periodTo) ?? null,
-                   everyMonths: int(every) ?? 1 }
+                   everyMonths: int(every) ?? 1,
+                   ...(payMode === "periodic" ? { periodUnit, ranges: periodUnit === "range" ? ranges.filter((r) => r.from && r.to) : null } : {}) }
       });
       // 併せて作る条件書（A-080）。利用許諾条件を載せた下書きを先に起こす（発注書の特約が「その条件書に当たる」と書けるように）。
       const r: ServiceLinesCreated = { ...posted, companionDocument: null };
@@ -419,7 +430,7 @@ export function ServiceLinesForm(
               {/* 数量・単価・金額を品目のすぐ右に置く。作品・仕様の後ろに置くと、ふつうの幅では
                   単価の列が画面の外に出て、入れ忘れたまま登録ボタンが押せない理由が分からなかった。 */}
               <th style={{ width: 28 }}>#</th><th style={{ width: 56 }}>種類</th><th style={{ minWidth: 200 }}>品目（条件名）</th>
-              <th style={{ width: 70 }}>数量</th><th style={{ width: 60 }}>単位</th><th style={{ width: 120 }}>単価（税抜）</th><th style={{ width: 100 }}>金額</th>
+              <th style={{ width: 70 }}>数量</th><th style={{ width: 60 }}>単位</th><th style={{ width: 120 }}>単価（税抜）</th><th style={{ width: 100 }}>金額</th><th style={{ width: 80 }} title="入れるとロイヤリティ型（レベニューシェア）：金額は実績の売上 × 料率。単価は要りません">料率（%）</th>
               <th>作品</th><th style={{ minWidth: 260 }}>仕様・成果物</th><th style={{ width: 140 }}>納期</th><th>契約形式</th><th>帰属</th><th>税</th><th></th>
             </tr></thead>
             <tbody>
@@ -436,7 +447,8 @@ export function ServiceLinesForm(
                     <td colSpan={2} className="faint">—</td>
                     <td style={{ width: 110 }}>{cell(l, "unitPrice", { style: { textAlign: "right" }, placeholder: l.kind === "expense" ? "税込上限" : "金額" })}</td>
                   </>)}
-                  <td className="num" style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{yen(amountOf(l))}</td>
+                  <td className="num" style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{isRoyalty(l) ? <span className="faint">売上 × 料率</span> : yen(amountOf(l))}</td>
+                  <td style={{ width: 80 }}>{l.kind === "service" ? cell(l, "ratePct", { style: { textAlign: "right" }, placeholder: "—" }) : <span className="faint">—</span>}</td>
                   <td style={{ minWidth: 170 }}>
                     {l.pickingWork ? (
                       <SearchSelect value="" search={searchWorks} placeholder="作品名・コードで探す" autoFocus
@@ -570,7 +582,7 @@ export function ServiceLinesForm(
         <div className="note stack" style={{ gap: 8 }}>
           <b>支払方法</b>
           <div className="row" style={{ flexWrap: "wrap" }}>
-            {([["per_delivery", "納品ごとに検収して支払（既定）"], ["periodic", "定期払い（毎月・四半期）"], ["lump", "一括（全納品後にまとめて検収）"]] as const).map(([v, label]) => (
+            {([["per_delivery", "納品ごとに検収して支払（既定）"], ["periodic", "定期払い（月・半期・日・任意の区間）"], ["lump", "一括（全納品後にまとめて検収）"]] as const).map(([v, label]) => (
               <button key={v} className="chip" aria-pressed={payMode === v} disabled={inLieu && v === "periodic"}
                       title={inLieu && v === "periodic" ? "初版利用許諾料は受領後に 1 回で払うので定期払いにできません" : undefined}
                       onClick={() => setPayMode(v)}>{label}</button>
@@ -578,16 +590,48 @@ export function ServiceLinesForm(
           </div>
           {inLieu && <span className="faint">初版の利用許諾料を報酬として払う発注は、各行に 1 回の予定明細（納期・支払期日）が立ちます。確定額は検収のときに入れます（予定と違う額として変更履歴に残り、検収書に出ます）。</span>}
           {payMode === "periodic" && (
-            <div className="form-grid">
-              <label className="field"><span>期間 開始</span><input type="date" value={periodFrom} onChange={(e) => setPeriodFrom(e.target.value)} /></label>
-              <label className="field"><span>期間 終了</span><input type="date" value={periodTo} onChange={(e) => setPeriodTo(e.target.value)} /></label>
-              <label className="field"><span>何か月ごと</span><input value={every} onChange={(e) => setEvery(e.target.value)} />
-                <small className="faint">行の金額（単価×数量）が 1 回あたり。期ごとに予定明細が立ち、期の末日に検収・支払が起きる。
-                  発注書には全回を 1 行にまとめて出す（例：全 12 回（毎月）1 回あたり ¥35,000）。回ごとの金額を直すのは条件明細の「予定」</small></label>
+            <div className="stack" style={{ gap: 8 }}>
+              <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
+                <span className="faint">単位</span>
+                {([["month", "月（何か月ごと）"], ["half_year", "半期"], ["day", "日（日額 × 日数）"], ["range", "任意の区間"]] as const).map(([v, label]) => (
+                  <button key={v} type="button" className="chip" aria-pressed={periodUnit === v} onClick={() => setPeriodUnit(v)}>{label}</button>
+                ))}
+              </div>
+              {periodUnit !== "range" && (
+                <div className="form-grid">
+                  <label className="field"><span>期間 開始</span><input type="date" value={periodFrom} onChange={(e) => setPeriodFrom(e.target.value)} /></label>
+                  <label className="field"><span>期間 終了</span><input type="date" value={periodTo} onChange={(e) => setPeriodTo(e.target.value)} /></label>
+                  {periodUnit === "month" && (
+                    <label className="field"><span>何か月ごと</span><input value={every} onChange={(e) => setEvery(e.target.value)} /></label>
+                  )}
+                </div>
+              )}
+              {periodUnit === "range" && (
+                <div className="stack" style={{ gap: 4 }}>
+                  {ranges.map((r, i) => (
+                    <div key={i} className="row" style={{ gap: 6, alignItems: "center" }}>
+                      <span className="faint">第{i + 1}回</span>
+                      <input type="date" value={r.from} onChange={(e) => setRanges(ranges.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))} />
+                      <span>〜</span>
+                      <input type="date" value={r.to} onChange={(e) => setRanges(ranges.map((x, j) => (j === i ? { ...x, to: e.target.value } : x)))} />
+                      {ranges.length > 1 && <button type="button" className="btn btn-sm" onClick={() => setRanges(ranges.filter((_, j) => j !== i))}>外す</button>}
+                    </div>
+                  ))}
+                  <div><button type="button" className="btn btn-sm" onClick={() => setRanges([...ranges, { from: "", to: "" }])}>＋ 区間を足す</button></div>
+                </div>
+              )}
+              <small className="faint">
+                {periodUnit === "day" ? "行の金額（単価×数量）が 1 日あたり（日額）。月ごとの回に分け、回の額は 日額 × 暦の日数（端の月は日割り）。紙には「日額 ¥30,000 × 20日（期間）」と出す。"
+                  : periodUnit === "range" ? "行の金額（単価×数量）が 1 回あたり。区間ごとに予定明細が立ち、区間の終わりの日に検収・支払が起きる。紙には「定額 ¥200,000（◯〜◯ の分）」と出す。"
+                  : periodUnit === "half_year" ? "行の金額（単価×数量）が半期 1 回あたり。6 か月ごとに予定明細が立ち、期の末日に検収・支払が起きる。"
+                  : "行の金額（単価×数量）が 1 回あたり。期ごとに予定明細が立ち、期の末日に検収・支払が起きる。発注書には全回を 1 行にまとめて出す（例：全 12 回（毎月）1 回あたり ¥35,000）。"}
+                回ごとの金額を直すのは条件明細の「予定」
+              </small>
             </div>
           )}
           {payMode === "lump" && <span className="faint">発注書は行ごとに出ますが、検収は全行の納品後に 1 枚の検収書でまとめます（支払文書で選ぶ）。</span>}
-          <span className="faint">売上連動（ロイヤリティ）は委託料ではなく上の利用許諾条件に料率を持たせ、計算書で回します。</span>
+          <span className="faint">成果物が受注者に帰属する発注の売上連動（利用許諾料）は、上の利用許諾条件に料率を持たせ、計算書で回します。
+            発注者に帰属する開発などのレベニューシェアは、品目の行に料率を入れます（実績は売上の報告、紙は検収書・役務提供完了通知書）。</span>
         </div>
 
         {error && <div className="alert">{error}</div>}

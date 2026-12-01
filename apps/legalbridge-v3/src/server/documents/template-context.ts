@@ -41,6 +41,7 @@ import { contextMasterAgreement, resolveLegacyVariable } from "./legacy-variable
 import { contractRefText } from "../conditions/contracts.js";
 import { toInternationalPhone } from "../core/phone.js";
 import { isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } from "./settlement-docs.js";
+import { withCalcBasis } from "./calc-basis.js";
 import { hoursText, isTimeSettled, settleHours, timeSettlementLabel, type TimeSettlementTerms } from "../conditions/time-settlement.js";
 import { addBusinessDays } from "../core/business-days.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, taxWithRounding, type TaxRounding } from "../core/rounding.js";
@@ -285,9 +286,16 @@ function unitPriceOf(held: unknown, amount: unknown, quantity: unknown): number 
 function rewardBreakdown(condition: Ctx, event: Ctx, spec: unknown): Row {
   if (calcMethodOf(condition) !== "ROYALTY") return {};
   const note = String(event?.note ?? "").trim();
+  // 料率はその回のものが先（回ごとに違う料率を入れられる）。無ければ条件の料率。
+  const rate = event?.ratePct ?? condition?.ratePct;
+  const has = (v: unknown) => v !== null && v !== undefined && v !== "";
   return {
-    ...(condition?.ratePct === null || condition?.ratePct === undefined
-      ? {} : { rate_pct: condition.ratePct }),
+    ...(rate === null || rate === undefined ? {} : { rate_pct: rate }),
+    // 算定の基礎（基準価格 × 個数、または売上。控除）。根拠の行を数字で出す（calc-basis.ts）。
+    ...(has(event?.unitAmount) ? { royalty_base_price: event.unitAmount } : {}),
+    ...(has(event?.quantity) ? { royalty_quantity: event.quantity } : {}),
+    ...(has(event?.grossAmount) ? { royalty_gross: event.grossAmount } : {}),
+    ...(num(event?.deductions, 0) > 0 ? { royalty_deductions: event.deductions } : {}),
     ...(note && note !== String(spec ?? "").trim() ? { formula_text: note } : {})
   };
 }
@@ -482,6 +490,11 @@ export function deliveryLinesFrom(context: Ctx): Row[] {
         // 「2026/05/15〜2031/05/14」と期間で刷られ、納品日が読めなかった。
         term_start: serviceRow ? (event.serviceFrom ?? (condition.termStart && condition.termEnd ? condition.termStart : null)) : null,
         term_end: serviceRow ? (event.serviceTo ?? (condition.termStart && condition.termEnd ? condition.termEnd : null)) : null,
+        // 定期払いの単位と、その回の区間（根拠の行「日額 × 日数」「◯〜◯ の分」に出す：calc-basis.ts）。
+        // term_start は成果物の行では出さない（納品日を出す）ので、区間は別に持つ。
+        period_unit: condition.periodUnit ?? null,
+        period_from: event.serviceFrom ?? null,
+        period_to: event.serviceTo ?? null,
         delivery_date: event.occurredOn ?? null,
         inspection_date: event.inspectedOn ?? event.occurredOn ?? null,
         // 行を作ったときの実績の日付（A-119）。保存した行の日付がこれと同じなら人は触っていないので、
@@ -586,7 +599,8 @@ export function orderLinesFrom(context: Ctx): Row[] {
         amount_ex_tax: s.plannedAmount ?? 0,
         tax_category: condition.taxCategory ?? "taxable",
         calc_method: calcMethodOf(condition),
-        reward_label: rewardLabelOf(condition)
+        reward_label: rewardLabelOf(condition),
+        ...orderCalcExtras(condition, s.serviceFrom ?? null, s.serviceTo ?? null, s.plannedAmount ?? null)
       };
     }));
   }
@@ -624,8 +638,41 @@ export function orderLinesFrom(context: Ctx): Row[] {
               ? 0 : Number(c.unitAmount) * Number(c.quantity ?? 1)),
       tax_category: c.taxCategory ?? "taxable",
       calc_method: calcMethodOf(c),
-      reward_label: rewardLabelOf(c)
+      reward_label: rewardLabelOf(c),
+      // 料率（発注書の対価の計算に「料率 5%」と出す。po-sheet.ts）。
+      ...(c.ratePct === null || c.ratePct === undefined ? {} : { rate_pct: c.ratePct }),
+      ...orderCalcExtras(c, c.termStart ?? null, c.termEnd ?? null, null)
     }));
+}
+
+/** 暦の日数（両端を含む）。読めなければ 0。 */
+function calendarDaysOf(from: unknown, to: unknown): number {
+  const a = Date.parse(`${String(from ?? "").slice(0, 10)}T00:00:00Z`), b = Date.parse(`${String(to ?? "").slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(a) && Number.isFinite(b) && b >= a ? Math.round((b - a) / 86400000) + 1 : 0;
+}
+
+/**
+ * 発注書の行に足す、算定方式ごとの値（2026-12-01）。
+ *   日額の定期払い（period_unit = day）… 数量を暦の日数、単位を「日」、単価を日額にする。発注書は「1日 ¥30,000 × 20日」と
+ *     単価 × 数量 の形で出る（月額 × 回 ではない。po-sheet.ts の priceTypeOf）。金額は 日額 × 日数。
+ *   時間精算 … 月間包括枠・超過単価・控除単価（対価の計算の欄に足す）。
+ * planned は予定の回の額（日額 × 日数 になっているはず。割り切れないなら回の額を直してあるので、日額にしない）。
+ */
+function orderCalcExtras(condition: Ctx, from: unknown, to: unknown, planned: unknown): Row {
+  const out: Row = { period_unit: condition.periodUnit ?? null };
+  if (condition.periodUnit === "day") {
+    const days = calendarDaysOf(from, to);
+    const total = planned === null || planned === undefined ? null : Number(planned);
+    const daily = total !== null && days > 0 ? total / days : Number(condition.flatAmount);
+    if (days > 0 && Number.isFinite(daily) && Number.isInteger(daily) && daily > 0) {
+      Object.assign(out, { quantity: days, unit: "日", unit_price: daily, amount_ex_tax: daily * days });
+    }
+  }
+  if (isTimeSettled(condition)) {
+    Object.assign(out, { time_hours_included: condition.hoursIncluded ?? null,
+      time_overage_unit: condition.overageUnitAmount ?? null, time_shortfall_unit: condition.shortfallUnitAmount ?? null });
+  }
+  return out;
 }
 
 /**
@@ -954,9 +1001,10 @@ function inspectionBlock(context: Ctx, manual: Record<string, unknown>, taxRate:
   return {
     ...lineTotals,
     ...progress,
-    delivery_line_items: now,
+    // 行ごとの算定方式と根拠の行（calc_label・basis_text）。検収書と役務提供完了通知書が同じ欄を読む（calc-basis.ts）。
+    delivery_line_items: now.map(withCalcBasis),
     contract_form_summary: contractFormSummary,
-    items: now,
+    items: now.map(withCalcBasis),
     expenses,
     other_fees: otherFees,
     changeLogs,

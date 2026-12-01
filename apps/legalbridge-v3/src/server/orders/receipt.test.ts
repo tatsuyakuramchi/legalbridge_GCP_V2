@@ -44,7 +44,7 @@ const db = (over: Partial<Record<string, Array<Record<string, unknown>>>> = {}) 
   }
   if (t.includes("FROM condition_schedules s")) return pick("free", []);
   if (t.includes("INSERT INTO condition_schedules")) return [{ id: 55 }];
-  if (t.includes("SELECT id, status, direction, rate_ppm, currency, kind FROM conditions")) {
+  if (t.includes("SELECT id, status, direction, rate_ppm, currency, kind, pricing_model FROM conditions")) {
     return [{ id: 8, status: "active", direction: "in", rate_ppm: null, currency: "JPY", kind: "service" }];
   }
   if (t.includes("INSERT INTO condition_events")) return [{ id: 901 }];

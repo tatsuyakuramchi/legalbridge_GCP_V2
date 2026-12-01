@@ -377,11 +377,11 @@ export class ConditionEventService {
   /** 実績を 1 件足す（呼び手の取引の中で）。入金から作者ごとの報告をまとめて起こすときに使う。 */
   async addWithin(client: Queryable, conditionId: number, input: EventInput, actor: string): Promise<{ id: number }> {
     const head = await client.query(
-      "SELECT id, status, direction, rate_ppm, currency, kind FROM conditions WHERE id = $1",
+      "SELECT id, status, direction, rate_ppm, currency, kind, pricing_model FROM conditions WHERE id = $1",
       [conditionId]);
     const condition = head.rows[0] as {
       id: number; status: string; direction: string;
-      rate_ppm: number | null; currency: string; kind?: string;
+      rate_ppm: number | null; currency: string; kind?: string; pricing_model?: string | null;
     } | undefined;
     if (!condition) throw new DomainError("NOT_FOUND", `条件 ${conditionId} が見つかりません`);
     if (condition.status !== "active" && condition.status !== "draft") {
@@ -427,9 +427,12 @@ export class ConditionEventService {
     const usageType = (input.usageType ?? null) as UsageType | null;
     const unitAmount = input.unitAmount === null || input.unitAmount === undefined
       ? null : Math.round(input.unitAmount);
+    // 業務委託（委託料）のロイヤリティ型＝レベニューシェア（請負でも準委任でも）。利用形態は持たない。
+    // 売上（または 基準価格 × 個数）から控除を引いて料率を掛けた額が報酬（下で出す）。
+    const revenueShare = !usageType && condition.kind === "service" && condition.pricing_model === "revenue_rate";
     // 料率はイン条件から引く。その回だけ違う料率があれば入力が勝つ。
     const ratePpm = input.ratePpm === null || input.ratePpm === undefined
-      ? (usageType ? int(condition.rate_ppm) : null)
+      ? (usageType || revenueShare ? int(condition.rate_ppm) : null)
       : Math.round(input.ratePpm);
     if (usageType) {
       if (condition.direction !== "in") {
@@ -454,9 +457,13 @@ export class ConditionEventService {
       }, "この実績");
     }
 
-    const gross = input.grossAmount === null || input.grossAmount === undefined
-      ? null : Math.round(input.grossAmount);
     const deductions = Math.round(input.deductions ?? 0);
+    const share = revenueShare
+      ? revenueShareAmount({ unitAmount, quantity: input.quantity ?? null, grossAmount: input.grossAmount ?? null,
+                             deductions, ratePpm, amount: input.amount })
+      : null;
+    const gross = share ? share.gross
+      : input.grossAmount === null || input.grossAmount === undefined ? null : Math.round(input.grossAmount);
 
     // 利用形態のある実績は、実額を人が入れるものではない。
     // 算定の基礎（基準価格×個数／受領価格）に料率を掛けた額がそのまま
@@ -472,8 +479,8 @@ export class ConditionEventService {
           paymentStage: input.paymentStage ?? null,
           taxIncluded: input.taxIncluded ?? null
         }, "この実績") * ppmToPct(ratePpm)) / 100)
-      : Math.round(input.amount);
-    if (!usageType && gross !== null && gross - deductions !== amount) {
+      : share ? share.amount : Math.round(input.amount);
+    if (!usageType && !share && gross !== null && gross - deductions !== amount) {
       // 総額・控除・実額が合わない記録を残すと、あとで検算できない。
       throw new DomainError("VALIDATION",
         `総額 ${gross} − 控除 ${deductions} = ${gross - deductions} が実額 ${amount} と合いません`);
@@ -967,4 +974,36 @@ export class ConditionEventService {
       });
     } catch (error) { throw translate(error); }
   }
+}
+
+/**
+ * 業務委託のロイヤリティ型（レベニューシェア）の 1 回分。純粋関数（画面の試算・検収書の根拠の行と同じ式）。
+ *
+ *   売上   ＝ 入れた売上。無ければ 基準価格 × 個数（両方入れたら合っていること）
+ *   報酬   ＝（売上 − 控除）× 料率　　四捨五入（利用許諾料と同じ丸め）
+ *
+ * 報酬の額は人に入れさせない（紙の式と実績の数字が食い違う）。入れてきたら、式の結果と合っているときだけ通す。
+ */
+export function revenueShareAmount(input: {
+  unitAmount: number | null; quantity: number | null; grossAmount: number | null;
+  deductions: number; ratePpm: number | null; amount?: number | null;
+}): { gross: number; amount: number } {
+  if (input.ratePpm === null || input.ratePpm === undefined) {
+    throw new DomainError("VALIDATION", "料率がありません。条件明細に料率を入れるか、この回の料率を入れてください");
+  }
+  const byUnit = input.unitAmount !== null && input.quantity !== null
+    ? Math.round(input.unitAmount * input.quantity) : null;
+  const given = input.grossAmount === null || input.grossAmount === undefined ? null : Math.round(input.grossAmount);
+  if (given !== null && byUnit !== null && given !== byUnit) {
+    throw new DomainError("VALIDATION", `基準価格 ${input.unitAmount} × 個数 ${input.quantity} = ${byUnit} が売上 ${given} と合いません`);
+  }
+  const gross = given ?? byUnit;
+  if (gross === null) throw new DomainError("VALIDATION", "売上か、基準価格と個数を入れてください");
+  if (input.deductions < 0 || input.deductions > gross) throw new DomainError("VALIDATION", "控除は 0 以上、売上以下で入れてください");
+  const amount = roundRoyalty(((gross - input.deductions) * ppmToPct(input.ratePpm)) / 100);
+  if (input.amount && Math.round(input.amount) !== amount) {
+    throw new DomainError("VALIDATION",
+      `報酬の額 ${Math.round(input.amount)} が（売上 ${gross} − 控除 ${input.deductions}）× 料率 = ${amount} と合いません`);
+  }
+  return { gross, amount };
 }

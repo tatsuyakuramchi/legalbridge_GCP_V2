@@ -147,6 +147,9 @@ const isPeriodic = (row: Row): boolean =>
 
 function foldable(row: Row): boolean {
   if (!isPeriodic(row)) return false;
+  // 日額（日数が回ごとに違う）と任意の区間（区間が回ごとに違う）は、回ごとの根拠（日額 × 日数・◯〜◯ の分）を
+  // 紙に出すので畳まない（calc-basis.ts）。
+  if (["day", "range"].includes(text(row.period_unit))) return false;
   if (text(row.changeNote)) return false;
   const ordered = num(row.ordered_amount_ex_tax, Number.NaN);
   const actual = num(row.inspected_amount_ex_tax ?? row.amount_ex_tax, Number.NaN);

@@ -62,6 +62,12 @@ export interface CandidateRow {
 }
 
 export interface PeriodRow {
+  /** 行ごとの算定方式と、その入力に要る値（固定・定期払い・ロイヤリティ・時間積算）。 */
+  calc?: {
+    kind: "fixed" | "periodic" | "royalty" | "time";
+    ratePct: number | null; hoursIncluded: number | null;
+    overageUnitAmount: number | null; shortfallUnitAmount: number | null; periodUnit: string | null;
+  };
   scheduleId: number | null;
   conditionId: number;
   conditionNo: string | null;
@@ -189,6 +195,8 @@ const PERIOD_SELECT = `
          s.due_on, s.pay_on, s.service_from, s.service_to,
          c.id AS condition_id, c.condition_no, c.name AS condition_name,
          c.kind, c.pricing_model, c.currency, c.payment_terms, c.time_settlement, c.contract_form,
+         c.rate_ppm, c.hours_included, c.overage_unit_amount, c.shortfall_unit_amount,
+         to_jsonb(c) ->> 'period_unit' AS period_unit,
          p.id AS party_id, p.name AS party_name,
          m.id AS matter_id, m.title AS matter_title,
          e.id AS event_id, e.occurred_on AS event_on, e.amount AS event_amount,
@@ -235,6 +243,8 @@ const UNPLANNED_SELECT = `
          NULL::date AS service_from, NULL::date AS service_to,
          c.id AS condition_id, c.condition_no, c.name AS condition_name,
          c.kind, c.pricing_model, c.currency, c.payment_terms, c.time_settlement, c.contract_form,
+         c.rate_ppm, c.hours_included, c.overage_unit_amount, c.shortfall_unit_amount,
+         to_jsonb(c) ->> 'period_unit' AS period_unit,
          p.id AS party_id, p.name AS party_name,
          m.id AS matter_id, m.title AS matter_title,
          e.id AS event_id, e.occurred_on AS event_on, e.amount AS event_amount,
@@ -555,6 +565,17 @@ export function periodRow(row: any, today: string, unplanned: boolean): PeriodRo
     currency: String(row.currency ?? "JPY"),
     timeSettlement: row.time_settlement === true,
     contractForm: str(row.contract_form),
+    // 行ごとの算定方式と、その入力に要る値（実績入力＝統一フォームが算定方式ごとの欄を出す）。
+    calc: {
+      kind: row.time_settlement === true ? "time" as const
+        : row.pricing_model === "revenue_rate" ? "royalty" as const
+        : row.pricing_model === "subscription" || row.schedule_id && str(row.period_unit) ? "periodic" as const : "fixed" as const,
+      ratePct: row.rate_ppm === null || row.rate_ppm === undefined ? null : Number(row.rate_ppm) / 10000,
+      hoursIncluded: row.hours_included === null || row.hours_included === undefined ? null : Number(row.hours_included),
+      overageUnitAmount: int(row.overage_unit_amount),
+      shortfallUnitAmount: int(row.shortfall_unit_amount),
+      periodUnit: str(row.period_unit)
+    },
     party: row.party_id ? { id: Number(row.party_id), name: String(row.party_name ?? "") } : null,
     matter: row.matter_id ? { id: Number(row.matter_id), title: String(row.matter_title ?? "") } : null,
     seq: int(row.seq),
@@ -577,7 +598,8 @@ export function periodRow(row: any, today: string, unplanned: boolean): PeriodRo
     paidOn: dateStr(row.paid_on),
     paidAmount: Number(row.allocated_amount ?? 0),
     step,
-    state: stateLabel({ step, pricingModel: row.pricing_model, kind, timeSettlement: row.time_settlement === true, closingOn, today }),
+    state: stateLabel({ step, pricingModel: row.pricing_model, kind, timeSettlement: row.time_settlement === true,
+                        contractForm: str(row.contract_form), closingOn, today }),
     due,
     monthKey: monthKeyOf(closingOn),
     // 浮いた実績に締め日は無い（due_on に実績日を入れてある）。実績日からの

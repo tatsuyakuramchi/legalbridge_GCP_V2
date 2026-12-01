@@ -17,6 +17,8 @@ import {
   settlementsOf, type SettledGroupRows, type SettledPaymentState, type SettledRow
 } from "./settled-batch.js";
 import { currentSequence } from "./numbering.js";
+import { SERVICE_COMPLETION_KEY } from "./settlement-docs.js";
+import { settlementTemplateOf } from "./settled-batch.js";
 
 /**
  * 決済済みの一括取込（遡及）。当て込みと実行。
@@ -36,6 +38,9 @@ import { currentSequence } from "./numbering.js";
 
 export const ORDER_TEMPLATE = "purchase_order";
 export const INSPECTION_TEMPLATE = "inspection_certificate";
+/** 決済の組のひな形：行の契約形式から（請負 → 検収書、準委任 → 役務提供完了通知書）。 */
+const templateOfPart = (g: SettledGroup, part: { lines: number[] }): string =>
+  settlementTemplateOf(g.rows.filter((r) => part.lines.includes(r.line)).map((r) => (r.item.payment_terms as string | null) ?? null));
 /** 束の記録に残す種別。発注書の一括作成（purchase_order）と区別する。 */
 export const SETTLED_BATCH_KEY = "settled_import";
 
@@ -320,10 +325,13 @@ export class SettledBatchService {
   private async peekNumbers(groups: SettledGroup[]): Promise<SettledNumberPeek[]> {
     if (!groups.length) return [];
     const out: SettledNumberPeek[] = [];
-    // 発注書は束に1枚、検収書は決済の組ごとに1枚。
+    // 発注書は束に1枚、検収書（請負）・役務提供完了通知書（準委任）は決済の組ごとに1枚。
+    const partsOf = (key: string) => (g: SettledGroup) =>
+      g.settlements.filter((p) => templateOfPart(g, p) === key).map((p) => p.inspectedOn);
     for (const [templateKey, datesOf] of [
       [ORDER_TEMPLATE, (g: SettledGroup) => [g.orderedOn]],
-      [INSPECTION_TEMPLATE, (g: SettledGroup) => g.settlements.map((p) => p.inspectedOn)]
+      [INSPECTION_TEMPLATE, partsOf(INSPECTION_TEMPLATE)],
+      [SERVICE_COMPLETION_KEY, partsOf(SERVICE_COMPLETION_KEY)]
     ] as Array<[string, (g: SettledGroup) => Array<string | null>]>) {
       const prefixRow = await this.database.query(
         `SELECT t.number_prefix FROM document_templates t WHERE t.template_key = $1`, [templateKey]);
@@ -586,10 +594,11 @@ export class SettledBatchService {
     };
     for (const [index, part] of g.settlements.entries()) {
       const tag = g.settlements.length > 1 ? `（${index + 1}組目 ${part.inspectedOn ?? ""}）` : "";
-      mark(`検収書${tag}`);
+      const settleKey = templateOfPart(g, part);
+      mark(`${settleKey === SERVICE_COMPLETION_KEY ? "役務提供完了通知書" : "検収書"}${tag}`);
       const partEvents = part.lines.map((line) => byLine.get(line)!).filter((id) => id !== undefined);
       const inspectionDraft = await this.issues.createDraft({
-        templateKey: INSPECTION_TEMPLATE, conditionIds: [conditionId], matterId,
+        templateKey: settleKey, conditionIds: [conditionId], matterId,
         manualInputs: { _batchId: batchId, ...(g.specialTerms ? { SPECIAL_TERMS: g.specialTerms } : {}) }
       }, actor);
       const inspection = await this.issues.issue(inspectionDraft.id, actor,

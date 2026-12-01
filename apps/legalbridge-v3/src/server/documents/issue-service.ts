@@ -1,5 +1,5 @@
 import { swapStoreEventConditions } from "../store-events/swap.js";
-import { isRoyaltyStatementKey } from "./settlement-docs.js";
+import { contractTypeMismatch, isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } from "./settlement-docs.js";
 import { inTransaction, int, str, type Queryable, type Transactable } from "../core/db.js";
 import { applyWriteBack, type WriteBackResult } from "./write-back.js";
 import { isAutoInLieuTerms } from "../conditions/royalty-in-lieu.js";
@@ -259,6 +259,15 @@ export class DocumentIssueService {
         // 台帳が出す下書きは手入力に _orderLedger を持つ。海外向けの発注書（intl_purchase_order）は台帳の対象外なので通す。
         if (input.templateKey === "purchase_order" && !(input.manualInputs as Record<string, unknown> | undefined)?._orderLedger) {
           throw new DomainError("VALIDATION", ORDER_LEDGER_ONLY);
+        }
+        // 検収書は請負、役務提供完了通知書は準委任の条件だけ（2026-12-01 の決定）。訂正版は元の紙のひな形を引き継ぐので見ない。
+        if (!input.supersedesId && input.conditionIds.length
+            && (input.templateKey === "inspection_certificate" || input.templateKey === SERVICE_COMPLETION_KEY)) {
+          const rows = (await client.query(
+            "SELECT id, name, kind, contract_form FROM conditions WHERE id = ANY($1::bigint[])", [input.conditionIds])).rows as Array<Record<string, any>>;
+          const wrong = contractTypeMismatch(input.templateKey, rows.map((r) => ({
+            id: Number(r.id), name: r.name ?? null, kind: r.kind ?? null, contractForm: r.contract_form ?? null })));
+          if (wrong) throw new DomainError("VALIDATION", wrong);
         }
         const template = await this.repository.templateSource(client, { templateKey: input.templateKey });
         await this.assertConditionsIssuable(client, input.conditionIds);

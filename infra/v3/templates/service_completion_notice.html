@@ -66,7 +66,7 @@
   .remarks li { margin: 1px 0; }
 </style>
 </head>
-<body data-layout="scn-v1-2026-10">
+<body data-layout="scn-v1-2026-12r2">
 
 <div class="doc-head">
   <h1 class="doc-title">役務提供完了通知書</h1>
@@ -122,7 +122,7 @@
       <th style="width:34%">業務内容</th>
       <th style="width:14%">発注番号</th>
       <th style="width:15%">役務提供期間</th>
-      <th style="width:9%">実績時間</th>
+      <th style="width:9%">{{#if sc_time_settlement}}実績時間{{else}}数量{{/if}}</th>
       <th style="width:12%">単価（税抜）</th>
       <th style="width:12%">金額（税抜）</th>
     </tr>
@@ -131,7 +131,7 @@
     {{#each delivery_line_items}}
     <tr>
       <td class="center"{{#if has_spec_body}} rowspan="2"{{/if}}>{{index1 @index}}</td>
-      <td><div class="item-name">{{item_name}}</div>{{#if item_spec}}<div class="item-spec">{{item_spec}}</div>{{else}}{{#if spec_head}}<div class="item-spec">{{spec_head}}</div>{{/if}}{{/if}}</td>
+      <td><div class="item-name">{{item_name}}</div>{{#if item_spec}}<div class="item-spec">{{item_spec}}</div>{{else}}{{#if spec_head}}<div class="item-spec">{{spec_head}}</div>{{/if}}{{/if}}{{#if calc_label}}<div class="item-spec">算定: {{calc_label}}{{#if basis_text}}　{{basis_text}}{{/if}}</div>{{/if}}</td>
       <td class="center">{{#if order_no}}{{order_no}}{{else}}{{../parent_po_number}}{{/if}}</td>
       <td class="center">{{#if term_start}}{{formatDateCompact term_start}}〜{{formatDateCompact term_end}}{{else}}{{#if delivery_date}}{{formatDateCompact delivery_date}}{{else}}—{{/if}}{{/if}}</td>
       <td class="num">{{#if sc_hours_text}}{{sc_hours_text}}{{else}}{{#if quantity}}{{quantity}}{{else}}—{{/if}}{{/if}}</td>
