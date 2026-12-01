@@ -623,6 +623,9 @@ export function App() {
             onOpenDocument={openDocumentAt}
             onOpenLedger={(workId, partyId) => openAuthor({ partyId, workId })}
             onOpenRequest={(id) => { setFocus({ view: "intake", id }); setView("intake"); }}
+            // 発注書の案件管理（発注台帳）へ。
+            onOpenOrder={(id) => { setConditionId(undefined); setFocus({ view: "orders", id }); setView("orders"); }}
+            onOpenWork={(id) => openEntity("work", id)}
             // デイリータスクからの行き先は作業テーブル 1 つ（その作業の文脈で開く）。
             onGo={(ctx) => {
               setTaskCtx(ctx); setConditionId(undefined);
@@ -677,6 +680,7 @@ export function App() {
             // 案件の「作業テーブルで文書を作る」。取引の型は作業テーブルが案件の種類と条件から推す。
             onOpenTrade={(m) => startWorkbench({ kind: "matter", matterId: m.id })}
             onIssueRound={issueRound}
+            onOpenOrder={(id) => { setConditionId(undefined); setFocus({ view: "orders", id }); setView("orders"); }}
             onFixDrift={(matterId) => { setDriftMatter(matterId); setView("drift"); }} onSelectId={pickFor("matters")} />
         )}
         {view === "conditions" && (

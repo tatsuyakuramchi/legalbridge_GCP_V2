@@ -18,6 +18,7 @@ import { MatterTimeline } from "./MatterTimeline.js";
 import { UploadsPanel } from "./UploadsPanel.js";
 import { MatterIntake } from "./MatterIntake.js";
 import { MatterTasks } from "./MatterTasks.js";
+import { MatterLedgerHub } from "./LedgerHub.js";
 import { useReadOnly } from "./read-only.js";
 import { MatterDrive } from "./MatterDrive.js";
 import { MatterConditions, MatterDocuments } from "./MatterLinks.js";
@@ -84,12 +85,14 @@ const backlogIssue = (detail: MatterDetail): string | null =>
   detail.links.find((l) => l.targetType === "backlog_issue")?.targetRef ?? null;
 
 export function MattersWorkspace(
-  { onOpenCondition, initialId, onOpen, onOpenDocument, onCompose, onBulkOrders, onSettledImport, onFixDrift, onRegisterAgreement, onOpenTrade, onIssueRound, onSelectId }: {
+  { onOpenCondition, initialId, onOpen, onOpenDocument, onCompose, onBulkOrders, onSettledImport, onFixDrift, onRegisterAgreement, onOpenTrade, onIssueRound, onSelectId, onOpenOrder }: {
     onOpenCondition: (id: number) => void;
     initialId?: number;
     /** 選んだ行を親へ知らせる（URL に写す）。 */
     onSelectId?: (id: number | undefined) => void;
     onOpen?: (kind: EntityKind, id: number) => void;
+    /** 発注台帳を開く（「台帳でタスクを進める」）。 */
+    onOpenOrder?: (orderId: number) => void;
     /** 文書の画面へ移って、その文書を開く。 */
     onOpenDocument?: (documentId: number) => void;
     /** 文書の画面へ移って、この案件の条件を選んだ状態で作成に入る。 */
@@ -525,6 +528,11 @@ export function MattersWorkspace(
                           onRegisterAgreement={onRegisterAgreement && detail.counterparty
                             ? () => onRegisterAgreement(detail.counterparty!.id, detail.counterparty!.name ?? null)
                             : undefined} />
+                  {/* 台帳でタスクを進める：案件から発注台帳・作品台帳へ。 */}
+                  <MatterLedgerHub matterId={detail.id} matterTitle={detail.title} matterKind={detail.kind}
+                    works={detail.works ?? []} reloadKey={linkVersion} canWrite={!readOnly}
+                    onOpenOrder={onOpenOrder} onOpenWork={onOpen ? (id) => onOpen("work", id) : undefined}
+                    onError={setError} />
                   <dl className="dl">
                     <AxisPanel detail={detail} onChanged={relink} onError={setError} />
                     {/* 作品を複数扱う案件（ライセンスで数作品をまとめて扱う）。先頭が軸の作品。 */}

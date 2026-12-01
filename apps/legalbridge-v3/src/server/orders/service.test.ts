@@ -168,3 +168,18 @@ test("既存の発注書から台帳を起こす：発注書だけ・台帳か�
     .s.createFromDocument(12, "a"), /台帳 ARC-PO-2027-0003 を起こしています/);
   await assert.rejects(svc(doc()).s.createFromDocument(12, "a"), /生きている条件が載っていません/);
 });
+
+test("案件の発注台帳：案件で作った台帳と、案件の条件が載っている台帳。まだ台帳に載っていない条件を分ける", async () => {
+  const db = new FakeDatabase((t) => {
+    if (t.includes("FROM orders o LEFT JOIN parties")) return [{ id: 5, order_no: "ARC-PO-2026-0100", title: "背景美術", state: "active", party: "みなと工房", lines: 2, open_count: 0 }];
+    if (t.includes("FROM matter_links ml")) return [{ id: 11, used: true }, { id: 12, used: false }];
+    return undefined;
+  });
+  const r = await new OrdersService(db, {} as never).forMatter(40);
+  assert.deepEqual(r.orders, [{ id: 5, orderNo: "ARC-PO-2026-0100", title: "背景美術", state: "active", counterparty: "みなと工房", lines: 2, openCount: 0 }]);
+  assert.deepEqual([r.conditionIds, r.freeConditionIds], [[11, 12], [12]]);
+  const q = db.find("FROM orders o LEFT JOIN parties")!;
+  assert.match(q.text, /o\.state <> 'void'/);
+  assert.match(q.text, /o\.matter_id = \$1 OR EXISTS/);
+  assert.deepEqual(q.params, [40]);
+});
