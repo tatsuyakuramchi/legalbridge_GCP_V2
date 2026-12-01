@@ -320,11 +320,13 @@ export class OrdersService {
   async createFromDocument(documentId: number, actor: string): Promise<{ id: number; orderNo: string; carried: string[] }> {
     const d = await this.database.query(
       `SELECT d.id, d.document_no, d.status, d.matter_id, d.agreement_id, d.order_id, d.manual_inputs, t.template_key
-         FROM documents d JOIN document_template_versions v ON v.id = d.template_version_id
-         JOIN document_templates t ON t.id = v.template_id WHERE d.id = $1`, [documentId]);
+         FROM documents d LEFT JOIN document_template_versions v ON v.id = d.template_version_id
+         LEFT JOIN document_templates t ON t.id = v.template_id WHERE d.id = $1`, [documentId]);
     const doc = d.rows[0] as Row | undefined;
     if (!doc) throw new DomainError("NOT_FOUND", `文書 ${documentId} が見つかりません`);
-    if (String(doc.template_key) !== "purchase_order") throw new DomainError("VALIDATION", "発注書の文書から起こしてください");
+    // システムで作った発注書（ひな形 purchase_order）か、取り込んで登録した発注書（ひな形なし・文書の種類が「発注書」）。
+    const imported = !doc.template_key && str(((doc.manual_inputs ?? {}) as Record<string, unknown>).documentKind) === "発注書";
+    if (String(doc.template_key) !== "purchase_order" && !imported) throw new DomainError("VALIDATION", "発注書の文書から起こしてください");
     if (doc.order_id) throw new DomainError("VALIDATION", "この発注書はもう発注台帳から出したものです（台帳で補充・変更を出してください）");
     if (String(doc.status) === "void") throw new DomainError("VALIDATION", "無効にした発注書からは起こせません");
     const already = await this.database.query(
