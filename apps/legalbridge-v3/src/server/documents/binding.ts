@@ -110,6 +110,8 @@ export function parseVariables(raw: unknown): TemplateVariable[] {
       hidden: record.hidden === true,
       readonly: record.readonly === true,
       overridable: record.overridable === true,
+      // 名前の対応表で当てずっぽうに埋めない欄（ひな形の項目の定義に書く）。
+      noGuess: record.noGuess === true,
       showWhen: record.showWhen as ShowWhenCondition | ShowWhenCondition[] | undefined,
       required: record.required === true,
       default: record.default

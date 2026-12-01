@@ -1,8 +1,10 @@
-<!-- license_master r6 -->
+<!-- license_master r7 -->
 <!--
   ライセンス利用許諾基本契約書（license_master。ボードゲームの基本契約）。V1 から移したひな形で、本文は DB にしかなかった
   （本番の版 5 を書き出して取り込んだ）。本番へは infra/v3/223 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
   r6：頭書きの契約期間を「契約期間」「更新予告」「更新後の期間」の 3 欄に分け、第8条（第1項・第2項）を頭書きに合わせた。
+  r7：契約期間を日付（契約開始日・終了期日）、予告期間を月数で入れる形にした。文言はアプリが組む
+      （CONTRACT_TERM_TEXT・RENEWAL_NOTICE_TEXT・RENEWAL_TERM_TEXT。documents/license-master-term.ts）。
 -->
 <!DOCTYPE html>
 <html lang="ja">
@@ -319,21 +321,21 @@
           契約期間<span class="art-ref">（第8条第1項）</span>
           <span class="sub-note">本契約の有効期間</span>
         </td>
-        <td class="col-value">{{CONTRACT_TERM}}</td>
+        <td class="col-value">{{CONTRACT_TERM_TEXT}}</td>
       </tr>
       <tr>
         <td class="col-item">
           更新予告<span class="art-ref">（第8条第2項）</span>
           <span class="sub-note">書面による更新拒絶の通知の期限</span>
         </td>
-        <td class="col-value">{{RENEWAL_NOTICE}}</td>
+        <td class="col-value">{{RENEWAL_NOTICE_TEXT}}まで</td>
       </tr>
       <tr>
         <td class="col-item">
           更新後の期間<span class="art-ref">（第8条第2項）</span>
           <span class="sub-note">通知がないとき同一条件で自動更新（以後も同様）</span>
         </td>
-        <td class="col-value">{{RENEWAL_TERM}}</td>
+        <td class="col-value">{{RENEWAL_TERM_TEXT}}</td>
       </tr>
       <tr>
         <td class="col-item">
@@ -504,8 +506,8 @@
 
   <div class="article">
     <div class="article-title">第8条（契約期間）</div>
-    <div class="clause clause-content">1. 本契約の有効期間は、頭書きの「契約期間」欄に定める期間（{{CONTRACT_TERM}}）とする。</div>
-    <div class="clause clause-content">2. 頭書きの「更新予告」欄に定める期限（{{RENEWAL_NOTICE}}）までに、甲または乙いずれからも書面による更新拒絶の通知がない場合、本契約は同一条件にて頭書きの「更新後の期間」欄に定める期間（{{RENEWAL_TERM}}）自動更新されるものとし、以後も同様とする。</div>
+    <div class="clause clause-content">1. 本契約の有効期間は、{{CONTRACT_TERM_TEXT}}とする。</div>
+    <div class="clause clause-content">2. {{RENEWAL_NOTICE_TEXT}}までに、甲または乙いずれからも書面による更新拒絶の通知がない場合、本契約は同一条件にて{{RENEWAL_TERM_TEXT}}自動更新されるものとし、以後も同様とする。</div>
   </div>
 
   <div class="article">

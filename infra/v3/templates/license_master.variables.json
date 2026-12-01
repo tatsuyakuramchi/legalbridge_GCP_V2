@@ -97,28 +97,80 @@
     "helpText": "IS_INVOICE_ISSUER が true の場合に表示"
   },
   {
-    "name": "CONTRACT_TERM",
-    "label": "契約期間",
+    "name": "CONTRACT_START",
+    "type": "date",
+    "label": "契約開始日",
     "group": "IV-2. 契約期間（第8条）",
-    "default": "契約締結日から5年間",
     "required": true,
-    "helpText": "頭書きの「契約期間」と第8条第1項に出る。例：契約締結日から5年間／2027年1月1日から3年間"
+    "noGuess": true,
+    "helpText": "既定は契約の記録の開始日（無ければ契約締結日）。頭書きの「契約期間」と第8条第1項に出る"
   },
   {
-    "name": "RENEWAL_NOTICE",
-    "label": "更新予告",
+    "name": "TERM_LENGTH",
+    "type": "select",
+    "label": "期間（終了期日の計算）",
     "group": "IV-2. 契約期間（第8条）",
-    "default": "期間満了の1か月前",
+    "noGuess": true,
+    "options": [
+      "1年",
+      "2年",
+      "3年",
+      "5年",
+      "10年"
+    ],
+    "helpText": "選ぶと終了期日を契約開始日から計算する（5年なら開始日の5年後の前日）。終了期日を直接入れたときはそちらが勝つ"
+  },
+  {
+    "name": "CONTRACT_END",
+    "type": "date",
+    "label": "終了期日",
+    "group": "IV-2. 契約期間（第8条）",
     "required": true,
-    "helpText": "書面による更新拒絶の通知の期限。頭書きと第8条第2項（「…までに」）に出る。例：期間満了の3か月前"
+    "noGuess": true,
+    "helpText": "既定は契約の記録の満了日（無ければ契約開始日から5年）。決定すると契約の記録の満了日になる"
+  },
+  {
+    "name": "NOTICE_MONTHS",
+    "type": "select",
+    "label": "予告期間（期間満了の◯か月前まで）",
+    "group": "IV-2. 契約期間（第8条）",
+    "required": true,
+    "noGuess": true,
+    "options": [
+      "1か月",
+      "2か月",
+      "3か月",
+      "4か月",
+      "5か月",
+      "6か月",
+      "12か月"
+    ],
+    "helpText": "書面による更新拒絶の通知の期限（第8条第2項）。契約書には「期間満了の◯か月前まで」と出る。既定は契約の記録の予告の月数（無ければ1か月）"
   },
   {
     "name": "RENEWAL_TERM",
+    "type": "select",
     "label": "更新後の期間",
     "group": "IV-2. 契約期間（第8条）",
-    "default": "5年間",
     "required": true,
-    "helpText": "通知がないとき同一条件で自動更新する期間（以後も同様）。頭書きと第8条第2項に出る。例：1年間"
+    "noGuess": true,
+    "options": [
+      "当初と同じ期間",
+      "1年間",
+      "2年間",
+      "3年間",
+      "5年間"
+    ],
+    "helpText": "通知がないとき同一条件で自動更新する期間（以後も同様）。「当初と同じ期間」なら契約開始日〜終了期日の長さが契約書に出る"
+  },
+  {
+    "name": "TERM_SUMMARY",
+    "type": "text",
+    "label": "確認（通知期限・更新後の期間）",
+    "group": "IV-2. 契約期間（第8条）",
+    "readonly": true,
+    "noGuess": true,
+    "helpText": "入れた値から計算した通知期限と、更新したときの次の期間。契約書には出ない"
   },
   {
     "name": "HAS_REMARKS",
