@@ -433,6 +433,16 @@ SELECT * FROM (
     FROM (VALUES ('orders', false), ('order_lines', true), ('order_fields', false), ('order_events', false),
                  ('notifications', true), ('notification_reads', true), ('order_mail_candidates', false)) AS t(name, del)
   UNION ALL
+  SELECT 11, '225 約款第2版の部品（terms_spot_2026_r2）',
+         CASE WHEN EXISTS (SELECT 1 FROM v3.document_templates WHERE template_key = 'terms_spot_2026_r2' AND current_version_id IS NOT NULL)
+              THEN 'OK' ELSE '無い（225 を流す）' END
+  UNION ALL
+  SELECT 12, '223 発注書 r7（発注全体の事項・連絡の方法まで）',
+         CASE WHEN EXISTS (SELECT 1 FROM v3.document_templates t JOIN v3.document_template_versions v ON v.id = t.current_version_id
+                            WHERE t.template_key = 'purchase_order' AND strpos(v.html_source, 'data-layout="po-v3-2026-12r7"') > 0
+                              AND strpos(v.html_source, 'po7.overall') > 0 AND strpos(v.html_source, 'po7.mail_rule') > 0)
+              THEN 'OK' ELSE '古い（223 を流し直す）' END
+  UNION ALL
   SELECT 20, '想定外の権限（v3 以外・TRUNCATE・ひな形の書込・監査の書換）',
          CASE WHEN EXISTS (SELECT 1 FROM information_schema.role_table_grants
                             WHERE grantee = 'legalbridge_v3_runtime'

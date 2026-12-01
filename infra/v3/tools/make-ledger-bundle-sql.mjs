@@ -1,5 +1,7 @@
 /**
- * Cloud SQL Studio 用の一体型 SQL を作る：224・226・227・228 と、003_grants の権限の付け直し。
+ * 発注台帳まわりの一体型 SQL を 2 本作る。
+ *   229_order_ledger_bundle_studio.sql … Cloud SQL Studio 用：224・226・227・228 と、003_grants の権限の付け直し（中身を展開）
+ *   229_order_ledger_bundle.sql        … ローカル（psql・ops sql）用：225・223・224・226・227・228・003 を \ir で順に読む
  *
  * 発注台帳（226）・通知（227）・メールの提出の候補（228）・計算書の充当（224）をまとめて当て、
  * 最後に権限を付け直す（新しい表はアプリのロールから書けないので、003 を流し直す必要がある）。
@@ -18,7 +20,10 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const TARGET = "229_order_ledger_bundle_studio.sql";
+const LOCAL_TARGET = "229_order_ledger_bundle.sql";
 const PARTS = ["224_statement_fee_credit.sql", "226_order_ledger.sql", "227_notifications.sql", "228_order_mail_candidates.sql"];
+/** ローカル版で読む順。225（約款第2版の部品）は 223（発注書 r7）より先、226 は 228 より先、003 は最後。 */
+const LOCAL_PARTS = ["225_terms_spot_2026_r2.sql", "223_po_layout_v3_r7.sql", ...PARTS];
 
 /** psql のクライアント機能の行を落とす（\if … \endif の中の \echo・\quit も）。 */
 const stripMeta = (sql) => sql.split("\n").filter((l) => !/^\s*\\/.test(l)).join("\n");
@@ -84,6 +89,16 @@ SELECT * FROM (
     FROM (VALUES ('orders', false), ('order_lines', true), ('order_fields', false), ('order_events', false),
                  ('notifications', true), ('notification_reads', true), ('order_mail_candidates', false)) AS t(name, del)
   UNION ALL
+  SELECT 11, '225 約款第2版の部品（terms_spot_2026_r2）',
+         CASE WHEN EXISTS (SELECT 1 FROM v3.document_templates WHERE template_key = 'terms_spot_2026_r2' AND current_version_id IS NOT NULL)
+              THEN 'OK' ELSE '無い（225 を流す）' END
+  UNION ALL
+  SELECT 12, '223 発注書 r7（発注全体の事項・連絡の方法まで）',
+         CASE WHEN EXISTS (SELECT 1 FROM v3.document_templates t JOIN v3.document_template_versions v ON v.id = t.current_version_id
+                            WHERE t.template_key = 'purchase_order' AND strpos(v.html_source, 'data-layout="po-v3-2026-12r7"') > 0
+                              AND strpos(v.html_source, 'po7.overall') > 0 AND strpos(v.html_source, 'po7.mail_rule') > 0)
+              THEN 'OK' ELSE '古い（223 を流し直す）' END
+  UNION ALL
   SELECT 20, '想定外の権限（v3 以外・TRUNCATE・ひな形の書込・監査の書換）',
          CASE WHEN EXISTS (SELECT 1 FROM information_schema.role_table_grants
                             WHERE grantee = 'legalbridge_v3_runtime'
@@ -107,12 +122,54 @@ function build() {
   return out;
 }
 
-const out = build();
+const LOCAL_HEADER = `-- =====================================================================
+-- 発注台帳まわりの一体型 SQL（ローカル・psql 用）：225・223・224・226・227・228 ＋ 003 の権限の付け直し
+--
+--   このファイルは自動生成。直さないこと。直すのは元のファイルのほうで、そのあと
+--     node infra/v3/tools/make-ledger-bundle-sql.mjs
+--   で作り直す。元のファイルを \\ir で順に読むだけなので、中身は元のファイルと同じ。
+--
+--   読む順（どれも何度流しても同じ結果）：
+--     225 約款第2版の部品（terms_spot_2026_r2）… 223 より先
+--     223 発注書 r7（本文が現行版と違えば新しい版として入れ直す）
+--     224 計算書の充当／226 発注台帳／227 アプリの通知／228 メールの提出の候補（226 より後）
+--     003 アプリのロールの権限の付け直し（新しい表に書込、台帳から削除を外す）
+--   最後に確認の表が 1 つ出る（Cloud SQL Studio 版と同じ。11・12 はひな形）。
+--
+--   実行（003 の確認の値を付ける。付けないと何も当てずに止まる）：
+--     docker compose run --rm ops sql /v3/${LOCAL_TARGET} confirm_v3_grants=GRANT_V3_RUNTIME
+--     psql -v ON_ERROR_STOP=1 -v confirm_v3_grants=GRANT_V3_RUNTIME -f infra/v3/${LOCAL_TARGET}
+--   Cloud SQL Studio では \\ir が使えないので、229_order_ledger_bundle_studio.sql を使う。
+-- =====================================================================
+
+\\set ON_ERROR_STOP on
+\\pset pager off
+
+-- 003 の確認の値が無ければ、何も当てる前に止める（途中まで当たって権限だけ古いまま、にしない）。
+\\if :{?confirm_v3_grants}
+\\else
+  -- \\quit は終了コードを返さないので、エラーで止める（ops・CI から止まったことが分かるように）。
+  DO $stop$ BEGIN RAISE EXCEPTION '確認の値がありません。confirm_v3_grants=GRANT_V3_RUNTIME を付けて流してください（何も変えていません）'; END $stop$;
+\\endif
+`;
+
+function buildLocal() {
+  const reads = [...LOCAL_PARTS, "003_grants.sql"].map((f) => `\\echo '== ${f}'\n\\ir ${f}\n`).join("\n");
+  return LOCAL_HEADER + "\n" + reads + "\n\\echo '== 確認'" + CHECKS;
+}
+
+const outputs = [[TARGET, build()], [LOCAL_TARGET, buildLocal()]];
 if (process.argv.includes("--check")) {
-  const now = readFileSync(join(root, TARGET), "utf8");
-  if (now !== out) { console.error(`${TARGET} が元のファイルと食い違っています。node infra/v3/tools/make-ledger-bundle-sql.mjs で作り直してください`); process.exit(1); }
-  console.log(`${TARGET} は元のファイルと一致しています`);
+  let bad = false;
+  for (const [name, out] of outputs) {
+    const now = readFileSync(join(root, name), "utf8");
+    if (now !== out) { console.error(`${name} が元のファイルと食い違っています。node infra/v3/tools/make-ledger-bundle-sql.mjs で作り直してください`); bad = true; }
+    else console.log(`${name} は元のファイルと一致しています`);
+  }
+  if (bad) process.exit(1);
 } else {
-  writeFileSync(join(root, TARGET), out);
-  console.log(`infra/v3/${TARGET} を書き出しました（${out.split("\n").length} 行）`);
+  for (const [name, out] of outputs) {
+    writeFileSync(join(root, name), out);
+    console.log(`infra/v3/${name} を書き出しました（${out.split("\n").length} 行）`);
+  }
 }
