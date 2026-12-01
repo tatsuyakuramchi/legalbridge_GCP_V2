@@ -63,6 +63,9 @@ export const ROUTES = [
   ["POST", "/internal/jobs/flow-notice"],
   // 発注台帳のアラート（みなし受領を確かめてから、メールとアプリの通知で知らせる）。
   ["POST", "/internal/jobs/order-alert"],
+  // 事業部の入力ページ（発注台帳）。署名付きリンク（?t=、30 日）で守る（V3 本体で照合）。
+  ["GET", "/internal/orders"],
+  ["POST", "/internal/orders/action"],
   // CloudSign の webhook（送信・締結・却下）。CloudSign は見出しを足せないので、
   // 共有シークレットは URL の ?key= で渡す（V3 本体で照合する）。
   ["POST", "/internal/webhooks/cloudsign"],

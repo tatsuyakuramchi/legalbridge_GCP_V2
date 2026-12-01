@@ -38,6 +38,8 @@ export interface OrderAlertDeps {
   today?: () => string;
   /** メールの本文に付ける画面の URL（PUBLIC_BASE_URL）。 */
   baseUrl?: string;
+  /** 担当者宛てのメールに付ける、事業部の入力ページのリンク（orders/biz-page.ts）。 */
+  contactLink?: (orderId: number) => string | null;
 }
 
 /** 知らせる候補 1 件（その日に知らせるかはルールの設定で決める）。 */
@@ -164,8 +166,12 @@ export class OrderAlertJob {
     const appOnly = Boolean(ORDER_ALERT_RULES[t.rule].appOnly);
     if (settings.email && !appOnly) {
       const emails = [...new Set([...(toContact ? [head.contactEmail!] : []), ...(toLegal ? settings.legalEmails : [])])];
+      const link = toContact && this.deps.contactLink ? this.deps.contactLink(t.orderId) : null;
       for (const email of emails) {
-        if (await this.deps.delivery.email({ orderId: t.orderId, to: email, subject: title, body })) delivered.email += 1;
+        // 担当者（事業部）は LegalBridge に入れないので、入力ページのリンクを添える。
+        const mailBody = email === head.contactEmail && link
+          ? `${body}\n\n確定・延長・提出・校了・変更の求めは、こちらから入れられます（30 日有効）：\n${link}` : body;
+        if (await this.deps.delivery.email({ orderId: t.orderId, to: email, subject: title, body: mailBody })) delivered.email += 1;
       }
     }
     if (settings.app || appOnly) {

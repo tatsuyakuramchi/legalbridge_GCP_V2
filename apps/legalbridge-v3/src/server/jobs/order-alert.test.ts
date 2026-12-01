@@ -157,3 +157,18 @@ test("支払：支払期日の 7 日前に、支払が立っていなければ�
   assert.deepEqual(calls, ["app:legal"], "メールも Slack も有効だが、支払はアプリの通知だけ");
   assert.match(db.find("JOIN condition_schedules s ON s.id = ce.schedule_id")!.text, /p\.status <> 'canceled'/, "取り消した支払は数えない");
 });
+
+test("担当者宛てのメールには事業部の入力ページのリンクを付ける（法務宛てには付けない）", async () => {
+  const bodies: Array<{ to: string; body: string }> = [];
+  const db = new FakeDatabase((t) => {
+    if (t.includes("FROM settings WHERE key")) return [{ value: { legalEmails: ["legal@example.test"] } }];
+    if (t.includes("FROM order_fields f") && !t.includes("extended_count >= 2")) return [openRow("2027-01-05")];
+    if (t.includes("FROM orders o LEFT JOIN staff s")) return [head];
+    return undefined;
+  });
+  const job = new OrderAlertJob({ database: db, today: () => "2027-01-08", contactLink: (id) => `https://lb.example.test/internal/orders?t=o.${id}.x`,
+    delivery: { email: async ({ to, body }) => { bodies.push({ to, body }); return true; }, app: async () => true, slack: async () => true } });
+  await job.run();
+  assert.match(bodies.find((b) => b.to === "asai@example.test")!.body, /こちらから入れられます（30 日有効）：\nhttps:\/\/lb\.example\.test\/internal\/orders\?t=o\.5\.x/);
+  assert.doesNotMatch(bodies.find((b) => b.to === "legal@example.test")!.body, /internal\/orders/);
+});

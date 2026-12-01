@@ -220,6 +220,17 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
           <span className="tag">{STATE_LABEL[order.state]}</span>
           <span className="tag">{STYLE_LABEL[order.style]}</span>
           <span className="faint">{order.counterparty?.name ?? "相手先 未設定"}</span>
+          <span style={{ flex: 1 }} />
+          {/* 事業部（発注者の担当者）の入力ページ。担当者は LegalBridge に入れないので、署名付きリンク（30 日）を送る。 */}
+          {!locked && order.state === "active" && (
+            <button className="btn btn-sm" title="確定・延長・提出・校了・変更の求めを担当者が入れるページ（30 日有効）"
+              onClick={() => void run(async () => {
+                const r = await api.get<{ url: string | null; reason?: string }>(`/orders/${id}/biz-link`);
+                if (!r.url) return { warning: `リンクを作れません：${r.reason ?? ""}` };
+                try { await navigator.clipboard.writeText(r.url); } catch { /* クリップボードが使えなくても URL は出す */ }
+                return { warning: `事業部の入力ページのリンクをコピーしました（30 日有効）：${r.url}` };
+              })}>事業部の入力リンク</button>
+          )}
         </div>
       </div>
       {error && <div className="alert">{error}</div>}

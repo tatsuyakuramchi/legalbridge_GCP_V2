@@ -148,6 +148,7 @@ import { WorkbenchPlanService } from "./workbench/plan-service.js";
 import { DealsService } from "./deals/service.js";
 import { MANUAL_EVENT_TYPES, OrdersService } from "./orders/service.js";
 import { ChromiumPageFit, NoPageFit } from "./documents/page-fit.js";
+import { bizLink } from "./orders/biz-page.js";
 import { OrderAlertJob } from "./jobs/order-alert.js";
 import { NotificationService } from "./notifications/service.js";
 import { ORDER_ALERT_KEY, parseOrderAlertSettings } from "./ops/order-alert-settings.js";
@@ -559,6 +560,12 @@ export function createRoutes(database: Transactable) {
   router.post("/orders/:id/void", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const { reason } = z.object({ reason: z.string().trim().min(1).max(500) }).parse(req.body ?? {});
     res.json(await orders.voidOrder(orderId(req), reason, actor(res)));
+  }));
+  // 事業部の入力ページのリンク（発注者の担当者に送る。30 日）。
+  router.get("/orders/:id/biz-link", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const id = orderId(req);
+    await orders.get(id);
+    res.json(bizLink({ secret: config.uploadSigningSecret, publicBaseUrl: config.publicBaseUrl }, id));
   }));
   router.get("/orders/:id/outlook", asyncRoute(async (req, res) => { res.json(await orders.outlook(orderId(req))); }));
   router.post("/orders/:id/issue", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
@@ -6933,6 +6940,8 @@ function orderAlerts(database: Transactable, dispatch: ReturnType<typeof buildDi
   return new OrderAlertJob({
     database,
     baseUrl: config.publicBaseUrl,
+    // 担当者宛てのメールには、事業部の入力ページのリンクを毎回新しく付ける（期限切れの前に届き直す）。
+    contactLink: (orderId) => bizLink({ secret: config.uploadSigningSecret, publicBaseUrl: config.publicBaseUrl }, orderId).url,
     deem: (today) => orders.deemReceipts(null, "system:order-alert", today),
     delivery: {
       email: async ({ orderId, to, subject, body }) => (await dispatch.dispatch({

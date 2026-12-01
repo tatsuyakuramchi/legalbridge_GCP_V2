@@ -470,10 +470,10 @@ export class OrdersService {
     if (extending || confirming) {
       await client.query(
         `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, detail)
-         VALUES ($1, $2, $3, (now() AT TIME ZONE 'Asia/Tokyo')::date, $4, 'legal', $5::jsonb)`,
+         VALUES ($1, $2, $3, (now() AT TIME ZONE 'Asia/Tokyo')::date, $4, $6, $5::jsonb)`,
         [id, conditionId, extending ? "extend" : "confirm", actor,
          JSON.stringify(extending ? { key: input.key, from: prevDue, to: dueOn, reason }
-                                  : { key: input.key, value, basis: str(input.basis) })]);
+                                  : { key: input.key, value, basis: str(input.basis) }), input.via ?? "legal"]);
     }
     await recordAudit(client, { actor, action: "order.field", targetType: "order", targetId: id,
       detail: { conditionId, key: input.key, state: input.state, ...(extending ? { extend: { from: prevDue, to: dueOn } } : {}),
@@ -487,7 +487,7 @@ export class OrdersService {
 
   /** 経過を手で入れる（提出・変更の求め・協議の申出・校了の通知・記録）。 */
   async addEvent(id: number, input: { type: OrderEventType; conditionId?: number | null; occurredOn: string;
-                                      detail?: Record<string, unknown> }, actor: string) {
+                                      detail?: Record<string, unknown>; via?: EventVia }, actor: string) {
     if (!MANUAL_EVENT_TYPES.includes(input.type)) {
       throw new DomainError("VALIDATION", `${EVENT_LABEL[input.type] ?? input.type}は手で入れられません`);
     }
@@ -504,9 +504,9 @@ export class OrdersService {
         }
         const r = await client.query(
           `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, detail)
-           VALUES ($1, $2, $3, $4::date, $5, 'legal', $6::jsonb) RETURNING id`,
+           VALUES ($1, $2, $3, $4::date, $5, $7, $6::jsonb) RETURNING id`,
           [id, input.conditionId ?? null, input.type, input.occurredOn, actor,
-           JSON.stringify({ ...(input.detail ?? {}), ...(receipt ?? {}) })]);
+           JSON.stringify({ ...(input.detail ?? {}), ...(receipt ?? {}) }), input.via ?? "legal"]);
         await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
         const eventId = Number((r.rows[0] as Row).id);
         await recordAudit(client, { actor, action: "order.event", targetType: "order", targetId: id,
@@ -690,7 +690,7 @@ export class OrdersService {
    * 入れ、受注者の承諾の署名）。補充と変更が混ざれば変更として出す。文書の下書きを作って決定し、台帳の写しを文書に残す。
    * 決定に失敗したら下書きは捨てる。
    */
-  async issue(id: number, actor: string, change: ChangeInput = {}): Promise<IssuedDocument & { revisionNo: number; kind: string }> {
+  async issue(id: number, actor: string, change: ChangeInput = {}, via: EventVia = "legal"): Promise<IssuedDocument & { revisionNo: number; kind: string }> {
     const { order, fields, lines, cur, cls, draft, nextRevisionNo, paper } = await this.compose(id, change);
     if (order.state === "void" || order.state === "closed") throw new DomainError("CONFLICT", "この台帳は発行できません");
     const blockers = blockersOf(order.style, lines, fields);
@@ -716,10 +716,10 @@ export class OrdersService {
         await client.query("UPDATE orders SET state = 'active', updated_at = now() WHERE id = $1 AND state = 'drafting'", [id]);
         await client.query(
           `INSERT INTO order_events (order_id, event_type, occurred_on, actor_email, via, detail)
-           VALUES ($1, 'issue', (now() AT TIME ZONE 'Asia/Tokyo')::date, $2, 'legal', $3::jsonb)`,
+           VALUES ($1, 'issue', (now() AT TIME ZONE 'Asia/Tokyo')::date, $2, $4, $3::jsonb)`,
           [id, actor, JSON.stringify({ documentId: issued.id, documentNo: issued.documentNo, revisionNo: nextRevisionNo,
                                        kind: cls.kind, revisionKind, openCount: cls.openCount,
-                                       ...(paper?.kind === "change" ? { changeCategory: change.category ?? null, changeReason: change.reason ?? null } : {}) })]);
+                                       ...(paper?.kind === "change" ? { changeCategory: change.category ?? null, changeReason: change.reason ?? null } : {}) }), via]);
         await recordAudit(client, { actor, action: "order.issue", targetType: "order", targetId: id,
           detail: { documentId: issued.id, documentNo: issued.documentNo, revisionNo: nextRevisionNo, kind: cls.kind } });
       });
@@ -761,7 +761,12 @@ function normalizeValue(value: unknown): unknown {
 export interface FieldInput {
   conditionId?: number | null; key: string; state: FieldState; value?: unknown;
   reason?: string | null; dueOn?: string | null; basis?: string | null;
+  /** どこから入れたか（法務の画面・事業部の入力ページ）。経過の via に残る。 */
+  via?: EventVia;
 }
+
+/** 経過をどこから入れたか（order_events.via）。 */
+export type EventVia = "legal" | "biz_page" | "mail" | "job";
 
 /** 欄の入力の検め（DB を見ないぶん）。 */
 function checkField(input: FieldInput): void {
