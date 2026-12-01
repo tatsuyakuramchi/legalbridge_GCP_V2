@@ -94,6 +94,8 @@ export interface RoundDraft {
   quantity: string;
   amount: string;            // 税抜。料率の回は売上（税抜）
   deductions: string;        // 料率の回の控除
+  /** 料率の回の基準価格（税抜）。入れると 売上 ＝ 基準価格 × 個数（数量）。空なら売上をそのまま入れる。 */
+  basePrice?: string;
   deliverable: string;
   inspectedOn: string;
   inspectorName: string;
@@ -113,12 +115,17 @@ export async function saveRoundEvent(
   row: { conditionId: number; scheduleId: number | null; pricingModel: string }, d: RoundDraft
 ): Promise<number> {
   if (row.pricingModel === "revenue_rate" || row.scheduleId === null) {
+    const royalty = row.pricingModel === "revenue_rate";
+    // 料率の回：基準価格を入れたら 基準価格 × 個数 が売上（サーバーが出す）。入れなければ売上をそのまま送る。
+    // 報酬の額は送らない（サーバーが（売上 − 控除）× 料率 で出す：conditions/event-service.ts の revenueShareAmount）。
+    const byUnit = royalty && Boolean(d.basePrice?.trim());
     const made = await api.post<{ id: number }>(`/conditions/${row.conditionId}/events`, {
-      eventType: row.pricingModel === "revenue_rate" ? "sales" : "delivery", occurredOn: d.occurredOn, scheduleId: row.scheduleId,
-      grossAmount: row.pricingModel === "revenue_rate" ? Math.round(asNum(d.amount)) : null,
-      deductions: row.pricingModel === "revenue_rate" ? Math.round(asNum(d.deductions)) : 0,
-      quantity: d.quantity.trim() ? asNum(d.quantity) : null,
-      amount: row.pricingModel === "revenue_rate" ? 0 : Math.round(asNum(d.amount)), note: d.note.trim() || null
+      eventType: royalty ? "sales" : "delivery", occurredOn: d.occurredOn, scheduleId: row.scheduleId,
+      grossAmount: royalty ? (byUnit ? null : Math.round(asNum(d.amount))) : null,
+      unitAmount: byUnit ? Math.round(asNum(d.basePrice ?? "")) : null,
+      deductions: royalty ? Math.round(asNum(d.deductions)) : 0,
+      quantity: royalty && !byUnit ? null : (d.quantity.trim() ? asNum(d.quantity) : null),
+      amount: royalty ? 0 : Math.round(asNum(d.amount)), note: d.note.trim() || null
     });
     return made.id;
   }

@@ -34,3 +34,13 @@ test("根拠の行：ロイヤリティは報酬の名称・料率・式。時�
   assert.equal(calcBasisText({ sc_role: "overage", sc_hours_text: "6 時間", sc_unit_text: "6,000 円／h" }), "超過単価 6,000 円／h × 6 時間");
   assert.equal(calcBasisText({ sc_role: "shortfall", sc_hours_text: "3 時間", sc_unit_text: "−5,000 円／h" }), "控除単価 5,000 円／h × 3 時間");
 });
+
+test("根拠の行：ロイヤリティは 基準価格 × 個数 × 料率。基準価格が無ければ売上。控除は引いてから料率", () => {
+  const base = { calc_method: "ROYALTY", reward_label: "インセンティブ報酬", rate_pct: 5 };
+  assert.equal(calcBasisText({ ...base, royalty_base_price: 1200, royalty_quantity: 3500, royalty_gross: 4200000 }),
+    "インセンティブ報酬　基準価格 ¥1,200 × 個数 3,500 × 料率 5%");
+  assert.equal(calcBasisText({ ...base, royalty_gross: 4200000 }), "インセンティブ報酬　売上 ¥4,200,000 × 料率 5%");
+  assert.equal(calcBasisText({ ...base, royalty_gross: 4200000, royalty_deductions: 200000 }),
+    "インセンティブ報酬　（売上 ¥4,200,000 − 控除 ¥200,000）× 料率 5%");
+  assert.equal(calcBasisText({ calc_method: "ROYALTY", rate_pct: 5 }), "料率 5%", "数字が無ければ料率だけ");
+});

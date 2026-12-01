@@ -286,9 +286,16 @@ function unitPriceOf(held: unknown, amount: unknown, quantity: unknown): number 
 function rewardBreakdown(condition: Ctx, event: Ctx, spec: unknown): Row {
   if (calcMethodOf(condition) !== "ROYALTY") return {};
   const note = String(event?.note ?? "").trim();
+  // 料率はその回のものが先（回ごとに違う料率を入れられる）。無ければ条件の料率。
+  const rate = event?.ratePct ?? condition?.ratePct;
+  const has = (v: unknown) => v !== null && v !== undefined && v !== "";
   return {
-    ...(condition?.ratePct === null || condition?.ratePct === undefined
-      ? {} : { rate_pct: condition.ratePct }),
+    ...(rate === null || rate === undefined ? {} : { rate_pct: rate }),
+    // 算定の基礎（基準価格 × 個数、または売上。控除）。根拠の行を数字で出す（calc-basis.ts）。
+    ...(has(event?.unitAmount) ? { royalty_base_price: event.unitAmount } : {}),
+    ...(has(event?.quantity) ? { royalty_quantity: event.quantity } : {}),
+    ...(has(event?.grossAmount) ? { royalty_gross: event.grossAmount } : {}),
+    ...(num(event?.deductions, 0) > 0 ? { royalty_deductions: event.deductions } : {}),
     ...(note && note !== String(spec ?? "").trim() ? { formula_text: note } : {})
   };
 }

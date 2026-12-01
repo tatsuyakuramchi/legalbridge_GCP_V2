@@ -521,6 +521,7 @@ export class DocumentContextRepository {
     const r = await client.query(
       `SELECT e.id, e.condition_id, e.schedule_id, e.event_type, e.occurred_on, e.period, e.quantity,
               e.gross_amount, e.deductions, e.amount, e.note,
+              e.unit_amount AS event_unit_amount, e.rate_ppm AS event_rate_ppm,
               e.deliverable, e.inspected_on, e.inspector_dept, e.inspector_name,
               e.contract_form, e.service_from, e.service_to, e.hours, e.report_received_on,
               e.expected_amount, e.variance_note,
@@ -567,6 +568,9 @@ export class DocumentContextRepository {
         quantity: num(row.quantity),
         grossAmount: toMajor(int(row.gross_amount), currency),
         deductions: toMajor(int(row.deductions), currency),
+        // その回の基準価格と料率（ロイヤリティ型の根拠の行に出す。料率は回に無ければ条件のもの）。
+        unitAmount: toMajor(int(row.event_unit_amount), currency),
+        ratePct: row.event_rate_ppm === null || row.event_rate_ppm === undefined ? null : Number(row.event_rate_ppm) / 10000,
         amount: toMajor(int(row.amount), currency),
         amountMinor: int(row.amount) ?? 0,
         /** その回の予定額。実績と違えば「金額変更」として本文の変更履歴に出る。 */

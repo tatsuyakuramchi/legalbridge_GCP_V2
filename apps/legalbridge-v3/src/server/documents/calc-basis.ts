@@ -57,7 +57,17 @@ export function calcBasisText(line: Row, kind: CalcKind = calcKindOf(line)): str
   }
   if (kind === "royalty") {
     const rate = text(line.rate_pct);
-    return [text(line.reward_label), rate ? `料率 ${rate}%` : "", text(line.formula_text)].filter(Boolean).join("　");
+    const base = numOf(line.royalty_base_price);
+    const sold = numOf(line.royalty_quantity);
+    const gross = numOf(line.royalty_gross);
+    const less = numOf(line.royalty_deductions);
+    // 算定の基礎：基準価格 × 個数（両方あるとき）、無ければ売上。控除があれば引いてから料率を掛ける。
+    const basis = base !== null && sold !== null ? `基準価格 ${yen(base)} × 個数 ${qty(sold)}`
+      : gross !== null ? `売上 ${yen(gross)}` : "";
+    const formula = basis && rate
+      ? (less ? `（${basis} − 控除 ${yen(less)}）× 料率 ${rate}%` : `${basis} × 料率 ${rate}%`)
+      : (rate ? `料率 ${rate}%` : "");
+    return [text(line.reward_label), formula, text(line.formula_text)].filter(Boolean).join("　");
   }
   if (kind === "periodic") {
     const times = numOf(line.period_count);

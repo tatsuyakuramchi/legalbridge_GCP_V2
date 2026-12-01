@@ -99,7 +99,7 @@ export function ClosingFlow({ rows: initialRows, onOpenDocument, onRan, onDone, 
                   <table>
                     <thead><tr>
                       <th>回</th><th>予定どおり</th><th>{pending.some(isRoyalty) ? "納品日／売上の締め日" : "納品日"}</th>
-                      <th className="num">数量</th><th className="num">金額（税抜）</th><th>成果物・摘要</th><th>検収日</th><th>検収者</th><th>差異の理由・備考</th>
+                      <th className="num">{pending.some(isRoyalty) ? "数量／個数" : "数量"}</th><th className="num">金額（税抜）</th><th>成果物・摘要</th><th>検収日</th><th>検収者</th><th>差異の理由・備考</th>
                     </tr></thead>
                     <tbody>
                       {pending.map((r) => {
@@ -112,8 +112,13 @@ export function ClosingFlow({ rows: initialRows, onOpenDocument, onRan, onDone, 
                             <td><input type="date" value={d.occurredOn} disabled={d.skip} onChange={(e) => set(r.scheduleId!, { occurredOn: e.target.value })} /></td>
                             <td><input value={d.quantity} disabled={d.skip} style={{ width: 60, textAlign: "right" }} onChange={(e) => set(r.scheduleId!, { quantity: e.target.value })} /></td>
                             <td>
-                              <input value={d.amount} disabled={d.skip} style={{ width: 110, textAlign: "right" }} placeholder={roy ? "売上（税抜）" : ""}
-                                     onChange={(e) => set(r.scheduleId!, { amount: e.target.value })} />
+                              {roy && <input value={d.basePrice ?? ""} style={{ width: 110, textAlign: "right", marginBottom: 3 }} placeholder="基準価格"
+                                             title="入れると 売上 ＝ 基準価格 × 個数（数量の欄）。空なら売上をそのまま入れる"
+                                             onChange={(e) => set(r.scheduleId!, { basePrice: e.target.value })} />}
+                              {roy && d.basePrice?.trim()
+                                ? <input value={royaltyGross(d.basePrice, d.quantity)} disabled style={{ width: 110, textAlign: "right" }} title="基準価格 × 個数" />
+                                : <input value={d.amount} disabled={d.skip} style={{ width: 110, textAlign: "right" }} placeholder={roy ? "売上（税抜）" : ""}
+                                         onChange={(e) => set(r.scheduleId!, { amount: e.target.value })} />}
                               {roy && <input value={d.deductions} style={{ width: 110, textAlign: "right", marginTop: 3 }} placeholder="控除"
                                              onChange={(e) => set(r.scheduleId!, { deductions: e.target.value })} />}
                             </td>
@@ -164,4 +169,11 @@ export function ClosingFlow({ rows: initialRows, onOpenDocument, onRan, onDone, 
       </div>
     </div>
   );
+}
+
+/** 料率の回の売上の見込み（基準価格 × 個数）。記録するときの額はサーバーが出す。 */
+function royaltyGross(basePrice: string, quantity: string): string {
+  const n = (v: string) => Number(String(v ?? "").replace(/[,，¥￥\s]/g, ""));
+  const g = Math.round(n(basePrice) * n(quantity));
+  return Number.isFinite(g) ? g.toLocaleString("ja-JP") : "";
 }
