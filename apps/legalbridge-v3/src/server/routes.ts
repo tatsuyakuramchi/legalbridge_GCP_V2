@@ -526,7 +526,8 @@ export function createRoutes(database: Transactable) {
       directorRule: z.string().trim().max(2000).optional().nullable(),
       counterpartyId: z.coerce.number().int().positive().optional().nullable(),
       matterId: z.coerce.number().int().positive().optional().nullable(),
-      agreementId: z.coerce.number().int().positive().optional().nullable()
+      agreementId: z.coerce.number().int().positive().optional().nullable(),
+      kind: z.enum(["standard", "director"]).optional()
     }).parse(req.body ?? {});
     res.json(await orders.update(orderId(req), b, actor(res)));
   }));

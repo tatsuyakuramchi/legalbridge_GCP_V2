@@ -90,9 +90,9 @@ SELECT * FROM (
     FROM (VALUES ('orders', false), ('order_lines', true), ('order_fields', false), ('order_events', false),
                  ('notifications', true), ('notification_reads', true), ('order_mail_candidates', false)) AS t(name, del)
   UNION ALL
-  SELECT 10.5, '230 orders.supersedes_document_id（既存の発注書から起こした台帳）',
-         CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'v3'
-                            AND table_name = 'orders' AND column_name = 'supersedes_document_id') THEN 'OK' ELSE '無い' END
+  SELECT 10.5, '230 orders.supersedes_document_id・kind（差し替え元・外部ディレクター）',
+         CASE WHEN (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'v3'
+                     AND table_name = 'orders' AND column_name IN ('supersedes_document_id', 'kind')) = 2 THEN 'OK' ELSE '足りない' END
   UNION ALL
   SELECT 11, '225 約款第2版の部品（terms_spot_2026_r2）',
          CASE WHEN EXISTS (SELECT 1 FROM v3.document_templates WHERE template_key = 'terms_spot_2026_r2' AND current_version_id IS NOT NULL)

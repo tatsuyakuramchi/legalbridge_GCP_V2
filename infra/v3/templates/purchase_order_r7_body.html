@@ -62,7 +62,7 @@
 <!-- ===== ヘッダ ===== -->
 <table class="r7-head" cellspacing="0" cellpadding="0">
   <tr>
-    <td class="t">発注書{{#if po7.kind_label}}<span class="r7-kind">{{po7.kind_label}}</span>{{/if}}</td>
+    <td class="t">発注書{{#if po7.director}}<span class="r7-sm">（外部ディレクター業務）</span>{{/if}}{{#if po7.kind_label}}<span class="r7-kind">{{po7.kind_label}}</span>{{/if}}</td>
     <td class="m">発注番号: {{ORDER_NO}}{{#if isReissue}}{{#unless (eq showReissueBanner false)}}（元: {{BASE_DOC_NO}}）{{/unless}}{{/if}}<br>
       発注日: {{#if 発注日}}{{formatDate 発注日}}{{else}}{{#if order_date}}{{formatDate order_date}}{{else}}{{formatDate (or ORDER_DATE (concat ORDER_DATE_YEAR "-" ORDER_DATE_MONTH "-" ORDER_DATE_DAY))}}{{/if}}{{/if}}</td>
   </tr>
@@ -107,7 +107,7 @@
   </tr>
   <tr>
     <th>明細</th>
-    <td>業務 {{items_count}} 件{{#if other_fees_count}}・その他手数料 {{other_fees_count}} 件{{/if}}{{#if expenses_count}}・経費 {{expenses_count}} 件{{/if}}（次ページ）。品目ごとの契約形態・権利の帰属・対価の計算・数量・納期・仕様は明細のとおり{{#if po7.has_licenses}}（利用許諾条件は明細の下）{{/if}}</td>
+    <td>業務 {{items_count}} 件{{#if other_fees_count}}・その他手数料 {{other_fees_count}} 件{{/if}}{{#if expenses_count}}・経費 {{expenses_count}} 件{{/if}}（次ページ）。品目ごとの契約形態・権利の帰属・対価の計算・数量・納期・仕様は明細のとおり{{#if po7.has_licenses}}（利用許諾条件は明細の下）{{/if}}{{#if po7.director}}。外部ディレクターの業務の範囲と取り決めは次ページ{{/if}}</td>
   </tr>
   {{#each po7.overall}}<tr>
     <th>{{label}}</th>
@@ -247,6 +247,15 @@
   <tbody>
     {{#each po7.open_summary}}<tr><td class="l">{{items}}</td><td class="l">{{reason}}</td><td class="l">{{due}}</td></tr>{{/each}}
   </tbody>
+</table>
+{{/if}}
+
+{{#if po7.director}}
+<!-- ===== 外部ディレクターの業務（発注台帳の orders.kind = director） ===== -->
+<p class="section-mark">外部ディレクターの業務</p>
+<table class="r7-notice" cellspacing="0" cellpadding="0">
+  {{#if po7.director.scope}}<tr><th>業務の範囲</th><td style="white-space:pre-line;">{{po7.director.scope}}</td></tr>{{/if}}
+  {{#each po7.director.terms}}<tr><th>{{add @index 1}}</th><td>{{this}}</td></tr>{{/each}}
 </table>
 {{/if}}
 

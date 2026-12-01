@@ -72,6 +72,8 @@ export interface PoSheet {
   mail_rule: string;
   /** 差し替えの文（既存の発注書から起こした台帳の第 1 版だけ。無ければ空）。 */
   supersedes_text: string;
+  /** 外部ディレクターへの発注なら、業務の範囲と固定の文言。そうでなければ null。 */
+  director: { scope: string; terms: string[] } | null;
   has_open: boolean;
   /** 数量・単価が未定の品目がある（報酬に「＋ 未定分」を出す）。発注全体の未定だけなら false。 */
   has_amount_open: boolean;
@@ -337,9 +339,22 @@ export interface PoSheetOptions {
    * null なら書かない（台帳を使わない発注書）。cc が空なら件名のお願いだけ。
    */
   mailRule?: { cc: string } | null;
+  /** 外部ディレクターへの発注（発注台帳の orders.kind = director）。scope は台帳の DIRECTOR_SCOPE。 */
+  director?: { scope: string } | null;
   /** 差し替え元の発注書（既存の発注書から起こした台帳の第 1 版）。1 ページ目の頭に「これに代わる」旨を書く。 */
   supersedes?: { documentNo: string | null; issuedOn: string | null } | null;
 }
+
+/**
+ * 外部ディレクターへの発注の固定の文言（2026-12-01 の決定で r7 を流用。文言は法務が確かめる案）。
+ * フリーランス法の明示事項は r7 と同じ作り（給付の内容＝明細・報酬・支払期日・受領）で満たし、ここではディレクター特有の取り決めを書く。
+ */
+export const DIRECTOR_TERMS = [
+  "受注者は、発注者が指定する案件について、制作の進行の管理、制作者（発注者が別に発注する受注者をいう。以下同じ。）との連絡の取次ぎ、提出物の確認の補助その他上記の業務の範囲に定める業務を行います。",
+  "受注者は、発注者の代理人ではありません。発注者に代わって、契約の締結・変更、仕様の確定、校了の通知、検収その他の意思表示をする権限を有しません。これらは発注者が行います。",
+  "受注者が制作者に伝える指示は、発注者が確定したものに限ります。発注者が確定していない事項を伝えるときは、その旨を明らかにします。",
+  "受注者は、本件業務で知った制作者の情報及び成果物を、本件業務のためにのみ用います（秘密の保持は約款によります）。"
+];
 
 export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
   const revision = opts.revision && typeof opts.revision === "object" ? opts.revision : null;
@@ -497,6 +512,7 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
     })),
     open_summary: openSummary,
     overall,
+    director: opts.director ? { scope: str(opts.director.scope), terms: DIRECTOR_TERMS } : null,
     supersedes_text: opts.supersedes && str(opts.supersedes.documentNo)
       ? `本発注書は、${opts.supersedes.issuedOn ? `${dateJa(opts.supersedes.issuedOn)}付け` : ""}発注書（発注番号 ${str(opts.supersedes.documentNo)}）の内容を改めて明示し、これに代わるものです。`
       : "",

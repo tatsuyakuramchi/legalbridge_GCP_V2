@@ -1495,6 +1495,8 @@ function po7For(items: Row[], context: Ctx, manual: Record<string, unknown>, lic
     revision: manual._revision && typeof manual._revision === "object" ? manual._revision as Row : null,
     // 連絡の方法（発注台帳から出す紙だけ。CC 先は発注台帳のアラートの設定の mailCc。orders/service.ts が _orderMailCc で渡す）。
     mailRule: manual._orderLedger ? { cc: text(manual._orderMailCc) } : null,
+    // 外部ディレクターへの発注（発注台帳の orders.kind = director。orders/service.ts が _director で渡す）。
+    director: manual._director ? { scope: text(manual.DIRECTOR_SCOPE) } : null,
     // 差し替え元（既存の発注書から起こした台帳の第 1 版。orders/service.ts が _supersedes で渡す）。
     supersedes: manual._supersedes && typeof manual._supersedes === "object"
       ? { documentNo: text((manual._supersedes as Row).documentNo) || null, issuedOn: text((manual._supersedes as Row).issuedOn) || null } : null,

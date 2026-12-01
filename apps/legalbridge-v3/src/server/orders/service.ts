@@ -85,6 +85,9 @@ export interface OrderRevision {
   issuedAt: string | null;
 }
 
+/** 発注の種類（230）。 */
+export type OrderKind = "standard" | "director";
+
 export interface OrderDetail extends OrderSummary {
   agreementId: number | null;
   contactEmail: string | null;
@@ -100,6 +103,8 @@ export interface OrderDetail extends OrderSummary {
   revisionList: OrderRevision[];
   /** メールの CC から拾った提出の候補（確かめ待ち。228）。 */
   mailCandidates: MailCandidate[];
+  /** 発注の種類：standard 通常／director 外部ディレクターへの発注（230。前の環境では standard）。 */
+  kind: OrderKind;
   /** 差し替え元の発注書（既存の発注書から起こした台帳。230）。第 1 版に「改めて明示し、これに代わる」旨を書く。 */
   supersedes: { documentId: number; documentNo: string | null; issuedOn: string | null } | null;
 }
@@ -288,6 +293,7 @@ export class OrdersService {
       }),
       mailCandidates: await this.mailCandidates(id),
       supersedes: await this.supersedesOf(row.supersedes_document_id),
+      kind: row.kind === "director" ? "director" : "standard",
       revisionList: revisions.rows.map((d) => {
         const x = d as Row;
         return { documentId: Number(x.id), documentNo: str(x.document_no), revisionNo: Number(x.revision_no ?? 0),
@@ -502,7 +508,7 @@ export class OrdersService {
 
   async update(id: number, input: { title?: string; style?: OrderStyle; contactEmail?: string | null; contactStaffId?: number | null;
                                      directorRule?: string | null; counterpartyId?: number | null;
-                                     matterId?: number | null; agreementId?: number | null }, actor: string) {
+                                     matterId?: number | null; agreementId?: number | null; kind?: OrderKind }, actor: string) {
     try {
       return await inTransaction(this.database, async (client) => {
         const order = await this.lockOrder(client, id);
@@ -531,6 +537,8 @@ export class OrdersService {
            input.matterId !== undefined, input.matterId ?? null,
            input.agreementId !== undefined, input.agreementId ?? null,
            input.contactStaffId !== undefined, input.contactStaffId ?? null]);
+        // 発注の種類（230）。発行後に変えると次の版の紙の題が変わる（変更として扱われる差分は出ないので、法務が判断する）。
+        if (input.kind) await client.query("UPDATE orders SET kind = $2 WHERE id = $1", [id, input.kind]);
         if (input.matterId) await this.linkLinesToMatter(client, id);
         await recordAudit(client, { actor, action: "order.update", targetType: "order", targetId: id, detail: input });
         return { id };
@@ -849,6 +857,8 @@ export class OrdersService {
     const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs,
                                               ...(mailCc ? { _orderMailCc: mailCc } : {}),
                                               ...(orderOpen.length ? { _orderOpen: orderOpen } : {}),
+                                              // 外部ディレクターへの発注（紙の題と業務の範囲の節）。
+                                              ...(order.kind === "director" ? { _director: true } : {}),
                                               // 差し替え元（既存の発注書から起こした台帳の第 1 版だけ）。
                                               ...(order.supersedes && nextRevisionNo === 1 ? { _supersedes: order.supersedes } : {}) };
     const base: DraftInput = {
