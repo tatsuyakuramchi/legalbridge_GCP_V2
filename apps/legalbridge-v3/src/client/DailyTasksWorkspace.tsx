@@ -8,6 +8,7 @@ import { RoundPicker, roundTargets } from "./RoundPicker.js";
 import { StatusTag } from "./labels.js";
 import { SearchSelect, staffOptions, type SearchOption } from "./SearchSelect.js";
 import { DocumentImport } from "./DocumentImport.js";
+import { LedgerHub, type HubOrder } from "./LedgerHub.js";
 
 /**
  * デイリータスク。docs/v3-request-inbox.md §10（A-064）
@@ -59,6 +60,10 @@ interface Detail {
                   payOn: string | null; conditionId: number; usageType: string | null;
                   workId: number | null; workTitle: string | null; partyId: number | null; partyName: string | null }>;
   ledgers: Array<{ partyId: number; partyName: string; workId: number; workTitle: string }>;
+  /** 作業の条件が載っている発注台帳（発注書の案件管理）。 */
+  orders?: HubOrder[];
+  /** まだどの発注台帳にも載っていない条件。 */
+  freeConditionIds?: number[];
 }
 interface Staff { id: number; name: string; department?: string | null; status?: string }
 interface MatterHit { id: number; matterNo: string | null; title: string; status: string }
@@ -80,7 +85,11 @@ const searchDocuments = async (q: string): Promise<SearchOption[]> => {
 };
 
 export function DailyTasksWorkspace(
-  { initialId, onOpenMatter, onOpenDocument, onOpenLedger, onOpenRequest, onGo, onCountsChange, onSelectId }: {
+  { initialId, onOpenMatter, onOpenDocument, onOpenLedger, onOpenRequest, onGo, onCountsChange, onSelectId, onOpenOrder, onOpenWork }: {
+    /** 発注台帳を開く（発注書の案件管理）。 */
+    onOpenOrder?: (orderId: number) => void;
+    /** 作品台帳を開く。 */
+    onOpenWork?: (workId: number) => void;
     /** この作業を選んだ状態で開く。 */
     initialId?: number;
     /** 選んだ行を親へ知らせる（URL に写す）。 */
@@ -253,6 +262,15 @@ export function DailyTasksWorkspace(
                            onChanged={(msg) => reload(msg)} onError={setError}
                            onOpenDocument={onOpenDocument} onOpenLedger={onOpenLedger}
                            onOpenRequest={onOpenRequest} onGo={onGo} />
+                {(() => {
+                  const h = hubOf(detail);
+                  return (
+                    <LedgerHub orders={h.orders} works={h.works} conditionIds={h.conditionIds}
+                               defaultTitle={detail.request.title || detail.task.title} canWrite={canWrite}
+                               canCreateOrder={h.isOrder} onOpenOrder={onOpenOrder} onOpenWork={onOpenWork}
+                               onError={setError} />
+                  );
+                })()}
                 <MovePanel detail={detail} canWrite={canWrite} staff={staff}
                            onMoved={(msg, matterId) => { setLastMatter(matterId); reload(msg, false); }}
                            onError={setError} onOpenMatter={onOpenMatter} />
@@ -599,6 +617,28 @@ function TaskPanel(
       </div>
     </div>
   );
+}
+
+/**
+ * 台帳でタスクを進める（LedgerHub）に渡す形。発注の作業（業務委託の依頼・台帳がもうある・ひな形やその他で条件が繋がっている）
+ * なら発注台帳を作る口を出す。作品は繋いだ条件と回の作品（作家の名前を添える）。
+ */
+function hubOf(detail: Detail) {
+  const orders = detail.orders ?? [];
+  const conditionIds = detail.conditions.map((c) => c.id);
+  const isOrder = orders.length > 0 || detail.request.kind === "outsourcing"
+    || ((detail.task.purpose === "template" || detail.task.purpose === "other") && conditionIds.length > 0);
+  const works = new Map<number, { id: number; title: string; parties: Set<string> }>();
+  for (const c of detail.conditions) if (c.workId) works.set(c.workId, works.get(c.workId) ?? { id: c.workId, title: c.workTitle ?? `作品 #${c.workId}`, parties: new Set() });
+  for (const l of detail.ledgers) {
+    const w = works.get(l.workId) ?? { id: l.workId, title: l.workTitle || `作品 #${l.workId}`, parties: new Set<string>() };
+    if (l.partyName) w.parties.add(l.partyName);
+    works.set(l.workId, w);
+  }
+  return {
+    orders, isOrder, conditionIds: detail.freeConditionIds ?? conditionIds,
+    works: [...works.values()].map((w) => ({ id: w.id, title: w.title, note: w.parties.size ? [...w.parties].join("・") : null }))
+  };
 }
 
 /** 思ったより大きかった → 案件に移す。案件を新しく立てるか、既存の案件を選ぶ。 */

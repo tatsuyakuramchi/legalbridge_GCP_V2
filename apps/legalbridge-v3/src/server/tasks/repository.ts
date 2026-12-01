@@ -103,8 +103,37 @@ export class DailyTaskRepository {
     } catch (error) { throw translate(error); }
   }
 
+  /** 条件が載っている発注台帳（無効は除く）。226 の前の環境では空。 */
+  /** まだどの発注台帳（取り消したものを除く）にも載っていない条件。台帳を作るときはこれだけを使う。 */
+  private async freeOf(conditionIds: number[]): Promise<number[]> {
+    if (!conditionIds.length) return [];
+    const t = await this.database.query("SELECT to_regclass('v3.orders') AS t", []);
+    if (!(t.rows[0] as { t?: unknown } | undefined)?.t) return conditionIds;
+    const r = await this.database.query(
+      `SELECT l.condition_id FROM order_lines l JOIN orders o ON o.id = l.order_id
+        WHERE o.state <> 'void' AND l.condition_id = ANY($1::bigint[])`, [conditionIds]);
+    const used = new Set((r.rows as any[]).map((x) => Number(x.condition_id)));
+    return conditionIds.filter((id) => !used.has(id));
+  }
+
+  private async ordersOf(conditionIds: number[]): Promise<TaskOrder[]> {
+    if (!conditionIds.length) return [];
+    const t = await this.database.query("SELECT to_regclass('v3.orders') AS t", []);
+    if (!(t.rows[0] as { t?: unknown } | undefined)?.t) return [];
+    const r = await this.database.query(
+      `SELECT o.id, o.order_no, o.title, o.state, p.name AS party,
+              (SELECT count(*) FROM order_lines x WHERE x.order_id = o.id)::int AS lines,
+              (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open')::int AS open_count
+         FROM orders o LEFT JOIN parties p ON p.id = o.counterparty_id
+        WHERE o.state <> 'void' AND EXISTS (SELECT 1 FROM order_lines l WHERE l.order_id = o.id AND l.condition_id = ANY($1::bigint[]))
+        ORDER BY o.id`, [conditionIds]);
+    return (r.rows as any[]).map((x) => ({ id: Number(x.id), orderNo: String(x.order_no), title: String(x.title ?? ""),
+      state: String(x.state), counterparty: x.party ?? null, lines: Number(x.lines ?? 0),
+      openCount: Number(x.open_count ?? 0) }));
+  }
+
   /** 1 件。作業と、元の依頼の詳細（条件・回・文書・返信）。 */
-  async find(id: number): Promise<{ task: DailyTaskRow } & Awaited<ReturnType<IntakeRepository["find"]>>> {
+  async find(id: number): Promise<{ task: DailyTaskRow; orders: TaskOrder[]; freeConditionIds: number[] } & Awaited<ReturnType<IntakeRepository["find"]>>> {
     try {
       const r = await this.database.query(`${SELECT} AND t.id = $1`, [id]);
       const x = r.rows[0] as any;
@@ -112,10 +141,14 @@ export class DailyTaskRepository {
       const task = toDaily(x);
       const detail = await this.intake.find(task.request.id);
       task.progress = detail.request.progress ?? null;
-      return { task, ...detail };
+      const ids = detail.conditions.map((c) => c.id);
+      return { task, ...detail, orders: await this.ordersOf(ids), freeConditionIds: await this.freeOf(ids) };
     } catch (error) { throw translate(error); }
   }
 }
+
+/** 作業の条件が載っている発注台帳（発注書の案件管理。デイリータスクから開く）。 */
+export interface TaskOrder { id: number; orderNo: string; title: string; state: string; counterparty: string | null; lines: number; openCount: number }
 
 const iso = (v: unknown): string | null =>
   v === null || v === undefined ? null : v instanceof Date ? v.toISOString() : String(v);

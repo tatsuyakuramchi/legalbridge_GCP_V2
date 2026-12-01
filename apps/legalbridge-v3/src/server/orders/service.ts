@@ -361,6 +361,39 @@ export class OrdersService {
    * 相手先ごとに 1 冊、仕様が決まっている発注（fixed）として作る。未定の事項がある発注は、台帳で「仕様を固めながら進める」に変える。
    * 件名は案件の件名（無ければ最初の条件の名前）。相手先が複数なら相手先の名前を添える。
    */
+  /**
+   * 案件の発注台帳（案件で作った台帳と、案件の条件が明細に載っている台帳。取り消したものは除く）と、
+   * 台帳を作るときに使う案件の条件。案件の画面の「台帳でタスクを進める」に出す。
+   */
+  async forMatter(matterId: number): Promise<{ orders: LinkedOrder[]; conditionIds: number[]; freeConditionIds: number[] }> {
+    const r = await this.database.query(
+      `SELECT o.id, o.order_no, o.title, o.state, p.name AS party,
+              (SELECT count(*) FROM order_lines x WHERE x.order_id = o.id)::int AS lines,
+              (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open')::int AS open_count
+         FROM orders o LEFT JOIN parties p ON p.id = o.counterparty_id
+        WHERE o.state <> 'void'
+          AND (o.matter_id = $1 OR EXISTS (
+                SELECT 1 FROM order_lines l
+                  JOIN matter_links ml ON ml.target_type = 'condition' AND ml.target_ref = l.condition_id::text
+                 WHERE l.order_id = o.id AND ml.matter_id = $1))
+        ORDER BY o.id`, [matterId]);
+    const c = await this.database.query(
+      `SELECT c.id,
+              EXISTS (SELECT 1 FROM order_lines l JOIN orders o ON o.id = l.order_id
+                       WHERE l.condition_id = c.id AND o.state <> 'void') AS used
+         FROM matter_links ml
+         JOIN conditions c ON ml.target_type = 'condition' AND c.id::text = ml.target_ref
+        WHERE ml.matter_id = $1 AND c.status NOT IN ('void', 'superseded') ORDER BY c.id`, [matterId]);
+    return {
+      orders: (r.rows as Row[]).map((x) => ({ id: Number(x.id), orderNo: String(x.order_no), title: String(x.title ?? ""),
+        state: String(x.state), counterparty: (x.party as string | null) ?? null, lines: Number(x.lines ?? 0),
+        openCount: Number(x.open_count ?? 0) })),
+      conditionIds: (c.rows as Row[]).map((x) => Number(x.id)),
+      // まだどの台帳にも載っていない条件。台帳を作るときはこれだけを使う。
+      freeConditionIds: (c.rows as Row[]).filter((x) => !x.used).map((x) => Number(x.id))
+    };
+  }
+
   async createFromConditions(conditionIds: number[], matterId: number | null, actor: string):
       Promise<Array<{ id: number; orderNo: string; counterparty: string | null; conditionIds: number[] }>> {
     const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
@@ -1106,3 +1139,9 @@ function checkField(input: FieldInput): void {
 
 const tokyoToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());
 
+/** 案件・デイリータスクから見た発注台帳（台帳へ飛ぶための要約）。 */
+export interface LinkedOrder {
+  id: number; orderNo: string; title: string; state: string; counterparty: string | null; lines: number;
+  /** 未定の事項の数。 */
+  openCount?: number;
+}
