@@ -29,7 +29,12 @@ function grantsBody() {
   const start = src.indexOf("\nBEGIN;\n");
   const end = src.indexOf("\nCOMMIT;\n", start);
   if (start < 0 || end < 0) throw new Error("003_grants.sql の BEGIN … COMMIT が見つかりません");
-  return src.slice(start + 1, end + "\nCOMMIT;\n".length);
+  const body = src.slice(start + 1, end + "\nCOMMIT;\n".length);
+  // psql の変数 :"DBNAME"（いまのデータベース名）は Studio では埋まらない。current_database() で同じことをする。
+  const dbGrant = 'GRANT CONNECT ON DATABASE :"DBNAME" TO legalbridge_v3_runtime;';
+  if (!body.includes(dbGrant)) throw new Error("003_grants.sql の GRANT CONNECT の行が見つかりません（生成ツールを直してください）");
+  return body.replace(dbGrant,
+    "DO $connect$ BEGIN\n  EXECUTE format('GRANT CONNECT ON DATABASE %I TO legalbridge_v3_runtime', current_database());\nEND $connect$;");
 }
 
 const HEADER = `-- =====================================================================
@@ -95,7 +100,11 @@ function build() {
     + stripMeta(readFileSync(join(root, f), "utf8")).trim() + "\n");
   const grants = `\n-- ===================================================================== 003_grants.sql（権限を付け直す本体）\n`
     + stripMeta(grantsBody()).trim() + "\n";
-  return HEADER + parts.join("") + grants + CHECKS;
+  const out = HEADER + parts.join("") + grants + CHECKS;
+  // Studio で埋まらない psql の変数（:name・:'name'・:"name"）が残っていたら書き出さない。
+  const left = out.split("\n").filter((l) => !/^\s*--/.test(l)).find((l) => /(^|[^:]):(['"]?[A-Za-z_]\w*['"]?|\{\?)/.test(l.replace(/'[^']*'/g, "''")));
+  if (left) throw new Error(`psql の変数が残っています：${left.trim()}`);
+  return out;
 }
 
 const out = build();

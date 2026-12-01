@@ -285,7 +285,9 @@ $guard$;
 -- ---------------------------------------------------------------------
 -- 接続とスキーマ
 -- ---------------------------------------------------------------------
-GRANT CONNECT ON DATABASE :"DBNAME" TO legalbridge_v3_runtime;
+DO $connect$ BEGIN
+  EXECUTE format('GRANT CONNECT ON DATABASE %I TO legalbridge_v3_runtime', current_database());
+END $connect$;
 GRANT USAGE ON SCHEMA v3 TO legalbridge_v3_runtime;
 -- public には USAGE すら与えない。誤って旧表を読み書きする経路を作らない。
 REVOKE ALL ON SCHEMA public FROM legalbridge_v3_runtime;
