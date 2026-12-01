@@ -124,3 +124,36 @@ test("明細を足すと、台帳の案件に条件を繋ぐ（案件の工程�
   await c.s.update(1, { title: "件名" }, "legal@example.test");
   assert.equal(c.db.find("INSERT INTO matter_links"), undefined, "案件を変えないときは何もしない");
 });
+
+test("補充の書面の送付：受注者の担当者へ、CC に発注者の担当者と法務。下書きを法務の通知に付ける（送るのは法務）", async () => {
+  const mk = () => new FakeDatabase((t) => {
+    if (t.includes("FROM settings WHERE key")) return [{ value: { legalEmails: ["legal@example.test", "VENDOR@studio.example"] } }];
+    if (t.includes("INSERT INTO notifications")) return [{ id: 1 }];
+    return undefined;
+  });
+  const order = { orderNo: "ARC-PO-2027-0001", title: "SS大富豪", counterparty: { id: 4, name: "テスト社" },
+                  contactStaff: { id: 1, name: "浅井", email: "asai@example.test", department: null } };
+  const paper = { defined: [{ item: "No.1 キービジュアル", label: "仕様", value: "A4 縦", basis: "" }],
+                  extended: [{ item: "発注全体", label: "全体の校了予定", from: "2027-01-31", to: "2027-02-28", reason: "" }],
+                  still_open: [], contacts_changed: false };
+  const fields = [{ conditionId: null, key: "VENDOR_EMAIL", state: "set", value: "vendor@studio.example", reason: null, dueOn: null },
+                  { conditionId: null, key: "VENDOR_CONTACT_NAME", state: "set", value: "山田", reason: null, dueOn: null }];
+  const db = mk();
+  await (new OrdersService(db, noDocs) as any).noteSupplementMail({ orderId: 1, order, fields, paper, documentId: 77,
+    documentNo: "ARC-PO-2027-0001-v2", revisionNo: 2 });
+  const ins = db.find("INSERT INTO notifications")!;
+  const mail = JSON.parse(String(ins.params[7]));
+  assert.deepEqual(mail.to, ["vendor@studio.example"]);
+  assert.deepEqual(mail.cc, ["asai@example.test", "legal@example.test"], "受注者のアドレスは CC に重ねない");
+  assert.equal(mail.documentId, 77);
+  assert.match(mail.subject, /【補充】発注書 ARC-PO-2027-0001-v2/);
+  assert.match(mail.body, /山田 様[\s\S]*No\.1 キービジュアル の仕様：A4 縦[\s\S]*全体の校了予定：2027-01-31 → 2027-02-28[\s\S]*ご署名は不要/);
+  assert.equal(ins.params[6], "order-supplement-mail:77");
+
+  const none = mk();
+  await (new OrdersService(none, noDocs) as any).noteSupplementMail({ orderId: 1, order, fields: [], paper, documentId: 78,
+    documentNo: "ARC-PO-2027-0001-v3", revisionNo: 3 });
+  const n = none.find("INSERT INTO notifications")!;
+  assert.equal(n.params[7], null, "受注者のメールが無ければ下書きを付けない");
+  assert.match(String(n.params[4]), /受注者の担当者のメールが無い/);
+});

@@ -613,6 +613,25 @@ export function createRoutes(database: Transactable) {
       body: z.string().max(20000).optional().nullable()
     }).parse(req.body ?? {});
     res.json(await notifications.sendMail(id, actor(res), b, async (mail, who) => {
+      // 文書を付ける下書き（補充の書面）は、その文書の PDF を添付して文書の送付として送る（案件があればやり取りにも残る）。
+      if (mail.documentId) {
+        const { document, attachment } = await pdfOf(mail.documentId);
+        const out = document.matterId
+          ? (await communications.sendEmail(document.matterId, {
+              to: mail.to, cc: mail.cc, subject: mail.subject, body: mail.body, documentId: mail.documentId, attachment
+            }, who)).outcome
+          : await dispatch.dispatch({
+              channel: "gmail", targetType: "document", targetId: mail.documentId, actor: who,
+              request: { recipient: mail.to.join(", "), cc: mail.cc, subject: mail.subject, body: mail.body, attachment }
+            });
+        if (out.sent && mail.orderId) {
+          // 台帳の経過にも残す（いつ・誰に交付したか）。完了・無効の台帳では残さない。
+          await orders.addEvent(mail.orderId, { type: "note", occurredOn: tokyoToday(), via: "legal",
+            detail: { note: `${document.documentNo ?? "書面"} をメールで送付（${[...mail.to, ...mail.cc.map((c) => `CC ${c}`)].join("、")}）` } }, who)
+            .catch(() => undefined);
+        }
+        return { sent: out.sent, reason: out.sent ? null : (out.gate?.reasons ?? []).join("・") || null };
+      }
       const out = await dispatch.dispatch({
         channel: "gmail", targetType: mail.orderId ? "order" : "notification", targetId: mail.orderId ?? id, actor: who,
         request: { recipient: mail.to[0], cc: [...mail.to.slice(1), ...mail.cc], subject: mail.subject, body: mail.body }

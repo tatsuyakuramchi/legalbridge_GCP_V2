@@ -12,7 +12,11 @@ import { DomainError, translate } from "../core/errors.js";
  */
 
 /** 通知に付けるメールの下書き。 */
-export interface NotificationMail { to: string[]; cc: string[]; subject: string; body: string; orderId?: number | null }
+export interface NotificationMail {
+  to: string[]; cc: string[]; subject: string; body: string; orderId?: number | null;
+  /** 添付する文書（補充の書面など）。送るときにその文書の PDF を付ける。 */
+  documentId?: number | null;
+}
 
 export interface NotificationInput {
   audience: "user" | "legal";

@@ -10,7 +10,7 @@ import { api } from "./api.js";
 interface Item {
   id: number; kind: string; title: string; body: string;
   link: { view: string; id?: number | null } | null; createdAt: string; read: boolean;
-  mail?: { to: string[]; cc: string[]; subject: string; body: string } | null;
+  mail?: { to: string[]; cc: string[]; subject: string; body: string; documentId?: number | null } | null;
   mailSentAt?: string | null; mailSentBy?: string | null;
 }
 
@@ -51,6 +51,7 @@ function MailDraft({ n, onSent }: { n: Item; onSent: () => Promise<void> }) {
       ) : (
         <div className="stack" style={{ gap: 6, padding: 8, border: "1px solid var(--line)", borderRadius: 6, background: "var(--paper, #fff)" }}>
           <div style={{ fontSize: 11.5 }}><b>宛先</b> {who}</div>
+          {mail.documentId ? <div style={{ fontSize: 11.5 }}><b>添付</b> 発行した書面の PDF（送るときに付けます）</div> : null}
           <label className="stack" style={{ fontSize: 11.5 }}>件名
             <input value={subject} onChange={(e) => setSubject(e.target.value)} />
           </label>

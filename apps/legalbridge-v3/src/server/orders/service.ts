@@ -4,6 +4,8 @@ import { recordAudit } from "../core/audit.js";
 import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix } from "../documents/numbering.js";
 import type { DocumentIssueService, DraftInput, IssuedDocument } from "../documents/issue-service.js";
 import { ConditionEventService } from "../conditions/event-service.js";
+import { NotificationService } from "../notifications/service.js";
+import { ORDER_ALERT_KEY, readOrderAlertSettings } from "../ops/order-alert-settings.js";
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
 import { NoPageFit, pageFitMessage, type PageFit, type PageFitChecker } from "../documents/page-fit-core.js";
 import {
@@ -833,7 +835,59 @@ export class OrdersService {
           detail: { documentId: issued.id, documentNo: issued.documentNo, revisionNo: nextRevisionNo, kind: cls.kind } });
       });
     } catch (error) { throw translate(error); }
+    // 補充の書面は署名が要らないので、メールで交付する。送るメールの下書きを法務の通知に付ける（送るのは法務。§15 の 7）。
+    // 下書きを作れなくても発行は済んでいるので止めない（通知に理由を出す）。
+    if (revisionKind === "supplement") {
+      await this.noteSupplementMail({ orderId: id, order, fields, paper, documentId: issued.id,
+                                      documentNo: issued.documentNo ?? revisionDocumentNo(order.orderNo, nextRevisionNo),
+                                      revisionNo: nextRevisionNo }).catch(() => undefined);
+    }
     return { ...issued, revisionNo: nextRevisionNo, kind: cls.kind };
+  }
+
+  /**
+   * 補充の書面を送るメールの下書き（法務の通知に付ける。notifications/service.ts の sendMail で送る）。
+   * 宛先は受注者の担当者のメール（台帳の VENDOR_EMAIL）。CC は発注者の担当者と、法務のメールの宛先（発注台帳のアラートの設定）。
+   * 受注者のメールが無ければ、下書きを付けずに「メールを入れてから送ってください」と知らせる。
+   */
+  private async noteSupplementMail(x: { orderId: number; order: OrderDetail; fields: FieldRow[]; paper: RevisionPaper | null;
+                                        documentId: number; documentNo: string; revisionNo: number }) {
+    const inputs = orderInputs(x.fields);
+    const vendorEmail = typeof inputs.VENDOR_EMAIL === "string" ? inputs.VENDOR_EMAIL.trim() : "";
+    const vendorName = typeof inputs.VENDOR_CONTACT_NAME === "string" ? inputs.VENDOR_CONTACT_NAME.trim() : "";
+    const stored = await this.database.query("SELECT value FROM settings WHERE key = $1", [ORDER_ALERT_KEY]);
+    const legal = readOrderAlertSettings((stored.rows[0] as Row | undefined)?.value).legalEmails;
+    const staffEmail = x.order.contactStaff?.email?.trim() || null;
+    const cc = [...new Set([...(staffEmail ? [staffEmail] : []), ...legal].map((e) => e.toLowerCase()))]
+      .filter((e) => e !== vendorEmail.toLowerCase());
+    const p = x.paper;
+    const subject = `【補充】発注書 ${x.documentNo} のご送付（${x.order.title}）`;
+    const body = [
+      x.order.counterparty?.name ?? "", vendorName ? `${vendorName} 様` : "ご担当者様", "",
+      "いつもお世話になっております。",
+      `発注書（発注番号 ${x.order.orderNo}）で内容が定められなかった事項を補充する書面をお送りします。`, "",
+      `書類番号：${x.documentNo}（第${x.revisionNo}版）`,
+      ...(p?.defined.length ? ["", "■ 定めた事項", ...p.defined.map((d) => `・${d.item} の${d.label}：${d.value}`)] : []),
+      ...(p?.extended.length ? ["", "■ 定める予定期日の変更", ...p.extended.map((d) => `・${d.item} の${d.label}：${d.from} → ${d.to}`)] : []),
+      ...(p?.contacts_changed ? ["", "■ 担当者・通知先の変更（書面のとおり）"] : []),
+      ...(p?.still_open.length ? ["", `なお、内容が定められない事項が ${p.still_open.length} 件あります（書面のとおり）。`] : []),
+      "",
+      "本書面は補充の明示であり、ご署名は不要です。",
+      "内容に異議があるときは、約款第3条第3項により協議を求めることができます。",
+      "", "よろしくお願いいたします。"
+    ].join("\n");
+    const mail = vendorEmail
+      ? { to: [vendorEmail], cc, subject, body, orderId: x.orderId, documentId: x.documentId } : null;
+    await new NotificationService(this.database).create({
+      audience: "legal", kind: "order_supplement_mail",
+      title: `【発注台帳】${x.documentNo} 補充の書面を受注者へ送ってください`,
+      body: vendorEmail
+        ? `補充の書面（第${x.revisionNo}版）を発行しました。下書きを確かめて送ってください（宛先 ${vendorEmail}${cc.length ? `、CC ${cc.join("、")}` : ""}）。`
+        : `補充の書面（第${x.revisionNo}版）を発行しました。台帳に受注者の担当者のメールが無いので、下書きを作れませんでした。文書の送付から送ってください。`,
+      link: { view: "orders", id: x.orderId },
+      idempotencyKey: `order-supplement-mail:${x.documentId}`,
+      mail
+    });
   }
 }
 
