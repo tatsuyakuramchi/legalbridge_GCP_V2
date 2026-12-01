@@ -1,0 +1,109 @@
+/**
+ * Cloud SQL Studio 用の一体型 SQL を作る：224・226・227・228 と、003_grants の権限の付け直し。
+ *
+ * 発注台帳（226）・通知（227）・メールの提出の候補（228）・計算書の充当（224）をまとめて当て、
+ * 最後に権限を付け直す（新しい表はアプリのロールから書けないので、003 を流し直す必要がある）。
+ *
+ * Studio は psql のクライアント機能（\set・\pset・\echo・\if）を解釈しないので、その行だけを落とす。
+ * 中身は元のファイルから取るので、片方だけ直して食い違うことがない。
+ * 003 は確認の変数（-v confirm_v3_grants=GRANT_V3_RUNTIME）を求める作りだが、Studio では渡せないので
+ * 権限を付け直す本体（BEGIN … 最初の COMMIT）だけを取る。このファイルを貼って流すことが確認にあたる。
+ *
+ *   node infra/v3/tools/make-ledger-bundle-sql.mjs          書き出す
+ *   node infra/v3/tools/make-ledger-bundle-sql.mjs --check  食い違っていないか見る
+ */
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const TARGET = "229_order_ledger_bundle_studio.sql";
+const PARTS = ["224_statement_fee_credit.sql", "226_order_ledger.sql", "227_notifications.sql", "228_order_mail_candidates.sql"];
+
+/** psql のクライアント機能の行を落とす（\if … \endif の中の \echo・\quit も）。 */
+const stripMeta = (sql) => sql.split("\n").filter((l) => !/^\s*\\/.test(l)).join("\n");
+
+/** 003 から権限を付け直す本体（確認のゲートと、末尾の目視の出力を除く）。 */
+function grantsBody() {
+  const src = readFileSync(join(root, "003_grants.sql"), "utf8");
+  const start = src.indexOf("\nBEGIN;\n");
+  const end = src.indexOf("\nCOMMIT;\n", start);
+  if (start < 0 || end < 0) throw new Error("003_grants.sql の BEGIN … COMMIT が見つかりません");
+  return src.slice(start + 1, end + "\nCOMMIT;\n".length);
+}
+
+const HEADER = `-- =====================================================================
+-- 発注台帳まわりの一体型 SQL（Cloud SQL Studio 用）：224・226・227・228 ＋ 003 の権限の付け直し
+--
+--   このファイルは自動生成。直さないこと。直すのは元のファイルのほうで、そのあと
+--     node infra/v3/tools/make-ledger-bundle-sql.mjs
+--   で作り直す。
+--
+--   中身（この順に当てる。どれも何度流しても同じ結果）：
+--     224 計算書の充当（statements.fee_credit）
+--     226 発注台帳（orders・order_lines・order_fields・order_events、documents に版の列）
+--     227 アプリの通知（notifications・notification_reads、メールの下書きの列）
+--     228 メールから拾った提出の候補（order_mail_candidates。226 の表を使う）
+--     003 アプリのロール legalbridge_v3_runtime の権限の付け直し（新しい表に書込、台帳から削除を外す）
+--         ※ 003 は本来 -v confirm_v3_grants=GRANT_V3_RUNTIME を求める。このファイルを貼って流すことがその確認にあたる。
+--
+--   前提：225（約款第2版）・223（発注書 r7）はこのファイルに入れていない（ひな形の中身なので別に流す）。
+--   使い方：Cloud SQL Studio のエディタに全部貼って実行する。最後に確認の表が 1 つ出る。
+--   psql が使えるなら、元のファイルを番号順に流し、003 は確認の変数を付けて流してもよい。
+-- =====================================================================
+`;
+
+const CHECKS = `
+-- =====================================================================
+-- 確認（1 本の表に全部出る）。「結果」がすべて OK なら揃っている
+-- =====================================================================
+SELECT * FROM (
+  SELECT 1 AS n, '224 statements.fee_credit' AS 項目,
+         CASE WHEN EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'v3'
+                            AND table_name = 'statements' AND column_name = 'fee_credit') THEN 'OK' ELSE '無い' END AS 結果
+  UNION ALL
+  SELECT 2, '226 documents の版の列（order_id・revision_no・revision_kind・order_snapshot）',
+         CASE WHEN (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'v3' AND table_name = 'documents'
+                     AND column_name IN ('order_id', 'revision_no', 'revision_kind', 'order_snapshot')) = 4 THEN 'OK' ELSE '足りない' END
+  UNION ALL
+  SELECT 3, '227 notifications のメールの下書きの列（mail・mail_sent_at・mail_sent_by）',
+         CASE WHEN (SELECT count(*) FROM information_schema.columns WHERE table_schema = 'v3' AND table_name = 'notifications'
+                     AND column_name IN ('mail', 'mail_sent_at', 'mail_sent_by')) = 3 THEN 'OK' ELSE '足りない' END
+  UNION ALL
+  SELECT 3 + row_number() OVER (ORDER BY t.name), '表 ' || t.name || '（書込' || CASE WHEN t.del THEN '・削除' ELSE '、削除なし' END || '）',
+         CASE WHEN to_regclass('v3.' || t.name) IS NULL THEN '表が無い'
+              WHEN NOT has_table_privilege('legalbridge_v3_runtime', 'v3.' || t.name, 'INSERT') THEN '書込の権限が無い（003 が当たっていない）'
+              WHEN has_table_privilege('legalbridge_v3_runtime', 'v3.' || t.name, 'DELETE') <> t.del
+                THEN CASE WHEN t.del THEN '削除の権限が無い' ELSE '削除の権限が付いている（003 が当たっていない）' END
+              ELSE 'OK' END
+    FROM (VALUES ('orders', false), ('order_lines', true), ('order_fields', false), ('order_events', false),
+                 ('notifications', true), ('notification_reads', true), ('order_mail_candidates', false)) AS t(name, del)
+  UNION ALL
+  SELECT 20, '想定外の権限（v3 以外・TRUNCATE・ひな形の書込・監査の書換）',
+         CASE WHEN EXISTS (SELECT 1 FROM information_schema.role_table_grants
+                            WHERE grantee = 'legalbridge_v3_runtime'
+                              AND (table_schema <> 'v3' OR privilege_type = 'TRUNCATE'
+                                   OR (table_name IN ('document_templates', 'document_template_versions') AND privilege_type <> 'SELECT')
+                                   OR (table_name = 'audit_events' AND privilege_type IN ('UPDATE', 'DELETE'))))
+              THEN '有る（003 の確認の表で中身を見る）' ELSE 'OK（無い）' END
+) AS checks
+ORDER BY n;
+`;
+
+function build() {
+  const parts = PARTS.map((f) => `\n-- ===================================================================== ${f}\n`
+    + stripMeta(readFileSync(join(root, f), "utf8")).trim() + "\n");
+  const grants = `\n-- ===================================================================== 003_grants.sql（権限を付け直す本体）\n`
+    + stripMeta(grantsBody()).trim() + "\n";
+  return HEADER + parts.join("") + grants + CHECKS;
+}
+
+const out = build();
+if (process.argv.includes("--check")) {
+  const now = readFileSync(join(root, TARGET), "utf8");
+  if (now !== out) { console.error(`${TARGET} が元のファイルと食い違っています。node infra/v3/tools/make-ledger-bundle-sql.mjs で作り直してください`); process.exit(1); }
+  console.log(`${TARGET} は元のファイルと一致しています`);
+} else {
+  writeFileSync(join(root, TARGET), out);
+  console.log(`infra/v3/${TARGET} を書き出しました（${out.split("\n").length} 行）`);
+}
