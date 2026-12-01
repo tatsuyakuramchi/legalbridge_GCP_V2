@@ -17,6 +17,7 @@ import { AccountingExport } from "./AccountingExport.js";
 import { CompanyProfileForm } from "./CompanyProfileForm.js";
 import { DeliveryAlertForm } from "./DeliveryAlertForm.js";
 import { OrderAlertForm } from "./OrderAlertForm.js";
+import { SaleLedgerForm } from "./SaleLedgerForm.js";
 import { MailTemplatesForm } from "./MailTemplatesForm.js";
 import { DispatchAllowlistForm } from "./DispatchAllowlistForm.js";
 import { GoogleLoginCard } from "./GoogleLoginCard.js";
@@ -348,6 +349,9 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset }
           onSaved={() => void reload()} />
         <OrderAlertForm
           value={settings.find((s) => s.key === "order_alert")?.value}
+          onSaved={() => void reload()} />
+        <SaleLedgerForm
+          value={settings.find((s) => s.key === "sale_ledger")?.value}
           onSaved={() => void reload()} />
         <MailTemplatesForm
           value={settings.find((s) => s.key === "mail_templates")?.value}
