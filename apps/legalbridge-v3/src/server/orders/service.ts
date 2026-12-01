@@ -96,6 +96,21 @@ export interface OrderDetail extends OrderSummary {
   fields: Array<FieldRow & { source: string; extendedCount: number; updatedAt: string | null; updatedBy: string | null }>;
   events: OrderEvent[];
   revisionList: OrderRevision[];
+  /** メールの CC から拾った提出の候補（確かめ待ち。228）。 */
+  mailCandidates: MailCandidate[];
+}
+
+/** メールから拾った提出の候補（orders/mail-candidates.ts）。 */
+export interface MailCandidate {
+  id: number;
+  fromEmail: string | null;
+  fromName: string | null;
+  subject: string;
+  excerpt: string;
+  receivedAt: string | null;
+  attachments: Array<{ filename: string; mimeType: string }>;
+  links: string[];
+  guessConditionId: number | null;
 }
 
 export interface OrderOutlook {
@@ -267,12 +282,88 @@ export class OrdersService {
                  occurredOn: dateOnly(x.occurred_on) ?? "", actor: str(x.actor_email), via: String(x.via ?? "legal"),
                  detail: (x.detail ?? {}) as Record<string, unknown>, status: x.status === "void" ? "void" : "active" };
       }),
+      mailCandidates: await this.mailCandidates(id),
       revisionList: revisions.rows.map((d) => {
         const x = d as Row;
         return { documentId: Number(x.id), documentNo: str(x.document_no), revisionNo: Number(x.revision_no ?? 0),
                  revisionKind: String(x.revision_kind ?? ""), status: String(x.status), issuedAt: x.issued_at ? iso(x.issued_at) : null };
       })
     };
+  }
+
+  /** 確かめ待ちの候補（228 を当てる前の環境では空）。 */
+  private async mailCandidates(orderId: number): Promise<MailCandidate[]> {
+    const t = await this.database.query("SELECT to_regclass('v3.order_mail_candidates') AS t", []);
+    if (!(t.rows[0] as Row | undefined)?.t) return [];
+    const r = await this.database.query(
+      `SELECT id, from_email, from_name, subject, excerpt, received_at, attachments, links, guess_condition_id
+         FROM order_mail_candidates WHERE order_id = $1 AND state = 'pending'
+        ORDER BY received_at DESC NULLS LAST, id DESC`, [orderId]);
+    return r.rows.map((c) => {
+      const x = c as Row;
+      return { id: Number(x.id), fromEmail: str(x.from_email), fromName: str(x.from_name), subject: String(x.subject ?? ""),
+               excerpt: String(x.excerpt ?? ""), receivedAt: x.received_at ? iso(x.received_at) : null,
+               attachments: Array.isArray(x.attachments) ? x.attachments : [], links: Array.isArray(x.links) ? x.links : [],
+               guessConditionId: int(x.guess_condition_id) };
+    });
+  }
+
+  /**
+   * メールの候補を提出として記録する（経過の submission、via = mail、元のメールを mail_message_id で持つ）。
+   * 品目は人が選ぶ（当て推量はあくまで既定値）。提出は受領ではない（校了の通知は別に記録する）。
+   */
+  async acceptMailCandidate(id: number, candidateId: number,
+                            input: { conditionId: number; occurredOn: string; stage?: "review" | "final_candidate"; note?: string | null },
+                            actor: string) {
+    if (!isDate(str(input.occurredOn) ?? "")) throw new DomainError("VALIDATION", "日付は 2027-01-31 の形で入れてください");
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const order = await this.lockOrder(client, id);
+        if (order.state !== "active") throw new DomainError("VALIDATION", "発行前の台帳には提出を記録できません");
+        const c = await client.query(
+          `SELECT * FROM order_mail_candidates WHERE id = $1 AND order_id = $2 FOR UPDATE`, [candidateId, id]);
+        const cand = c.rows[0] as Row | undefined;
+        if (!cand) throw new DomainError("NOT_FOUND", "この台帳にその候補はありません");
+        if (cand.state !== "pending") throw new DomainError("CONFLICT", "この候補はもう確かめ済みです");
+        const line = await client.query("SELECT 1 FROM order_lines WHERE order_id = $1 AND condition_id = $2", [id, input.conditionId]);
+        if (!line.rows[0]) throw new DomainError("VALIDATION", "品目を選んでください（台帳の明細の品目）");
+        const detail = {
+          note: str(input.note) ?? String(cand.subject ?? ""),
+          stage: input.stage === "final_candidate" ? "校了の候補" : "検討用",
+          from: cand.from_name ? `${cand.from_name} <${cand.from_email}>` : cand.from_email,
+          subject: cand.subject, attachments: (cand.attachments ?? []).map((a: Row) => a.filename), links: cand.links ?? [],
+          candidateId
+        };
+        const e = await client.query(
+          `INSERT INTO order_events (order_id, condition_id, event_type, occurred_on, actor_email, via, mail_message_id, detail)
+           VALUES ($1, $2, 'submission', $3::date, $4, 'mail', $5, $6::jsonb) RETURNING id`,
+          [id, input.conditionId, input.occurredOn, actor, cand.mail_message_id, JSON.stringify(detail)]);
+        const eventId = Number((e.rows[0] as Row).id);
+        await client.query(
+          `UPDATE order_mail_candidates SET state = 'accepted', event_id = $2, decided_by = $3, decided_at = now() WHERE id = $1`,
+          [candidateId, eventId, actor]);
+        await client.query("UPDATE orders SET updated_at = now() WHERE id = $1", [id]);
+        await recordAudit(client, { actor, action: "order.mail_candidate_accept", targetType: "order", targetId: id,
+                                    detail: { candidateId, eventId, conditionId: input.conditionId } });
+        return { id: eventId };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /** 候補を見送る（提出ではなかった）。見送った理由を残す。 */
+  async dismissMailCandidate(id: number, candidateId: number, reason: string | null, actor: string) {
+    try {
+      return await inTransaction(this.database, async (client) => {
+        await this.lockOrder(client, id);
+        const r = await client.query(
+          `UPDATE order_mail_candidates SET state = 'dismissed', decided_by = $3, decided_at = now(), decided_note = $4
+            WHERE id = $1 AND order_id = $2 AND state = 'pending' RETURNING id`, [candidateId, id, actor, str(reason)]);
+        if (!r.rows[0]) throw new DomainError("NOT_FOUND", "確かめ待ちの候補が見つかりません");
+        await recordAudit(client, { actor, action: "order.mail_candidate_dismiss", targetType: "order", targetId: id,
+                                    detail: { candidateId, reason: str(reason) } });
+        return { dismissed: candidateId };
+      });
+    } catch (error) { throw translate(error); }
   }
 
   private async fieldRows(client: Queryable, orderId: number): Promise<OrderDetail["fields"]> {

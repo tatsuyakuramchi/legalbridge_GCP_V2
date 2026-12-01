@@ -245,6 +245,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
               {TABS.map((t) => (
                 <button key={t.key} role="tab" aria-selected={tab === t.key} onClick={() => setTab(t.key)}>
                   {t.label}{t.key === "open" && order.openCount ? `（${order.openCount}）` : ""}
+                  {t.key === "events" && order.mailCandidates?.length ? <span className="tag warn" style={{ marginLeft: 4 }}>候補 {order.mailCandidates.length}</span> : null}
                 </button>
               ))}
             </div>
@@ -261,6 +262,8 @@ function OrderLedger({ id, onBack, onOpenDocument, links }: {
               onRemove={(cid) => run(() => api.post(`/orders/${id}/lines/${cid}/remove`))} />}
             {tab === "open" && <OpenTab order={order} locked={locked} busy={busy} setField={setField} />}
             {tab === "events" && <EventsTab order={order} locked={locked} busy={busy}
+              onAcceptCandidate={(cid, body) => run(() => api.post(`/orders/${id}/mail-candidates/${cid}/accept`, body), "提出として記録しました")}
+              onDismissCandidate={(cid, reason) => run(() => api.post(`/orders/${id}/mail-candidates/${cid}/dismiss`, { reason }), "候補を見送りました")}
               onAdd={(body) => run(async () => {
                 const r = await api.post<{ receipt?: { receiptOn: string; payOn: string | null; amount: number } | null; warning?: string | null }>(
                   `/orders/${id}/events`, body);
@@ -855,8 +858,67 @@ function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked
   );
 }
 
-function EventsTab({ order, locked, busy, onAdd, onVoid, onDeem }: {
+/**
+ * メールの CC から拾った提出の候補（server/orders/mail-candidates.ts）。確かめて「提出として記録」するか「見送る」。
+ * 自動では提出にも受領にもしない。品目は件名・本文に品目名が 1 つだけあればそれを既定にする。
+ */
+function MailCandidates({ order, busy, onAccept, onDismiss }: {
+  order: OrderDetail; busy: boolean;
+  onAccept: (cid: number, body: Record<string, unknown>) => Promise<void>;
+  onDismiss: (cid: number, reason: string | null) => Promise<void>;
+}) {
+  const list = order.mailCandidates ?? [];
+  const [picks, setPicks] = useState<Record<number, { cid: string; on: string; stage: string }>>({});
+  if (!list.length) return null;
+  const pickOf = (c: OrderDetail["mailCandidates"][number]) => picks[c.id] ?? {
+    cid: c.guessConditionId ? String(c.guessConditionId) : "",
+    on: (c.receivedAt ? new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date(c.receivedAt)) : today()),
+    stage: "review"
+  };
+  const set = (id: number, base: { cid: string; on: string; stage: string }, patch: Partial<{ cid: string; on: string; stage: string }>) =>
+    setPicks((p) => ({ ...p, [id]: { ...base, ...patch } }));
+  return (
+    <div className="panel" style={{ borderColor: "var(--warn, #c80)" }}>
+      <div className="panel-hd"><h2>メールで届いた提出の候補</h2>
+        <span className="faint" style={{ fontSize: 12 }}>発注番号の入ったメール（社外から・添付かリンクあり）。確かめて提出として記録するか、見送ってください。受領にはなりません</span></div>
+      {list.map((c) => {
+        const p = pickOf(c);
+        return (
+          <div key={c.id} className="panel-bd stack" style={{ gap: 6, borderTop: "1px solid var(--line)" }}>
+            <div className="row" style={{ gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+              <b style={{ fontSize: 13 }}>{c.subject || "（件名なし）"}</b>
+              <span className="faint" style={{ fontSize: 12 }}>{c.fromName ? `${c.fromName} <${c.fromEmail}>` : c.fromEmail}・{c.receivedAt ? new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "short" }).format(new Date(c.receivedAt)) : ""}</span>
+            </div>
+            {c.excerpt && <div className="faint" style={{ fontSize: 12, whiteSpace: "pre-wrap", maxHeight: 60, overflow: "hidden" }}>{c.excerpt}</div>}
+            <div className="row" style={{ gap: 6, flexWrap: "wrap", fontSize: 12 }}>
+              {c.attachments.map((a, i) => <span key={i} className="tag ghost">📎 {a.filename}</span>)}
+              {c.links.map((u) => <a key={u} href={u} target="_blank" rel="noreferrer noopener" className="tag ghost" style={{ maxWidth: 360, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>🔗 {u}</a>)}
+            </div>
+            <div className="row" style={{ alignItems: "end", gap: 8, flexWrap: "wrap" }}>
+              <label className="stack">品目<select value={p.cid} onChange={(e) => set(c.id, p, { cid: e.target.value })}>
+                <option value="">（選ぶ）</option>
+                {order.lines.map((l, i) => <option key={l.conditionId} value={l.conditionId}>No.{i + 1} {l.name}</option>)}</select></label>
+              <label className="stack">提出日<input type="date" value={p.on} onChange={(e) => set(c.id, p, { on: e.target.value })} /></label>
+              <label className="stack">提出の内容<select value={p.stage} onChange={(e) => set(c.id, p, { stage: e.target.value })}>
+                <option value="review">検討用（ラフ・初校など）</option><option value="final_candidate">校了の候補</option></select></label>
+              <button className="btn btn-sm primary" disabled={busy || !p.cid || !p.on}
+                      onClick={() => void onAccept(c.id, { conditionId: Number(p.cid), occurredOn: p.on, stage: p.stage })}>提出として記録</button>
+              <button className="btn btn-sm" disabled={busy} onClick={() => {
+                const reason = prompt("見送る理由（任意。提出ではない連絡など）");
+                if (reason !== null) void onDismiss(c.id, reason || null);
+              }}>見送る</button>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function EventsTab({ order, locked, busy, onAdd, onVoid, onDeem, onAcceptCandidate, onDismissCandidate }: {
   order: OrderDetail; locked: boolean; busy: boolean;
+  onAcceptCandidate: (cid: number, body: Record<string, unknown>) => Promise<void>;
+  onDismissCandidate: (cid: number, reason: string | null) => Promise<void>;
   onAdd: (body: Record<string, unknown>) => Promise<void>; onVoid: (eventId: number, reason: string) => Promise<void>;
   onDeem: () => Promise<void>;
 }) {
@@ -870,6 +932,7 @@ function EventsTab({ order, locked, busy, onAdd, onVoid, onDeem }: {
   };
   return (
     <div className="stack">
+      {!locked && <MailCandidates order={order} busy={busy} onAccept={onAcceptCandidate} onDismiss={onDismissCandidate} />}
       {!locked && (
         <div className="row" style={{ alignItems: "end" }}>
           <label className="stack">種類<select value={type} onChange={(e) => setType(e.target.value)}>
@@ -923,6 +986,10 @@ function eventText(e: OrderDetail["events"][number]): string {
   if (e.type === "issue") return `${String(d.documentNo ?? "")}（第${String(d.revisionNo ?? "")}版）`;
   if (e.type === "extend") return `予定日 ${String(d.from ?? "")} → ${String(d.to ?? "")}`;
   if (e.type === "confirm") return `${String(d.key ?? "")} を確定${d.basis ? `（${String(d.basis)}）` : ""}`;
+  if (e.type === "submission") {
+    const extra = [d.stage ? String(d.stage) : "", e.via === "mail" ? `メールから${d.from ? `（${String(d.from)}）` : ""}` : ""].filter(Boolean).join("・");
+    return `${String(d.note ?? "")}${extra ? `（${extra}）` : ""}`;
+  }
   return String(d.note ?? "");
 }
 

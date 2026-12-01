@@ -576,6 +576,20 @@ export function createRoutes(database: Transactable) {
     }).parse(req.body ?? {});
     res.json(await orders.issue(orderId(req), actor(res), b));
   }));
+  // メールの CC から拾った提出の候補（orders/mail-candidates.ts）。人が確かめて提出にするか、見送る。
+  router.post("/orders/:id/mail-candidates/:cid/accept", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      conditionId: z.coerce.number().int().positive(),
+      occurredOn: z.string().date(),
+      stage: z.enum(["review", "final_candidate"]).optional(),
+      note: z.string().trim().max(1000).optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await orders.acceptMailCandidate(orderId(req), z.coerce.number().int().positive().parse(req.params.cid), b, actor(res)));
+  }));
+  router.post("/orders/:id/mail-candidates/:cid/dismiss", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({ reason: z.string().trim().max(500).optional().nullable() }).parse(req.body ?? {});
+    res.json(await orders.dismissMailCandidate(orderId(req), z.coerce.number().int().positive().parse(req.params.cid), b.reason ?? null, actor(res)));
+  }));
   // 発注台帳のアラート（jobs/order-alert.ts）。定期実行は /internal/jobs/order-alert（平日朝）。
   router.post("/jobs/order-alert", requireRole("admin"),
     asyncRoute(async (_req, res) => { res.json(await orderAlerts(database, dispatch).run()); }));

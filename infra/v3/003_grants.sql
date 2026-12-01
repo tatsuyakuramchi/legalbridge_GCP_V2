@@ -122,6 +122,10 @@ BEGIN
   IF to_regclass('v3.orders') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON v3.orders, v3.order_fields, v3.order_events FROM legalbridge_v3_runtime;
   END IF;
+  -- メールから拾った提出の候補も消さない（見送りは state = dismissed。228）。
+  IF to_regclass('v3.order_mail_candidates') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON v3.order_mail_candidates FROM legalbridge_v3_runtime;
+  END IF;
 END
 $orders$;
 
