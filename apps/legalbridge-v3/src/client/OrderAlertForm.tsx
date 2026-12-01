@@ -125,11 +125,12 @@ export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: ()
         <div className="row" style={{ gap: 16, alignItems: "start", flexWrap: "wrap" }}>
           <label className="stack" style={{ flex: 1, minWidth: 260 }}>法務のメールの宛先（1 行に 1 つ）
             <textarea rows={3} value={emailsText} onChange={(e) => { setEmailsText(e.target.value); setSaved(false); }} placeholder="legal@example.co.jp" />
-            <span className="faint" style={{ fontSize: 11.5 }}>空ならメールは担当者だけ。アプリの通知は法務の全員に出ます</span>
+            <span className="faint" style={{ fontSize: 11.5 }}>下書きの宛先・CC に使います（空なら担当者だけ）。アプリの通知は法務の全員に出ます</span>
           </label>
           <div className="stack">
             <b style={{ fontSize: 12 }}>送り方</b>
-            <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={draft.email} onChange={(e) => set({ email: e.target.checked })} />メール</label>
+            <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={draft.email} onChange={(e) => set({ email: e.target.checked })} />メールの下書き</label>
+            <span className="faint" style={{ fontSize: 11.5, maxWidth: 260 }}>メールは自動では送りません。法務の通知に下書きを付け、通知の「確認して送信」で送ります</span>
             <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={draft.app} onChange={(e) => set({ app: e.target.checked })} />アプリの通知（画面の鈴）</label>
           </div>
           <div className="stack" style={{ padding: 8, border: "1px dashed var(--line-strong)", borderRadius: 6 }}>

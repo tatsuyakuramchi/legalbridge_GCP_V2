@@ -27,8 +27,11 @@ const setup = (o: { settings?: unknown; open?: Rows; snap?: boolean; events?: Ro
   });
   const calls: Array<{ via: string; to: string }> = [];
   const delivery: OrderAlertDelivery = {
-    email: async ({ to }) => { calls.push({ via: "email", to }); return true; },
-    app: async ({ audience, email }) => { calls.push({ via: "app", to: audience === "legal" ? "legal" : String(email) }); return true; },
+    app: async ({ audience, email, mail }) => {
+      calls.push({ via: "app", to: audience === "legal" ? "legal" : String(email) });
+      if (mail) calls.push({ via: "draft", to: [...mail.to, ...mail.cc.map((c) => `cc:${c}`)].join(",") });
+      return true;
+    },
     slack: async ({ recipient }) => { calls.push({ via: "slack", to: recipient }); return true; }
   };
   const job = new OrderAlertJob({ database: db, delivery, today: () => o.today ?? "2027-01-08", baseUrl: "https://lb.example.test",
@@ -48,14 +51,15 @@ test("知らせる日・繰り返しの判定：知らせる日は最初の宛�
   assert.equal(whenToAlert({ ...r, repeat: "daily" }, 5, false), "repeat");
 });
 
-test("未確定事項：予定期日の 7 日前は担当者へ。本文に補充・変更の書面を出すことと、台帳の URL", async () => {
+test("未確定事項：予定期日の 7 日前は担当者へ。メールは送らず、法務の通知に担当者宛ての下書きを付ける", async () => {
   const s = setup({ settings: { legalEmails: ["legal@example.test"] }, open: [openRow("2027-01-15")] });
   const r = await s.job.run();
   const a = r.alerts.find((x) => x.rule === "open_item")!;
   assert.equal(a.phase, "first");
   assert.match(a.title, /未確定事項（定める予定期日まで あと 7 日）/);
-  assert.deepEqual(a.delivered, { email: 1, app: 1, slack: 0 });
-  assert.deepEqual(s.calls.map((c) => `${c.via}:${c.to}`).sort(), ["app:asai@example.test", "email:asai@example.test"]);
+  assert.deepEqual(a.delivered, { app: 2, slack: 0, draft: 1 });
+  // 送信を押すのは法務なので、担当者だけ宛ての知らせでも下書きは法務の通知に付ける。
+  assert.deepEqual(s.calls.map((c) => `${c.via}:${c.to}`).sort(), ["app:asai@example.test", "app:legal", "draft:asai@example.test"]);
   const p = await setup({ open: [openRow("2027-01-15")] }).job.run({ preview: true });
   assert.match(p.alerts[0].body ?? "", /補充の書面[\s\S]*https:\/\/lb\.example\.test\/#\/orders\/5/);
 });
@@ -67,7 +71,7 @@ test("未確定事項：予定期日を過ぎたら平日ごとに繰り返し�
   assert.equal(a.phase, "repeat");
   assert.match(a.title, /定める予定期日から 3 日/);
   assert.deepEqual(a.to, ["contact", "legal"]);
-  assert.ok(s.calls.some((c) => c.to === "legal@example.test"));
+  assert.ok(s.calls.some((c) => c.via === "draft" && c.to === "asai@example.test,cc:legal@example.test"), "法務へも出す繰り返しは、法務のメールの宛先を CC に");
   const weekend = await setup({ open: [openRow("2027-01-05")], today: "2027-01-09" }).job.run();
   assert.equal(weekend.alerts.length, 0, "土曜は繰り返さない");
 });
@@ -119,7 +123,7 @@ test("今日すでに知らせたものは送らない。止めてあるルー�
 test("担当者の決まっていない台帳は法務へ回す。Slack を有効にするとチャンネルと担当者の DM にも（入り口）", async () => {
   const nobody = setup({ settings: { legalEmails: ["legal@example.test"] }, open: [openRow("2027-01-15")], contact: false });
   await nobody.job.run();
-  assert.deepEqual(nobody.calls.map((c) => `${c.via}:${c.to}`).sort(), ["app:legal", "email:legal@example.test"]);
+  assert.deepEqual(nobody.calls.map((c) => `${c.via}:${c.to}`).sort(), ["app:legal", "draft:legal@example.test"]);
   const slack = setup({ settings: { slack: { enabled: true, channelId: "C0ABCDEF1", dmContact: true } }, open: [openRow("2027-01-15")] });
   await slack.job.run();
   assert.deepEqual(slack.calls.filter((c) => c.via === "slack").map((c) => c.to), ["C0ABCDEF1", "U0123456"]);
@@ -147,28 +151,40 @@ test("支払：支払期日の 7 日前に、支払が立っていなければ�
   });
   const calls: string[] = [];
   const job = new OrderAlertJob({ database: db, today: () => "2027-01-08", delivery: {
-    email: async () => { calls.push("email"); return true; },
-    app: async ({ audience }) => { calls.push(`app:${audience}`); return true; },
+    app: async ({ audience, mail }) => { calls.push(`app:${audience}${mail ? ":draft" : ""}`); return true; },
     slack: async () => { calls.push("slack"); return true; }
   } });
   const r = await job.run();
   const a = r.alerts.find((x) => x.rule === "payment")!;
   assert.match(a.title, /支払（支払期日まで あと 7 日）/);
-  assert.deepEqual(calls, ["app:legal"], "メールも Slack も有効だが、支払はアプリの通知だけ");
+  assert.deepEqual(calls, ["app:legal"], "メールも Slack も有効だが、支払はアプリの通知だけ（下書きも付けない）");
   assert.match(db.find("JOIN condition_schedules s ON s.id = ce.schedule_id")!.text, /p\.status <> 'canceled'/, "取り消した支払は数えない");
 });
 
-test("担当者宛てのメールには事業部の入力ページのリンクを付ける（法務宛てには付けない）", async () => {
-  const bodies: Array<{ to: string; body: string }> = [];
-  const db = new FakeDatabase((t) => {
-    if (t.includes("FROM settings WHERE key")) return [{ value: { legalEmails: ["legal@example.test"] } }];
-    if (t.includes("FROM order_fields f") && !t.includes("extended_count >= 2")) return [openRow("2027-01-05")];
-    if (t.includes("FROM orders o LEFT JOIN staff s")) return [head];
-    return undefined;
-  });
-  const job = new OrderAlertJob({ database: db, today: () => "2027-01-08", contactLink: (id) => `https://lb.example.test/internal/orders?t=o.${id}.x`,
-    delivery: { email: async ({ to, body }) => { bodies.push({ to, body }); return true; }, app: async () => true, slack: async () => true } });
-  await job.run();
-  assert.match(bodies.find((b) => b.to === "asai@example.test")!.body, /こちらから入れられます（30 日有効）：\nhttps:\/\/lb\.example\.test\/internal\/orders\?t=o\.5\.x/);
-  assert.doesNotMatch(bodies.find((b) => b.to === "legal@example.test")!.body, /internal\/orders/);
+test("担当者宛ての下書きには事業部の入力ページのリンクを付ける（法務宛てには付けない）。メールを切ると下書きを付けない", async () => {
+  const drafts: Array<{ to: string[]; body: string }> = [];
+  const run = async (settings: unknown, rows: { open?: string; inspect?: boolean }) => {
+    const db = new FakeDatabase((t) => {
+      if (t.includes("FROM settings WHERE key")) return [{ value: settings }];
+      if (rows.open && t.includes("FROM order_fields f") && !t.includes("extended_count >= 2")) return [openRow(rows.open)];
+      if (rows.inspect && t.includes("JOIN condition_events ce")) {
+        return [{ id: 41, order_id: 5, condition_id: 8, event_type: "final_notice", occurred_on: "2027-01-08", detail: {}, item: "カード絵柄", contract_form: "請負" }];
+      }
+      if (t.includes("FROM orders o LEFT JOIN staff s")) return [head];
+      return undefined;
+    });
+    const job = new OrderAlertJob({ database: db, today: () => "2027-01-08", contactLink: (id) => `https://lb.example.test/internal/orders?t=o.${id}.x`,
+      delivery: { app: async ({ mail }) => { if (mail) drafts.push(mail); return true; }, slack: async () => true } });
+    return job.run();
+  };
+  await run({ legalEmails: ["legal@example.test"] }, { open: "2027-01-05" });
+  assert.match(drafts.find((d) => d.to[0] === "asai@example.test")!.body, /こちらから入れられます（30 日有効）：\nhttps:\/\/lb\.example\.test\/internal\/orders\?t=o\.5\.x/);
+  drafts.length = 0;
+  await run({ legalEmails: ["legal@example.test"] }, { inspect: true }); // 検収書の最初の知らせは法務だけ
+  assert.deepEqual(drafts.map((d) => d.to), [["legal@example.test"]]);
+  assert.doesNotMatch(drafts[0].body, /internal\/orders/);
+  drafts.length = 0;
+  const off = await run({ legalEmails: ["legal@example.test"], email: false }, { open: "2027-01-15" }); // 7 日前＝担当者だけ
+  assert.equal(drafts.length, 0);
+  assert.deepEqual(off.alerts[0].delivered, { app: 1, slack: 0, draft: 0 }, "下書きが無ければ、担当者だけ宛ての知らせは法務に出さない");
 });

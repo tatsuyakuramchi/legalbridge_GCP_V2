@@ -4,11 +4,70 @@ import { api } from "./api.js";
 /**
  * アプリの中の通知（画面の鈴。server/notifications/service.ts）。発注台帳のアラートなどが書く。
  * 自分宛てと、法務なら法務の全員宛て。押すと一覧、行を押すとその画面へ（既読にする）。
+ * メールは自動では送らない。下書きの付いた通知（法務だけに見える）は「確認して送信」で中身を見て、直して、送る。
  */
 
 interface Item {
   id: number; kind: string; title: string; body: string;
   link: { view: string; id?: number | null } | null; createdAt: string; read: boolean;
+  mail?: { to: string[]; cc: string[]; subject: string; body: string } | null;
+  mailSentAt?: string | null; mailSentBy?: string | null;
+}
+
+const stamp = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo", dateStyle: "short", timeStyle: "short" }).format(d);
+};
+
+/** 下書きのメールを確かめて送る（宛先はそのまま、件名・本文は直せる）。 */
+function MailDraft({ n, onSent }: { n: Item; onSent: () => Promise<void> }) {
+  const mail = n.mail!;
+  const [open, setOpen] = useState(false);
+  const [subject, setSubject] = useState(mail.subject);
+  const [body, setBody] = useState(mail.body);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const who = [mail.to.join("、"), mail.cc.length ? `CC ${mail.cc.join("、")}` : ""].filter(Boolean).join(" ／ ");
+  if (n.mailSentAt) {
+    return <div className="faint" style={{ fontSize: 11.5, padding: "0 14px 8px" }}>✉ 送信済み {stamp(n.mailSentAt)}・{n.mailSentBy}（{who}）</div>;
+  }
+  const send = async () => {
+    setBusy(true); setError(null);
+    try {
+      await api.post(`/notifications/${n.id}/send-mail`, { subject, body });
+      setOpen(false);
+      await onSent();
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div style={{ padding: "0 14px 8px" }}>
+      {!open ? (
+        <div className="row" style={{ gap: 8, alignItems: "center" }}>
+          <span className="tag warn" style={{ fontSize: 11 }}>✉ メール未送信</span>
+          <span className="faint" style={{ fontSize: 11.5, flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>宛先 {who}</span>
+          <button className="btn btn-sm" onClick={() => setOpen(true)}>確認して送信</button>
+        </div>
+      ) : (
+        <div className="stack" style={{ gap: 6, padding: 8, border: "1px solid var(--line)", borderRadius: 6, background: "var(--paper, #fff)" }}>
+          <div style={{ fontSize: 11.5 }}><b>宛先</b> {who}</div>
+          <label className="stack" style={{ fontSize: 11.5 }}>件名
+            <input value={subject} onChange={(e) => setSubject(e.target.value)} />
+          </label>
+          <label className="stack" style={{ fontSize: 11.5 }}>本文
+            <textarea rows={9} value={body} onChange={(e) => setBody(e.target.value)} style={{ fontSize: 12 }} />
+          </label>
+          {error && <div className="alert" style={{ fontSize: 11.5 }}>{error}</div>}
+          <div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
+            <button className="btn btn-sm" onClick={() => { setOpen(false); setSubject(mail.subject); setBody(mail.body); setError(null); }} disabled={busy}>やめる</button>
+            <button className="btn btn-sm primary" onClick={() => void send()} disabled={busy || !subject.trim() || !body.trim()}>
+              {busy ? "送信中…" : "このメールを送信"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 const POLL_MS = 120_000;
@@ -67,13 +126,15 @@ export function NotificationBell({ onOpen, slim }: { onOpen: (link: { view: stri
           </div>
           {!items.length && <div className="panel-bd faint">通知はありません</div>}
           {items.map((n) => (
-            <button key={n.id} className="linky" onClick={() => { void read([n.id]); if (n.link) onOpen(n.link); setOpen(false); }}
-                    style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 14px", borderTop: "1px solid var(--line)",
-                             background: n.read ? "none" : "var(--accent-soft)", color: "var(--ink)" }}>
-              <div style={{ fontWeight: n.read ? 400 : 700, fontSize: 12.5 }}>{n.title}</div>
-              <div className="faint" style={{ fontSize: 11.5, whiteSpace: "pre-wrap", maxHeight: 54, overflow: "hidden" }}>{n.body.split("\n\n")[0]}</div>
-              <div className="faint" style={{ fontSize: 10.5 }}>{n.createdAt.slice(0, 16).replace("T", " ")}</div>
-            </button>
+            <div key={n.id} style={{ borderTop: "1px solid var(--line)", background: n.read ? "none" : "var(--accent-soft)" }}>
+              <button className="linky" onClick={() => { void read([n.id]); if (n.link) onOpen(n.link); setOpen(false); }}
+                      style={{ display: "block", width: "100%", textAlign: "left", padding: "8px 14px", background: "none", color: "var(--ink)" }}>
+                <div style={{ fontWeight: n.read ? 400 : 700, fontSize: 12.5 }}>{n.title}</div>
+                <div className="faint" style={{ fontSize: 11.5, whiteSpace: "pre-wrap", maxHeight: 54, overflow: "hidden" }}>{n.body.split("\n\n")[0]}</div>
+                <div className="faint" style={{ fontSize: 10.5 }}>{stamp(n.createdAt)}</div>
+              </button>
+              {n.mail && <MailDraft n={n} onSent={async () => { await read([n.id]); }} />}
+            </div>
           ))}
         </div>
       )}

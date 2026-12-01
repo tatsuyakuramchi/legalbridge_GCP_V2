@@ -591,6 +591,21 @@ export function createRoutes(database: Transactable) {
     const b = z.object({ ids: z.array(z.coerce.number().int().positive()).max(500).optional().nullable() }).parse(req.body ?? {});
     res.json(await notifications.markRead(actor(res), isLegalUser(res), b.ids ?? null));
   }));
+  // 通知に付いたメールの下書きを送る（法務が押す）。宛先は下書きのまま、件名・本文は直してから送れる。
+  router.post("/notifications/:id/send-mail", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const b = z.object({
+      subject: z.string().max(300).optional().nullable(),
+      body: z.string().max(20000).optional().nullable()
+    }).parse(req.body ?? {});
+    res.json(await notifications.sendMail(id, actor(res), b, async (mail, who) => {
+      const out = await dispatch.dispatch({
+        channel: "gmail", targetType: mail.orderId ? "order" : "notification", targetId: mail.orderId ?? id, actor: who,
+        request: { recipient: mail.to[0], cc: [...mail.to.slice(1), ...mail.cc], subject: mail.subject, body: mail.body }
+      });
+      return { sent: out.sent, reason: out.sent ? null : (out.gate?.reasons ?? []).join("・") || null };
+    }));
+  }));
   const taskWrites = new TaskWriteService(database,
     (requestId, text, actor) => intakeRequests.notifyRequester(requestId, text, actor));
   const backlogPull = new BacklogPullJob(database, buildBacklogReader(), () => ({
@@ -6932,7 +6947,8 @@ export function buildUploads(database: Transactable, drive: DriveStorage | null 
 
 /**
  * 発注台帳のアラートを組む。画面の経路と /internal で同じものを使う。
- * メールとアプリの通知で送る。Slack は入り口だけ（設定の slack.enabled を true にするまで送らない）。
+ * アプリの通知で知らせる。メールは下書きを通知に付けるだけで、送るのは法務（通知の「送信」）。
+ * Slack は入り口だけ（設定の slack.enabled を true にするまで送らない）。
  */
 function orderAlerts(database: Transactable, dispatch: ReturnType<typeof buildDispatch>) {
   const orders = new OrdersService(database, pdfServicesFor(database).issues);
@@ -6944,12 +6960,9 @@ function orderAlerts(database: Transactable, dispatch: ReturnType<typeof buildDi
     contactLink: (orderId) => bizLink({ secret: config.uploadSigningSecret, publicBaseUrl: config.publicBaseUrl }, orderId).url,
     deem: (today) => orders.deemReceipts(null, "system:order-alert", today),
     delivery: {
-      email: async ({ orderId, to, subject, body }) => (await dispatch.dispatch({
-        channel: "gmail", targetType: "order", targetId: orderId, actor: "system:order-alert",
-        request: { recipient: to, subject, body }
-      })).sent,
-      app: ({ audience, email, kind, title, body, orderId, key }) => notifications.create({
-        audience, recipientEmail: email, kind, title, body, link: { view: "orders", id: orderId }, idempotencyKey: key
+      // メールは送らない。法務宛ての通知に下書きを付け、法務が通知から送る（/notifications/:id/send-mail）。
+      app: ({ audience, email, kind, title, body, orderId, key, mail }) => notifications.create({
+        audience, recipientEmail: email, kind, title, body, link: { view: "orders", id: orderId }, idempotencyKey: key, mail
       }),
       slack: async ({ orderId, recipient, body }) => (await dispatch.dispatch({
         channel: "slack", targetType: "order", targetId: orderId, actor: "system:order-alert",

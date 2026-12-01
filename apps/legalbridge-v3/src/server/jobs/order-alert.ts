@@ -15,17 +15,21 @@ import {
  *   変更の書面（変更の求めの日）→ 変更の書面／延長 2 回目（起きたとき 1 回）→ 判断
  * 書面を出す（記録する）と対象から外れるので、知らせも止まる。
  *
- * 宛先は 台帳の発注者の担当者（contact）と 法務（legal）。送り方は メール と アプリの通知（画面の鈴）。
+ * 宛先は 台帳の発注者の担当者（contact）と 法務（legal）。届け方は アプリの通知（画面の鈴）。
+ * メールは自動では送らない。法務宛ての通知に送るメールの下書き（宛先・件名・本文）を付け、法務が通知から「送信」を押して送る
+ * （notifications/service.ts の sendMail）。担当者宛ての下書きには事業部の入力ページのリンクを付ける。
  * Slack（指定チャンネル・担当者への DM）は入り口だけで、設定の slack.enabled を true にするまで送らない。
  * 同じ知らせは 1 日 1 回（知らせ 1 件ごとの鍵。監査記録の冪等キー）。流す前にみなし受領を確かめる。
  */
 
 export const ACTOR = "system:order-alert";
 
+/** 通知に付けるメールの下書き。送るのは人（通知の「送信」）。 */
+export interface AlertMailDraft { to: string[]; cc: string[]; subject: string; body: string; orderId: number }
+
 export interface OrderAlertDelivery {
-  email(input: { orderId: number; to: string; subject: string; body: string }): Promise<boolean>;
   app(input: { audience: "user" | "legal"; email: string | null; kind: string; title: string; body: string;
-               orderId: number; key: string }): Promise<boolean>;
+               orderId: number; key: string; mail?: AlertMailDraft | null }): Promise<boolean>;
   /** Slack（入り口）。recipient はチャンネル ID か Slack のユーザー ID。 */
   slack(input: { orderId: number; recipient: string; body: string }): Promise<boolean>;
 }
@@ -38,7 +42,7 @@ export interface OrderAlertDeps {
   today?: () => string;
   /** メールの本文に付ける画面の URL（PUBLIC_BASE_URL）。 */
   baseUrl?: string;
-  /** 担当者宛てのメールに付ける、事業部の入力ページのリンク（orders/biz-page.ts）。 */
+  /** 担当者宛てのメールの下書きに付ける、事業部の入力ページのリンク（orders/biz-page.ts）。 */
   contactLink?: (orderId: number) => string | null;
 }
 
@@ -62,7 +66,7 @@ export interface OrderAlertReport {
   date: string;
   preview: boolean;
   alerts: Array<{ key: string; rule: OrderAlertRule; phase: "first" | "repeat"; orderNo: string; title: string;
-                  to: AlertAudience[]; delivered: { email: number; app: number; slack: number }; body?: string }>;
+                  to: AlertAudience[]; delivered: Delivered; body?: string; mail?: AlertMailDraft | null }>;
   alreadySent: number;
   deemed: number;
   failures: Array<{ key: string; error: string }>;
@@ -82,6 +86,8 @@ const jaDate = (ymd: string) => {
 const isDate = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 type Row = Record<string, any>;
+/** 届けた数。draft はメールの下書きを付けた通知の数（送ってはいない）。 */
+export interface Delivered { app: number; slack: number; draft: number }
 interface Head { orderNo: string; title: string; contactEmail: string | null; contactSlack: string | null }
 
 /** 知らせの件名（基準日から何日目か）。 */
@@ -137,12 +143,13 @@ export class OrderAlertJob {
 
         const already = await database.query("SELECT 1 FROM audit_events WHERE idempotency_key = $1", [key]);
         if (already.rows[0]) { report.alreadySent += 1; continue; }
-        const delivered = { email: 0, app: 0, slack: 0 };
+        const delivered: Delivered = { app: 0, slack: 0, draft: 0 };
+        const mail = this.draftOf({ t, head, to, title, body, settings });
         if (!preview) {
           try {
-            await this.deliver({ t, head, to, title, body, key, settings, delivered });
+            await this.deliver({ t, head, to, title, body, key, settings, delivered, mail });
             // 1 つでも届けたら、今日はもう送らない（届かなかったものは次の実行でもう一度）。
-            if (delivered.email + delivered.app + delivered.slack > 0) {
+            if (delivered.app + delivered.slack > 0) {
               await recordAudit(database, { actor: ACTOR, action: "order.alert", targetType: "order", targetId: t.orderId,
                 idempotencyKey: key, detail: { rule: t.rule, phase, to, delivered } });
             }
@@ -150,34 +157,56 @@ export class OrderAlertJob {
             report.failures.push({ key, error: (translate(error) as Error).message });
           }
         }
-        report.alerts.push({ key, rule: t.rule, phase, orderNo: head.orderNo, title, to, delivered, ...(preview ? { body } : {}) });
+        report.alerts.push({ key, rule: t.rule, phase, orderNo: head.orderNo, title, to, delivered, ...(preview ? { body, mail } : {}) });
       }
       return report;
     } catch (error) { throw translate(error); }
   }
 
-  private async deliver(x: { t: AlertTarget; head: Head; to: AlertAudience[]; title: string; body: string; key: string;
-                             settings: OrderAlertSettings; delivered: { email: number; app: number; slack: number } }) {
-    const { t, head, to, title, body, key, settings, delivered } = x;
-    // 担当者が決まっていない台帳は、担当者宛ての知らせを法務へ回す。
+  /** 宛て先の振り分け。担当者が決まっていない台帳は、担当者宛ての知らせを法務へ回す。 */
+  private static route(to: AlertAudience[], head: Head) {
     const toContact = to.includes("contact") && Boolean(head.contactEmail);
     const toLegal = to.includes("legal") || (to.includes("contact") && !head.contactEmail);
-    // アプリの通知だけのルール（支払）は、メール・Slack には出さない。
+    return { toContact, toLegal };
+  }
+
+  /**
+   * 送るメールの下書き（送らない）。担当者宛てなら 宛先＝担当者・CC＝法務のメールの宛先、本文に入力ページのリンク。
+   * 法務だけなら 法務のメールの宛先へ。アプリの通知だけのルール（支払）・メールを切った設定・宛先が無いときは作らない。
+   */
+  private draftOf(x: { t: AlertTarget; head: Head; to: AlertAudience[]; title: string; body: string; settings: OrderAlertSettings }): AlertMailDraft | null {
+    const { t, head, to, title, body, settings } = x;
+    if (!settings.email || ORDER_ALERT_RULES[t.rule].appOnly) return null;
+    const { toContact, toLegal } = OrderAlertJob.route(to, head);
+    if (toContact) {
+      // 担当者（事業部）は LegalBridge に入れないので、入力ページのリンクを添える。
+      const link = this.deps.contactLink ? this.deps.contactLink(t.orderId) : null;
+      return { to: [head.contactEmail!], cc: toLegal ? settings.legalEmails.filter((e) => e !== head.contactEmail) : [],
+               subject: title, orderId: t.orderId,
+               body: link ? `${body}\n\n確定・延長・提出・校了・変更の求めは、こちらから入れられます（30 日有効）：\n${link}` : body };
+    }
+    if (toLegal && settings.legalEmails.length) {
+      return { to: [settings.legalEmails[0]], cc: settings.legalEmails.slice(1), subject: title, body, orderId: t.orderId };
+    }
+    return null;
+  }
+
+  private async deliver(x: { t: AlertTarget; head: Head; to: AlertAudience[]; title: string; body: string; key: string;
+                             settings: OrderAlertSettings; delivered: Delivered; mail: AlertMailDraft | null }) {
+    const { t, head, to, title, body, key, settings, delivered, mail } = x;
+    const { toContact, toLegal } = OrderAlertJob.route(to, head);
+    // アプリの通知だけのルール（支払）は、Slack には出さない（メールの下書きも作らない）。
     const appOnly = Boolean(ORDER_ALERT_RULES[t.rule].appOnly);
-    if (settings.email && !appOnly) {
-      const emails = [...new Set([...(toContact ? [head.contactEmail!] : []), ...(toLegal ? settings.legalEmails : [])])];
-      const link = toContact && this.deps.contactLink ? this.deps.contactLink(t.orderId) : null;
-      for (const email of emails) {
-        // 担当者（事業部）は LegalBridge に入れないので、入力ページのリンクを添える。
-        const mailBody = email === head.contactEmail && link
-          ? `${body}\n\n確定・延長・提出・校了・変更の求めは、こちらから入れられます（30 日有効）：\n${link}` : body;
-        if (await this.deps.delivery.email({ orderId: t.orderId, to: email, subject: title, body: mailBody })) delivered.email += 1;
+    const app = settings.app || appOnly;
+    // 下書きは法務宛ての通知に付ける（送信を押すのは法務）。担当者だけ宛ての知らせでも、下書きがあれば法務に出す。
+    if ((app && toLegal) || mail) {
+      if (await this.deps.delivery.app({ audience: "legal", email: null, kind: t.rule, title, body, orderId: t.orderId,
+                                         key: `${key}:legal`, mail })) {
+        delivered.app += 1;
+        if (mail) delivered.draft += 1;
       }
     }
-    if (settings.app || appOnly) {
-      if (toLegal && await this.deps.delivery.app({ audience: "legal", email: null, kind: t.rule, title, body, orderId: t.orderId, key: `${key}:legal` })) delivered.app += 1;
-      if (toContact && await this.deps.delivery.app({ audience: "user", email: head.contactEmail, kind: t.rule, title, body, orderId: t.orderId, key: `${key}:contact` })) delivered.app += 1;
-    }
+    if (app && toContact && await this.deps.delivery.app({ audience: "user", email: head.contactEmail, kind: t.rule, title, body, orderId: t.orderId, key: `${key}:contact` })) delivered.app += 1;
     if (settings.slack.enabled && !appOnly) {
       if (settings.slack.channelId && await this.deps.delivery.slack({ orderId: t.orderId, recipient: settings.slack.channelId, body: `${title}\n${body}` })) delivered.slack += 1;
       if (settings.slack.dmContact && toContact && head.contactSlack
