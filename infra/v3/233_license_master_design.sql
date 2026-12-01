@@ -1,22 +1,24 @@
 -- =====================================================================
--- 232 ライセンス利用許諾基本契約書（license_master）r8：契約期間を月数で入れて年に直す
+-- 233 ライセンス利用許諾基本契約書（license_master）r9：見た目を商品売買基本契約書にそろえる
 --
 --   ボードゲームのライセンス基本契約書。本文は templates/license_master.html が正。
 --
---   r8 で直したこと（231 の r7 を置き換える。231 を流していなくてもこれだけでよい）
---   ・契約期間を月数で入れる（「期間」1/2/3/5/10年の選択をやめ、「契約期間（か月）」の数値欄に）。
---     年に直して出す：60 → 5年、18 → 1年6か月。終了期日は契約開始日と月数から計算する（直接入れたらそちらが勝つ）
---   ・頭書きの契約期間に長さを添える：2026年12月1日から2031年11月30日まで（5年間）
---   r7 からのもの：契約開始日・終了期日・予告期間（月数）・更新後の期間、第8条の文言、契約の記録への反映
---   ・項目の定義（入力フォーム）は templates/license_master.variables.json
+--   r9 で直したこと（232 の r8 を置き換える。231・232 を流していなくてもこれだけでよい）
+--   ・見た目を商品売買基本契約書（GAS の作成ツール）にそろえた：ゴシック体、右上に締結日・書類番号、
+--     当事者と前文のグレーの囲み、見出し「1. 基本条件（頭書き）／2. 契約条項／3. 特記事項／署名」（左の太線）、
+--     取引条件の表（右端に条番号）、支払および通知先、署名欄は末尾に 2 列（署名／押印の枠つき）、
+--     下の余白に書類名・番号・ページ（n / 全体）
+--   ・署名欄の前に「本契約の成立を証するため…各1通を保有する」の一文を置いた（売買契約書と同じ）
+--   ・条文（第1条〜第23条）の文言は変えていない
+--   r7・r8 からのもの：契約開始日・契約期間（か月。年に直す）・終了期日・予告期間・更新後の期間、
+--     第8条の文言、契約の記録への反映
 --   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う。
---   アプリ側は documents/license-master-term.ts が月数を読む版が先に出ていること（無いと頭書きの契約期間が空で出る）。
 --
 --   本文は infra/v3/templates/license_master.html（このファイルは infra/v3/tools/make-template-sql.mjs が組み立てる）。
 --   何度流しても同じ（未登録なら登録、登録済みで本文が同じなら何もしない、本文が違えば新しい版）。
 --
 --   実行: Cloud SQL Studio にそのまま貼る／ローカルは
---         docker compose run --rm ops sql /v3/232_license_master_term_months.sql
+--         docker compose run --rm ops sql /v3/233_license_master_design.sql
 --   止めるとき: UPDATE v3.document_templates SET is_active = false WHERE template_key = 'license_master';
 -- =====================================================================
 
@@ -24,7 +26,7 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- license_master r8 -->
+  html constant text := $tpl$<!-- license_master r9 -->
 <!--
   ライセンス利用許諾基本契約書（license_master。ボードゲームの基本契約）。V1 から移したひな形で、本文は DB にしかなかった
   （本番の版 5 を書き出して取り込んだ）。本番へは infra/v3/223 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
@@ -32,6 +34,9 @@ DECLARE
   r7：契約期間を日付（契約開始日・終了期日）、予告期間を月数で入れる形にした。文言はアプリが組む
       （CONTRACT_TERM_TEXT・RENEWAL_NOTICE_TEXT・RENEWAL_TERM_TEXT。documents/license-master-term.ts）。
   r8：契約期間は月数で入れて年に直す（60 → 5年）。頭書きの契約期間に長さを添える（CONTRACT_TERM_HEAD：…まで（5年間））。
+  r9：見た目を商品売買基本契約書（GAS の作成ツール）にそろえた。ゴシック体、右上に締結日・書類番号、当事者の囲み、
+      見出し「1. 基本条件／2. 契約条項／3. 特記事項／署名」、取引条件の表（右端に条番号）、署名欄は末尾に 2 列
+      （署名／押印の枠つき）、下の余白に書類名と番号・ページ。条文の文言は変えていない。
 -->
 <!DOCTYPE html>
 <html lang="ja">
@@ -43,244 +48,98 @@ DECLARE
   <style>
     @page {
       size: A4;
-      margin: 18mm 20mm 22mm 25mm;
-      @bottom-center {
-        content: "- " counter(page) " -";
-        font-size: 8.5pt;
-        font-family: "Noto Serif CJK JP", "IPAMincho", serif;
+      margin: 16mm 18mm 18mm 18mm;
+      @bottom-left {
+        content: "ライセンス利用許諾基本契約書（{{CONTRACT_NO}}）　" counter(page) " / " counter(pages);
+        font-size: 7.5pt;
+        color: #666;
+        font-family: "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", sans-serif;
       }
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      font-family: "Noto Serif CJK JP", "IPAMincho", "MS Mincho", serif;
-      font-size: 10pt;
-      line-height: 1.75;
-      color: #000;
-      background-color: #fff;
-      margin: 0;
-      padding: 0;
+      font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "IPAexGothic", sans-serif;
+      font-size: 9pt;
+      line-height: 1.65;
+      color: #111;
+      background: #fff;
     }
+    .contract-document { max-width: 174mm; margin: 0 auto; }
 
-    .contract-document {
-      max-width: 210mm;
-      margin: 0 auto;
-      background-color: #fff;
-      padding: 18mm 20mm 22mm 25mm;
-      box-sizing: border-box;
-    }
-
-    /* ===== ドキュメントヘッダー ===== */
-    .doc-header {
-      display: flex;
-      justify-content: flex-end;
-      align-items: baseline;
-      gap: 0.45em;
-      margin-bottom: 0.5em;
-      font-size: 8.5pt;
-      color: #555;
-      letter-spacing: 0.05em;
-    }
-
-    .doc-header .header-separator { color: #aaa; }
-
+    /* 右上：締結日・書類番号 */
+    .doc-meta { text-align: right; font-size: 8pt; line-height: 1.5; }
+    .doc-meta b { font-weight: 700; }
     .revision-notice {
-      margin: 0.25em 0 0.9em;
-      padding: 0.35em 0.75em;
-      border: 0.8pt solid #b8a05a;
-      color: #6f5600;
-      background: #fffdf2;
-      font-size: 8.8pt;
-      font-weight: bold;
-      text-align: center;
-      letter-spacing: 0.03em;
+      margin: 6px 0; padding: 4px 8px; background: #fff4c2; border: 1px solid #e0c060;
+      font-size: 8.5pt; text-align: center;
+    }
+    .contract-title {
+      text-align: center; font-size: 16pt; font-weight: 700; letter-spacing: 0.08em;
+      margin: 10px 0 14px;
     }
 
-    /* ===== タイトル ===== */
-    h1.contract-title {
-      text-align: center;
-      font-size: 14pt;
-      font-weight: bold;
-      letter-spacing: 0.28em;
-      margin-bottom: 0.9em;
-      text-decoration: underline;
-      text-underline-offset: 0.22em;
-    }
-
-    /* ===== 頭書き表 ===== */
-    .tobogaki {
-      width: 100%;
-      border-collapse: collapse;
-      margin-bottom: 1.15em;
-      font-size: 9pt;
-      line-height: 1.6;
-      border-top: 1.5pt solid #1a1a1a;
-      border-bottom: 1.5pt solid #1a1a1a;
-    }
-
-    .tobogaki th,
-    .tobogaki td {
-      border: none;
-      border-bottom: 0.5pt solid #d8d8d8;
-      padding: 0.45em 0.7em;
-      vertical-align: top;
-    }
-
-    .tobogaki .sec-row td {
-      padding-top: 0.9em;
-      padding-bottom: 0.25em;
-      border-bottom: 0.5pt solid #888;
-      font-size: 7.5pt;
-      font-weight: bold;
-      letter-spacing: 0.25em;
-      color: #555;
-      text-transform: uppercase;
-    }
-
-    .tobogaki .col-item {
-      width: 36%;
-      font-weight: bold;
-      color: #1a1a1a;
-      padding-left: 0.5em;
-    }
-
-    .tobogaki .col-item .art-ref {
-      font-size: 7.5pt;
-      font-weight: normal;
-      color: #777;
-    }
-
-    .tobogaki .col-item .sub-note {
-      display: block;
-      font-size: 7.5pt;
-      font-weight: normal;
-      color: #888;
-      margin-top: 0.1em;
-    }
-
-    .tobogaki .col-value {
-      width: 64%;
-      word-break: break-all;
-      overflow-wrap: break-word;
-      color: #1a1a1a;
-    }
-
-    .tobogaki .special-cell {
-      min-height: 2.5em;
-      word-break: break-all;
-      overflow-wrap: break-word;
-      color: #1a1a1a;
-      white-space: pre-wrap;
-    }
-
-    /* ===== 頭書き下部署名欄 ===== */
-    .head-signature {
-      margin: 0.2em 0 1.3em;
-      page-break-inside: avoid;
-      font-size: 9.2pt;
-      line-height: 1.55;
-    }
-
-    .head-signature .sig-date {
-      text-align: right;
-      margin-bottom: 0.8em;
-    }
-
-    .head-signature .sig-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 1.2em;
-    }
-
-    .head-signature .sig-party {
-      border-top: 1pt solid #1a1a1a;
-      padding-top: 0.5em;
-    }
-
-    .head-signature .party-label {
-      font-weight: bold;
-      margin-bottom: 0.3em;
-    }
-
-    .head-signature .sig-name-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.8em;
-      margin-top: 0.3em;
-    }
-
-    .head-signature .stamp-box {
-      width: 52px;
-      height: 52px;
-      border: 1pt solid #1a1a1a;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      font-size: 11pt;
-      background-color: #fff;
-      flex-shrink: 0;
-    }
-
+    /* 当事者・前文（グレーの囲み） */
+    .parties { background: #f2f2f2; padding: 8px 12px 10px; margin-bottom: 6px; }
+    .box-label { font-weight: 700; font-size: 8.5pt; margin-bottom: 4px; }
+    .parties-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; font-size: 9pt; }
     .preamble {
-      font-size: 9.5pt;
-      text-indent: 1em;
-      margin-bottom: 0.9em;
-      line-height: 1.7;
-      text-align: justify;
+      background: #f2f2f2; padding: 7px 12px; margin-bottom: 14px;
+      font-size: 8pt; line-height: 1.7; text-align: justify;
     }
 
-    .article { margin-bottom: 0.9em; page-break-inside: auto; }
-    .article-title {
-      font-weight: bold;
-      font-size: 10pt;
-      margin-bottom: 0.15em;
-      page-break-after: avoid;
+    /* 大見出し（左の太線）・小見出し */
+    .sec-h {
+      font-size: 11.5pt; font-weight: 700; border-left: 4px solid #111; padding-left: 8px;
+      margin: 16px 0 8px; line-height: 1.3; page-break-after: avoid; break-after: avoid;
     }
+    .sub-h { font-weight: 700; font-size: 8.5pt; margin: 8px 0 3px; page-break-after: avoid; break-after: avoid; }
 
-    .clause {
-      margin-left: 0;
-      margin-bottom: 0.35em;
-      text-align: justify;
-      page-break-inside: auto;
+    /* 取引条件の表（左に項目、右端に条番号） */
+    table.terms { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+    table.terms th, table.terms td { border-bottom: 1px solid #cfcfcf; padding: 5px 8px; vertical-align: top; text-align: left; }
+    table.terms tr:first-child th, table.terms tr:first-child td { border-top: 1px solid #cfcfcf; }
+    table.terms th { width: 30%; background: #f2f2f2; font-weight: 700; }
+    table.terms th .note { display: block; font-weight: 400; font-size: 7pt; color: #666; line-height: 1.45; margin-top: 1px; }
+    table.terms td.ref { width: 15%; text-align: right; color: #777; font-size: 7.5pt; white-space: nowrap; }
+    table.terms tr { page-break-inside: avoid; break-inside: avoid; }
+    .terms-foot { font-size: 7pt; color: #666; margin-top: 3px; }
+
+    /* 支払・通知先（項目と値の並び） */
+    table.info { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+    table.info th, table.info td { padding: 2px 8px 2px 0; vertical-align: top; text-align: left; font-weight: 400; }
+    table.info th { width: 30%; padding-left: 8px; }
+    table.info tr { page-break-inside: avoid; break-inside: avoid; }
+
+    .special-text { font-size: 8.5pt; white-space: pre-wrap; padding: 0 2px; }
+    .lead { font-size: 8pt; line-height: 1.7; margin-bottom: 6px; text-align: justify; }
+
+    /* 条文 */
+    .article { margin-bottom: 0.55em; page-break-inside: auto; }
+    .article-title { font-weight: 700; font-size: 9pt; margin-bottom: 0.1em; page-break-after: avoid; break-after: avoid; }
+    .clause { margin-bottom: 0.2em; text-align: justify; page-break-inside: auto; }
+    .clause-content { padding-left: 1.3em; text-indent: -1.3em; }
+    .sub-clause { margin-left: 1.3em; padding-left: 2em; text-indent: -2em; margin-bottom: 0.15em; text-align: justify; }
+    .margin-note { text-align: right; margin: 0.6em 0 0; font-size: 8pt; color: #555; }
+
+    /* 署名（末尾に 2 列。署名／押印の枠つき） */
+    .sign { page-break-inside: avoid; break-inside: avoid; }
+    .sign-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin-top: 18px; }
+    .sign-party { position: relative; padding-top: 2px; }
+    .sign-party .who { font-weight: 700; font-size: 9pt; min-height: 25mm; }
+    .sign-party .seal {
+      position: absolute; top: 0; right: 0; width: 22mm; height: 22mm; border: 1px solid #888;
+      font-size: 6.5pt; color: #777; display: flex; align-items: center; justify-content: center; text-align: center; line-height: 1.4;
     }
-
-    .clause-content { padding-left: 1.5em; text-indent: -1.5em; }
-
-    .sub-clause {
-      margin-left: 1.5em;
-      padding-left: 2em;
-      text-indent: -2em;
-      margin-bottom: 0.25em;
-      text-align: justify;
-      page-break-inside: auto;
-    }
-
-    .margin-note {
-      text-align: center;
-      margin: 1.5em 0 2em;
-      font-size: 9pt;
-      color: #666;
-    }
+    .sign-field { border-bottom: 1px solid #555; padding: 0 0 4px; margin-bottom: 12px; min-height: 2.6em; }
+    .sign-field .k { display: block; font-size: 6.5pt; color: #666; }
+    .sign-field .v { font-size: 10pt; white-space: pre-wrap; }
 
     @media print {
-      body { background-color: #fff; padding: 0; }
-      .contract-document {
-        box-shadow: none;
-        margin: 0;
-        width: 100%;
-        max-width: none;
-        padding: 0;
-      }
-      /* 署名欄は割らない。頭書き表は「行単位」で割れないようにし、表全体 avoid による
-         大きな空白/溢れを防ぐ(長い特記事項でも溢れず改ページできる)。 */
-      .head-signature { page-break-inside: avoid; break-inside: avoid; }
-      .tobogaki tr { page-break-inside: avoid; break-inside: avoid; }
-      /* 孤立行(1行だけ次/前ページに残る)防止を本文条項にも効かせる(p 限定をやめる)。 */
+      body { background: #fff; }
+      .contract-document { max-width: none; }
       p, .preamble, .clause, .sub-clause { orphans: 2; widows: 2; }
-      .article-title { page-break-after: avoid; break-after: avoid; }
-      /* 割りたくない塊に付与するユーティリティ。 */
       .no-break { page-break-inside: avoid; break-inside: avoid; }
     }
   </style>
@@ -289,10 +148,9 @@ DECLARE
 
 <div class="contract-document">
 
-  <div class="doc-header">
-    <span class="header-item">契約締結日：{{CONTRACT_DATE}}</span>
-    <span class="header-separator">｜</span>
-    <span class="header-item contract-no">契約番号：{{CONTRACT_NO}}</span>
+  <div class="doc-meta">
+    <div>締結日：{{CONTRACT_DATE}}</div>
+    <div>書類番号：<b>{{CONTRACT_NO}}</b></div>
   </div>
 
   {{#if isReissue}}
@@ -303,167 +161,83 @@ DECLARE
 
   <h1 class="contract-title">ライセンス利用許諾基本契約書</h1>
 
-  <!-- ======================================================
-       頭書き（当事者目録・契約条件一覧）
-       ====================================================== -->
-  <table class="tobogaki">
+  <div class="parties">
+    <div class="box-label">当事者</div>
+    <div class="parties-grid">
+      <div>ライセンサー（甲）：{{VENDOR_NAME}}</div>
+      <div>ライセンシー（乙）：{{PARTY_A_NAME}}</div>
+    </div>
+  </div>
+  <p class="preamble">ライセンサーである{{VENDOR_NAME}}（以下「甲」という。）とライセンシーである{{PARTY_A_NAME}}（以下「乙」という。）は、甲が保有する原著作物に係る著作権の利用に関し、以下のとおりライセンス利用許諾基本契約（以下「本契約」という。）を締結する。</p>
+
+  <h2 class="sec-h">1. 基本条件（頭書き）</h2>
+
+  <div class="sub-h">取引条件</div>
+  <table class="terms">
     <tbody>
-      <!-- 当事者 -->
-      <tr class="sec-row"><td colspan="2">当　事　者</td></tr>
       <tr>
-        <td class="col-item">甲（ライセンサー）</td>
-        <td class="col-value">
-          {{VENDOR_ADDRESS}}<br>
-          {{VENDOR_NAME}}{{#if (or VENDOR_IS_CORPORATION VENDOR_REP)}}<br>
-          {{VENDOR_REP}}{{/if}}
-        </td>
+        <th>原著作物・対象製品<span class="note">個別の対象作品・対象アナログゲームは別紙で定める</span></th>
+        <td>別紙個別利用許諾条件に定めるとおり</td>
+        <td class="ref">第1条・第2条・別紙</td>
       </tr>
       <tr>
-        <td class="col-item">乙（ライセンシー）</td>
-        <td class="col-value">
-          {{PARTY_A_ADDRESS}}<br>
-          {{PARTY_A_NAME}}<br>
-          {{PARTY_A_REP}}
-        </td>
-      </tr>
-
-      <!-- 基本条件 -->
-      <tr class="sec-row"><td colspan="2">基　本　条　件</td></tr>
-      <tr>
-        <td class="col-item">
-          原著作物・対象製品<span class="art-ref">（第1条・第2条・別紙）</span>
-          <span class="sub-note">個別の対象作品・対象アナログゲームは別紙で定める</span>
-        </td>
-        <td class="col-value">別紙個別利用許諾条件に定めるとおり</td>
+        <th>許諾範囲<span class="note">製造・販売・販促・サブライセンス等の具体的条件</span></th>
+        <td>別紙個別利用許諾条件に定める範囲に限る</td>
+        <td class="ref">第4条〜第6条</td>
       </tr>
       <tr>
-        <td class="col-item">
-          許諾範囲<span class="art-ref">（第4条〜第6条）</span>
-          <span class="sub-note">製造・販売・販促・サブライセンス等の具体的条件</span>
-        </td>
-        <td class="col-value">別紙個別利用許諾条件に定める範囲に限る</td>
+        <th>ロイヤリティ・対価<span class="note">料率・算定方法・計算期間は別紙により定める</span></th>
+        <td>別紙個別利用許諾条件に定めるとおり</td>
+        <td class="ref">第7条・別紙</td>
       </tr>
       <tr>
-        <td class="col-item">
-          契約期間<span class="art-ref">（第8条第1項）</span>
-          <span class="sub-note">本契約の有効期間</span>
-        </td>
-        <td class="col-value">{{CONTRACT_TERM_HEAD}}</td>
+        <th>契約期間<span class="note">本契約の有効期間</span></th>
+        <td>{{CONTRACT_TERM_HEAD}}</td>
+        <td class="ref">第8条第1項</td>
       </tr>
       <tr>
-        <td class="col-item">
-          更新予告<span class="art-ref">（第8条第2項）</span>
-          <span class="sub-note">書面による更新拒絶の通知の期限</span>
-        </td>
-        <td class="col-value">{{RENEWAL_NOTICE_TEXT}}まで</td>
+        <th>更新予告<span class="note">書面による更新拒絶の通知の期限</span></th>
+        <td>{{RENEWAL_NOTICE_TEXT}}まで</td>
+        <td class="ref">第8条第2項</td>
       </tr>
       <tr>
-        <td class="col-item">
-          更新後の期間<span class="art-ref">（第8条第2項）</span>
-          <span class="sub-note">通知がないとき同一条件で自動更新（以後も同様）</span>
-        </td>
-        <td class="col-value">{{RENEWAL_TERM_TEXT}}</td>
+        <th>更新後の期間<span class="note">通知がないとき同一条件で自動更新（以後も同様）</span></th>
+        <td>{{RENEWAL_TERM_TEXT}}</td>
+        <td class="ref">第8条第2項</td>
       </tr>
       <tr>
-        <td class="col-item">
-          旧契約の取扱い<span class="art-ref">（第20条）</span>
-          <span class="sub-note">旧契約を包括統合する場合の処理</span>
-        </td>
-        <td class="col-value">別紙個別利用許諾条件に記載された原著作物に関する旧契約がある場合、本文の定めに従う</td>
-      </tr>
-
-      <!-- 対価・支払・税務 -->
-      <tr class="sec-row"><td colspan="2">対　価・支　払・税　務</td></tr>
-      <tr>
-        <td class="col-item">
-          ロイヤリティ・対価<span class="art-ref">（第7条・別紙）</span>
-          <span class="sub-note">料率・算定方法・計算期間は別紙により定める</span>
-        </td>
-        <td class="col-value">別紙個別利用許諾条件に定めるとおり</td>
+        <th>旧契約の取扱い<span class="note">旧契約を包括統合する場合の処理</span></th>
+        <td>別紙個別利用許諾条件に記載された原著作物に関する旧契約がある場合、本文の定めに従う</td>
+        <td class="ref">第20条</td>
       </tr>
       <tr>
-        <td class="col-item">
-          振込先銀行口座<span class="art-ref">（第7条）</span>
-          <span class="sub-note">ロイヤリティ等の支払先</span>
-        </td>
-        <td class="col-value">
-          {{BANK_NAME}}　{{BRANCH_NAME}}<br>
-          {{ACCOUNT_TYPE}}　{{ACCOUNT_NUMBER}}<br>
-          口座名義（カナ）：{{ACCOUNT_HOLDER_KANA}}
-        </td>
+        <th>準拠法・合意管轄</th>
+        <td>日本法／東京地方裁判所（第一審専属）</td>
+        <td class="ref">第21条</td>
       </tr>
-      <tr>
-        <td class="col-item">
-          インボイス制度関連<span class="art-ref">（第7条）</span>
-          <span class="sub-note">適格請求書発行事業者の登録状況</span>
-        </td>
-        <td class="col-value">
-          適格請求書発行事業者：{{invoiceLabel IS_INVOICE_ISSUER}}<br>
-          登録番号：{{invoiceRegistrationDisplay}}
-        </td>
-      </tr>
-
-      <!-- 管轄 -->
-      <!-- 通知先 -->
-      <tr class="sec-row"><td colspan="2">通　知　先</td></tr>
-      <tr>
-        <td class="col-item">ライセンサー（甲）通知先<span class="art-ref">（第23条）</span><br><span class="sub-note">本契約上の通知の宛先</span></td>
-        <td class="col-value">
-          担当者：{{NOTICE_CONTACT_NAME}}<br>
-          電話：{{NOTICE_CONTACT_PHONE}}<br>
-          E-mail：{{NOTICE_CONTACT_EMAIL}}
-        </td>
-      </tr>
-      <tr>
-        <td class="col-item">ライセンシー（乙）通知先<span class="art-ref">（第23条）</span><br><span class="sub-note">当社担当者（頭書きの担当者情報を引用）</span></td>
-        <td class="col-value">
-          担当者：{{STAFF_NAME}}<br>
-          電話：{{STAFF_PHONE}}<br>
-          E-mail：{{STAFF_EMAIL}}
-        </td>
-      </tr>
-      <tr class="sec-row"><td colspan="2">準　拠　法・管　轄</td></tr>
-      <tr>
-        <td class="col-item">準拠法・合意管轄<span class="art-ref">（第21条）</span></td>
-        <td class="col-value">日本法／東京地方裁判所（第一審専属）</td>
-      </tr>
-
-      <!-- 特記事項 -->
-      {{#if HAS_REMARKS}}
-      <tr class="sec-row"><td colspan="2">特　記　事　項</td></tr>
-      <tr>
-        <td colspan="2" class="special-cell">{{REMARKS}}</td>
-      </tr>
-      {{/if}}
     </tbody>
   </table>
 
-  <!-- 頭書き下部署名欄 -->
-  <div class="head-signature">
-    <div class="sig-date">{{CONTRACT_DATE}}</div>
-    <div class="sig-grid">
-      <div class="sig-party">
-        <div class="party-label">甲（ライセンサー）</div>
-        <div>{{VENDOR_ADDRESS}}</div>
-        <div>{{VENDOR_NAME}}</div>
-        <div class="sig-name-row">
-          {{#if (or VENDOR_IS_CORPORATION VENDOR_REP)}}<span>{{VENDOR_REP}}</span>{{else}}<span></span>{{/if}}
-          <span class="stamp-box">印</span>
-        </div>
-      </div>
-      <div class="sig-party">
-        <div class="party-label">乙（ライセンシー）</div>
-        <div>{{PARTY_A_ADDRESS}}</div>
-        <div>{{PARTY_A_NAME}}</div>
-        <div class="sig-name-row">
-          <span>{{PARTY_A_REP}}</span>
-          <span class="stamp-box">印</span>
-        </div>
-      </div>
-    </div>
-  </div>
+  <div class="sub-h">支払および通知先</div>
+  <table class="info">
+    <tbody>
+      <tr>
+        <th>振込先（甲の口座）</th>
+        <td>{{BANK_NAME}}　{{BRANCH_NAME}}　／　{{ACCOUNT_TYPE}}　{{ACCOUNT_NUMBER}}　／　口座名義（カナ）：{{ACCOUNT_HOLDER_KANA}}</td>
+      </tr>
+      <tr>
+        <th>インボイス制度</th>
+        <td>甲の適格請求書発行事業者：{{invoiceLabel IS_INVOICE_ISSUER}}　／　登録番号：{{invoiceRegistrationDisplay}}</td>
+      </tr>
+      <tr>
+        <th>通知先（第23条）</th>
+        <td>甲：担当者 {{NOTICE_CONTACT_NAME}}　／　{{NOTICE_CONTACT_EMAIL}}　／　{{NOTICE_CONTACT_PHONE}}<br>
+            乙：担当者 {{STAFF_NAME}}　／　{{STAFF_EMAIL}}　／　{{STAFF_PHONE}}</td>
+      </tr>
+    </tbody>
+  </table>
 
-  <p class="preamble">ライセンサーである{{VENDOR_NAME}}（以下「甲」という。）とライセンシーである{{PARTY_A_NAME}}（以下「乙」という。）は、甲が保有する原著作物に係る著作権の利用に関し、以下のとおりライセンス利用許諾基本契約（以下「本契約」という。）を締結する。</p>
+  <h2 class="sec-h">2. 契約条項</h2>
 
   <div class="article">
     <div class="article-title">第1条（目的）</div>
@@ -672,6 +446,34 @@ DECLARE
 
   <div class="margin-note">（以下余白）</div>
 
+  {{#if HAS_REMARKS}}
+  <h2 class="sec-h">3. 特記事項</h2>
+  <div class="special-text">{{REMARKS}}</div>
+  {{/if}}
+
+  <div class="sign">
+    <h2 class="sec-h">{{#if HAS_REMARKS}}4{{else}}3{{/if}}. 署名</h2>
+    <p class="lead">甲および乙は、本契約の成立を証するため、本書の電磁的記録を作成し、各自電子署名を施して保管する。書面により締結する場合は本書2通を作成し、記名押印のうえ各1通を保有する。</p>
+    <div class="sign-grid">
+      <div class="sign-party">
+        <div class="who">ライセンサー（甲）</div>
+        <div class="seal">署名<br>／押印</div>
+        <div class="sign-field"><span class="k">住所</span><span class="v">{{VENDOR_ADDRESS}}</span></div>
+        <div class="sign-field"><span class="k">名称・氏名</span><span class="v">{{VENDOR_NAME}}</span></div>
+        {{#if (or VENDOR_IS_CORPORATION VENDOR_REP)}}
+        <div class="sign-field"><span class="k">代表者名</span><span class="v">{{VENDOR_REP}}</span></div>
+        {{/if}}
+      </div>
+      <div class="sign-party">
+        <div class="who">ライセンシー（乙）</div>
+        <div class="seal">署名<br>／押印</div>
+        <div class="sign-field"><span class="k">住所</span><span class="v">{{PARTY_A_ADDRESS}}</span></div>
+        <div class="sign-field"><span class="k">会社名</span><span class="v">{{PARTY_A_NAME}}</span></div>
+        <div class="sign-field"><span class="k">代表者名</span><span class="v">{{PARTY_A_REP}}</span></div>
+      </div>
+    </div>
+  </div>
+
 </div>
 
 </body>
@@ -698,16 +500,16 @@ BEGIN
     UPDATE v3.document_templates SET number_prefix = COALESCE(number_prefix, 'LIC'), is_active = true WHERE id = tpl_id;
   END IF;
   IF cur IS NOT DISTINCT FROM html THEN
-    RAISE NOTICE '232: ライセンス利用許諾基本契約書は登録済み（本文も同じ）。何もしません';
+    RAISE NOTICE '233: ライセンス利用許諾基本契約書は登録済み（本文も同じ）。何もしません';
     RETURN;
   END IF;
   SELECT COALESCE(max(version_no), 0) + 1 INTO next_no
     FROM v3.document_template_versions WHERE template_id = tpl_id;
   INSERT INTO v3.document_template_versions (template_id, version_no, html_source, variables, comment, created_by)
-  VALUES (tpl_id, next_no, html, vars, '232: ライセンス利用許諾基本契約書', 'sql:232')
+  VALUES (tpl_id, next_no, html, vars, '233: ライセンス利用許諾基本契約書', 'sql:233')
   RETURNING id INTO new_id;
   UPDATE v3.document_templates SET current_version_id = new_id WHERE id = tpl_id;
-  RAISE NOTICE '232: ライセンス利用許諾基本契約書を版 % として登録しました（版id %）', next_no, new_id;
+  RAISE NOTICE '233: ライセンス利用許諾基本契約書を版 % として登録しました（版id %）', next_no, new_id;
 END
 $do$;
 
@@ -716,7 +518,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- license_master r8 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- license_master r9 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'license_master';
