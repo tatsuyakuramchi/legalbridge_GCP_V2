@@ -1,21 +1,24 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 import {
-  DEFAULT_ORDER_ALERT, ORDER_ALERT_KEY, ORDER_ALERT_LABEL, parseOrderAlertSettings, readOrderAlertSettings,
-  type AlertAudience, type OrderAlertKind, type OrderAlertSettings
+  DEFAULT_ORDER_ALERT, ORDER_ALERT_KEY, ORDER_ALERT_RULES, RULE_KEYS, parseOrderAlertSettings, readOrderAlertSettings,
+  type AlertAudience, type AlertRuleSettings, type OrderAlertRule, type OrderAlertSettings, type RepeatCadence
 } from "../server/ops/order-alert-settings.js";
 
 /**
  * 発注台帳のアラートの設定（settings の order_alert。jobs/order-alert.ts）。
- * 知らせる種類と宛先（担当者・法務）、法務のメールの宛先、送り方（メール・アプリの通知）。
+ * 期日が来たら出すべき書面を出すための知らせ。ルール（未確定事項・納品・検収書・変更の書面・延長 2 回目）ごとに、
+ * 基準日から何日目に知らせるか・済むまで繰り返すか・宛先（最初・繰り返し）を決める。書面を出すと止まる。
  * Slack（指定チャンネル・担当者への DM）は入り口だけ：値は持てるが、有効にするまで送らない。
  */
 
-interface PreviewAlert { key: string; kind: OrderAlertKind; orderNo: string; title: string; to: AlertAudience[]; body?: string }
+interface PreviewAlert { key: string; rule: OrderAlertRule; phase: "first" | "repeat"; orderNo: string; title: string; to: AlertAudience[]; body?: string }
+
+const WHO: Array<{ key: AlertAudience; label: string }> = [{ key: "contact", label: "担当者" }, { key: "legal", label: "法務" }];
 
 export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: () => void }) {
   const [draft, setDraft] = useState<OrderAlertSettings>(DEFAULT_ORDER_ALERT);
-  const [daysText, setDaysText] = useState("");
+  const [offsetsText, setOffsetsText] = useState<Record<string, string>>({});
   const [emailsText, setEmailsText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -24,20 +27,25 @@ export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: ()
 
   useEffect(() => {
     const v = readOrderAlertSettings(value);
-    setDraft(v); setDaysText(v.daysBefore.join(", ")); setEmailsText(v.legalEmails.join("\n"));
+    setDraft(v);
+    setOffsetsText(Object.fromEntries(RULE_KEYS.map((k) => [k, v.rules[k].offsets.join(", ")])));
+    setEmailsText(v.legalEmails.join("\n"));
   }, [JSON.stringify(value)]);
 
   const set = (patch: Partial<OrderAlertSettings>) => { setDraft({ ...draft, ...patch }); setSaved(false); };
+  const setRule = (k: OrderAlertRule, patch: Partial<AlertRuleSettings>) =>
+    set({ rules: { ...draft.rules, [k]: { ...draft.rules[k], ...patch } } });
+  const toggle = (k: OrderAlertRule, field: "to" | "repeatTo", who: AlertAudience) => {
+    const cur = draft.rules[k][field];
+    setRule(k, { [field]: cur.includes(who) ? cur.filter((x) => x !== who) : [...cur, who] });
+  };
   const assembled = (): OrderAlertSettings => ({
     ...draft,
-    daysBefore: daysText.split(/[,、\s]+/).filter(Boolean).map(Number),
+    rules: Object.fromEntries(RULE_KEYS.map((k) => [k, {
+      ...draft.rules[k], offsets: (offsetsText[k] ?? "").split(/[,、\s]+/).filter(Boolean).map((x) => Number(x.replace("−", "-")))
+    }])) as OrderAlertSettings["rules"],
     legalEmails: emailsText.split(/[\n,、\s]+/).map((x) => x.trim()).filter(Boolean)
   });
-  const toggleTo = (k: OrderAlertKind, who: AlertAudience) => {
-    const cur = draft.kinds[k];
-    const to = cur.to.includes(who) ? cur.to.filter((x) => x !== who) : [...cur.to, who];
-    set({ kinds: { ...draft.kinds, [k]: { ...cur, to } } });
-  };
 
   async function save() {
     const parsed = parseOrderAlertSettings(assembled());
@@ -58,32 +66,61 @@ export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: ()
     <div className="panel">
       <div className="panel-hd">
         <h2>発注台帳のアラート</h2>
-        <span className="faint">未定の事項の予定期日・延長・変更の求め・みなし受領・提出なし。メールとアプリの通知（画面の鈴）で知らせます</span>
+        <span className="faint">期日が来たら、出すべき書面（補充・変更・検収書など）を出すための知らせ。メールとアプリの通知（画面の鈴）で送ります</span>
       </div>
       <div className="panel-bd stack">
         <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={draft.enabled} onChange={(e) => set({ enabled: e.target.checked })} />
           知らせる（止めている間も「試しに見る」で判定だけ見られます）</label>
-        <div className="row" style={{ gap: 16, flexWrap: "wrap" }}>
-          <label className="stack">予定期日の何日前に知らせるか<input value={daysText} onChange={(e) => { setDaysText(e.target.value); setSaved(false); }} style={{ width: 140 }} placeholder="7, 1" /></label>
-          <label className="stack">変更の求めから何日で知らせるか<input type="number" value={draft.changePendingDays} style={{ width: 90 }}
-            onChange={(e) => set({ changePendingDays: Number(e.target.value) })} /></label>
-          <label className="row" style={{ gap: 6, alignSelf: "end" }}><input type="checkbox" checked={draft.overdueWeekdaysOnly}
-            onChange={(e) => set({ overdueWeekdaysOnly: e.target.checked })} />超過は平日だけ知らせる</label>
-        </div>
-        <table>
-          <thead><tr><th>知らせること</th><th>知らせる</th><th>担当者</th><th>法務</th></tr></thead>
-          <tbody>
-            {(Object.keys(ORDER_ALERT_LABEL) as OrderAlertKind[]).map((k) => (
-              <tr key={k}>
-                <td>{ORDER_ALERT_LABEL[k]}</td>
-                <td><input type="checkbox" checked={draft.kinds[k].on} onChange={(e) => set({ kinds: { ...draft.kinds, [k]: { ...draft.kinds[k], on: e.target.checked } } })} /></td>
-                <td><input type="checkbox" checked={draft.kinds[k].to.includes("contact")} onChange={() => toggleTo(k, "contact")} /></td>
-                <td><input type="checkbox" checked={draft.kinds[k].to.includes("legal")} onChange={() => toggleTo(k, "legal")} /></td>
+        <div className="tablewrap">
+          <table>
+            <thead>
+              <tr>
+                <th style={{ width: 150 }}>ルール（基準日）</th>
+                <th>知らせる日<div className="faint" style={{ fontWeight: 400, fontSize: 10.5 }}>基準日から。前は −、当日は 0</div></th>
+                <th>済むまで繰り返す</th>
+                <th>最初の宛先</th>
+                <th>繰り返しの宛先</th>
+                <th>すること／止まるとき</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="faint" style={{ margin: 0 }}>担当者＝台帳の「発注者の担当者」（社員）。担当者が決まっていない台帳は、担当者宛ても法務へ回します。</p>
+            </thead>
+            <tbody>
+              {RULE_KEYS.map((k) => {
+                const meta = ORDER_ALERT_RULES[k];
+                const r = draft.rules[k];
+                return (
+                  <tr key={k} style={r.on ? undefined : { opacity: 0.5 }}>
+                    <td>
+                      <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={r.on} onChange={(e) => setRule(k, { on: e.target.checked })} /><b>{meta.label}</b></label>
+                      <div className="faint" style={{ fontSize: 11 }}>{meta.base}</div>
+                    </td>
+                    <td>{meta.eventOnly ? <span className="faint">起きたときに 1 回</span>
+                      : <input value={offsetsText[k] ?? ""} style={{ width: 110 }} placeholder="-7, -1, 0"
+                          onChange={(e) => { setOffsetsText({ ...offsetsText, [k]: e.target.value }); setSaved(false); }} />}</td>
+                    <td>{meta.eventOnly ? <span className="faint">—</span> : (
+                      <div className="row" style={{ gap: 4 }}>
+                        <select value={r.repeat} onChange={(e) => setRule(k, { repeat: e.target.value as RepeatCadence })}>
+                          <option value="none">繰り返さない</option>
+                          <option value="weekdays">平日ごと</option>
+                          <option value="daily">毎日</option>
+                        </select>
+                        {r.repeat !== "none" && <><input type="number" value={r.repeatFrom} style={{ width: 56 }}
+                          onChange={(e) => setRule(k, { repeatFrom: Number(e.target.value) })} /><span className="faint">日後から</span></>}
+                      </div>
+                    )}</td>
+                    <td>{WHO.map((w) => (
+                      <label key={w.key} className="row" style={{ gap: 4 }}><input type="checkbox" checked={r.to.includes(w.key)} onChange={() => toggle(k, "to", w.key)} />{w.label}</label>
+                    ))}</td>
+                    <td>{meta.eventOnly || r.repeat === "none" ? <span className="faint">—</span> : WHO.map((w) => (
+                      <label key={w.key} className="row" style={{ gap: 4 }}><input type="checkbox" checked={r.repeatTo.includes(w.key)} onChange={() => toggle(k, "repeatTo", w.key)} />{w.label}</label>
+                    ))}</td>
+                    <td style={{ fontSize: 11.5 }}>{meta.action}<div className="faint">止まる：{meta.stops}</div></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <p className="faint" style={{ margin: 0 }}>担当者＝台帳の「発注者の担当者」（社員）。担当者が決まっていない台帳は、担当者宛ても法務へ回します。同じ知らせは 1 日 1 回です。</p>
         <div className="row" style={{ gap: 16, alignItems: "start", flexWrap: "wrap" }}>
           <label className="stack" style={{ flex: 1, minWidth: 260 }}>法務のメールの宛先（1 行に 1 つ）
             <textarea rows={3} value={emailsText} onChange={(e) => { setEmailsText(e.target.value); setSaved(false); }} placeholder="legal@example.co.jp" />
@@ -116,7 +153,7 @@ export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: ()
             <span className="faint">{preview.date} に流すと：{preview.alerts.length} 件（今日すでに知らせた {preview.alreadySent} 件）</span>
             {preview.alerts.map((a) => (
               <details key={a.key}>
-                <summary>{a.orderNo}　{a.title}<span className="faint">（{a.to.map((x) => (x === "contact" ? "担当者" : "法務")).join("・")}）</span></summary>
+                <summary>{a.title}<span className="faint">（{a.phase === "repeat" ? "繰り返し・" : ""}{a.to.map((x) => (x === "contact" ? "担当者" : "法務")).join("・")}）</span></summary>
                 <pre style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{a.body}</pre>
               </details>
             ))}
