@@ -12,6 +12,10 @@ import { asIsoDate, asNumber, cellValue, readWorkbook, sheetByName, type Sheet, 
  * 行や列が少しずれても読めるよう、見出しの文字（「対象月」「実績時間」…）の右隣の値も探す。
  */
 export interface ReportMatter { code: string | null; name: string; category: string | null; hours: number | null; outcome: string | null }
+/** 業務実績明細の 1 行（月次報告書のシートの「実施日・業務区分・案件名・実施内容・稼働時間」）。 */
+export interface ReportEntry { date: string | null; category: string | null; theme: string | null; content: string | null; hours: number; outcome: string | null }
+/** 業務区分ごとの集計（稼働時間の合計と件数）。 */
+export interface ReportCategoryTotal { category: string; hours: number; count: number }
 export interface ReportExpense { date: string | null; category: string | null; description: string; amount: number }
 export interface MonthlyReport {
   sheetNames: string[];
@@ -25,6 +29,13 @@ export interface MonthlyReport {
   baseFee: number | null;
   unitRate: number | null;
   matters: ReportMatter[];
+  /** 業務実績明細（日ごとの行）と、業務区分ごとの集計。明細の無い様式なら空。 */
+  entries: ReportEntry[];
+  byCategory: ReportCategoryTotal[];
+  /** Excel の精算の欄（追加報酬・経費合計・請求総額）。突き合わせ用。 */
+  extraFee: number | null;
+  expenseTotal: number | null;
+  billTotal: number | null;
   expenses: ReportExpense[];
 }
 
@@ -83,7 +94,8 @@ const colFor = (cols: Map<string, string>, ...names: string[]): string | null =>
 
 function readMatters(sheet: Sheet | null): ReportMatter[] {
   if (!sheet) return [];
-  const head = headerMap(sheet, ["案件"]);
+  // 見出し行は「案件ID」か「実績時間」を含む行（題の「…案件別実績明細」の行を見出しと取り違えない）。
+  const head = headerMap(sheet, ["案件ID"]) ?? headerMap(sheet, ["案件", "実績時間"]) ?? headerMap(sheet, ["案件"]);
   const cols = head?.cols ?? new Map<string, string>();
   const cCode = colFor(cols, "案件ID", "案件番号", "案件コード", "ID") ?? "B";
   const cName = colFor(cols, "案件名", "件名", "業務名", "案件") ?? "C";
@@ -104,10 +116,10 @@ function readMatters(sheet: Sheet | null): ReportMatter[] {
   return out.filter((m) => m.hours !== null || m.outcome);
 }
 
-function readExpenses(sheet: Sheet | null): ReportExpense[] {
+function readExpenses(sheet: Sheet | null, from = 20): ReportExpense[] {
   if (!sheet) return [];
   // 経費明細の見出し（日付・金額）。本文の上のほうの「実績時間」の表と混ざらないよう 20 行目以降から探す。
-  const head = headerMap(sheet, ["日付", "金額"], 20);
+  const head = headerMap(sheet, ["日付", "金額"], from);
   const cols = head?.cols ?? new Map<string, string>();
   const cDate = colFor(cols, "日付") ?? "B";
   const cCat = colFor(cols, "区分", "種別", "費目") ?? "D";
@@ -115,7 +127,7 @@ function readExpenses(sheet: Sheet | null): ReportExpense[] {
   const cAmt = colFor(cols, "金額") ?? "G";
   const out: ReportExpense[] = [];
   const start = head ? head.row + 1 : 50;
-  const end = head ? head.row + 40 : 64;
+  const end = head ? head.row + (from === 1 ? 300 : 40) : 64;
   for (let r = start; r <= end; r++) {
     const amount = asNumber(cellValue(sheet, `${cAmt}${r}`));
     const desc = raw(cellValue(sheet, `${cDesc}${r}`));
@@ -127,6 +139,39 @@ function readExpenses(sheet: Sheet | null): ReportExpense[] {
   return out;
 }
 
+/** 業務区分の表記ゆれをそろえる（「（5）その他関連業務」と「その他関連業務」は同じ区分）。 */
+const categoryKey = (v: string) => v.normalize("NFKC").replace(/^\s*[(（]?\d+[)）.．、]?\s*/, "").trim();
+
+/** 業務実績明細（月次報告書のシート）。見出しは「実施日」「稼働時間」。稼働時間の入った行だけ。 */
+function readEntries(sheet: Sheet | null): ReportEntry[] {
+  const head = headerMap(sheet, ["実施日", "稼働時間"]);
+  if (!sheet || !head) return [];
+  const c = (...names: string[]) => colFor(head.cols, ...names);
+  const cDate = c("実施日"), cCat = c("業務区分"), cTheme = c("案件名", "テーマ"), cBody = c("実施内容"), cHours = c("稼働時間"), cOut = c("成果", "進捗");
+  const out: ReportEntry[] = [];
+  for (let r = head.row + 1; r <= head.row + 200; r++) {
+    const first = text(cellValue(sheet, `A${r}`));
+    if (/経費明細|合計/.test(first)) break;
+    const hours = cHours ? asNumber(cellValue(sheet, `${cHours}${r}`)) : null;
+    if (hours === null || hours <= 0) continue;
+    const get = (col: string | null) => (col ? raw(cellValue(sheet, `${col}${r}`)) || null : null);
+    out.push({ date: cDate ? asIsoDate(cellValue(sheet, `${cDate}${r}`)) : null, category: get(cCat), theme: get(cTheme),
+               content: get(cBody), hours, outcome: get(cOut) });
+  }
+  return out;
+}
+
+export function categoryTotals(entries: ReportEntry[]): ReportCategoryTotal[] {
+  const by = new Map<string, ReportCategoryTotal>();
+  for (const e of entries) {
+    const key = categoryKey(e.category ?? "") || "（区分なし）";
+    const t = by.get(key) ?? { category: key, hours: 0, count: 0 };
+    t.hours = Math.round((t.hours + e.hours) * 100) / 100; t.count += 1;
+    by.set(key, t);
+  }
+  return [...by.values()];
+}
+
 export function parseMonthlyReport(buf: Buffer): MonthlyReport {
   const wb: Workbook = readWorkbook(buf);
   const main = sheetByName(wb, "月次報告書") ?? wb.sheets[0] ?? null;
@@ -134,17 +179,30 @@ export function parseMonthlyReport(buf: Buffer): MonthlyReport {
   const asMonth = (v: string | number | boolean | null) => { const d = asIsoDate(v); return d ? d.slice(0, 7) : null; };
   const num = (v: string | number | boolean | null) => asNumber(v);
   const monthRaw = pick(main, "A4", "対象月", (v) => asMonth(v));
+  const entries = readEntries(main);
+  const entrySum = entries.length ? Math.round(entries.reduce((a, e) => a + e.hours, 0) * 100) / 100 : null;
+  const label = (name: string) => asNumber(rightOfLabel(main, name, 20));
+  // 見出しから読めた値が先（様式によって置き場のセルが違う）。無ければ決まったセル、それも無ければ明細の合計。
+  const actual = label("実績時間") ?? (pick(main, "D7", "実績時間", num) as number | null) ?? entrySum;
+  const matterRows = readMatters(matters);
   return {
     sheetNames: wb.sheets.map((s) => s.name),
     targetMonth: monthRaw === null ? null : String(monthRaw),
     submittedOn: (pick(main, "F4", "提出日", (v) => asIsoDate(v)) as string | null),
-    actualHours: pick(main, "D7", "実績時間", num) as number | null,
-    overtimeHours: pick(main, "H7", "超過時間", num) as number | null,
-    baseHours: pick(main, "B7", "基本枠", num) as number | null,
-    baseFee: pick(main, "B8", "基本報酬", num) as number | null,
-    unitRate: pick(main, "D9", "基準単価", num) as number | null,
-    matters: readMatters(matters),
-    expenses: readExpenses(main)
+    actualHours: actual,
+    overtimeHours: label("超過時間") ?? (pick(main, "H7", "超過時間", num) as number | null),
+    baseHours: label("基本枠(h)") ?? (pick(main, "B7", "基本枠", num) as number | null),
+    baseFee: label("基本報酬") ?? (pick(main, "B8", "基本報酬", num) as number | null),
+    unitRate: label("基準単価") ?? (pick(main, "D9", "基準単価", num) as number | null),
+    // 業務実績明細のある様式では、案件別の表は時間の入った行だけ（発注内容の説明だけの行は実績ではない）。
+    matters: entries.length ? matterRows.filter((m) => m.hours !== null && m.hours > 0) : matterRows,
+    entries,
+    byCategory: categoryTotals(entries),
+    extraFee: label("追加報酬"),
+    expenseTotal: label("経費合計"),
+    billTotal: label("請求総額"),
+    // 経費明細のシートがあればそこから（見出しは上のほう）。無ければ月次報告書のシートの下の表。
+    expenses: (() => { const own = readExpenses(sheetByName(wb, "経費明細"), 1); return own.length ? own : readExpenses(main); })()
   };
 }
 
@@ -176,6 +234,14 @@ export function reportWarnings(
   if (round?.serviceFrom && report.targetMonth && report.targetMonth !== round.serviceFrom.slice(0, 7)) {
     out.push(`Excel の対象月 ${report.targetMonth} はこの回（${round.serviceFrom.slice(0, 7)}）と違います`);
   }
+  const entrySum = report.entries.reduce((a, e) => a + e.hours, 0);
+  if (report.entries.length && report.actualHours !== null && Math.abs(entrySum - report.actualHours) > 0.01) {
+    out.push(`業務実績明細の稼働時間の合計 ${entrySum} h が実績時間 ${report.actualHours} h と合いません`);
+  }
+  const expenseSum = report.expenses.reduce((a, e) => a + e.amount, 0);
+  if (report.expenseTotal !== null && Math.round(report.expenseTotal) !== expenseSum) {
+    out.push(`経費明細の合計 ${yen(expenseSum)} 円が Excel の経費合計 ${yen(Math.round(report.expenseTotal))} 円と合いません`);
+  }
   const sum = report.matters.reduce((a, m) => a + (m.hours ?? 0), 0);
   if (report.matters.length && report.actualHours !== null && Math.abs(sum - report.actualHours) > 0.01) {
     out.push(`案件別の時間の合計 ${sum} h が実績時間 ${report.actualHours} h と合いません`);
@@ -185,6 +251,10 @@ export function reportWarnings(
 
 /** 通知書の「業務内容」の行に写す文（案件 ID 件名 時間 を 1 行ずつ）。 */
 export function matterLinesText(report: MonthlyReport): string {
+  // 案件別の実績が無い様式は、業務実績明細を業務区分ごとに集計した行（区分 時間 件数）。
+  if (!report.matters.length && report.byCategory.length) {
+    return report.byCategory.map((c) => `${c.category} ${c.hours} h（${c.count} 件）`).join("\n");
+  }
   return report.matters
     .map((m) => [m.code, m.name !== m.code ? m.name : null, m.hours !== null ? `${m.hours} h` : null].filter(Boolean).join(" "))
     .join("\n");

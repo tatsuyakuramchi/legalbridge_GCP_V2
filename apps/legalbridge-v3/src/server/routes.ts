@@ -9,6 +9,7 @@ import { buildBackup } from "./ops/backup.js";
 import { statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { matterLinesText, parseMonthlyReport, reportWarnings } from "./conditions/monthly-report.js";
+import { settleHours } from "./conditions/time-settlement.js";
 import { requireRole, requireWritable } from "./auth.js";
 import { ConditionRepository } from "./conditions/repository.js";
 import { ConditionWriteService } from "./conditions/write-service.js";
@@ -3397,8 +3398,8 @@ export function createRoutes(database: Transactable) {
       if (!condition) throw new DomainError("NOT_FOUND", `条件 ${req.params.id} が見つかりません`);
       const scheduleId = req.query.scheduleId ? Number(req.query.scheduleId) : null;
       const round = scheduleId
-        ? ((await database.query("SELECT service_from, service_to FROM condition_schedules WHERE id = $1 AND condition_id = $2",
-                                  [scheduleId, condition.id])).rows[0] as { service_from: unknown; service_to: unknown } | undefined)
+        ? ((await database.query("SELECT service_from, service_to, planned_amount FROM condition_schedules WHERE id = $1 AND condition_id = $2",
+                                  [scheduleId, condition.id])).rows[0] as { service_from: unknown; service_to: unknown; planned_amount?: unknown } | undefined)
         : undefined;
       let report;
       try {
@@ -3408,7 +3409,19 @@ export function createRoutes(database: Transactable) {
       }
       const warnings = reportWarnings(report, condition,
         round ? { serviceFrom: dateStr(round.service_from), serviceTo: dateStr(round.service_to) } : null);
-      res.json({ report, warnings, matterLines: matterLinesText(report) });
+      // この回に立てる実績の額（正は条件明細）。時間精算の条件は 基本（月額）＋超過 − 控除、そうでなければ予定の額。
+      const planned = round?.planned_amount !== undefined && round?.planned_amount !== null ? Number(round.planned_amount) : (condition.flatAmount ?? 0);
+      const hours = condition.timeSettlement
+        ? settleHours({ timeSettlement: true, hoursIncluded: condition.hoursIncluded ?? 0, overageUnitAmount: condition.overageUnitAmount ?? null,
+                        shortfallUnitAmount: condition.shortfallUnitAmount ?? null }, planned, report.actualHours)
+        : null;
+      const settlement = { timeSettlement: condition.timeSettlement, planned, amount: hours ? hours.total : planned,
+                           overageHours: hours?.overageHours ?? 0, overageAmount: hours?.overageAmount ?? 0,
+                           shortfallHours: hours?.shortfallHours ?? 0, shortfallAmount: hours?.shortfallAmount ?? 0 };
+      if (!condition.timeSettlement && report.extraFee !== null && Math.round(report.extraFee) > 0) {
+        warnings.push(`Excel の追加報酬 ${Math.round(report.extraFee).toLocaleString("ja-JP")} 円は、この条件では計算しません（時間精算の条件ではないので、予定の額で立てます）`);
+      }
+      res.json({ report, warnings, matterLines: matterLinesText(report), settlement });
     }));
 
   // 予定明細を実績に移す。予定と実績を繋ぐのは condition_events.schedule_id

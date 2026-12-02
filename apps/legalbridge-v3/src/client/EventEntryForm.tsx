@@ -171,10 +171,18 @@ export async function saveRoundEvent(
 
 export interface ReportImport {
   report: { targetMonth: string | null; submittedOn: string | null; actualHours: number | null; overtimeHours: number | null;
+            baseHours?: number | null; baseFee?: number | null; unitRate?: number | null;
+            extraFee?: number | null; expenseTotal?: number | null; billTotal?: number | null;
+            /** 業務実績明細を業務区分ごとに集計したもの。 */
+            byCategory?: Array<{ category: string; hours: number; count: number }>;
+            entries?: Array<{ date: string | null; category: string | null; theme: string | null; hours: number }>;
             matters: Array<{ code: string | null; name: string; hours: number | null; outcome: string | null }>;
             expenses: Array<{ date: string | null; category: string | null; description: string; amount: number }> };
   warnings: string[];
   matterLines: string;
+  /** この回に立てる実績の額（条件明細で計算）。 */
+  settlement?: { timeSettlement: boolean; planned: number; amount: number; overageHours: number; overageAmount: number;
+                 shortfallHours: number; shortfallAmount: number };
 }
 
 interface Detail {
