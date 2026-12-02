@@ -2946,6 +2946,8 @@ export function createRoutes(database: Transactable) {
       periodicFrom: z.string().date().nullable().optional(),
       periodicTo: z.string().date().nullable().optional(),
       everyMonths: z.coerce.number().int().min(1).max(24).nullable().optional(),
+      // 契約期間内の回数（単位が月のとき。入れたら「何か月ごと」より先に効く）。
+      count: z.coerce.number().int().min(1).max(120).nullable().optional(),
       // 定期払いの単位（月・半期・日・任意の区間）。日は行の金額が日額、任意の区間は ranges の区間ごとに 1 回。
       periodUnit: z.enum(["month", "half_year", "day", "range"]).nullable().optional(),
       ranges: z.array(z.object({ from: z.string().date(), to: z.string().date() })).max(120).nullable().optional(),

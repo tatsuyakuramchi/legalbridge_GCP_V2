@@ -48,6 +48,8 @@ export interface OrderFieldDef {
   notice?: boolean;
   /** 空のとき紙に出る既定（説明用。値はテンプレートの文脈が決める）。 */
   fallback?: string;
+  /** 入力の候補（よく使う書き方）。選んでも、自由に書いてもよい。 */
+  suggestions?: string[];
 }
 
 /**
@@ -55,11 +57,22 @@ export interface OrderFieldDef {
  * 既定のあるもの（支払日・法令・生成AI・検査・受領の場所）は空でも紙に既定が出るので、空欄にできない欄でも止めない。
  */
 export const ORDER_FIELDS: OrderFieldDef[] = [
-  { key: "PAYMENT_DAY", label: "支払日（受領月の翌月）", cls: "required", input: "text", fallback: "個人は20日・法人は末日" },
-  { key: "APPLICABLE_LAW", label: "適用される法令", cls: "required", input: "text", fallback: "個人はフリーランス法・法人は取適法" },
-  { key: "AI_POLICY", label: "生成AIの利用", cls: "required", input: "text", fallback: "事前に発注者の承諾が必要（約款第9条）" },
-  { key: "INSPECTION_RULE", label: "検査", cls: "required", input: "text", fallback: "受領日から10営業日以内（約款第4条）" },
-  { key: "RECEIPT_PLACE", label: "受領の場所", cls: "required", input: "text", fallback: "発注者が指定する場所" },
+  { key: "PAYMENT_DAY", label: "支払日（受領月の翌月）", cls: "required", input: "text", fallback: "個人は20日・法人は末日",
+    suggestions: ["末日", "20日", "10日", "15日", "25日"] },
+  { key: "APPLICABLE_LAW", label: "適用される法令", cls: "required", input: "text", fallback: "個人はフリーランス法・法人は取適法",
+    suggestions: ["中小受託取引適正化法", "特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）"] },
+  { key: "AI_POLICY", label: "生成AIの利用", cls: "required", input: "text", fallback: "事前に発注者の承諾が必要（約款第9条）",
+    suggestions: ["成果物に生成AIの出力を含めるときは、事前に発注者の承諾が必要（約款第9条）",
+                  "成果物に生成AIの出力を含めることはできない",
+                  "生成AIの利用を承諾済み（利用したツールと箇所を納品時に申告する）"] },
+  { key: "INSPECTION_RULE", label: "検査", cls: "required", input: "text", fallback: "受領日から10営業日以内（約款第4条）",
+    suggestions: ["受領日から10営業日以内に検査し、結果を通知（約款第4条）",
+                  "受領日から5営業日以内に検査し、結果を通知"] },
+  { key: "RECEIPT_PLACE", label: "受領の場所", cls: "required", input: "text", fallback: "発注者が指定する場所",
+    suggestions: ["発注者が指定する場所（電子データは発注者が指定する共有フォルダへの格納）",
+                  "発注者が指定する共有フォルダへの格納（電子データ）",
+                  "発注者の担当者あての電子メールへの添付",
+                  "発注者の本店所在地"] },
   // 受注者の担当者（紙の受注者欄の「担当」）。取引先の担当者マスタからは自動で入れない（書類ごとに宛てる人が違う）。
   { key: "VENDOR_CONTACT_NAME", label: "受注者の担当者", cls: "optional", input: "text", notice: true },
   { key: "VENDOR_EMAIL", label: "受注者の担当者のメール", cls: "optional", input: "text", notice: true },
@@ -72,7 +85,7 @@ export const ORDER_FIELDS: OrderFieldDef[] = [
   { key: "SPEC_ANNEX", label: "別紙仕様書", cls: "deferrable", input: "text" },
   // 外部ディレクターへの発注（orders.kind = director）だけで使う：担当する案件・作品と業務の内容。紙の「外部ディレクターの業務」に出す。
   { key: "DIRECTOR_SCOPE", label: "外部ディレクターの業務の範囲", cls: "optional", input: "longtext" },
-  { key: "REVISION_COUNT_INCLUDED", label: "報酬に含む修正の回数", cls: "optional", input: "text" },
+  { key: "REVISION_COUNT_INCLUDED", label: "報酬に含む修正の回数", cls: "optional", input: "text", suggestions: ["1", "2", "3"] },
   { key: "SPECIAL_TERMS", label: "本件業務の特約", cls: "optional", input: "longtext" },
   { key: "REMARKS", label: "備考", cls: "optional", input: "longtext" }
 ];

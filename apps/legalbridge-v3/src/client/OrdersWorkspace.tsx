@@ -499,7 +499,7 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate }: {
         : def.input === "contacts"
         ? <ContactsEditor value={valueOf(def.key)} disabled={locked || busy} candidates={contacts ?? []}
             onSave={(rows) => setField({ conditionId: null, key: def.key, state: "set", value: rows })} />
-        : <TextEditor multiline={def.input === "longtext"} value={String(valueOf(def.key) ?? "")}
+        : <TextEditor multiline={def.input === "longtext"} value={String(valueOf(def.key) ?? "")} suggestions={def.suggestions}
             placeholder={def.fallback ? `空なら：${def.fallback}` : ""} disabled={locked || busy}
             onSave={(v) => setField({ conditionId: null, key: def.key, state: "set", value: v })} />}</td>
     </tr>
@@ -664,8 +664,10 @@ function ContactsEditor({ value, disabled, candidates = [], onSave }: {
   );
 }
 
-function TextEditor({ value, onSave, disabled, multiline, placeholder }: {
+function TextEditor({ value, onSave, disabled, multiline, placeholder, suggestions }: {
   value: string; onSave: (v: string) => Promise<void> | void; disabled?: boolean; multiline?: boolean; placeholder?: string;
+  /** よく使う書き方。「候補」から選ぶと欄に入る（保存は別。自由に書き直せる）。 */
+  suggestions?: string[];
 }) {
   const [text, setText] = useState(value);
   useEffect(() => { setText(value); }, [value]);
@@ -675,6 +677,12 @@ function TextEditor({ value, onSave, disabled, multiline, placeholder }: {
       {multiline
         ? <textarea value={text} rows={3} disabled={disabled} placeholder={placeholder} onChange={(e) => setText(e.target.value)} style={{ flex: 1 }} />
         : <input value={text} disabled={disabled} placeholder={placeholder} onChange={(e) => setText(e.target.value)} style={{ flex: 1 }} />}
+      {!disabled && suggestions && suggestions.length > 0 && (
+        <select value="" aria-label="候補から選ぶ" style={{ width: 92 }} onChange={(e) => { if (e.target.value) setText(e.target.value); }}>
+          <option value="">候補 ▾</option>
+          {suggestions.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+      )}
       {dirty && !disabled && <button className="btn btn-sm" onClick={() => void onSave(text)}>保存</button>}
     </div>
   );

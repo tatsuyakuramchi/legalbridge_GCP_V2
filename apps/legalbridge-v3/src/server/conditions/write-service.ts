@@ -278,6 +278,12 @@ export interface ServicePaymentInput {
   periodicTo?: string | null;
   everyMonths?: number | null;
   /**
+   * 契約期間内の回数（単位が月のとき。2026-12-02）。入れたら「何か月ごと」より先に効き、期間をその回数に分ける：
+   * 期間がちょうど何か月かで回数で割り切れれば月の区切り（12 か月を 4 回 → 3 か月ごと）、そうでなければ暦の日数で等分する。
+   * 行の金額は 1 回あたりのまま。
+   */
+  count?: number | null;
+  /**
    * 定期払いの単位（2026-12-01）。month=何か月ごと（既定）／half_year=半期（6 か月ごと）／
    * day=日額（行の金額が 1 日あたり。月ごとの回に分け、回の額は 日額 × 暦の日数）／
    * range=任意の区間（ranges の区間ごとに 1 回。行の金額が 1 回あたり）。
@@ -319,8 +325,37 @@ export function periodicLinesFor(payment: ServicePaymentInput, amount: number, l
     return periodicLines(payment.periodicFrom, payment.periodicTo, 1, amount, label)
       .map((l) => ({ ...l, plannedAmount: amount * calendarDays(String(l.serviceFrom), String(l.serviceTo)) }));
   }
+  const count = Math.trunc(Number(payment.count ?? 0) || 0);
+  if (unit === "month" && count >= 1) return periodicLinesByCount(payment.periodicFrom, payment.periodicTo, count, amount, label);
   const every = unit === "half_year" ? 6 : Math.max(1, Math.trunc(Number(payment.everyMonths ?? 1) || 1));
   return periodicLines(payment.periodicFrom, payment.periodicTo, every, amount, label);
+}
+
+/** 期間がちょうど何か月か（4/1〜翌 3/31 → 12）。月の区切りに合っていなければ null。 */
+export function wholeMonths(from: string, to: string): number | null {
+  const a = new Date(`${from}T00:00:00Z`), b = new Date(`${to}T00:00:00Z`);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime()) || b < a) return null;
+  const next = new Date(b); next.setUTCDate(next.getUTCDate() + 1);
+  if (next.getUTCDate() !== a.getUTCDate()) return null;
+  const m = (next.getUTCFullYear() - a.getUTCFullYear()) * 12 + next.getUTCMonth() - a.getUTCMonth();
+  return m > 0 ? m : null;
+}
+
+/** 契約期間を、入れた回数に分けて予定明細を組む。月で割り切れれば月の区切り、そうでなければ暦の日数で等分。 */
+export function periodicLinesByCount(from: string, to: string, count: number, amount: number, label: string): ScheduleLine[] {
+  const days = calendarDays(from, to);
+  const n = Math.min(120, Math.trunc(count));
+  if (days <= 0 || n < 1) return [];
+  const months = wholeMonths(from, to);
+  if (months !== null && months % n === 0) return periodicLines(from, to, months / n, amount, label);
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const iso = (offset: number) => new Date(start + offset * 86400000).toISOString().slice(0, 10);
+  const rounds = Math.min(n, days);   // 日数より多い回数は立てられない（1 回は 1 日以上）
+  return Array.from({ length: rounds }, (_, i) => {
+    const a = Math.round((i * days) / rounds), b = Math.round(((i + 1) * days) / rounds) - 1;
+    return { seq: i + 1, label: `${label} 第${i + 1}回`, triggerKind: "periodic" as const, plannedAmount: amount,
+             dueOn: iso(b), payOn: null, serviceFrom: iso(a), serviceTo: iso(b) };
+  });
 }
 export interface ServiceSetInput {
   matterId?: number | null;
