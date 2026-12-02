@@ -713,7 +713,8 @@ export class DocumentContextRepository {
               -- 作品ごとに番号を持つ条件書（pub_license_terms_multi）の一覧の「条件書番号」に出る。
               (SELECT a.agreement_no FROM agreements a
                 WHERE a.id = c.agreement_id AND a.kind = 'supplement' AND a.order_document_id IS NULL) AS terms_agreement_no,
-              c.counterparty_id, c.work_id, c.work_part_id,
+              -- 相手先は名寄せを辿る（統合した相手先を指している条件は、統合先の名前・住所・連絡先・口座で書類を作る）。
+              COALESCE(pr.resolved_id, c.counterparty_id) AS counterparty_id, c.work_id, c.work_part_id,
               p.name AS party_name, p.name_kana AS party_kana, p.kind AS party_kind,
               p.invoice_no AS party_invoice_no, p.corporate_no AS party_corporate_no,
               p.withholding AS party_withholding,
@@ -733,7 +734,8 @@ export class DocumentContextRepository {
               wp.part_type AS part_type,
               ${SOURCE_TITLES_SQL("c.work_id")} AS source_titles
          FROM conditions c
-         LEFT JOIN parties p    ON p.id = c.counterparty_id
+         LEFT JOIN v_party_resolved pr ON pr.party_id = c.counterparty_id
+         LEFT JOIN parties p    ON p.id = COALESCE(pr.resolved_id, c.counterparty_id)
          LEFT JOIN works w      ON w.id = c.work_id
          LEFT JOIN LATERAL (
            SELECT x.copyright_notice, x.third_party_rights FROM work_credits x
