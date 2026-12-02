@@ -9,6 +9,8 @@
 --
 --   対象：題名に work を含む作品（統合済みを除く）の、取得（IN）の利用許諾・出版の再許諾（media=digital なら
 --         再許諾（電子）、print なら再許諾（紙））・有効／予定の版で、対象の許諾先（無ければ条件名）に target を含むもの。
+--         名前は全角・半角・大文字小文字・空白の違いを見ない。条件に対象の許諾先が入っていなければ、取引先を名前・別名で
+--         探す（名寄せ済みなら名寄せ先）。1 件に決まらなければ止めて候補を出す（target_id= で選ぶ）。
 --   すること（条件 1 本ごと）：
 --     1. 足す：元の条件を写した出版の条件（番号は新しく採る。相手先・契約・期間・料率・支払条件・許諾範囲・取り分は元のまま）。
 --        利用区分＝出版（電子／紙）、対象の許諾先＝その相手、条件名＝「作品名｜電子出版（相手）」、
@@ -23,14 +25,17 @@
 --     本番（Cloud Shell の psql。リポジトリの最上位で）：
 --       お試し： psql -f infra/v3/diag/swap-sublicense-to-pub.sql
 --       書き込む：psql -v write=1 -f infra/v3/diag/swap-sublicense-to-pub.sql
---     ローカル（infra\local）：docker compose run --rm ops sql /v3/diag/swap-sublicense-to-pub.sql [write=1]
+--     ローカル（infra\local。予備系の番号帯で振るので band=1 を付ける）：
+--       docker compose run --rm ops sql /v3/diag/swap-sublicense-to-pub.sql band=1 [write=1]
 --     変えられるもの（どれも任意）：
 --       work=ミリタリー事典      作品の題名の一部（既定）
 --       target=SBクリエイティブ  相手（対象の許諾先）の名前の一部（既定）
+--       target_id=123            相手の取引先の id（名前で 1 件に決まらないとき）
 --       media=digital            digital（電子。既定）／print（紙）
 --       rate=70                  足す条件の料率（%）。省けば元の条件の料率
 --       basis=receipts           足す条件の算定の基礎（receipts 受領額／list 価格 × 数）。省けば元の値、空なら受領額
 --       force=1                  実績の付いた条件も無効にする
+--       band=1                   予備系（ローカル）の番号帯（CL-年-9xxxx）で振る。本番では付けない
 --     何度流しても同じ（2 回目以降は 0 件）。
 --   流したあと：その作品の条件書・計算書の下書きは作り直す（決定済みの紙は変わらない）。
 -- =====================================================================
@@ -60,6 +65,14 @@
 \else
   \set force 0
 \endif
+\if :{?band}
+\else
+  \set band 0
+\endif
+\if :{?target_id}
+\else
+  \set target_id ''
+\endif
 \if :{?write}
 \else
   \set write 0
@@ -67,6 +80,7 @@
 SELECT set_config('fix.work', :'work', false) AS 作品, set_config('fix.target', :'target', false) AS 相手,
        set_config('fix.media', :'media', false) AS 媒体, set_config('fix.rate', :'rate', false) AS 料率,
        set_config('fix.basis', :'basis', false) AS 算定の基礎, set_config('fix.force', :'force', false) AS 実績があっても,
+       set_config('fix.band', :'band', false) AS 予備系の番号帯, set_config('fix.target_id', :'target_id', false) AS 相手の_id,
        set_config('fix.write', :'write', false) AS 書き込む;
 
 DO $fix$
@@ -75,6 +89,9 @@ DECLARE
   v_force   boolean := current_setting('fix.force') IN ('1', 'true', 'yes');
   v_work    text := btrim(current_setting('fix.work'));
   v_target  text := btrim(current_setting('fix.target'));
+  v_tnorm   text;
+  v_tgiven  text := btrim(current_setting('fix.target_id'));
+  v_cands   text;
   v_media   text := lower(btrim(current_setting('fix.media')));
   v_rate    text := btrim(current_setting('fix.rate'));
   v_basis   text := lower(btrim(current_setting('fix.basis')));
@@ -83,7 +100,7 @@ DECLARE
   v_label   text;
   v_mlabel  text;
   v_year    int := extract(year FROM now() AT TIME ZONE 'Asia/Tokyo')::int;
-  v_band    boolean;
+  v_band    boolean := current_setting('fix.band') IN ('1', 'true', 'yes');
   v_key     text;
   v_seq     int;
   v_no      text;
@@ -105,6 +122,12 @@ DECLARE
   plan      text := '';
 BEGIN
   IF v_work = '' OR v_target = '' THEN RAISE EXCEPTION 'work と target は空にできません'; END IF;
+  IF v_tgiven <> '' AND v_tgiven !~ '^[0-9]+$' THEN RAISE EXCEPTION 'target_id は取引先の id（数字）です：%', v_tgiven; END IF;
+  IF v_tgiven <> '' AND NOT EXISTS (SELECT 1 FROM v3.parties WHERE id = v_tgiven::bigint AND merged_into_id IS NULL) THEN
+    RAISE EXCEPTION 'target_id=% の取引先がありません（名寄せ済みの取引先は選べません）', v_tgiven;
+  END IF;
+  -- 名前は全角・半角・大文字小文字・空白の違いを見ないで比べる。
+  v_tnorm := regexp_replace(lower(normalize(v_target, NFKC)), '\s', '', 'g');
   IF v_media NOT IN ('digital', 'print') THEN RAISE EXCEPTION 'media は digital（電子）か print（紙）です：%', v_media; END IF;
   IF v_basis NOT IN ('', 'receipts', 'list') THEN RAISE EXCEPTION 'basis は receipts（受領額）か list（価格 × 数）です：%', v_basis; END IF;
   IF v_rate <> '' AND (v_rate !~ '^[0-9]+(\.[0-9]+)?$' OR v_rate::numeric > 100) THEN
@@ -114,8 +137,8 @@ BEGIN
   v_new    := 'pub_' || v_media;
   v_label  := CASE v_media WHEN 'digital' THEN '電子出版' ELSE '紙出版' END;
   v_mlabel := CASE v_media WHEN 'digital' THEN '電子' ELSE '紙' END;
-  -- 予備系（ローカル）は番号帯（9xxxx）から振る。採番表に予備系の行があれば予備系（core/numbering.ts と同じ分け方）。
-  v_band := EXISTS (SELECT 1 FROM v3.document_sequences WHERE prefix LIKE '%@backup');
+  -- 予備系（ローカル）は band=1 で番号帯（9xxxx）から振る（core/numbering.ts の NUMBER_BAND=backup と同じ分け方）。
+  -- 採番表の行では見分けない（本番の採番表にも予備系の行が入っていることがある）。
   v_key  := 'CL' || CASE WHEN v_band THEN '@backup' ELSE '' END;
 
   FOR r IN
@@ -128,8 +151,10 @@ BEGIN
      WHERE c.direction = 'in' AND c.kind = 'license' AND c.usage_type = v_old
        AND c.status IN ('active', 'scheduled')
        AND w.merged_into_id IS NULL AND w.title LIKE '%' || v_work || '%'
-       AND (EXISTS (SELECT 1 FROM v3.parties tp WHERE tp.id = c.target_party_id AND tp.name LIKE '%' || v_target || '%')
-            OR (c.target_party_id IS NULL AND c.name LIKE '%' || v_target || '%'))
+       AND (EXISTS (SELECT 1 FROM v3.parties tp WHERE tp.id = c.target_party_id
+                       AND regexp_replace(lower(normalize(tp.name, NFKC)), '\s', '', 'g') LIKE '%' || v_tnorm || '%')
+            OR (c.target_party_id IS NULL
+                AND regexp_replace(lower(normalize(c.name, NFKC)), '\s', '', 'g') LIKE '%' || v_tnorm || '%'))
      ORDER BY w.work_code NULLS LAST, c.condition_no NULLS LAST, c.id
   LOOP
     SELECT * INTO o FROM v3.conditions WHERE id = r.id;
@@ -138,13 +163,30 @@ BEGIN
 
     -- 相手（対象の許諾先）。条件に入っていればそれ。無ければ名前で 1 件に決まるもの。
     v_tid := o.target_party_id; v_tname := r.target_name;
-    IF v_tid IS NULL THEN
-      SELECT count(*), min(id), min(name) INTO n, v_tid, v_tname
-        FROM v3.parties WHERE name LIKE '%' || v_target || '%' AND merged_into_id IS NULL;
-      IF n <> 1 THEN
-        plan := plan || format(E'\n    止めました：条件に対象の許諾先が無く、「%s」の取引先が 1 件に決まりません（%s 件）。target を長くしてください', v_target, n);
+    IF v_tid IS NULL AND v_tgiven <> '' THEN
+      SELECT id, name INTO v_tid, v_tname FROM v3.parties WHERE id = v_tgiven::bigint;
+    ELSIF v_tid IS NULL THEN
+      -- 名前か別名に target を含む取引先。名寄せ済みなら名寄せ先まで辿る。
+      WITH RECURSIVE hit AS (
+        SELECT p.id, p.merged_into_id, 0 AS depth FROM v3.parties p
+         WHERE regexp_replace(lower(normalize(p.name, NFKC)), '\s', '', 'g') LIKE '%' || v_tnorm || '%'
+            OR EXISTS (SELECT 1 FROM unnest(p.aliases) a
+                        WHERE regexp_replace(lower(normalize(a, NFKC)), '\s', '', 'g') LIKE '%' || v_tnorm || '%')
+        UNION ALL
+        SELECT p.id, p.merged_into_id, h.depth + 1 FROM hit h JOIN v3.parties p ON p.id = h.merged_into_id WHERE h.depth < 10
+      ), root AS (SELECT DISTINCT h.id FROM hit h WHERE h.merged_into_id IS NULL)
+      SELECT count(*), min(p.id), string_agg(format('id %s %s', p.id, p.name), '／' ORDER BY p.id)
+        INTO n, v_tid, v_cands
+        FROM root rt JOIN v3.parties p ON p.id = rt.id;
+      IF n = 0 THEN
+        plan := plan || format(E'\n    止めました：条件に対象の許諾先が入っておらず、「%s」の取引先も見つかりません（全角・半角、別名、名寄せ先も見ました）。'
+                               || E'\n      取引先の画面で登録してから流し直すか、取引先の id を target_id= で渡してください', v_target);
+        n_stop := n_stop + 1; CONTINUE;
+      ELSIF n > 1 THEN
+        plan := plan || format(E'\n    止めました：条件に対象の許諾先が入っておらず、「%s」の取引先が %s 件あります（%s）。target_id= で選んでください', v_target, n, v_cands);
         n_stop := n_stop + 1; CONTINUE;
       END IF;
+      SELECT name INTO v_tname FROM v3.parties WHERE id = v_tid;
     END IF;
 
     SELECT count(*) INTO n_ev FROM v3.condition_events e WHERE e.condition_id = o.id AND e.status = 'active';
