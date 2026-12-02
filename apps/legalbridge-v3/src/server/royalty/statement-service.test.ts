@@ -359,9 +359,15 @@ test("実績の束：紙出版の 2 版目以降は発行部数の % を非加�
     { usageType: "pub_print", exemptLaterPct: 1 });
   const m = await manual.service.preview({ conditionId: 5, eventIds: [41] });
   assert.equal(m.events[0].basis, 2900000);
-  // 部数の無い報告は止める（非加算が計算できない）。
+  // 部数の無い報告は受領額建て（版元・再許諾先が受け取った額だけで報告してきた分）。受領額 × 料率で、非加算は掛けない。
   const noQty = withEvents(eventRows([{ event_type: "manufacturing" }]), { usageType: "pub_print", exemptLaterPct: 1 });
-  await assert.rejects(() => noQty.service.preview({ conditionId: 5, eventIds: [41] }), /発行部数が入っていません/);
+  const nq = await noQty.service.preview({ conditionId: 5, eventIds: [41] });
+  assert.equal(nq.events[0].basis, 3000000);
+  assert.equal(nq.events[0].basisNote, "受領額 × 料率", "部数建ての報告と並んでも見分けられる");
+  assert.equal(nq.events[0].sampleQuantity, null);
+  // 非加算部数だけ入っていて部数の無い報告は入れ間違いなので止める。
+  const sampleOnly = withEvents(eventRows([{ event_type: "manufacturing", sample_quantity: 10 }]), { usageType: "pub_print" });
+  await assert.rejects(() => sampleOnly.service.preview({ conditionId: 5, eventIds: [41] }), /部数が入っていません/);
   // 受領額基準・電子は部数を掛けないので非加算は効かない。
   const receipts = withEvents(eventRows([{ event_type: "manufacturing" }]), { usageType: "pub_print", exemptLaterPct: 1, priceBasis: "receipts" });
   assert.equal((await receipts.service.preview({ conditionId: 5, eventIds: [41] })).events[0].basis, 3000000);
@@ -401,6 +407,30 @@ test("実績の束：紙出版で基準価格のある報告は（部数 − 非
   const receipts = withEvents(eventRows([{ event_type: "manufacturing", quantity: 1000, unit_amount: 1800 }]),
     { usageType: "pub_print", priceBasis: "receipts" });
   assert.equal((await receipts.service.preview({ conditionId: 5, eventIds: [41] })).events[0].basis, 3000000);
+});
+
+test("実績の束：紙出版は報告ごとに 部数建て／受領額建て を受ける（条件の算定の基礎は既定の形を決めるだけ）", async () => {
+  // 定価基準の条件に、部数建て（3,000部 × 1,000円）と受領額建て（50万）の報告が並ぶ。12.5%。
+  const mixed = withEvents(eventRows([
+    { event_type: "manufacturing", quantity: 3000, unit_amount: 1000, gross_amount: 3000000, amount: 3000000 },
+    { event_type: "manufacturing", quantity: null, unit_amount: null, gross_amount: 500000, amount: 500000 }
+  ]), { usageType: "pub_print" });
+  const m = await mixed.service.preview({ conditionId: 5, eventIds: [41, 42] });
+  assert.deepEqual(m.events.map((e) => e.basis), [3000000, 500000]);
+  assert.deepEqual(m.events.map((e) => e.basisNote), ["3,000部 × 基準価格 ¥1,000", "受領額 × 料率"]);
+  assert.equal(m.fee.gross_ex_tax, 437500, "350万 × 12.5%");
+  // 受領額基準の条件でも、部数建てで入れた報告（報告額＝部数 × 基準価格）は（部数 − 非加算）× 基準価格。
+  const perUnit = withEvents(eventRows([{ event_type: "manufacturing", quantity: 2000, sample_quantity: 50, unit_amount: 1500,
+                                          gross_amount: 3000000, amount: 3000000 }]), { usageType: "pub_print", priceBasis: "receipts" });
+  const p = await perUnit.service.preview({ conditionId: 5, eventIds: [41] });
+  assert.equal(p.events[0].basis, 2925000, "（2,000 − 50）× 1,500");
+  assert.equal(p.events[0].basisNote, "（2,000部 − 非加算 50部）× 基準価格 ¥1,500");
+  // 受領額基準の条件の受領額だけの報告は、これまでどおり（但し書きは足さない）。
+  const lump = withEvents(eventRows([{ event_type: "manufacturing", quantity: null, gross_amount: 800000, amount: 800000 }]),
+    { usageType: "pub_print", priceBasis: "receipts" });
+  const l = await lump.service.preview({ conditionId: 5, eventIds: [41] });
+  assert.equal(l.events[0].basis, 800000);
+  assert.equal(l.events[0].basisNote ?? null, null);
 });
 
 test("実績の束：一括の利用料（定額）は実績の金額をそのまま払う。料率は掛けない", async () => {
