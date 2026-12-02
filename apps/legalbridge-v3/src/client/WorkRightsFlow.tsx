@@ -65,12 +65,14 @@ export function rightsFlowAdd(workId: number, d: AddDraft) {
     ratePpm: String(d.rate).trim() !== "" && Number.isFinite(n) ? Math.round(n * 10_000) : null
   };
 }
+/** ボードゲームの取引モデル（許諾料の計算書のタブで扱う）。出版はこれまでどおり。 */
+const GAME_ROUTES = new Set(["in_house", "oem", "sublicense"]);
 const MOVE_LABEL: Record<string, string> = { conditions: "条件", events: "実績", editions: "刊行物", codes: "CID", credits: "クレジット", parts: "パート", matters: "案件", links: "案件の繋がり", lineage: "系譜" };
 
 const yen = (n: number) => `¥${Math.round(n).toLocaleString("ja-JP")}`;
 const rateOf = (c: FlowIn) => c.pricingModel === "unit_rate" && c.unitAmount !== null ? `単価 ${yen(c.unitAmount)}` : c.ratePct !== null ? `${c.ratePct}%` : "—";
 
-export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenCheck, onCompose, onChanged }: {
+export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenCheck, onCompose, onOpenRoyalty, onChanged }: {
   workId: number;
   onOpenCondition?: (id: number) => void;
   onOpenWork?: (id: number) => void;
@@ -78,6 +80,8 @@ export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenChec
   onOpenCheck?: () => void;
   /** 利用許諾計算書の作成へ（条件とひな形を選んだ状態で）。 */
   onCompose?: (conditionIds: number[], templateKey: string) => void;
+  /** ボードゲームの許諾料の計算書は、この作品の「許諾料の計算書」タブで作る（入口は 1 つ）。 */
+  onOpenRoyalty?: () => void;
   /** 条件を足した・作品をまとめたあと（作品の画面の件数を引き直す）。 */
   onChanged?: () => void;
 }) {
@@ -235,8 +239,10 @@ export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenChec
                     <td>
                       <div className="stack" style={{ gap: 4 }}>
                         {payable.map((c) => (
-                          <button key={c.id} className="btn btn-sm" disabled={!onCompose}
-                                  onClick={() => onCompose?.([c.id], r.statementTemplate)}>{c.partyName} への計算書を作る</button>
+                          GAME_ROUTES.has(r.key) && onOpenRoyalty
+                            ? <button key={c.id} className="btn btn-sm" onClick={onOpenRoyalty}>{c.partyName} への計算書を作る（許諾料の計算書へ）</button>
+                            : <button key={c.id} className="btn btn-sm" disabled={!onCompose}
+                                      onClick={() => onCompose?.([c.id], r.statementTemplate)}>{c.partyName} への計算書を作る</button>
                         ))}
                         {!payable.length && <span className="faint">—</span>}
                       </div>

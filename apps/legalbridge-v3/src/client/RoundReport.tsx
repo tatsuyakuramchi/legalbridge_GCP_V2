@@ -404,7 +404,7 @@ export function RoundReport(
   return (
     <div className="stack" style={{ gap: 6 }}>
       {/* ボードゲームの報告（数字）は作品の「実績マップ」で入れる（docs/royalty-map.md）。台帳では入れない。 */}
-      {canWrite && <div className="note">報告（数字）は作品の「実績マップ」で入れます（作品 › 実績マップ：取引モデル × 相手先 × いつの分）。ここでは報告なし・修正だけできます。</div>}
+      {canWrite && <div className="note">報告（数字）は作品のページの「許諾料の計算書」で入れます（取引モデル → OUT先 → 名目 の順に明細を足す）。ここでは報告なし・修正だけできます。</div>}
       {false && canWrite && !adding && (
         <div className="report-actions">
           <button className="btn primary btn-big" onClick={() => setAdding({ mode: "report" })}>＋ 報告を追加</button>

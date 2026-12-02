@@ -69,3 +69,21 @@ export function pushRoute(route: Route): void {
     window.history.pushState(window.history.state, "", next);
   }
 }
+
+/**
+ * 作品のページの「許諾料の計算書」を開く（ボードゲームの許諾料の計算書の入口はここだけ。docs/royalty-map.md）。
+ * ほかの画面の「計算書を作る」はここへ飛ぶ。履歴に積み、App に場所が動いたことを知らせる。
+ */
+export const WORK_ROYALTY_TAB = "royalty";
+export function openWorkRoyalty(workId: number): void {
+  if (typeof window === "undefined") return;
+  window.history.pushState(window.history.state, "", formatHash({ view: "works", id: workId, params: { tab: WORK_ROYALTY_TAB } }));
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+/** いまの URL が作品の「許諾料の計算書」を指しているか（作品の画面が開いた直後に読む）。 */
+export const wantsWorkRoyalty = (): boolean =>
+  typeof window !== "undefined" && parseHash(window.location.hash)?.params.tab === WORK_ROYALTY_TAB;
+
+/** ボードゲームの取引モデル（自社製造・自社販売／自社製造・他社販売／再許諾）か。出版（紙・電子）は含めない。 */
+export const isGameUsage = (usageType: string | null | undefined): boolean =>
+  usageType === "in_house" || usageType === "oem" || usageType === "sublicense";

@@ -22,6 +22,12 @@ export type MapUsage = "in_house" | "oem" | "sublicense";
 export const MAP_USAGES: MapUsage[] = ["sublicense", "oem", "in_house"];
 const USAGE_LABEL: Record<MapUsage, string> = { in_house: "自社製造・自社販売", oem: "自社製造・他社販売", sublicense: "再許諾" };
 const EVENT_TYPE: Record<MapUsage, string> = { in_house: "sales", oem: "manufacturing", sublicense: "sublicense_receipt" };
+/** 名目（240）。 */
+export type FeeKind = "royalty" | "advance";
+export const FEE_KIND_LABEL: Record<FeeKind, string> = { royalty: "ロイヤリティ", advance: "アドバンス" };
+export const readFeeKind = (v: unknown): FeeKind | null => v === "royalty" || v === "advance" ? v : null;
+/** アドバンスの期間名の既定。 */
+export const ADVANCE_DEFAULT_PERIOD = "初回アドバンス";
 export const isMapUsage = (v: unknown): v is MapUsage => v === "in_house" || v === "oem" || v === "sublicense";
 
 export interface MapIn {
@@ -50,6 +56,8 @@ export interface MapRow {
   sampleQuantity: number | null;
   /** 作者へ払う期日（入れたもの。235）。 */
   payDueOn: string | null;
+  /** 名目（240）。royalty＝ロイヤリティ／advance＝アドバンス。空はこれまでの実績。 */
+  feeKind: FeeKind | null;
   note: string | null;
   authors: MapRowAuthor[];
   /** 待ちの行：作者の条件ごとの締め（報告なし・保存に使う）。 */
@@ -86,6 +94,8 @@ export interface MapEntryInput {
   sampleQuantity?: number | null;
   /** 作者へ払う期日（事業部の依頼の「振込期日」）。計算書の支払予定日になる。 */
   payDueOn?: string | null;
+  /** 名目。アドバンスは締め（期間）に結ばない（時限式の条件でも初回のアドバンスがある）。 */
+  feeKind?: FeeKind | null;
   taxIncluded?: boolean | null;
   note?: string | null;
 }
@@ -98,6 +108,7 @@ export interface AuthorUnbilled {
   occurredOn: string; period: string | null; languages: string[]; regions: string[]; edition: string | null;
   quantity: number | null; unitAmount: number | null; grossAmount: number | null; sampleQuantity: number | null; amount: number;
   payDueOn: string | null;
+  feeKind: FeeKind | null;
 }
 
 const langs = (xs: unknown): string[] =>
@@ -107,8 +118,9 @@ const num = (v: unknown): number | null => v === null || v === undefined ? null 
 
 /** 実績の行の見分け（作者が違っても同じ報告なら 1 行）。純粋関数。 */
 export function rowKey(e: { occurredOn: string; period: string | null; languages: string[]; regions?: string[]; edition?: string | null;
+                              feeKind?: string | null;
                               quantity: number | null; unitAmount: number | null; grossAmount: number | null }): string {
-  return [e.occurredOn, e.period ?? "", [...e.languages].sort().join("・"), [...(e.regions ?? [])].sort().join("・"), e.edition ?? "",
+  return [e.occurredOn, e.period ?? "", e.feeKind ?? "", [...e.languages].sort().join("・"), [...(e.regions ?? [])].sort().join("・"), e.edition ?? "",
           e.quantity ?? "", e.unitAmount ?? "", e.grossAmount ?? ""].join("|");
 }
 const regionsOf = (xs: unknown): string[] => (Array.isArray(xs) ? xs.map(String) : []).filter(Boolean);
@@ -145,7 +157,7 @@ export function mapBlocks(ins: Array<MapIn & { usageType: MapUsage }>, outs: Arr
 
 /** 実績にその列があるか（234・235 を当てる前の DB でも、その値を入れない記録は通す）。あると分かったら覚える。 */
 const eventColumns = new Set<string>();
-async function hasEventColumn(q: Queryable, column: "edition_label" | "pay_due_on"): Promise<boolean> {
+async function hasEventColumn(q: Queryable, column: "edition_label" | "pay_due_on" | "fee_kind"): Promise<boolean> {
   if (eventColumns.has(column)) return true;
   const r = await q.query(`SELECT 1 FROM information_schema.columns
                             WHERE table_schema = current_schema() AND table_name = 'condition_events' AND column_name = $1`, [column]);
@@ -206,6 +218,7 @@ export class RoyaltyMapService {
         `SELECT e.id, e.condition_id, COALESCE(c.series_id, c.id) AS series, e.usage_type, e.out_condition_id,
                 COALESCE(oc.series_id, oc.id) AS out_series, e.occurred_on, e.period, e.scope_languages, e.scope_regions,
                 to_jsonb(e) ->> 'edition_label' AS edition_label, to_jsonb(e) ->> 'pay_due_on' AS pay_due_on,
+                to_jsonb(e) ->> 'fee_kind' AS fee_kind,
                 e.quantity, e.unit_amount, e.sample_quantity,
                 e.gross_amount, e.amount, e.note, e.work_id, e.schedule_id,
                 CASE WHEN d.status = 'void' THEN NULL ELSE e.document_id END AS document_id,
@@ -235,7 +248,7 @@ export class RoyaltyMapService {
         for (const e of mine) {
           const base = {
             occurredOn: dateStr(e.occurred_on)!, period: str(e.period), languages: langs(e.scope_languages),
-            regions: regionsOf(e.scope_regions), edition: str(e.edition_label),
+            regions: regionsOf(e.scope_regions), edition: str(e.edition_label), feeKind: readFeeKind(e.fee_kind),
             quantity: num(e.quantity), unitAmount: int(e.unit_amount), grossAmount: int(e.gross_amount), sampleQuantity: num(e.sample_quantity)
           };
           const key = rowKey(base);
@@ -253,7 +266,8 @@ export class RoyaltyMapService {
           const dues = [...new Map(sch.map((s) => [dateStr(s.due_on)!, str(s.label)])).entries()];
           for (const [due, label] of dues) {
             for (const lang of expected) {
-              const has = mine.some((e) => {
+              // アドバンスは期間の報告ではないので、待ちの行を埋めない。
+              const has = mine.filter((e) => e.fee_kind !== "advance").some((e) => {
                 const onSchedule = e.schedule_id && sch.some((s) => Number(s.id) === Number(e.schedule_id) && dateStr(s.due_on) === due);
                 const sameLang = lang ? langs(e.scope_languages).includes(lang) : true;
                 return (onSchedule || (dateStr(e.occurred_on) === due)) && sameLang;
@@ -261,7 +275,7 @@ export class RoyaltyMapService {
               if (has) continue;
               rows.push({
                 key: `wait|${due}|${lang}`, status: "waiting", occurredOn: due, period: label, languages: lang ? [lang] : [],
-                regions: [], edition: null, quantity: null, unitAmount: null, grossAmount: null, sampleQuantity: null, payDueOn: null, note: null, authors: [],
+                regions: [], edition: null, feeKind: "royalty", quantity: null, unitAmount: null, grossAmount: null, sampleQuantity: null, payDueOn: null, note: null, authors: [],
                 schedules: sch.filter((s) => dateStr(s.due_on) === due).map((s) => ({ conditionId: Number(s.condition_id), scheduleId: Number(s.id) }))
               });
             }
@@ -304,7 +318,11 @@ export class RoyaltyMapService {
         if (out && out.languages.length > 1 && !languages.length) {
           throw new DomainError("VALIDATION", `どの版（言語）の分かを選んでください（許諾先は ${out.languages.join("・")}）`);
         }
-        const period = str(input.period);
+        const feeKind = readFeeKind(input.feeKind);
+        if (feeKind && !(await hasEventColumn(client, "fee_kind"))) {
+          throw new DomainError("CONFLICT", "名目を入れるには、先に infra/v3/240_event_fee_kind.sql を流してください");
+        }
+        const period = str(input.period) ?? (feeKind === "advance" ? ADVANCE_DEFAULT_PERIOD : null);
         const regions = (input.regions ?? []).map((x) => x.trim()).filter(Boolean);
         const edition = str(input.edition);
         if (edition && !(await hasEventColumn(client, "edition_label"))) {
@@ -324,10 +342,12 @@ export class RoyaltyMapService {
                 AND e.occurred_on = $4::date AND COALESCE(e.period, '') = COALESCE($5, '')
                 AND COALESCE(e.scope_languages, '{}') @> $6::text[] AND COALESCE(e.scope_languages, '{}') <@ $6::text[]
                 AND COALESCE(e.scope_regions, '{}') @> $7::text[] AND COALESCE(e.scope_regions, '{}') <@ $7::text[]
-                AND COALESCE(to_jsonb(e) ->> 'edition_label', '') = COALESCE($8, '')`,
-            [c.seriesId, input.usageType, out?.seriesId ?? null, input.occurredOn, period, languages, regions, edition])).rows[0];
+                AND COALESCE(to_jsonb(e) ->> 'edition_label', '') = COALESCE($8, '')
+                AND (COALESCE(to_jsonb(e) ->> 'fee_kind', 'royalty') = 'advance') = $9::boolean`,
+            [c.seriesId, input.usageType, out?.seriesId ?? null, input.occurredOn, period, languages, regions, edition, feeKind === "advance"])).rows[0];
           if (dup) throw new DomainError("CONFLICT", `${c.partyName} のこの分（${[period ?? input.occurredOn, ...languages, ...regions, edition].filter(Boolean).join("・")}）はもう入っています`);
-          const sch = input.scheduleDue ? (await client.query(
+          // アドバンスは締め（期間）に結ばない。
+          const sch = input.scheduleDue && feeKind !== "advance" ? (await client.query(
             "SELECT id FROM condition_schedules WHERE condition_id = $1 AND due_on = $2::date ORDER BY id LIMIT 1",
             [c.id, input.scheduleDue])).rows[0] as { id: number } | undefined : undefined;
           const made = await this.events.addWithin(client, c.id, {
@@ -340,6 +360,7 @@ export class RoyaltyMapService {
           }, actor);
           if (edition) await client.query("UPDATE condition_events SET edition_label = $2 WHERE id = $1", [made.id, edition]);
           if (payDueOn) await client.query("UPDATE condition_events SET pay_due_on = $2::date WHERE id = $1", [made.id, payDueOn]);
+          if (feeKind) await client.query("UPDATE condition_events SET fee_kind = $2 WHERE id = $1", [made.id, feeKind]);
           ids.push(made.id);
         }
         return { eventIds: ids };
@@ -356,6 +377,7 @@ export class RoyaltyMapService {
         `SELECT e.id, e.condition_id, c.condition_no, COALESCE(e.work_id, c.work_id) AS work_id, w.title AS work_title,
                 e.usage_type, op.name AS out_party, e.occurred_on, e.period, e.scope_languages, e.scope_regions,
                 to_jsonb(e) ->> 'edition_label' AS edition_label, to_jsonb(e) ->> 'pay_due_on' AS pay_due_on,
+                to_jsonb(e) ->> 'fee_kind' AS fee_kind,
                 e.quantity, e.unit_amount, e.gross_amount, e.sample_quantity, e.amount
            FROM condition_events e
            JOIN conditions c ON c.id = e.condition_id
@@ -375,7 +397,7 @@ export class RoyaltyMapService {
           outPartyName: str(e.out_party), occurredOn: dateStr(e.occurred_on)!, period: str(e.period), languages: langs(e.scope_languages),
           regions: regionsOf(e.scope_regions), edition: str(e.edition_label),
           quantity: num(e.quantity), unitAmount: int(e.unit_amount), grossAmount: int(e.gross_amount),
-          sampleQuantity: num(e.sample_quantity), amount: Number(e.amount), payDueOn: dateStr(e.pay_due_on)
+          sampleQuantity: num(e.sample_quantity), amount: Number(e.amount), payDueOn: dateStr(e.pay_due_on), feeKind: readFeeKind(e.fee_kind)
         }))
       };
     } catch (error) { throw translate(error); }

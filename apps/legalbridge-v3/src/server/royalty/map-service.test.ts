@@ -59,3 +59,28 @@ test("支払予定日：実績に立つ支払の期日 → 実績マップの支
   // 1 枚にまとめた行の支払期日が分かれていれば遅い方。
   assert.equal(resolveLegacyVariable("PAYMENT_DATE", { ...base, events: [ev({ payDueOn: "2026-12-18" }), ev({ payDueOn: "2026-12-25" })] }), "2026-12-25");
 });
+
+test("名目：但し書きの頭（ロイヤリティ（期間分）／アドバンス）。名目の無い実績はこれまでどおり対象期間", async () => {
+  const { feeHeadOf, usageBundleLines } = await import("../documents/royalty-patch.js");
+  assert.equal(feeHeadOf("royalty", "2026年7〜9月"), "ロイヤリティ（2026年7〜9月分）");
+  assert.equal(feeHeadOf("royalty", "2026年3月分"), "ロイヤリティ（2026年3月分）");
+  assert.equal(feeHeadOf("royalty", null), "ロイヤリティ");
+  assert.equal(feeHeadOf("advance", "初回アドバンス"), "初回アドバンス");
+  assert.equal(feeHeadOf("advance", "契約時"), "アドバンス（契約時）");
+  assert.equal(feeHeadOf("advance", ""), "アドバンス");
+  assert.equal(feeHeadOf(null, "2026年7〜9月"), "");
+  const base = { basis: 22150, ratePct: 50, amount: 11075, basisNote: "受領価格", usageType: "sublicense", productName: "X フランス語版" };
+  const [r, a, plain] = usageBundleLines([
+    { ...base, feeKind: "royalty", period: "2026年7〜9月" },
+    { ...base, feeKind: "advance", period: "初回アドバンス" },
+    { ...base, period: "2026年7〜9月" }
+  ]);
+  assert.equal(r!.basisNote, "ロイヤリティ（2026年7〜9月分）・受領価格");
+  assert.equal(a!.basisNote, "初回アドバンス・受領価格");
+  assert.equal(plain!.basisNote, "受領価格・対象期間 2026年7〜9月");
+});
+
+test("行の見分け：同じ日・同じ期間名でも、アドバンスとロイヤリティは別の行", () => {
+  const a = { occurredOn: "2026-09-30", period: "2026年7〜9月", languages: ["英語"], regions: [], edition: null, quantity: null, unitAmount: null, grossAmount: 100 };
+  assert.notEqual(rowKey({ ...a, feeKind: "royalty" }), rowKey({ ...a, feeKind: "advance" }));
+});

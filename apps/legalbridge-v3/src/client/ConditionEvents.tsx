@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isGameUsage, openWorkRoyalty } from "./route.js";
 import { PaymentBlock, blockingPaymentsOf, type BlockingPayment } from "./PaymentBlock.js";
 import { ServiceEntry } from "./EventEntryForm.js";
 import { OutConditionForm } from "./OutConditionForm.js";
@@ -1231,7 +1232,12 @@ export function ConditionEvents(
           <span className="faint">
             {pickedIds.length ? `${pickedIds.length} 件を選択中` : "左の四角で実績を選ぶと、まとめて1枚の書類にできます"}
           </span>
-          {royalty && !rewardLabel ? (
+          {royalty && !rewardLabel && direction !== "out" && isGameUsage(conditionUsageType) && workId ? (
+            // ボードゲームの許諾料の計算書は、作品のページの「許諾料の計算書」で作る（入口は 1 つ）。
+            <button className="btn btn-sm primary" onClick={() => openWorkRoyalty(workId)}>
+              許諾料の計算書を作る（作品のページへ）
+            </button>
+          ) : royalty && !rewardLabel ? (
             <button className="btn btn-sm primary" disabled={!pickedIds.length || stmtOpen}
                     onClick={() => setStmtOpen(true)}>
               選んだ {pickedIds.length} 件で計算書を作る
