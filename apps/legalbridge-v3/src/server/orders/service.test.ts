@@ -242,12 +242,12 @@ test("過去の発注を整理して取り込む：条件明細の一覧は相�
     [true, 30000, 12, "点", 2, 1, null, ["ARC-PO-2024-0033"]]);
   const q = db.find("order_documents")!;
   assert.match(q.text, /c\.kind = 'service' AND c\.status IN \('active', 'draft', 'scheduled'\)/, "旧版・無効は出さない。閉じた条件は出す");
-  assert.deepEqual(q.params, [4, null, null, null]);
+  assert.deepEqual(q.params, [4, null, null, null, null]);
   // 既存の発注書から・単体契約から：それだけでも探せる。発注書は、結び付いた条件の系列のいまの版を出す。
   await s.reorgConditions({ documentId: 492 });
   await s.reorgConditions({ agreementId: 31, matterId: 5 });
   const all = db.queries.filter((c) => c.text.includes("order_documents"));
-  assert.deepEqual([all[1].params, all[2].params], [[null, null, 492, null], [null, 5, null, 31]]);
+  assert.deepEqual([all[1].params, all[2].params], [[null, null, 492, null, null], [null, 5, null, 31, null]]);
   assert.match(q.text, /dc\.document_id = \$3 AND COALESCE\(x\.series_id, x\.id\) = COALESCE\(c\.series_id, c\.id\)/);
   assert.match(q.text, /c\.agreement_id = \$4/);
 });

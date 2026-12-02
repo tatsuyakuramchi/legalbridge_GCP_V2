@@ -351,8 +351,9 @@ export class OrdersService {
    *   ・実績・支払の数（値を直すと過去の書類と数字が合わなくなる、の目印）、結び付いている発注書の番号（引用の候補）
    */
   async reorgConditions(filter: { partyId?: number | null; matterId?: number | null;
-                                  documentId?: number | null; agreementId?: number | null }): Promise<ReorgCondition[]> {
-    if (!filter.partyId && !filter.matterId && !filter.documentId && !filter.agreementId) {
+                                  documentId?: number | null; agreementId?: number | null;
+                                  orderId?: number | null }): Promise<ReorgCondition[]> {
+    if (!filter.partyId && !filter.matterId && !filter.documentId && !filter.agreementId && !filter.orderId) {
       throw new DomainError("VALIDATION", "相手先・案件・発注書・単体契約のどれかを選んでください");
     }
     const r = await this.database.query(
@@ -361,6 +362,7 @@ export class OrdersService {
               c.delivery_due, c.term_start, c.term_end, c.deliverable_ownership, c.spec,
               to_jsonb(c) ->> 'period_unit_label' AS period_unit_label,
               p.id AS party_id, p.name AS party_name,
+              (SELECT count(*) FROM condition_schedules s WHERE s.condition_id = c.id AND s.trigger_kind = 'periodic')::int AS rounds,
               (SELECT count(*) FROM condition_events e WHERE e.condition_id = c.id AND e.status = 'active')::int AS events,
               (SELECT count(DISTINCT y.id) FROM payment_allocations al JOIN payments y ON y.id = al.payment_id
                 WHERE al.condition_id = c.id AND y.status <> 'canceled')::int AS payments,
@@ -387,8 +389,11 @@ export class OrdersService {
                 WHERE dc.document_id = $3 AND COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id)))
           -- 業務委託の単体契約から：その契約に直接載っている条件
           AND ($4::bigint IS NULL OR c.agreement_id = $4)
+          -- 発注台帳の明細から：その台帳に載っている条件（台帳の画面で条件明細を直す）
+          AND ($5::bigint IS NULL OR EXISTS (SELECT 1 FROM order_lines ol WHERE ol.order_id = $5 AND ol.condition_id = c.id))
         ORDER BY p.name NULLS LAST, c.closed_at NULLS FIRST, c.condition_no NULLS LAST, c.id
-        LIMIT 500`, [filter.partyId ?? null, filter.matterId ?? null, filter.documentId ?? null, filter.agreementId ?? null]);
+        LIMIT 500`, [filter.partyId ?? null, filter.matterId ?? null, filter.documentId ?? null, filter.agreementId ?? null,
+                      filter.orderId ?? null]);
     return (r.rows as Row[]).map((x) => ({
       id: Number(x.id), conditionNo: str(x.condition_no), name: String(x.name ?? ""), status: String(x.status ?? ""),
       closed: Boolean(x.closed_at),
@@ -399,7 +404,7 @@ export class OrdersService {
       unitLabel: str(x.unit_label), flatAmount: int(x.flat_amount), currency: String(x.currency ?? "JPY"),
       deliveryDue: dateOnly(x.delivery_due), termStart: dateOnly(x.term_start), termEnd: dateOnly(x.term_end),
       deliverableOwnership: str(x.deliverable_ownership), spec: str(x.spec), periodUnitLabel: str(x.period_unit_label),
-      events: Number(x.events ?? 0), payments: Number(x.payments ?? 0),
+      rounds: Number(x.rounds ?? 0), events: Number(x.events ?? 0), payments: Number(x.payments ?? 0),
       order: x.order_id ? { id: Number(x.order_id), orderNo: String(x.order_no ?? "") } : null,
       orderDocuments: Array.isArray(x.order_documents) ? (x.order_documents as unknown[]).map(String) : []
     }));
@@ -1047,6 +1052,22 @@ export class OrdersService {
     // 種（条件から組んだ明細）を引く。手入力の items を渡さないと、文書は条件から行を組む。
     const seeded = conditionIds.length ? await this.documents.preview(base) : null;
     const seeds = (seeded?.lines.find((l) => l.name === "items")?.rows ?? []) as Row[];
+    // 定期払いの回（予定の定期の回）が立っている条件は、回数を数量に出す：1 回あたり × 回数（紙は「1月あたり ¥250,000 × 12回」）。
+    // 条件そのものは 1 回分の額しか持たないので、そのままだと「× 1回」・小計 1 回分になる。回の額が揃っているときだけ
+    // （回ごとに額が違う条件はそのまま）。日額の定期払いは 日額 × 日数 で出すので触らない（template-context.ts の orderCalcExtras）。
+    if (conditionIds.length) {
+      const rounds = await this.database.query(
+        `SELECT condition_id, count(*)::int AS n, min(planned_amount) AS lo, max(planned_amount) AS hi, sum(planned_amount) AS total
+           FROM condition_schedules WHERE condition_id = ANY($1::bigint[]) AND trigger_kind = 'periodic'
+          GROUP BY condition_id`, [conditionIds]);
+      const byCondition = new Map((rounds.rows as Row[]).map((x) => [Number(x.condition_id), x]));
+      for (const seed of seeds) {
+        const x = byCondition.get(Number(seed.condition_id));
+        if (!x || Number(x.n) < 1 || Number(x.lo) !== Number(x.hi) || !(Number(x.lo) > 0)) continue;
+        if (String(seed.period_unit ?? "") === "day") continue;
+        Object.assign(seed, { calc_method: "SUBSCRIPTION", unit_price: Number(x.lo), quantity: Number(x.n), amount_ex_tax: Number(x.total) });
+      }
+    }
     const lines = overlayLines(seeds, fields);
     let cur = snapshotOf(lines, orderSnapshotValues({ ...ledgerInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }), orderOpen);
     let cls = classify(prevSnapshot, cur);
@@ -1310,6 +1331,8 @@ export interface ReorgCondition {
   deliveryDue: string | null; termStart: string | null; termEnd: string | null;
   deliverableOwnership: string | null; spec: string | null; periodUnitLabel: string | null;
   /** 生きている実績・取り消していない支払の数。あれば、値を直すと過去の書類と数字が合わなくなる。 */
+  /** 定期払いの予定の回の数。 */
+  rounds: number;
   events: number; payments: number;
   /** もう載っている発注台帳（あれば選べない）。 */
   order: { id: number; orderNo: string } | null;

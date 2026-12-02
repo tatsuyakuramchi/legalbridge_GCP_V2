@@ -278,6 +278,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
               setFields={(fields) => run(() => api.post(`/orders/${id}/fields/batch`, { fields }))}
               onUpdate={(body) => run(() => api.patch(`/orders/${id}`, body), "保存しました")} />}
             {tab === "lines" && <LinesTab order={order} outlook={outlook} locked={locked} busy={busy}
+              onReload={() => void load()}
               onSaveAll={async (fields, basis) => {
                 let ok = false;
                 await run(async () => { const r = await api.post(`/orders/${id}/fields/batch`, { fields, basis }); ok = true; return r; },
@@ -715,12 +716,16 @@ function pendingText(p: PendingCell, seedText: string): string {
  *   セルを押して直す（何か所でも。保存はまだ）→ 直したところは「旧 → 新」→ 下の帯でまとめて保存。
  *   未定は理由と予定日つき。同じ欄を全品目に入れることもできる。
  */
-function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove }: {
+function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, onReload }: {
   order: OrderDetail; outlook: OrderOutlook | null; locked: boolean; busy: boolean;
+  /** 条件明細をここで直したあと、台帳の表と紙を読み直す。 */
+  onReload: () => void;
   onSaveAll: (fields: Array<Record<string, unknown>>, basis: string | null) => Promise<boolean>;
   onAdd: (ids: number[]) => Promise<void>; onRemove: (conditionId: number) => Promise<void>;
 }) {
   const [adding, setAdding] = useState("");
+  /** 条件明細をここで直す表（OrderReorg の埋め込み）を開いているか。 */
+  const [editingConditions, setEditingConditions] = useState(false);
   const [pending, setPending] = useState<Map<string, PendingCell>>(new Map());
   const [cell, setCell] = useState<{ conditionId: number; key: LineKey } | null>(null);
   const [showPrinciple, setShowPrinciple] = useState(false);
@@ -763,6 +768,13 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove }: 
           <button className="btn btn-sm" disabled={!adding || busy} onClick={() => { void onAdd([Number(adding)]); setAdding(""); }}>明細に足す</button>
         </div>
       )}
+      {order.lines.length > 0 && !locked && order.state === "drafting" && !editingConditions && (
+        <div className="row" style={{ alignItems: "center" }}>
+          <button className="btn btn-sm" onClick={() => setEditingConditions(true)}>条件明細を直す</button>
+          <span className="faint" style={{ fontSize: 12 }}>品目名・算定方式・金額・期間・定期払いの回数 など、条件明細そのものをこの画面で直します</span>
+        </div>
+      )}
+      {editingConditions && <OrderReorg orderId={order.id} onSaved={onReload} onClose={() => setEditingConditions(false)} />}
       {!order.lines.length ? <p className="faint">明細の行がありません。条件明細（業務委託）を足してください。</p> : (
         <div>
           <table className="mx-table">
