@@ -202,7 +202,8 @@ export function orderFieldChanges(templateKey: string, manual: Row, context: Ctx
   const out: FieldChange[] = [];
   const day = (v: unknown) => isoDay(v);
   for (const row of rows) {
-    if (row.folded) continue;
+    // 発注台帳の定期払いの行（数量＝予定の回の数）は、条件明細の数量・金額へ書き戻さない（条件は 1 回あたりの額を持つ）。
+    if (row.folded || row._rounds) continue;
     const conditionId = int(row.condition_id);
     if (!conditionId) continue;
     const condition = conditions.find((c) => Number(c.id) === conditionId);

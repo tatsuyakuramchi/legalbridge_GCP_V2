@@ -515,6 +515,11 @@ export interface DocumentRefs {
    * 取り込んだ発注書に対する検収で番号が選べなかった。
    */
   linkedOrders: Array<RefDocument & { source: "agreement" | "document"; conditionNos: string[] }>;
+  /**
+   * 旧文書（選んだ条件が載っている発注台帳が引き継いでいる過去の文書。orders.supersedes_document_no）。
+   * 検収書・通知書の「発注番号」に、新しい発注書の番号の代わりに選べる（自動なら新しい番号に旧番号を併記）。
+   */
+  legacyOrders: Array<{ documentNo: string; issuedOn: string | null; orderNo: string }>;
   /** 個別契約（条件書・取り込んだ利用許諾契約書・覚書）。計算書の「契約番号」に選ぶ。 */
   terms: RefDocument[];
 }
@@ -932,6 +937,7 @@ export class PartyAgreementMapService {
         isOrder: d.template_key === "purchase_order" || d.template_key === "intl_purchase_order"
       }));
       const linkedOrders = conditionIds.length ? await this.linkedOrders(conditionIds) : [];
+      const legacyOrders = conditionIds.length ? await this.legacyOrders(conditionIds) : [];
       // 基本契約の相手方番号の控え（A-072。引用するとき 当社／相手方／両方 を選べる）。
       const theirNos = new Map<number, string>();
       const masterIds = map.roots.filter((r) => r.kind === "master").map((r) => r.id);
@@ -951,9 +957,27 @@ export class PartyAgreementMapService {
         })),
         purchaseOrders: rows.filter((d) => d.isOrder).map(({ isOrder: _, ...d }) => d),
         terms: rows.filter((d) => !d.isOrder).map(({ isOrder: _, ...d }) => d),
-        linkedOrders
+        linkedOrders,
+        legacyOrders
       };
     } catch (error) { throw translate(error); }
+  }
+
+  /** 旧文書：条件（どの版でも）が載っている発注台帳が引き継いでいる過去の文書の番号。 */
+  private async legacyOrders(conditionIds: number[]): Promise<DocumentRefs["legacyOrders"]> {
+    try {
+      const r = await this.database.query(
+        `SELECT DISTINCT COALESCE(o.supersedes_document_no, pd.document_no) AS no, o.order_no,
+                COALESCE(o.supersedes_issued_on, (pd.issued_at AT TIME ZONE 'Asia/Tokyo')::date) AS issued_on
+           FROM conditions w
+           JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(w.series_id, w.id)
+           JOIN order_lines ol ON ol.condition_id = x.id
+           JOIN orders o ON o.id = ol.order_id AND o.state <> 'void'
+           LEFT JOIN documents pd ON pd.id = o.supersedes_document_id
+          WHERE w.id = ANY($1::bigint[]) AND COALESCE(o.supersedes_document_no, pd.document_no) IS NOT NULL
+          ORDER BY 1`, [conditionIds]);
+      return (r.rows as any[]).map((x) => ({ documentNo: String(x.no), issuedOn: dateStr(x.issued_on), orderNo: String(x.order_no ?? "") }));
+    } catch { return []; }
   }
 
   /**
