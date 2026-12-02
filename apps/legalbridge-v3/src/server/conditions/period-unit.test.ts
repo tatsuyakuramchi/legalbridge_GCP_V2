@@ -1,6 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { calendarDays, periodicLinesFor } from "./write-service.js";
+import { calendarDays, periodicLinesFor, wholeMonths } from "./write-service.js";
+
+test("定期払い（月）：契約期間内の回数を入れたら、期間をその回数に分ける", () => {
+  const year = { mode: "periodic" as const, periodicFrom: "2026-04-01", periodicTo: "2027-03-31" };
+  assert.equal(wholeMonths("2026-04-01", "2027-03-31"), 12);
+  assert.equal(wholeMonths("2026-04-01", "2027-03-15"), null);
+  assert.equal(periodicLinesFor({ ...year, count: 12 }, 250000, "顧問").length, 12);
+  const q = periodicLinesFor({ ...year, count: 4, everyMonths: 1 }, 250000, "顧問");
+  assert.deepEqual(q.map((l) => [l.serviceFrom, l.serviceTo]),
+    [["2026-04-01", "2026-06-30"], ["2026-07-01", "2026-09-30"], ["2026-10-01", "2026-12-31"], ["2027-01-01", "2027-03-31"]], "12 か月を 4 回 → 3 か月ごと。回数が先に効く");
+  // 月で割り切れない回数は、暦の日数で等分する（すき間も重なりも無い）。
+  const five = periodicLinesFor({ ...year, count: 5 }, 250000, "顧問");
+  assert.equal(five.length, 5);
+  assert.deepEqual([five[0].serviceFrom, five[4].serviceTo, five[0].plannedAmount], ["2026-04-01", "2027-03-31", 250000]);
+  for (let i = 1; i < five.length; i += 1) {
+    assert.equal(calendarDays(String(five[i - 1].serviceTo), String(five[i].serviceFrom)), 2, "次の回は前の回の翌日から");
+  }
+  assert.equal(periodicLinesFor({ ...year, count: 1 }, 250000, "顧問").length, 1);
+  assert.equal(periodicLinesFor({ ...year, periodUnit: "half_year", count: 5 }, 250000, "顧問").length, 2, "半期は回数を見ない");
+});
 
 test("暦の日数は両端を含む", () => {
   assert.equal(calendarDays("2026-12-01", "2026-12-20"), 20);

@@ -161,6 +161,8 @@ export function ServiceLinesForm(
   const [periodFrom, setPeriodFrom] = useState("");
   const [periodTo, setPeriodTo] = useState("");
   const [every, setEvery] = useState("1");
+  /** 契約期間内の回数（単位が月のとき）。入れたら「何か月ごと」より先に効く。 */
+  const [periodCount, setPeriodCount] = useState("");
   // 定期払いの単位（月・半期・日・任意の区間）。日は行の金額が日額、任意の区間は区間ごとに 1 回。
   const [periodUnit, setPeriodUnit] = useState<"month" | "half_year" | "day" | "range" | "custom">("month");
   /** 単位の呼び名（その他を選んだとき。週・四半期・1開催 など自由に）。回は区間ごとに立てる。 */
@@ -333,6 +335,7 @@ export function ServiceLinesForm(
         license: hasContractor ? licensePayload(lic, { workId, termStart }) : null,
         payment: { mode: payMode, periodicFrom: text(periodFrom) ?? null, periodicTo: text(periodTo) ?? null,
                    everyMonths: int(every) ?? 1,
+                   ...(payMode === "periodic" && periodUnit === "month" && (int(periodCount) ?? 0) >= 1 ? { count: int(periodCount) } : {}),
                    ...(payMode === "periodic" ? { periodUnit: periodUnit === "custom" ? "range" : periodUnit,
                                                   ranges: byRanges ? ranges.filter((r) => r.from && r.to) : null,
                                                   periodUnitLabel: periodUnit === "custom" ? (text(periodUnitLabel) ?? null) : null } : {}) }
@@ -618,7 +621,12 @@ export function ServiceLinesForm(
                   <label className="field"><span>期間 開始</span><input type="date" value={periodFrom} onChange={(e) => setPeriodFrom(e.target.value)} /></label>
                   <label className="field"><span>期間 終了</span><input type="date" value={periodTo} onChange={(e) => setPeriodTo(e.target.value)} /></label>
                   {periodUnit === "month" && (
-                    <label className="field"><span>何か月ごと</span><input value={every} onChange={(e) => setEvery(e.target.value)} /></label>
+                    <label className="field"><span>何か月ごと</span>
+                      <input value={every} disabled={periodCount.trim() !== ""} onChange={(e) => setEvery(e.target.value)} /></label>
+                  )}
+                  {periodUnit === "month" && (
+                    <label className="field"><span>契約期間内の回数（空なら「何か月ごと」から自動）</span>
+                      <input value={periodCount} inputMode="numeric" placeholder="例：12" onChange={(e) => setPeriodCount(e.target.value)} /></label>
                   )}
                 </div>
               )}
@@ -635,6 +643,9 @@ export function ServiceLinesForm(
                   ))}
                   <div><button type="button" className="btn btn-sm" onClick={() => setRanges([...ranges, { from: "", to: "" }])}>＋ 区間を足す</button></div>
                 </div>
+              )}
+              {periodUnit === "month" && periodFrom && periodTo && (
+                <span className="faint">{periodRoundsText(periodFrom, periodTo, int(every) ?? 1, int(periodCount) ?? null)}</span>
               )}
               <small className="faint">
                 {periodUnit === "day" ? "行の金額（単価×数量）が 1 日あたり（日額）。月ごとの回に分け、回の額は 日額 × 暦の日数（端の月は日割り）。紙には「日額 ¥30,000 × 20日（期間）」と出す。"
@@ -682,4 +693,21 @@ export function ServiceLinesForm(
       </div>
     </div>
   );
+}
+
+/** 定期払い（月）の回の立ち方を、登録の前に言葉で見せる。サーバの periodicLinesFor と同じ数え方。 */
+function periodRoundsText(from: string, to: string, every: number, count: number | null): string {
+  const a = new Date(`${from}T00:00:00Z`), b = new Date(`${to}T00:00:00Z`);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime()) || b < a) return "期間の開始・終了を確かめてください";
+  const next = new Date(b); next.setUTCDate(next.getUTCDate() + 1);
+  const span = (next.getUTCFullYear() - a.getUTCFullYear()) * 12 + next.getUTCMonth() - a.getUTCMonth();
+  const whole = next.getUTCDate() === a.getUTCDate() && span > 0 ? span : null;
+  if (count && count >= 1) {
+    if (whole !== null && whole % count === 0) return `全 ${count} 回（${whole / count} か月ごと）の予定明細が立ちます`;
+    const days = Math.round((b.getTime() - a.getTime()) / 86400000) + 1;
+    return `全 ${Math.min(count, days)} 回の予定明細が立ちます（期間が回数で月割りできないので、暦の日数で等分します。回ごとの期間は条件明細の「予定」で直せます）`;
+  }
+  let n = 0;
+  for (const c = new Date(a); c <= b && n < 120; c.setUTCMonth(c.getUTCMonth() + Math.max(1, every))) n += 1;
+  return `この期間だと全 ${n} 回（${Math.max(1, every)} か月ごと）の予定明細が立ちます。回数を決めたいときは右の欄に入れます`;
 }
