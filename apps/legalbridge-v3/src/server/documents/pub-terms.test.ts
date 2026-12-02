@@ -163,7 +163,7 @@ test("本文の文脈：甲＝取引先、乙＝当社、通知先・源泉・�
   });
 });
 
-test("版元・再許諾先（対象の許諾先）：版元が違えば別の行。題名の下（対象出版物名）に「◯◯ 版」「再許諾先：◯◯」", () => {
+test("版元・再許諾先（対象の許諾先）：版元が違えば別の行で題名の下に「◯◯ 版」。再許諾先は行を増やさず備考に", () => {
   const w = { title: "カルト・ナウ" };
   const c = (id: number, usageType: string, ratePct: number, over: Record<string, any> = {}) =>
     cond({ id, conditionNo: `CL-${id}`, workId: 30, work: w, usageType, ratePct,
@@ -175,25 +175,31 @@ test("版元・再許諾先（対象の許諾先）：版元が違えば別の�
     c(4, "pub_sub_print", 50, { targetPartyName: "株式会社KADOKAWA", sublicenseKind: "other" }),  // KADOKAWA の先の再許諾
     c(5, "pub_sub_digital", 40, { targetPartyName: "Editions X", sublicenseKind: "translation" }) // 再許諾先つきの翻訳版
   ] };
-  // 種：作品 × 版元で 1 行。版元を決めていない条件は今までどおり作品で 1 行。
+  // 種：作品 × 版元で 1 行。再許諾は行を増やさない（同じ相手の版元の行、無ければ版元を決めていない行）。
   const seeds = pubTitleSeeds(ctx);
   assert.deepEqual(seeds.map((s) => [s.publisher, s.print_condition_id, s.digital_condition_id, s.trans_print_condition_id, s.trans_digital_condition_id]), [
-    ["", null, 1, null, null],
+    ["", null, 1, null, 5],
     ["株式会社新紀元社", 2, null, null, null],
-    ["株式会社KADOKAWA", 3, null, 4, null],
-    ["Editions X", null, null, null, 5]
+    ["株式会社KADOKAWA", 3, null, 4, null]
   ]);
-  assert.deepEqual(seeds.map((s) => s.edition), ["", "", "", ""], "種の対象出版物名には入れない（紙に出すとき条件から引き直す）");
+  assert.deepEqual(seeds.map((s) => s.edition), ["", "", ""], "種の対象出版物名には入れない（紙に出すとき条件から引き直す）");
   // 版元が違えば重複の警告にしない。
   assert.deepEqual(pubTermsWarnings(ctx).filter((x) => /本あります/.test(x.message)), []);
   const patch = pubTermsPatch(ctx, {}, { v5: true }) as any;
   assert.deepEqual(patch.titles.map((t: any) => [t.title, t.edition, t.printRate, t.digitalRate]), [
     ["カルト・ナウ", "", "—", "80%"],
     ["カルト・ナウ", "株式会社新紀元社 版", "7.9%", "—"],
-    ["カルト・ナウ", "株式会社KADOKAWA 版", "8%", "—"],
-    ["カルト・ナウ", "再許諾先：Editions X", "—", "翻訳版 40%"]
+    ["カルト・ナウ", "株式会社KADOKAWA 版", "8%", "—"]
   ]);
-  assert.match(patch.titles[2].note, /再許諾（翻訳以外）：紙 50%/, "KADOKAWA 経由の再許諾は KADOKAWA の行の備考");
+  assert.match(patch.titles[0].noteBrief, /翻訳版の再許諾（再許諾先：Editions X）：電子 40%/, "再許諾先は備考に");
+  assert.match(patch.titles[2].note, /再許諾（翻訳以外）：紙 50%/, "KADOKAWA 経由の再許諾は KADOKAWA の行の備考（同じ相手なので再許諾先は重ねない）");
+  assert.doesNotMatch(patch.titles[2].note, /再許諾先：株式会社KADOKAWA/);
+  // 再許諾だけの作品（自社で出す条件なし）：行は 1 つ、題名の下には出さず、備考に再許諾先。
+  const only = pubTermsPatch({ ...context, conditions: [c(5, "pub_sub_print", 50, { targetPartyName: "Editions X", sublicenseKind: "translation" })] }, {}, { v5: true }) as any;
+  assert.deepEqual(only.titles.map((t: any) => [t.edition, t.printRate, t.noteBrief]), [["", "翻訳版 50%", "翻訳版の再許諾のみ（再許諾先：Editions X）"]]);
+  // V5 でないひな形は、翻訳版の欄に添える。
+  const v3 = pubTermsPatch({ ...context, conditions: [c(1, "pub_digital", 80), c(5, "pub_sub_digital", 40, { targetPartyName: "Editions X" })] }) as any;
+  assert.equal(v3.titles[0].translation, "電子 40%（再許諾先：Editions X）");
   // 同じ版元に紙が 2 本あれば、今までどおり重複の警告（版元の名前つき）。
   const dup = { ...context, conditions: [c(2, "pub_print", 7.9, { targetPartyName: "株式会社新紀元社" }), c(6, "pub_print", 9, { targetPartyName: "株式会社新紀元社" })] };
   assert.ok(pubTermsWarnings(dup).some((x) => /株式会社新紀元社 向けの紙の条件が2本あります/.test(x.message)));
