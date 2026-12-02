@@ -24,7 +24,7 @@ interface PartyDetail extends Party {
   /** 連絡先は 1 行 = 1 人。roles は 主担当／署名者／請求先 の印（複数可）。 */
   contacts: Array<{ id: number; roles: string[]; role: string; name: string | null; email: string | null;
                     phone: string | null; department: string | null }>;
-  references: { conditions: number; payments: number; documents: number; matters: number };
+  references: { conditions: number; payments: number; documents: number; matters: number; conditionsViaMerge?: number };
   bankAccount: { bankName: string | null } | null;
 }
 interface Staff {
@@ -333,13 +333,15 @@ export function PartiesWorkspace(
                   <div className="panel-hd"><h2>参照している実体</h2><span className="faint">名寄せの影響範囲</span></div>
                   <div className="panel-bd">
                     <dl className="dl">
-                      <dt>条件</dt><dd>{detail.references.conditions}件</dd>
+                      <dt>条件</dt><dd>{detail.references.conditions}件
+                        {(detail.references.conditionsViaMerge ?? 0) > 0 && <span className="faint">（うち {detail.references.conditionsViaMerge} 件は、ここへ統合した相手先の条件）</span>}</dd>
                       <dt>支払</dt><dd>{detail.references.payments}件</dd>
                       <dt>合意</dt><dd>{detail.references.documents}件</dd>
                       <dt>案件</dt><dd>{detail.references.matters}件</dd>
                     </dl>
                     <div className="faint" style={{ marginTop: 9 }}>
-                      統合しても参照は付け替えません。統合先を辿って解決するためです。
+                      統合しても参照は付け替えません（取り消せるように、条件・支払・契約は統合元を指したまま残します）。
+                      統合先の画面・検索・書類では、統合元の分も統合先のものとして出ます。
                     </div>
                   </div>
                 </div>

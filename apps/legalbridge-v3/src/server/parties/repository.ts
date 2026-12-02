@@ -20,7 +20,7 @@ export interface PartyDetail extends PartySummary {
   /** 連絡先は 1 行 = 1 人。roles は 主担当(primary)/署名者(signer)/請求先(billing) の印。 */
   contacts: Array<{ id: number; roles: string[]; role: string; name: string | null; email: string | null; phone: string | null; department: string | null }>;
   /** 参照している実体の数。名寄せの影響範囲を見るのに使う。 */
-  references: { conditions: number; payments: number; documents: number; matters: number };
+  references: { conditions: number; payments: number; documents: number; matters: number; conditionsViaMerge?: number };
   /** 口座は権限が無ければ null。表ごと GRANT していないので普通は null。 */
   bankAccount: { bankName: string | null; branchName: string | null; accountType: string | null } | null;
 }
@@ -71,10 +71,14 @@ export class PartyRepository {
         this.database.query(
           "SELECT id, role, roles, name, email, phone, department FROM party_contacts WHERE party_id = $1 ORDER BY id", [id]),
         this.database.query(
-          `SELECT (SELECT count(*)::int FROM conditions WHERE counterparty_id = $1) AS conditions,
-                  (SELECT count(*)::int FROM payments   WHERE party_id = $1)        AS payments,
-                  (SELECT count(*)::int FROM agreements WHERE counterparty_id = $1) AS agreements,
-                  (SELECT count(*)::int FROM matters    WHERE counterparty_id = $1) AS matters`, [id]),
+          // 統合では参照を付け替えない（統合元を指したまま、統合先を辿って読む）。なので件数は、この相手先を直接指すものに、
+          // ここへ統合された相手先を指すものを足して数える。直接の分だけ数えると、統合先に条件が移っていないように見えた。
+          // via_merge は、そのうち統合元を指している分（統合先の画面に「統合元から」と出す）。
+          `SELECT (SELECT count(*)::int FROM conditions WHERE counterparty_id = $1 OR counterparty_id IN (SELECT party_id FROM v_party_resolved WHERE resolved_id = $1)) AS conditions,
+                  (SELECT count(*)::int FROM payments   WHERE party_id = $1 OR party_id IN (SELECT party_id FROM v_party_resolved WHERE resolved_id = $1))               AS payments,
+                  (SELECT count(*)::int FROM agreements WHERE counterparty_id = $1 OR counterparty_id IN (SELECT party_id FROM v_party_resolved WHERE resolved_id = $1)) AS agreements,
+                  (SELECT count(*)::int FROM matters    WHERE counterparty_id = $1 OR counterparty_id IN (SELECT party_id FROM v_party_resolved WHERE resolved_id = $1)) AS matters,
+                  (SELECT count(*)::int FROM conditions WHERE counterparty_id <> $1 AND counterparty_id IN (SELECT party_id FROM v_party_resolved WHERE resolved_id = $1)) AS via_merge`, [id]),
         // 口座は表ごと GRANT していないので、権限不足はそのまま null にする。
         this.database.query(
           "SELECT bank_name, branch_name, account_type FROM party_bank_accounts WHERE party_id = $1", [id])
@@ -108,7 +112,8 @@ export class PartyRepository {
           conditions: Number(counts.conditions ?? 0),
           payments: Number(counts.payments ?? 0),
           documents: Number(counts.agreements ?? 0),
-          matters: Number(counts.matters ?? 0)
+          matters: Number(counts.matters ?? 0),
+          conditionsViaMerge: Number(counts.via_merge ?? 0)
         },
         bankAccount: bankRow
           ? { bankName: str(bankRow.bank_name), branchName: str(bankRow.branch_name), accountType: str(bankRow.account_type) }

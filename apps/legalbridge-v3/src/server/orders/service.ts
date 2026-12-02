@@ -386,7 +386,10 @@ export class OrdersService {
               (d.issued_at AT TIME ZONE 'Asia/Tokyo')::date::text AS issued_on
          FROM documents d JOIN v_document_display v ON v.document_id = d.id
         WHERE d.status <> 'void' AND d.document_no IS NOT NULL AND COALESCE(d.order_id, 0) <> $1
-          AND (v.counterparty_id = (SELECT counterparty_id FROM orders WHERE id = $1) OR ($2 <> '%%' AND d.document_no ILIKE $2))
+          AND (v.counterparty_id IN (SELECT party_id FROM v_party_resolved WHERE resolved_id =
+                 (SELECT r.resolved_id FROM orders o JOIN v_party_resolved r ON r.party_id = o.counterparty_id WHERE o.id = $1))
+               OR v.counterparty_id = (SELECT counterparty_id FROM orders WHERE id = $1)
+               OR ($2 <> '%%' AND d.document_no ILIKE $2))
           AND ($2 = '%%' OR d.document_no ILIKE $2 OR v.title ILIKE $2)
         ORDER BY d.issued_at DESC NULLS LAST, d.id DESC LIMIT 40`, [id, like]);
     return (r.rows as Row[]).map((x) => ({ id: Number(x.id), documentNo: String(x.document_no), title: str(x.title), label: str(x.label), issuedOn: str(x.issued_on) }));
@@ -526,7 +529,10 @@ export class OrdersService {
          FROM conditions c
          LEFT JOIN parties p ON p.id = c.counterparty_id
         WHERE c.kind = 'service' AND c.status IN ('active', 'draft', 'scheduled')
-          AND ($1::bigint IS NULL OR c.counterparty_id = $1)
+          -- 相手先は名寄せを辿る（統合した相手先の条件は、統合元を指したまま。統合先で探しても出す）。
+          AND ($1::bigint IS NULL OR c.counterparty_id = $1 OR c.counterparty_id IN (
+                SELECT party_id FROM v_party_resolved
+                 WHERE resolved_id = (SELECT resolved_id FROM v_party_resolved WHERE party_id = $1)))
           AND ($2::bigint IS NULL OR EXISTS (SELECT 1 FROM matter_links ml
                 WHERE ml.matter_id = $2 AND ml.target_type = 'condition' AND ml.target_ref = c.id::text))
           -- 既存の発注書から：その発注書に結び付いている条件（どの版に結び付いていても、いまの最新の版を出す）

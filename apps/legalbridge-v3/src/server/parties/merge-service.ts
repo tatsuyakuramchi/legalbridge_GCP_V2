@@ -97,7 +97,7 @@ export class PartyMergeService {
         // 統合元の名前を統合先の別名に残す。検索で辿れなくなると困る。
         await client.query(
           `UPDATE parties SET
-             aliases = (SELECT array_agg(DISTINCT a) FROM unnest(
+             aliases = (SELECT COALESCE(array_agg(DISTINCT a), '{}') FROM unnest(
                           aliases || ARRAY[$2::text] ||
                           (SELECT COALESCE(aliases, '{}') FROM parties WHERE id = $3)
                         ) a WHERE a IS NOT NULL AND btrim(a) <> '' AND a <> name),
