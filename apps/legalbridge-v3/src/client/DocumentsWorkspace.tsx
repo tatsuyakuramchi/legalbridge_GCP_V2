@@ -1666,8 +1666,17 @@ export function DocumentsWorkspace(
                     <span>発注書番号</span>
                     <span className="stack" style={{ gap: 2 }}>
                       <select value={parentPoNo} onChange={(e) => setParentPoNo(e.target.value)}>
-                        <option value="">自動（条件につながっている発注書）</option>
-                        {parentPoNo && ![...(refs?.linkedOrders ?? []), ...(refs?.purchaseOrders ?? [])].some((d) => d.documentNo === parentPoNo) && (
+                        <option value="">{(refs?.legacyOrders ?? []).length ? "自動（新しい発注書の番号に、旧番号を併記）" : "自動（条件につながっている発注書）"}</option>
+                        {(refs?.legacyOrders ?? []).length > 0 && (
+                          <optgroup label="旧文書の番号だけを出す（発注台帳が引き継いでいる過去の文書）">
+                            {(refs?.legacyOrders ?? []).map((d) => (
+                              <option key={`g-${d.documentNo}`} value={d.documentNo}>
+                                {d.documentNo}{d.issuedOn ? `（${d.issuedOn}）` : ""}　旧番号（台帳 {d.orderNo}）
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
+                        {parentPoNo && ![...(refs?.linkedOrders ?? []), ...(refs?.purchaseOrders ?? []), ...(refs?.legacyOrders ?? [])].some((d) => d.documentNo === parentPoNo) && (
                           <option value={parentPoNo}>{parentPoNo}</option>
                         )}
                         {(refs?.linkedOrders ?? []).length > 0 && (

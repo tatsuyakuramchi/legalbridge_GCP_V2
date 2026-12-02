@@ -24,7 +24,7 @@ interface Row {
   unitAmount: number | null; quantity: number | null; unitLabel: string | null; flatAmount: number | null; currency: string;
   deliveryDue: string | null; termStart: string | null; termEnd: string | null;
   deliverableOwnership: string | null; spec: string | null; periodUnitLabel: string | null;
-  rounds: number; events: number; payments: number;
+  rounds: number; olderVersions?: number; events: number; payments: number;
   order: { id: number; orderNo: string } | null;
   orderDocuments: string[];
 }
@@ -297,7 +297,8 @@ export function OrderReorg({ onCreated, onClose, orderId, onSaved }: {
                         <td>{cell(r, "termStart", { type: "date", width: 130 })}</td>
                         <td>{cell(r, "termEnd", { type: "date", width: 130 })}</td>
                         <td title="定期払いの、契約期間内の回数。期間をこの回数に分けて、支払の予定の回を組み直します（定額は 1 回あたり）。空なら回を立てません">
-                          {pm === "subscription" || pm === "fixed" ? cell(r, "periodCount", { right: true, width: 52, placeholder: pm === "subscription" ? "12" : "—" }) : <span className="faint">—</span>}</td>
+                          {(r.olderVersions ?? 0) > 0 ? <span title="改訂されている条件明細です。回は前の版と分かれているので、ここでは組み直せません（条件明細の「予定」で）">{r.rounds || "—"}</span>
+                            : pm === "subscription" || pm === "fixed" ? cell(r, "periodCount", { right: true, width: 52, placeholder: pm === "subscription" ? "12" : "—" }) : <span className="faint">—</span>}</td>
                         <td>{pm === "subscription" ? cell(r, "periodUnitLabel", { width: 70, placeholder: "月・週" }) : <span className="faint">—</span>}</td>
                         <td><select value={d.deliverableOwnership} onChange={(e) => set(r.id, "deliverableOwnership", e.target.value)}>
                           <option value="">—</option><option value="orderer">発注者</option><option value="contractor">受注者</option>

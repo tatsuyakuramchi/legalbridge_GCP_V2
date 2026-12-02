@@ -567,6 +567,13 @@ export function createRoutes(database: Transactable) {
       if (!["subscription", "fixed"].includes(String(c.pricing_model))) {
         return res.status(400).json({ error: "回数は、算定方式が 定期払い か 固定（定額）の条件にだけ入れられます" });
       }
+      // 改訂前の版があると、実績の付いた回が旧版に残っている。ここで組み直すと回が二重になるので断る。
+      const older = (await database.query(
+        `SELECT count(*)::int AS n FROM conditions x JOIN conditions c ON COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id)
+          WHERE c.id = $1 AND x.id <> c.id AND x.status <> 'void'`, [id])).rows[0] as { n?: number } | undefined;
+      if (Number(older?.n ?? 0) > 0) {
+        return res.status(400).json({ error: "この条件明細は改訂されていて、実績の付いた回が前の版に残っています。回数はここでは組み直せません（条件明細の「予定」で回を足し引きしてください）" });
+      }
       const amount = Number(c.flat_amount);
       if (!c.term_start || !c.term_end) return res.status(400).json({ error: "回数を入れるには、期間の開始と終了が要ります" });
       if (!(amount > 0)) return res.status(400).json({ error: "回数を入れるには、1 回あたりの額（定額）が要ります" });
@@ -598,6 +605,15 @@ export function createRoutes(database: Transactable) {
   // 案件の発注台帳（案件の画面の「台帳でタスクを進める」）。
   router.get("/matters/:id/order-ledgers", asyncRoute(async (req, res) => {
     res.json(await orders.forMatter(z.coerce.number().int().positive().parse(req.params.id)));
+  }));
+  // 旧文書（引き継ぐ過去の文書）を台帳に付ける・外す。候補は相手先の文書から探す。
+  router.get("/orders/:id/legacy-candidates", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    res.json({ documents: await orders.legacyCandidates(orderId(req), String(req.query.q ?? "")) });
+  }));
+  router.put("/orders/:id/legacy-document", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({ documentNo: z.string().trim().max(60).nullable(), issuedOn: z.string().date().nullable().optional() }).parse(req.body ?? {});
+    await orders.setLegacyDocument(orderId(req), { documentNo: b.documentNo || null, issuedOn: b.issuedOn ?? null }, actor(res));
+    res.json({ ok: true });
   }));
   router.patch("/orders/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({

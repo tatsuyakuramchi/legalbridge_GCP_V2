@@ -276,6 +276,8 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
             </div>
             {tab === "content" && <ContentTab order={order} locked={locked} busy={busy} setField={setField}
               setFields={(fields) => run(() => api.post(`/orders/${id}/fields/batch`, { fields }))}
+              onSetLegacy={(documentNo, issuedOn) => run(() => api.put(`/orders/${id}/legacy-document`, { documentNo, issuedOn }),
+                documentNo ? "旧文書を結びました" : "旧文書を外しました")}
               onUpdate={(body) => run(() => api.patch(`/orders/${id}`, body), "保存しました")} />}
             {tab === "lines" && <LinesTab order={order} outlook={outlook} locked={locked} busy={busy}
               onReload={() => void load()}
@@ -447,8 +449,10 @@ interface PartyContact { id: number; roles: string[]; name: string | null; email
 const CONTACT_ROLE: Record<string, string> = { primary: "主担当", signer: "署名者", billing: "請求先" };
 const contactName = (c: PartyContact) => [c.department, c.name].filter(Boolean).join("　") || c.email || `#${c.id}`;
 
-function ContentTab({ order, locked, busy, setField, setFields, onUpdate }: {
+function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetLegacy }: {
   order: OrderDetail; locked: boolean; busy: boolean; setField: SetField;
+  /** 旧文書（引き継ぐ過去の文書）を付ける・外す。 */
+  onSetLegacy: (documentNo: string | null, issuedOn: string | null) => Promise<void>;
   setFields: (fields: Array<Record<string, unknown>>) => Promise<void>;
   onUpdate: (body: Record<string, unknown>) => Promise<void>;
 }) {
@@ -534,6 +538,8 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate }: {
         {!locked && <button className="btn btn-sm" disabled={busy} onClick={() => void onUpdate({ style: order.style === "fixed" ? "evolving" : "fixed" })}>
           「{STYLE_LABEL[order.style === "fixed" ? "evolving" : "fixed"]}」にする</button>}
       </div>
+
+      <LegacyDocumentEditor order={order} disabled={locked || busy} onSet={onSetLegacy} />
 
       <h3 style={{ margin: "8px 0 0", fontSize: 13 }}>担当者・通知先</h3>
       <p className="faint" style={{ margin: 0 }}>
@@ -1264,6 +1270,52 @@ function OriginStrip({ orderId, openCount, back }: { orderId: number; openCount:
             作品台帳：{w.title}
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 旧文書（この台帳が引き継ぐ過去の文書）。新しい発注書と旧文書を、文書どうしで結ぶ（条件明細を介さない）。
+ * 結ぶと、文書の画面の「過去文書との紐づけ」で相互に辿れ、検収書・役務提供完了通知書の「発注番号」で
+ * 新しい番号・旧番号・併記 を選べる。発行済みの台帳でも付け替えられる。
+ */
+function LegacyDocumentEditor({ order, disabled, onSet }: {
+  order: OrderDetail; disabled: boolean; onSet: (documentNo: string | null, issuedOn: string | null) => Promise<void>;
+}) {
+  const current = order.supersedes ?? null;
+  const [no, setNo] = useState(current?.documentNo ?? "");
+  const [on, setOn] = useState(current?.issuedOn ?? "");
+  useEffect(() => { setNo(current?.documentNo ?? ""); setOn(current?.issuedOn ?? ""); }, [current?.documentNo, current?.issuedOn]);
+  const search = useCallback(async (q: string): Promise<SearchOption[]> => {
+    const r = await api.get<{ documents: Array<{ id: number; documentNo: string; title: string | null; label: string | null; issuedOn: string | null }> }>(
+      `/orders/${order.id}/legacy-candidates?q=${encodeURIComponent(q)}`);
+    return r.documents.map((d) => ({ value: `${d.documentNo}|${d.issuedOn ?? ""}`, label: `${d.documentNo} ${d.title ?? ""}`.trim(),
+      hint: [d.label, d.issuedOn].filter(Boolean).join("／") }));
+  }, [order.id]);
+  const dirty = no.trim() !== (current?.documentNo ?? "") || on !== (current?.issuedOn ?? "");
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <h3 style={{ margin: "8px 0 0", fontSize: 13 }}>旧文書（引き継ぐ過去の文書）</h3>
+      <p className="faint" style={{ margin: 0 }}>
+        過去の発注書・契約書を、この台帳（新しい発注書）に結びます。検収書・役務提供完了通知書で、新しい番号・旧番号・併記 を選べるようになります。
+      </p>
+      <div className="row" style={{ gap: 8, alignItems: "end", flexWrap: "wrap" }}>
+        {!disabled && (
+          <label className="stack" style={{ flex: "1 1 280px", maxWidth: 420 }}>相手先の文書から探す
+            <SearchSelect value="" search={search} placeholder="番号・件名で探す"
+                          onChange={(v) => { if (!v) return; const [n, d] = v.split("|"); setNo(n); setOn(d ?? ""); }} />
+          </label>
+        )}
+        <label className="stack" style={{ minWidth: 200 }}>旧文書の番号
+          <input value={no} disabled={disabled} placeholder="ARC-PO-2026-0092" onChange={(e) => setNo(e.target.value)} />
+        </label>
+        <label className="stack">その文書の日付
+          <input type="date" value={on} disabled={disabled} onChange={(e) => setOn(e.target.value)} />
+        </label>
+        {!disabled && dirty && <button className="btn btn-sm primary" onClick={() => void onSet(no.trim() || null, on || null)}>保存</button>}
+        {!disabled && current && !dirty && <button className="btn btn-sm" onClick={() => void onSet(null, null)}>外す</button>}
+        {current && !dirty && <span className="faint">{current.documentId === null ? "番号だけの引用（システムに無い文書）" : "システムの文書と結んでいます"}</span>}
       </div>
     </div>
   );

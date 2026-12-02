@@ -244,7 +244,50 @@ export class OrdersService {
     return normalizePrefix(str((r.rows[0] as Row | undefined)?.number_prefix)) ?? "PO";
   }
 
+  /**
+   * 台帳の明細を、条件明細の最新の版へ付け替える（2026-12-02）。
+   *
+   * 実績や文書のある条件明細を直すと「改訂」になり、新しい版（別の id）ができて、もとの版は旧版（superseded）になる。
+   * 台帳の明細・欄・経過はもとの版の id を指したままだったので、台帳には旧版が出て、新しい版は「足した行」、
+   * 旧版は「外した行」と数えられ（変更の書面が要るように見える）、台帳で入れた欄も当たらなくなっていた。
+   * 台帳を読むたびに、旧版を指している行を、版の連鎖（superseded_by_id）の先の生きている版へ付け替える。
+   * 先が無効（void）なら触らない。読むだけの環境などで書けなければ、そのまま読む。
+   */
+  private async followRevisions(id: number): Promise<void> {
+    try {
+      const r = await this.database.query(
+        `WITH RECURSIVE chain AS (
+           SELECT l.condition_id AS start_id, c.id, c.status, c.superseded_by_id, 1 AS depth
+             FROM order_lines l JOIN conditions c ON c.id = l.condition_id
+            WHERE l.order_id = $1 AND c.status = 'superseded'
+           UNION ALL
+           SELECT ch.start_id, n.id, n.status, n.superseded_by_id, ch.depth + 1
+             FROM chain ch JOIN conditions n ON n.id = ch.superseded_by_id
+            WHERE ch.status = 'superseded' AND ch.depth < 50
+         )
+         SELECT start_id, id FROM chain WHERE status IN ('active', 'draft', 'scheduled')`, [id]);
+      for (const x of r.rows as Row[]) {
+        const from = Number(x.start_id), to = Number(x.id);
+        if (!from || !to || from === to) continue;
+        await this.database.query(
+          `UPDATE order_lines SET condition_id = $3
+            WHERE order_id = $1 AND condition_id = $2
+              AND NOT EXISTS (SELECT 1 FROM order_lines y WHERE y.order_id = $1 AND y.condition_id = $3)`, [id, from, to]);
+      }
+      // 台帳で入れた欄と経過も、同じ条件（系列）のいまの行へ寄せる。行だけ先に付け替わっている台帳もここで揃う。
+      const stale = `FROM order_lines l JOIN conditions c ON c.id = l.condition_id
+                     JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id) AND x.id <> l.condition_id
+                    WHERE l.order_id = $1`;
+      await this.database.query(
+        `UPDATE order_fields f SET condition_id = l.condition_id ${stale} AND f.order_id = $1 AND f.condition_id = x.id
+            AND NOT EXISTS (SELECT 1 FROM order_fields y WHERE y.order_id = $1 AND y.condition_id = l.condition_id AND y.field_key = f.field_key)`, [id]);
+      await this.database.query(
+        `UPDATE order_events e SET condition_id = l.condition_id ${stale} AND e.order_id = $1 AND e.condition_id = x.id`, [id]);
+    } catch { /* 付け替えられなくても、台帳は読めるようにする */ }
+  }
+
   async get(id: number): Promise<OrderDetail> {
+    await this.followRevisions(id);
     const head = await this.database.query(
       `SELECT o.*, p.id AS party_id, p.name AS party_name,
               s.name AS staff_name, s.email AS staff_email, s.department AS staff_department,
@@ -313,6 +356,40 @@ export class OrdersService {
     const x = r.rows[0] as Row | undefined;
     if (!x) return no ? { documentId: null, documentNo: no, issuedOn: dateOnly(issuedOn) } : null;
     return { documentId: Number(x.id), documentNo: no ?? str(x.document_no), issuedOn: dateOnly(issuedOn) ?? dateOnly(x.issued_at) };
+  }
+
+  /**
+   * 台帳に旧文書（引き継ぐ過去の文書）を付ける・付け替える・外す（2026-12-02）。発行済みの台帳でもできる
+   * （紙の「これに代わる」旨は第 1 版にしか出ない。あとから付けた分は、文書の紐づけと検収書・通知書の番号に効く）。
+   * 番号の文書がシステムにあれば id も結ぶ。無ければ番号だけの引用。
+   */
+  async setLegacyDocument(id: number, input: { documentNo: string | null; issuedOn?: string | null }, actor: string): Promise<void> {
+    const no = str(input.documentNo);
+    await this.get(id);
+    const found = no ? (await this.database.query(
+      `SELECT id, (issued_at AT TIME ZONE 'Asia/Tokyo')::date::text AS issued_on FROM documents
+        WHERE document_no = $1 AND status <> 'void' AND COALESCE(order_id, 0) <> $2 ORDER BY id LIMIT 1`, [no, id])).rows[0] as Row | undefined : undefined;
+    await this.database.query(
+      "UPDATE orders SET supersedes_document_id = $2, supersedes_document_no = $3, supersedes_issued_on = $4::date, updated_at = now() WHERE id = $1",
+      [id, found ? Number(found.id) : null, no, no ? (str(input.issuedOn) ?? str(found?.issued_on)) : null]);
+    await this.database.query(
+      `INSERT INTO order_events (order_id, event_type, occurred_on, actor_email, via, detail)
+       VALUES ($1, 'note', CURRENT_DATE, $2, 'legal', $3::jsonb)`,
+      [id, actor, JSON.stringify({ text: no ? `旧文書（引き継ぐ過去の文書）を ${no} にしました` : "旧文書（引き継ぐ過去の文書）を外しました" })]).catch(() => undefined);
+  }
+
+  /** 旧文書の候補：台帳の相手先の文書（無効以外。この台帳から出た文書は除く）を、番号・件名で探す。 */
+  async legacyCandidates(id: number, q: string): Promise<Array<{ id: number; documentNo: string; title: string | null; label: string | null; issuedOn: string | null }>> {
+    const like = `%${q.trim()}%`;
+    const r = await this.database.query(
+      `SELECT d.id, d.document_no, v.title, COALESCE(v.template_label, d.manual_inputs ->> 'documentKind') AS label,
+              (d.issued_at AT TIME ZONE 'Asia/Tokyo')::date::text AS issued_on
+         FROM documents d JOIN v_document_display v ON v.document_id = d.id
+        WHERE d.status <> 'void' AND d.document_no IS NOT NULL AND COALESCE(d.order_id, 0) <> $1
+          AND (v.counterparty_id = (SELECT counterparty_id FROM orders WHERE id = $1) OR ($2 <> '%%' AND d.document_no ILIKE $2))
+          AND ($2 = '%%' OR d.document_no ILIKE $2 OR v.title ILIKE $2)
+        ORDER BY d.issued_at DESC NULLS LAST, d.id DESC LIMIT 40`, [id, like]);
+    return (r.rows as Row[]).map((x) => ({ id: Number(x.id), documentNo: String(x.document_no), title: str(x.title), label: str(x.label), issuedOn: str(x.issued_on) }));
   }
 
   /**
@@ -425,10 +502,15 @@ export class OrdersService {
               c.delivery_due, c.term_start, c.term_end, c.deliverable_ownership, c.spec,
               to_jsonb(c) ->> 'period_unit_label' AS period_unit_label,
               p.id AS party_id, p.name AS party_name,
-              (SELECT count(*) FROM condition_schedules s WHERE s.condition_id = c.id AND s.trigger_kind = 'periodic')::int AS rounds,
-              (SELECT count(*) FROM condition_events e WHERE e.condition_id = c.id AND e.status = 'active')::int AS events,
+              -- 回・実績・支払は、条件の版をまたいで数える（改訂前の版に付いたものも、この条件のもの）。
+              (SELECT count(*) FROM condition_schedules s JOIN conditions x ON x.id = s.condition_id
+                WHERE COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id) AND x.status <> 'void' AND s.trigger_kind = 'periodic')::int AS rounds,
+              (SELECT count(*) FROM conditions x WHERE COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id) AND x.id <> c.id AND x.status <> 'void')::int AS older_versions,
+              (SELECT count(*) FROM condition_events e JOIN conditions x ON x.id = e.condition_id
+                WHERE COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id) AND e.status = 'active')::int AS events,
               (SELECT count(DISTINCT y.id) FROM payment_allocations al JOIN payments y ON y.id = al.payment_id
-                WHERE al.condition_id = c.id AND y.status <> 'canceled')::int AS payments,
+                 JOIN conditions x ON x.id = al.condition_id
+                WHERE COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id) AND y.status <> 'canceled')::int AS payments,
               (SELECT o.order_no FROM order_lines l JOIN orders o ON o.id = l.order_id
                 WHERE l.condition_id = c.id AND o.state <> 'void' ORDER BY o.id LIMIT 1) AS order_no,
               (SELECT o.id FROM order_lines l JOIN orders o ON o.id = l.order_id
@@ -467,7 +549,7 @@ export class OrdersService {
       unitLabel: str(x.unit_label), flatAmount: int(x.flat_amount), currency: String(x.currency ?? "JPY"),
       deliveryDue: dateOnly(x.delivery_due), termStart: dateOnly(x.term_start), termEnd: dateOnly(x.term_end),
       deliverableOwnership: str(x.deliverable_ownership), spec: str(x.spec), periodUnitLabel: str(x.period_unit_label),
-      rounds: Number(x.rounds ?? 0), events: Number(x.events ?? 0), payments: Number(x.payments ?? 0),
+      rounds: Number(x.rounds ?? 0), olderVersions: Number(x.older_versions ?? 0), events: Number(x.events ?? 0), payments: Number(x.payments ?? 0),
       order: x.order_id ? { id: Number(x.order_id), orderNo: String(x.order_no ?? "") } : null,
       orderDocuments: Array.isArray(x.order_documents) ? (x.order_documents as unknown[]).map(String) : []
     }));
@@ -1088,7 +1170,21 @@ export class OrdersService {
       `SELECT revision_no, order_snapshot FROM documents
         WHERE order_id = $1 AND status = 'issued' ORDER BY revision_no DESC LIMIT 1`, [id]);
     const prevRow = prev.rows[0] as Row | undefined;
-    const prevSnapshot = (prevRow?.order_snapshot ?? null) as OrderSnapshot | null;
+    let prevSnapshot = (prevRow?.order_snapshot ?? null) as OrderSnapshot | null;
+    // 前の版の写しは、発行したときの条件の id を持つ。そのあと条件明細が改訂されていれば、いまの版の id に読み替える
+    // （同じ品目を「外した行」「足した行」と数えない）。
+    if (prevSnapshot && conditionIds.length) {
+      const versions = await this.database.query(
+        `SELECT x.id AS old_id, l.condition_id AS cur_id
+           FROM order_lines l JOIN conditions c ON c.id = l.condition_id
+           JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id)
+          WHERE l.order_id = $1 AND x.id <> l.condition_id`, [id]);
+      const current = new Map((versions.rows as Row[]).map((x) => [Number(x.old_id), Number(x.cur_id)]));
+      if (current.size && Array.isArray(prevSnapshot.lines)) {
+        prevSnapshot = { ...prevSnapshot, lines: prevSnapshot.lines.map((l) => (
+          current.has(Number(l.conditionId)) ? { ...l, conditionId: current.get(Number(l.conditionId))! } : l)) };
+      }
+    }
     const maxR = await this.database.query(
       "SELECT COALESCE(max(revision_no), 0)::int AS n FROM documents WHERE order_id = $1 AND status <> 'void'", [id]);
     const nextRevisionNo = Number((maxR.rows[0] as Row | undefined)?.n ?? 0) + 1;
@@ -1120,15 +1216,20 @@ export class OrdersService {
     // （回ごとに額が違う条件はそのまま）。日額の定期払いは 日額 × 日数 で出すので触らない（template-context.ts の orderCalcExtras）。
     if (conditionIds.length) {
       const rounds = await this.database.query(
-        `SELECT condition_id, count(*)::int AS n, min(planned_amount) AS lo, max(planned_amount) AS hi, sum(planned_amount) AS total
-           FROM condition_schedules WHERE condition_id = ANY($1::bigint[]) AND trigger_kind = 'periodic'
-          GROUP BY condition_id`, [conditionIds]);
+        // 回は条件の版をまたいで数える（改訂すると、実績の付いた回は旧版に、残りの回は新しい版に分かれる）。
+        `SELECT c.id AS condition_id, count(*)::int AS n, min(s.planned_amount) AS lo, max(s.planned_amount) AS hi, sum(s.planned_amount) AS total
+           FROM conditions c
+           JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id) AND x.status <> 'void'
+           JOIN condition_schedules s ON s.condition_id = x.id AND s.trigger_kind = 'periodic'
+          WHERE c.id = ANY($1::bigint[])
+          GROUP BY c.id`, [conditionIds]);
       const byCondition = new Map((rounds.rows as Row[]).map((x) => [Number(x.condition_id), x]));
       for (const seed of seeds) {
         const x = byCondition.get(Number(seed.condition_id));
         if (!x || Number(x.n) < 1 || Number(x.lo) !== Number(x.hi) || !(Number(x.lo) > 0)) continue;
         if (String(seed.period_unit ?? "") === "day") continue;
-        Object.assign(seed, { calc_method: "SUBSCRIPTION", unit_price: Number(x.lo), quantity: Number(x.n), amount_ex_tax: Number(x.total) });
+        // _rounds：数量は回数（予定の回から数えたもの）。発行のときに条件明細の数量・金額へ書き戻さない（documents/write-back.ts）。
+        Object.assign(seed, { calc_method: "SUBSCRIPTION", unit_price: Number(x.lo), quantity: Number(x.n), amount_ex_tax: Number(x.total), _rounds: true });
       }
     }
     const lines = overlayLines(seeds, fields);
@@ -1394,8 +1495,10 @@ export interface ReorgCondition {
   deliveryDue: string | null; termStart: string | null; termEnd: string | null;
   deliverableOwnership: string | null; spec: string | null; periodUnitLabel: string | null;
   /** 生きている実績・取り消していない支払の数。あれば、値を直すと過去の書類と数字が合わなくなる。 */
-  /** 定期払いの予定の回の数。 */
+  /** 定期払いの予定の回の数（条件の版をまたいで）。 */
   rounds: number;
+  /** 改訂前の版の数。あれば、回は版に分かれているので、ここでは回数を組み直せない。 */
+  olderVersions: number;
   events: number; payments: number;
   /** もう載っている発注台帳（あれば選べない）。 */
   order: { id: number; orderNo: string } | null;

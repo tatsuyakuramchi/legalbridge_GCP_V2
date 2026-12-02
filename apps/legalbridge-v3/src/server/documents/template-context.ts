@@ -82,6 +82,8 @@ export function inspectionContractRef(context: Ctx, manual: Record<string, unkno
  */
 export function withLegacyOrderNo(ref: string | undefined, context: Ctx, manual: Record<string, unknown>): string | undefined {
   if (String(manual.parent_po_number ?? "").trim()) return ref;
+  // 文書のフォームで番号を選んだ・打った（新しい番号だけ／旧番号だけ）なら、そのとおりに出す。併記は「自動」のときだけ。
+  if (String((context as { parentPoNo?: unknown }).parentPoNo ?? "").trim()) return ref;
   const base = ref ?? (() => { const v = resolveLegacyVariable("parent_po_number", context); return v == null ? "" : String(v); })();
   const legacy = (((context as { legacyOrderNos?: unknown }).legacyOrderNos ?? []) as unknown[])
     .map((n) => String(n ?? "").trim()).filter((n) => n && !base.includes(n));
