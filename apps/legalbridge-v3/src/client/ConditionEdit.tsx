@@ -75,8 +75,10 @@ const PRICING_LABEL: Record<string, string> = {
 };
 
 export function ConditionEdit(
-  { detail, onDone, onCancel, onOpenCondition }:
+  { detail, onDone, onCancel, onOpenCondition, openSection }:
   { detail: ConditionDetail; onDone: (result: EditResult) => void; onCancel: () => void;
+    /** 開いたときに出しておく節（"⑥" など）。詳細の「版元を選ぶ」から来たとき。 */
+    openSection?: string | null;
     /** 関連する条件（同じ相手先・作品の委託料／利用許諾）を開く。手順ナビの「開く」が使う。 */
     onOpenCondition?: (id: number) => void }
 ) {
@@ -331,7 +333,7 @@ export function ConditionEdit(
    */
   const gridRef = useRef<HTMLDivElement | null>(null);
   // 「何を直しますか？」で選んだ節だけを出す（選ぶまではどの節も出さない）。直した欄のある節は出したまま。
-  const [openSecs, setOpenSecs] = useState<Set<string>>(new Set());
+  const [openSecs, setOpenSecs] = useState<Set<string>>(new Set(openSection ? [openSection] : []));
   useLayoutEffect(() => {
     const grid = gridRef.current;
     if (!grid) return;
