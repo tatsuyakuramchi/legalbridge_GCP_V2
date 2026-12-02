@@ -236,11 +236,30 @@ test("過去の発注を整理して取り込む：条件明細の一覧は相�
          rate_ppm: null, unit_amount: 30000, quantity: "12", unit_label: "点", flat_amount: null, currency: "JPY", party_id: 4, party_name: "みなと工房",
          events: 2, payments: 1, order_id: null, order_no: null, order_documents: ["ARC-PO-2024-0033"] }] : undefined));
   const s = new OrdersService(db, {} as never);
-  await assert.rejects(s.reorgConditions({}), /相手先か案件を選んで/);
+  await assert.rejects(s.reorgConditions({}), /相手先・案件・発注書・単体契約のどれかを選んで/);
   const r = await s.reorgConditions({ partyId: 4 });
   assert.deepEqual([r[0].closed, r[0].unitAmount, r[0].quantity, r[0].unitLabel, r[0].events, r[0].payments, r[0].order, r[0].orderDocuments],
     [true, 30000, 12, "点", 2, 1, null, ["ARC-PO-2024-0033"]]);
   const q = db.find("order_documents")!;
   assert.match(q.text, /c\.kind = 'service' AND c\.status IN \('active', 'draft', 'scheduled'\)/, "旧版・無効は出さない。閉じた条件は出す");
-  assert.deepEqual(q.params, [4, null]);
+  assert.deepEqual(q.params, [4, null, null, null]);
+  // 既存の発注書から・単体契約から：それだけでも探せる。発注書は、結び付いた条件の系列のいまの版を出す。
+  await s.reorgConditions({ documentId: 492 });
+  await s.reorgConditions({ agreementId: 31, matterId: 5 });
+  const all = db.queries.filter((c) => c.text.includes("order_documents"));
+  assert.deepEqual([all[1].params, all[2].params], [[null, null, 492, null], [null, 5, null, 31]]);
+  assert.match(q.text, /dc\.document_id = \$3 AND COALESCE\(x\.series_id, x\.id\) = COALESCE\(c\.series_id, c\.id\)/);
+  assert.match(q.text, /c\.agreement_id = \$4/);
+});
+
+test("過去の発注を整理して取り込む：既存の発注書を探す。取り込んだ発注書（ひな形なし）も出す。無効は出さない", async () => {
+  const db = new FakeDatabase((t) => (t.includes("FROM documents d") && t.includes("documentKind")
+    ? [{ id: 492, document_no: "ARC-PO-2026-0091", title: "背景美術", counterparty: "みなと工房", counterparty_id: 4, issued_on: "2026-03-05", conditions: 0 }] : undefined));
+  const r = await new OrdersService(db, {} as never).reorgDocuments(" 0091 ");
+  assert.deepEqual(r, [{ id: 492, documentNo: "ARC-PO-2026-0091", title: "背景美術", counterparty: "みなと工房", counterpartyId: 4,
+    issuedOn: "2026-03-05", conditions: 0 }]);
+  const q = db.find("documentKind")!;
+  assert.deepEqual(q.params, ["%0091%"]);
+  assert.match(q.text, /d\.status <> 'void'/);
+  assert.match(q.text, /t\.template_key IS NULL AND d\.manual_inputs ->> 'documentKind' = '発注書'/);
 });

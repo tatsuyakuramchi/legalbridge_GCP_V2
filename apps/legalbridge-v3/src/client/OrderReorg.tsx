@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "./api.js";
-import { SearchSelect, searchParties } from "./SearchSelect.js";
+import { SearchSelect, searchParties, type SearchOption } from "./SearchSelect.js";
+import { searchMatters } from "./MatterAxis.js";
 
 /**
  * 過去の発注を整理して発注台帳に取り込む（2026-12-02）。
@@ -8,7 +9,9 @@ import { SearchSelect, searchParties } from "./SearchSelect.js";
  * 既存の発注書（文書）から起こすと、文書に条件が結び付いていない・古い版の条件に結び付いている・文書の上で直した値が落ちる、
  * で条件明細がうまく取り込めなかった。ここでは文書に頼らず、**条件明細を直接読む**。既存の文書は番号だけ引用する。
  *
- *   ① 相手先を選ぶ → その相手先の業務委託の条件明細が表に並ぶ（過去分として閉じた条件も。旧版・無効は出ない）
+ *   ① 相手先・案件・既存の発注書／業務委託の単体契約のどれかで絞る → 業務委託の条件明細が表に並ぶ
+ *      （過去分として閉じた条件も。旧版・無効は出ない）。相手先と案件は重ねて絞れる。
+ *      発注書を選ぶと、その発注書に結び付いた条件が出て、番号と日付が引用の欄に入る
  *   ② 値がいまの実態と違えば、この表の上で直す（画面を移らない）。直した行は「保存」で条件明細に上書きする
  *      （実績・支払があっても上書きする。払った支払・決定済みの文書は変わらないので、過去の書類と数字が合わなくなることがある）
  *   ③ 載せる条件を選び、もとの発注書の番号（引用。1 冊に 1 つ）と件名を入れて、台帳を作る
@@ -39,6 +42,11 @@ const draftOf = (r: Row): Draft => ({
   deliveryDue: r.deliveryDue ?? "", termStart: r.termStart ?? "", termEnd: r.termEnd ?? "",
   deliverableOwnership: r.deliverableOwnership ?? "", spec: r.spec ?? "", periodUnitLabel: r.periodUnitLabel ?? ""
 });
+/** 既存の発注書・業務委託の単体契約（GET /orders/reorg/sources）。 */
+interface Source {
+  kind: "document" | "agreement"; id: number; documentNo: string | null; title: string | null;
+  counterparty: string | null; counterpartyId: number | null; issuedOn: string | null; conditions: number | null;
+}
 const NUM: EditKey[] = ["unitAmount", "quantity", "flatAmount", "ratePct"];
 const numOf = (v: string) => { const n = Number(v.replace(/[,，¥￥\s]/g, "")); return Number.isFinite(n) ? n : null; };
 
@@ -63,6 +71,13 @@ function patchOf(base: Draft, cur: Draft): Record<string, unknown> {
 
 export function OrderReorg({ onCreated, onClose }: { onCreated: (orderId: number) => void; onClose: () => void }) {
   const [partyId, setPartyId] = useState("");
+  const [partyName, setPartyName] = useState<string | null>(null);
+  const [matterId, setMatterId] = useState("");
+  /** 既存の発注書・単体契約から（"document:492"・"agreement:31"）。選んだら相手先・案件の絞りは外す。 */
+  const [sourceKey, setSourceKey] = useState("");
+  const [sources, setSources] = useState<Record<string, Source>>({});
+  const source = sourceKey ? sources[sourceKey] ?? null : null;
+  const filtered = Boolean(partyId || matterId || sourceKey);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [drafts, setDrafts] = useState<Record<number, Draft>>({});
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -75,14 +90,45 @@ export function OrderReorg({ onCreated, onClose }: { onCreated: (orderId: number
   const [saved, setSaved] = useState<Record<number, boolean>>({});
 
   const load = useCallback(async (keepDrafts = false) => {
-    if (!partyId) { setRows(null); return; }
-    setError(null);
+    const p = new URLSearchParams();
+    if (partyId) p.set("partyId", partyId);
+    if (matterId) p.set("matterId", matterId);
+    const [kind, id] = sourceKey.split(":");
+    if (kind === "document") p.set("documentId", id);
+    if (kind === "agreement") p.set("agreementId", id);
+    if (![...p.keys()].length) { setRows(null); return; }
+    setError(null); setRows(null);
     try {
-      const r = await api.get<{ conditions: Row[] }>(`/orders/reorg/conditions?partyId=${partyId}`);
+      const r = await api.get<{ conditions: Row[] }>(`/orders/reorg/conditions?${p}`);
       setRows(r.conditions);
       setDrafts((d) => Object.fromEntries(r.conditions.map((c) => [c.id, keepDrafts && d[c.id] && dirty(c, d[c.id]) ? d[c.id] : draftOf(c)])));
     } catch (e) { setError((e as Error).message); }
-  }, [partyId]);
+  }, [partyId, matterId, sourceKey]);
+
+  const searchSources = useCallback(async (q: string): Promise<SearchOption[]> => {
+    const r = await api.get<{ sources: Source[] }>(`/orders/reorg/sources?q=${encodeURIComponent(q)}`);
+    setSources((s) => ({ ...s, ...Object.fromEntries(r.sources.map((x) => [`${x.kind}:${x.id}`, x])) }));
+    return r.sources.map((x) => ({
+      value: `${x.kind}:${x.id}`,
+      label: `${x.documentNo ?? `#${x.id}`} ${x.title ?? ""}`.trim(),
+      hint: [x.kind === "document" ? "発注書" : "単体契約", x.counterparty, x.issuedOn,
+             x.kind === "document" ? (x.conditions ? `条件 ${x.conditions}` : "条件の結び付きなし") : null].filter(Boolean).join("／")
+    }));
+  }, []);
+  /** 発注書・単体契約を選ぶ。発注書なら番号と日付を引用の欄に入れる。 */
+  const pickSource = (key: string, found?: Source) => {
+    setSourceKey(key);
+    if (!key) return;
+    setPartyId(""); setPartyName(null); setMatterId("");
+    const s = found ?? sources[key];
+    if (s?.kind === "document") { setCiteNo(s.documentNo ?? ""); setCiteOn(s.issuedOn ?? ""); }
+  };
+  /** 発注書に条件が結び付いていないとき：その相手先の条件明細に切り替える（引用の番号は残す）。 */
+  const fallbackToParty = () => {
+    if (!source?.counterpartyId) return;
+    setPartyName(source.counterparty); setPartyId(String(source.counterpartyId)); setSourceKey("");
+  };
+
   useEffect(() => { setPicked(new Set()); setSaved({}); setRowError({}); void load(); }, [load]);
 
   const set = (id: number, k: EditKey, v: string) => {
@@ -141,11 +187,39 @@ export function OrderReorg({ onCreated, onClose }: { onCreated: (orderId: number
         <button className="btn btn-sm" onClick={onClose}>閉じる</button></div>
       <div className="panel-bd stack" style={{ gap: 10 }}>
         {error && <div className="alert">{error}</div>}
-        <label className="stack" style={{ maxWidth: 420 }}>① 相手先（受注者）
-          <SearchSelect value={partyId} onChange={(v) => setPartyId(v)} search={searchParties} placeholder="取引先を探す" />
-        </label>
-        {partyId && rows === null && !error && <span className="faint">読み込んでいます…</span>}
-        {rows && rows.length === 0 && <div className="note">この相手先に、業務委託の条件明細はありません。先に条件明細を登録してください。</div>}
+        <div className="row" style={{ gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+          <b>① 条件明細を探す</b>
+          <span className="faint">相手先・案件で絞るか（重ねて絞れます）、既存の発注書・業務委託の単体契約から探します</span>
+        </div>
+        <div className="row" style={{ gap: 10, alignItems: "end", flexWrap: "wrap" }}>
+          <label className="stack" style={{ flex: "1 1 240px", maxWidth: 360 }}>相手先（受注者）
+            <SearchSelect value={partyId} valueLabel={partyName} emptyLabel="（絞らない）" search={searchParties} placeholder="取引先を探す"
+                          onChange={(v, o) => { setPartyId(v); setPartyName(o?.label ?? null); if (v) setSourceKey(""); }} />
+          </label>
+          <label className="stack" style={{ flex: "1 1 240px", maxWidth: 360 }}>案件
+            <SearchSelect value={matterId} emptyLabel="（絞らない）" search={searchMatters([])} placeholder="案件を探す（番号・件名）"
+                          onChange={(v) => { setMatterId(v); if (v) setSourceKey(""); }} />
+          </label>
+          <label className="stack" style={{ flex: "1 1 280px", maxWidth: 440 }}>既存の発注書・業務委託の単体契約から
+            <SearchSelect value={sourceKey} emptyLabel="（使わない）" search={searchSources} placeholder="番号・件名・相手先で探す"
+                          valueLabel={source ? `${source.documentNo ?? `#${source.id}`} ${source.title ?? ""}`.trim() : null}
+                          onChange={(v) => pickSource(v)} />
+          </label>
+        </div>
+        {source && (
+          <span className="faint">
+            {source.kind === "document"
+              ? `発注書 ${source.documentNo ?? `#${source.id}`}（${source.counterparty ?? "相手先 不明"}）に結び付いた条件明細を出しています。番号と日付は③の引用の欄に入れました`
+              : `単体契約 ${source.documentNo ?? `#${source.id}`}（${source.counterparty ?? "相手先 不明"}）に載っている条件明細を出しています`}
+          </span>
+        )}
+        {filtered && rows === null && !error && <span className="faint">読み込んでいます…</span>}
+        {rows && rows.length === 0 && (source?.kind === "document"
+          ? <div className="note row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span>この発注書には、条件明細が結び付いていません（取り込んだ発注書・古い発注書でよくあります）。相手先の条件明細から選べます。引用の番号はそのまま残ります。</span>
+              {source.counterpartyId && <button className="btn btn-sm primary" onClick={fallbackToParty}>{source.counterparty} の条件明細を出す</button>}
+            </div>
+          : <div className="note">この絞り方に合う業務委託の条件明細はありません。絞り方を変えるか、先に条件明細を登録してください。</div>)}
         {rows && rows.length > 0 && (
           <>
             <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -177,6 +251,7 @@ export function OrderReorg({ onCreated, onClose }: { onCreated: (orderId: number
                                    onChange={(e) => setPicked((p) => { const n = new Set(p); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n; })} />}</td>
                         <td style={{ minWidth: 150 }}>
                           <div className="code">{r.conditionNo ?? `#${r.id}`}</div>
+                          {!partyId && r.counterparty && <div className="faint" style={{ fontSize: 11.5 }}>{r.counterparty.name}</div>}
                           <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>
                             {r.closed && <span className="tag">過去分（閉じた）</span>}
                             {r.status !== "active" && <span className="tag">{r.status === "draft" ? "下書き" : "予約"}</span>}
