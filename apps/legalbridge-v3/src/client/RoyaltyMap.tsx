@@ -72,8 +72,20 @@ export function draftBasis(usage: Usage, d: { gross: string; quantity: string; u
 type FeeKind = "royalty" | "advance";
 interface Draft {
   occurredOn: string; period: string; scheduleDue: string | null;
-  language: string; regionsText: string; edition: string;
+  /** 版（言語）と許諾地域は複数選べる（地域分・言語分をまとめた報告が来ることがある）。 */
+  languages: string[]; regions: string[]; regionsText: string; edition: string;
   gross: string; quantity: string; unit: string; sample: string; method: "unit" | "amount"; taxIncluded: boolean; note: string;
+}
+
+/** チェックの入れ外し。並びは候補（許諾先の許諾言語・地域）の順にそろえる。純粋関数。 */
+export function toggled(options: string[], picked: string[], value: string, on: boolean): string[] {
+  const set = new Set(picked);
+  if (on) set.add(value); else set.delete(value);
+  return [...options.filter((o) => set.has(o)), ...[...set].filter((x) => !options.includes(x))];
+}
+/** 足す地域：チェックした地域（候補の順）＋ほかの地域（書いたもの）。重複は 1 つに。純粋関数。 */
+export function pickedRegions(options: string[], picked: string[], extraText: string): string[] {
+  return [...new Set([...options.filter((o) => picked.includes(o)), ...splitList(extraText)])];
 }
 
 /** 待ちの期間（締め日 × 期間名）。版ごとの待ちの行を期間でまとめる。純粋関数。 */
@@ -89,8 +101,15 @@ export function waitingPeriods(rows: Array<{ status: string; occurredOn: string;
   return [...m.values()].sort((a, b) => a.due.localeCompare(b.due));
 }
 
-const stepLabel: React.CSSProperties = { minWidth: 132, fontWeight: 700 };
-const stepRow: React.CSSProperties = { gap: 8, flexWrap: "wrap", alignItems: "center", borderTop: "1px solid var(--line, #ddd)", paddingTop: 8, paddingBottom: 8 };
+/** 質問 1 つ分の行（左に質問、右に答え）。番号は上から選ぶ順。 */
+function Q({ n, q, hint, children }: { n?: number; q: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="rq-row">
+      <div className="rq-q">{n ? <span className="rq-n">{n}</span> : <span className="rq-n rq-n-blank" />}<span>{q}{hint && <small>{hint}</small>}</span></div>
+      <div className="rq-a">{children}</div>
+    </div>
+  );
+}
 
 /**
  * 作品 › 許諾料の計算書（単一入口）。上から 取引モデル → OUT先 → 名目 → 版と数字 の順に選んで「明細に足す」。
@@ -117,7 +136,7 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
   const today = new Date().toISOString().slice(0, 10);
   const emptyDraft = (b?: MapBlock | null): Draft => ({
     occurredOn: today, period: "", scheduleDue: null,
-    language: b && b.languages.length === 1 ? b.languages[0]! : "", regionsText: b && b.regions.length === 1 ? b.regions[0]! : "", edition: "",
+    languages: b && b.languages.length === 1 ? [b.languages[0]!] : [], regions: b && b.regions.length === 1 ? [b.regions[0]!] : [], regionsText: "", edition: "",
     gross: "", quantity: "", sample: "", method: "unit",
     unit: String(b ? (b.usageType === "oem" ? b.out?.unitAmount ?? b.ins[0]?.unitAmount ?? "" : b.usageType === "in_house" ? b.ins[0]?.unitAmount ?? "" : "") : ""),
     taxIncluded: false, note: ""
@@ -165,7 +184,7 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
       await api.post("/royalty-map/entries", {
         workId, usageType: block.usageType, outConditionId: block.out?.id ?? null, feeKind: fee,
         occurredOn: draft.occurredOn, period: draft.period.trim() || null, scheduleDue: fee === "royalty" ? draft.scheduleDue : null,
-        languages: draft.language ? [draft.language] : [], regions: splitList(draft.regionsText), edition: draft.edition.trim() || null,
+        languages: draft.languages, regions: pickedRegions(block.regions, draft.regions, draft.regionsText), edition: draft.edition.trim() || null,
         grossAmount: amountMode ? numOf(draft.gross) : null,
         quantity: amountMode ? null : numOf(draft.quantity),
         unitAmount: amountMode ? null : numOf(draft.unit),
@@ -174,8 +193,8 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
         payDueOn: payDueOn || null, note: draft.note.trim() || null
       });
       // 続けて足せるように、版と数字だけ空にする（期間・発生日・期日はそのまま）。次の版を選んでおく。
-      const rest = block.languages.filter((l) => l !== draft.language);
-      setDraft({ ...draft, language: rest.length === 1 ? rest[0]! : "", gross: "", quantity: "", sample: "", note: "" });
+      const rest = block.languages.filter((l) => !draft.languages.includes(l));
+      setDraft({ ...draft, languages: rest.length === 1 ? [rest[0]!] : [], gross: "", quantity: "", sample: "", note: "" });
       setMsg("明細に足しました。続けて足せます（版・数字を入れて「明細に足す」）"); setTick((t) => t + 1);
     } catch (e) { setMsg((e as ApiError).message); } finally { setBusy(false); }
   }
@@ -237,109 +256,129 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
             {onOpenFlow && <button className="linky" onClick={onOpenFlow}>権利とお金の流れで条件を足す</button>}</div>
         )}
         {blocks.length > 0 && (
-          <div className="panel-bd stack" style={{ gap: 0, paddingTop: 0, paddingBottom: 0 }}>
-            <div className="row" style={{ ...stepRow, borderTop: 0 }}>
-              <span style={stepLabel}>1 取引モデル</span>
+          <div className="rq-form">
+            <Q n={1} q="どの取引モデルの分ですか？">
               {(["sublicense", "oem", "in_house"] as Usage[]).filter((u) => usages.includes(u)).map((u) => {
                 const b = blocks.find((x) => x.usageType === u)!;
                 return chip(usage === u, <>{b.label} <small style={{ opacity: 0.75 }}>{b.ins.map((c) => `${c.partyName} ${c.ratePct ?? "—"}%`).join("・")}</small></>, () => setUsage(u), u);
               })}
               {onOpenFlow && <button className="linky" onClick={onOpenFlow}>＋ 作者の条件を足す</button>}
-            </div>
+            </Q>
             {usage && (
-              <div className="row" style={stepRow}>
-                <span style={stepLabel}>2 OUT先</span>
+              <Q n={2} q={usage === "in_house" ? "どこが売った分ですか？" : "どこから受け取りましたか？"} hint={usage === "in_house" ? undefined : "OUT先（許諾先・卸先）"}>
                 {usageBlocks.map((b) => chip(blockKey === b.key,
                   b.out ? <>{b.out.partyName} <small style={{ opacity: 0.75 }}>{[b.out.languages.join("・"), b.out.regions.join("・")].filter(Boolean).join("／")}</small></>
                     : b.usageType === "in_house" ? "当社（自社販売）" : "（OUT先の条件なし）",
                   () => setBlockKey(b.key), b.key))}
                 {usage !== "in_house" && onOpenFlow && <button className="linky" onClick={onOpenFlow}>＋ OUT先を足す</button>}
                 {block?.out && onOpenCondition && <button className="linky faint" onClick={() => onOpenCondition(block.out!.id)}>条件 {block.out.conditionNo ?? ""} を開く</button>}
-              </div>
+              </Q>
             )}
             {block && !canAdd && (
-              <div className="row" style={stepRow}><span className="bad">このかたまりには{block.ins.length ? "OUT先の条件" : "作者の条件"}がありません。先に「権利とお金の流れ」で足してください。</span></div>
+              <Q q=""><span className="bad">ここには{block.ins.length ? "OUT先の条件" : "作者の条件"}がありません。先に「権利とお金の流れ」で足してください。</span></Q>
             )}
-            {block && canAdd && (
-              <div className="row" style={stepRow}>
-                <span style={stepLabel}>3 名目</span>
+            {block && canAdd && (<>
+              <Q n={3} q="何のお金ですか？" hint="名目。計算書の但し書きに出ます">
                 {chip(fee === "royalty", "ロイヤリティ（期間・製造ごとの報告）", () => setFee("royalty"), "r")}
                 {chip(fee === "advance", "アドバンス（初回・前払い）", () => setFee("advance"), "a")}
-                <span className="faint">{fee === "advance"
-                  ? "期間に結びません。後のロイヤリティから差し引かず、別建てで払います"
-                  : periodic ? "時限式：待ちの期間を選ぶか、期間を書きます" : "イベント式：製造・発生のたびに足します"}</span>
-              </div>
-            )}
-            {block && canAdd && fee === "royalty" && periodic && (
-              <div className="row" style={stepRow}>
-                <span style={stepLabel}>　期間</span>
-                {periods.map((p) => (
+                {fee === "advance" && <span className="faint">期間には結びません。後のロイヤリティから差し引かず、別建てで払います</span>}
+              </Q>
+              <Q n={4} q={fee === "advance" ? "何のアドバンスですか？" : periodic ? "いつの分ですか？" : "いつの製造・発生ですか？"}
+                 hint={fee === "advance" ? "名目の名前と入金日" : periodic ? "待ちの期間を選ぶか、期間を書きます" : "刷（第3刷など）と製造日"}>
+                {fee === "royalty" && periodic && periods.map((p) => (
                   <span key={p.due} className="row" style={{ gap: 2 }}>
                     {chip(draft.scheduleDue === p.due, <>{p.label} <small style={{ opacity: 0.75 }}>待ち{p.languages.length ? `（${p.languages.join("・")}）` : ""}</small></>,
                       () => setDraft({ ...draft, scheduleDue: p.due, occurredOn: p.due, period: p.label }))}
                     <button className="linky faint" disabled={busy} title="この期間は報告が来なかった" onClick={() => void skipPeriod(p.due)}>報告なし</button>
                   </span>
                 ))}
-                {chip(draft.scheduleDue === null, periods.length ? "ほかの期間" : "期間を書く", () => setDraft({ ...draft, scheduleDue: null }))}
-                {!periods.length && <span className="faint">待ちの期間はありません（締めが無い条件は、期間を書いて足します）</span>}
+                {fee === "royalty" && periodic && periods.length > 0 && <span className="rq-break" />}
+                <input value={draft.period} className="rq-in" style={{ width: 220 }} aria-label={fee === "advance" ? "名目の名前" : "いつの分"}
+                       placeholder={fee === "advance" ? "初回アドバンス" : periodic ? "例：2026年7〜9月" : "例：第3刷"}
+                       onChange={(e) => setDraft({ ...draft, period: e.target.value, ...(fee === "royalty" && periodic && draft.scheduleDue ? { scheduleDue: null } : {}) })} />
+                <label className="rq-inline">{fee === "advance" ? "入金日" : periodic ? "締め日（発生日）" : "製造日・発生日"}
+                  <input type="date" className="rq-in" value={draft.occurredOn} onChange={(e) => setDraft({ ...draft, occurredOn: e.target.value })} /></label>
+              </Q>
+              {block.languages.length > 0 && (
+                <Q n={5} q="どの版（言語）の分ですか？" hint="まとめて来た報告は複数選べます">
+                  <span className="row" style={{ gap: 12, flexWrap: "wrap" }} role="group" aria-label="版（言語）">
+                    {block.languages.map((l) => (
+                      <label key={l} className="rq-check">
+                        <input type="checkbox" checked={draft.languages.includes(l)}
+                               onChange={(e) => setDraft({ ...draft, languages: toggled(block.languages, draft.languages, l, e.target.checked) })} />{l}版</label>
+                    ))}
+                    {block.languages.length > 1 && (
+                      <button type="button" className="linky" onClick={() => setDraft({ ...draft, languages: draft.languages.length === block.languages.length ? [] : [...block.languages] })}>
+                        {draft.languages.length === block.languages.length ? "すべて外す" : "すべて選ぶ"}</button>
+                    )}
+                  </span>
+                </Q>
+              )}
+              {block.usageType !== "in_house" && (
+                <Q n={block.languages.length > 0 ? 6 : 5} q="どの地域の分ですか？" hint="複数選べます。選ばなければ計算書に出しません">
+                  <span className="row" style={{ gap: 12, flexWrap: "wrap" }} role="group" aria-label="許諾地域">
+                    {block.regions.map((r) => (
+                      <label key={r} className="rq-check">
+                        <input type="checkbox" checked={draft.regions.includes(r)}
+                               onChange={(e) => setDraft({ ...draft, regions: toggled(block.regions, draft.regions, r, e.target.checked) })} />{r}</label>
+                    ))}
+                    {block.regions.length > 1 && (
+                      <button type="button" className="linky" onClick={() => setDraft({ ...draft, regions: draft.regions.length === block.regions.length ? [] : [...block.regions] })}>
+                        {draft.regions.length === block.regions.length ? "すべて外す" : "すべて選ぶ"}</button>
+                    )}
+                    <input value={draft.regionsText} className="rq-in" aria-label="ほかの地域" style={{ width: 230 }}
+                           placeholder={block.regions.length ? "ほかの地域（「・」で区切る）" : "例：北米・欧州（「・」で区切る）"}
+                           onChange={(e) => setDraft({ ...draft, regionsText: e.target.value })} />
+                  </span>
+                </Q>
+              )}
+              {block.usageType !== "in_house" && (
+                <Q q="特別な版ですか？" hint="FF版など。無ければ空のまま">
+                  <input value={draft.edition} className="rq-in" aria-label="版名" placeholder="例：FF版" style={{ width: 220 }} onChange={(e) => setDraft({ ...draft, edition: e.target.value })} />
+                </Q>
+              )}
+              <Q q={block.usageType === "sublicense" ? "いくら受け取りましたか？" : block.usageType === "oem" ? "いくつ作り、いくらで卸しましたか？" : "いくつ売れましたか？"}
+                 hint={block.usageType === "sublicense" ? "受領した再許諾料" : block.usageType === "oem" ? "製造数 × 受領価格、または卸代金の金額" : "販売数 × 基準価格"}>
+                {block.usageType === "oem" && (<>
+                  <label className="rq-check"><input type="radio" checked={draft.method === "unit"} onChange={() => setDraft({ ...draft, method: "unit" })} />製造数 × 受領価格で入れる</label>
+                  <label className="rq-check"><input type="radio" checked={draft.method === "amount"} onChange={() => setDraft({ ...draft, method: "amount" })} />卸代金の金額で入れる</label>
+                  <span className="rq-break" />
+                </>)}
+                {amountMode ? (
+                  <label className="rq-inline">{block.usageType === "sublicense" ? "受領額（再許諾料）" : "卸代金（受領額）"}
+                    <span className="row" style={{ gap: 4 }}><span className="faint">¥</span>
+                      <input value={draft.gross} className="rq-in rq-num" inputMode="numeric" placeholder="0" style={{ width: 160 }}
+                             onChange={(e) => setDraft({ ...draft, gross: e.target.value })} /></span></label>
+                ) : (<>
+                  <label className="rq-inline">{block.usageType === "oem" ? "製造数" : "販売数"}
+                    <input value={draft.quantity} className="rq-in rq-num" inputMode="numeric" placeholder="0" style={{ width: 110 }} onChange={(e) => setDraft({ ...draft, quantity: e.target.value })} /></label>
+                  <label className="rq-inline">非加算個数<span className="faint">（見本など）</span>
+                    <input value={draft.sample} className="rq-in rq-num" inputMode="numeric" placeholder="0" style={{ width: 100 }} onChange={(e) => setDraft({ ...draft, sample: e.target.value })} /></label>
+                  <label className="rq-inline">{block.usageType === "oem" ? "受領価格（1 個あたり）" : "基準価格"}
+                    <span className="row" style={{ gap: 4 }}><span className="faint">¥</span>
+                      <input value={draft.unit} className="rq-in rq-num" inputMode="numeric" style={{ width: 120 }} onChange={(e) => setDraft({ ...draft, unit: e.target.value })} /></span></label>
+                </>)}
+                {block.usageType !== "in_house" && (
+                  <label className="rq-check"><input type="checkbox" checked={draft.taxIncluded} onChange={(e) => setDraft({ ...draft, taxIncluded: e.target.checked })} />税込の額（1.1 で割り戻す）</label>
+                )}
+              </Q>
+              <Q q="作者へはいつ払いますか？" hint="計算書の支払予定日。空なら自動（締めの支払日など）">
+                <input type="date" className="rq-in" aria-label="支払期日（作者へ）" value={payDueOn} onChange={(e) => setPayDueOn(e.target.value)} />
+                {payDueOn && <span className="faint">続けて足す行にも引き継ぎます</span>}
+              </Q>
+              <Q q="メモはありますか？" hint="依頼の番号など。無ければ空のまま">
+                <input value={draft.note} className="rq-in" aria-label="メモ" style={{ width: 420, maxWidth: "100%" }} onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
+              </Q>
+              <div className="rq-foot">
+                <div className="stack" style={{ gap: 2 }}>
+                  <b>作者への許諾料（試算）</b>
+                  <span>{basis === null ? <span className="faint">数字を入れると出ます</span>
+                    : block.ins.map((c) => <span key={c.id} style={{ marginRight: 14 }}>{c.partyName} {c.ratePct ?? 0}% → <b>{yen(Math.round((basis * (c.ratePct ?? 0)) / 100))}</b></span>)}</span>
+                  <span className="faint">税込の割戻しは足すときに計算します</span>
+                </div>
+                <button className="btn primary" style={{ marginLeft: "auto", padding: "8px 22px", fontSize: 14 }} disabled={busy} onClick={() => void add()}>明細に足す</button>
               </div>
-            )}
-            {block && canAdd && (
-              <div className="stack" style={{ ...stepRow, background: "#FFFDF2", margin: "0 -16px", padding: "10px 16px" }}>
-                <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-                  <span style={stepLabel}>4 版と数字</span>
-                  <label>{fee === "advance" ? "名目の名前" : periodic ? "いつの分（期間）" : "いつの分（刷など）"}
-                    <input value={draft.period} style={{ width: 150 }}
-                           placeholder={fee === "advance" ? "初回アドバンス" : periodic ? "例：2026年7〜9月" : "例：第3刷"}
-                           onChange={(e) => setDraft({ ...draft, period: e.target.value })} /></label>
-                  <label>{fee === "advance" ? "入金日" : periodic ? "発生日（締め日）" : "製造日・発生日"}
-                    <input type="date" value={draft.occurredOn} onChange={(e) => setDraft({ ...draft, occurredOn: e.target.value })} /></label>
-                  {block.languages.length > 0 && (
-                    <label>版（言語）
-                      <select value={draft.language} onChange={(e) => setDraft({ ...draft, language: e.target.value })}>
-                        <option value="">{block.languages.length > 1 ? "選ぶ" : "（指定なし）"}</option>
-                        {block.languages.map((l) => <option key={l} value={l}>{l}版</option>)}
-                      </select></label>
-                  )}
-                  {block.usageType !== "in_house" && (
-                    <label>許諾地域<input value={draft.regionsText} placeholder={block.regions.length ? block.regions.join("・") : "例：北米・欧州"} style={{ width: 140 }}
-                                          onChange={(e) => setDraft({ ...draft, regionsText: e.target.value })} /></label>
-                  )}
-                  {block.usageType !== "in_house" && (
-                    <label>版名<input value={draft.edition} placeholder="例：FF版" style={{ width: 100 }} onChange={(e) => setDraft({ ...draft, edition: e.target.value })} /></label>
-                  )}
-                </div>
-                <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-                  <span style={stepLabel} />
-                  {block.usageType === "oem" && (
-                    <span className="row" style={{ gap: 8 }}>
-                      <label className="row" style={{ gap: 3 }}><input type="radio" checked={draft.method === "unit"} onChange={() => setDraft({ ...draft, method: "unit" })} />製造数 × 受領価格</label>
-                      <label className="row" style={{ gap: 3 }}><input type="radio" checked={draft.method === "amount"} onChange={() => setDraft({ ...draft, method: "amount" })} />卸代金の金額</label>
-                    </span>
-                  )}
-                  {amountMode ? (
-                    <label>{block.usageType === "sublicense" ? "受領額（再許諾料）" : "卸代金（受領額）"}<input value={draft.gross} inputMode="numeric" style={{ width: 130 }}
-                                     onChange={(e) => setDraft({ ...draft, gross: e.target.value })} /></label>
-                  ) : (
-                    <>
-                      <label>{block.usageType === "oem" ? "製造数" : "販売数"}<input value={draft.quantity} inputMode="numeric" style={{ width: 100 }} onChange={(e) => setDraft({ ...draft, quantity: e.target.value })} /></label>
-                      <label>非加算個数<input value={draft.sample} inputMode="numeric" placeholder="見本など" style={{ width: 90 }} onChange={(e) => setDraft({ ...draft, sample: e.target.value })} /></label>
-                      <label>{block.usageType === "oem" ? "受領価格（1 個あたり）" : "基準価格"}<input value={draft.unit} inputMode="numeric" style={{ width: 110 }} onChange={(e) => setDraft({ ...draft, unit: e.target.value })} /></label>
-                    </>
-                  )}
-                  {block.usageType !== "in_house" && (
-                    <label className="row" style={{ gap: 3 }}><input type="checkbox" checked={draft.taxIncluded} onChange={(e) => setDraft({ ...draft, taxIncluded: e.target.checked })} />税込（割り戻す）</label>
-                  )}
-                  <label>支払期日（作者へ）<input type="date" value={payDueOn} onChange={(e) => setPayDueOn(e.target.value)} /></label>
-                  <label style={{ flex: "1 1 160px" }}>メモ<input value={draft.note} placeholder="依頼の番号など" onChange={(e) => setDraft({ ...draft, note: e.target.value })} /></label>
-                </div>
-                <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                  <span style={stepLabel} />
-                  <span className="faint">試算：{basis === null ? "—" : block.ins.map((c) => `${c.partyName} ${c.ratePct ?? 0}% → ${yen(Math.floor((basis * (c.ratePct ?? 0)) / 100))}`).join("・")}（端数・税込の割戻しは足すときに計算）</span>
-                  <button className="btn primary" style={{ marginLeft: "auto" }} disabled={busy} onClick={() => void add()}>明細に足す</button>
-                </div>
-              </div>
-            )}
+            </>)}
           </div>
         )}
         {msg && <div className="panel-bd" style={{ paddingTop: 0 }}><div className="note">{msg}</div></div>}
