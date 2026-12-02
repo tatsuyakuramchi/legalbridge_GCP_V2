@@ -509,8 +509,22 @@ export function createRoutes(database: Transactable) {
   }));
   // 過去の発注を整理して取り込む：条件明細の一覧（相手先か案件で）。文書には頼らず条件明細を直接読む。
   router.get("/orders/reorg/conditions", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
-    const q = z.object({ partyId: z.coerce.number().int().positive().optional(), matterId: z.coerce.number().int().positive().optional() }).parse(req.query);
-    res.json({ conditions: await orders.reorgConditions({ partyId: q.partyId ?? null, matterId: q.matterId ?? null }) });
+    const q = z.object({ partyId: z.coerce.number().int().positive().optional(), matterId: z.coerce.number().int().positive().optional(),
+                         documentId: z.coerce.number().int().positive().optional(), agreementId: z.coerce.number().int().positive().optional() }).parse(req.query);
+    res.json({ conditions: await orders.reorgConditions({ partyId: q.partyId ?? null, matterId: q.matterId ?? null,
+                                                           documentId: q.documentId ?? null, agreementId: q.agreementId ?? null }) });
+  }));
+  // 既存の発注書と、業務委託の単体契約から探す（番号・件名・相手先）。選んだものの条件明細を表に出し、発注書は番号を引用する。
+  router.get("/orders/reorg/sources", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const q = String(req.query.q ?? "");
+    const [documents, found] = await Promise.all([orders.reorgDocuments(q), orderSettlement.search(q)]);
+    res.json({
+      sources: [
+        ...documents.map((d) => ({ kind: "document" as const, ...d })),
+        ...found.filter((x) => x.source === "agreement").map((a) => ({ kind: "agreement" as const, id: a.id, documentNo: a.documentNo,
+          title: a.title, counterparty: a.counterparty, counterpartyId: null, issuedOn: a.issuedOn, conditions: null }))
+      ]
+    });
   }));
   // その表の上で条件明細を直す（画面を移らない）。実績・支払があっても、その場で上書きする（2026-12-02 の決定。監査に残す）。
   router.patch("/orders/reorg/conditions/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {

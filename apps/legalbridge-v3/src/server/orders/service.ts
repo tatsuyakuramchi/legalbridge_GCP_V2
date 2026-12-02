@@ -316,6 +316,32 @@ export class OrdersService {
   }
 
   /**
+   * 過去の発注を整理して取り込むときに、既存の発注書から探す（番号・件名・相手先）。
+   * システムで作った発注書（国内・海外）と、取り込んで登録した発注書（ひな形なし・文書の種類が「発注書」）。無効は出さない。
+   * 選んだ発注書は「結び付いている条件明細を表に出す」ためと「番号を引用する」ためだけに使う（中身は読まない）。
+   */
+  async reorgDocuments(q: string): Promise<Array<{ id: number; documentNo: string | null; title: string | null;
+                                                   counterparty: string | null; counterpartyId: number | null;
+                                                   issuedOn: string | null; conditions: number }>> {
+    const like = `%${q.trim()}%`;
+    const r = await this.database.query(
+      `SELECT d.id, d.document_no, v.title, v.counterparty, v.counterparty_id, (d.issued_at AT TIME ZONE 'Asia/Tokyo')::date::text AS issued_on,
+              (SELECT count(*) FROM document_conditions dc WHERE dc.document_id = d.id)::int AS conditions
+         FROM documents d
+         LEFT JOIN v_document_display v ON v.document_id = d.id
+         LEFT JOIN document_template_versions tv ON tv.id = d.template_version_id
+         LEFT JOIN document_templates t ON t.id = tv.template_id
+        WHERE d.status <> 'void'
+          AND (t.template_key IN ('purchase_order', 'intl_purchase_order')
+               OR (t.template_key IS NULL AND d.manual_inputs ->> 'documentKind' = '発注書'))
+          AND ($1 = '%%' OR d.document_no ILIKE $1 OR v.title ILIKE $1 OR v.counterparty ILIKE $1)
+        ORDER BY d.issued_at DESC NULLS LAST, d.id DESC LIMIT 30`, [like]);
+    return (r.rows as Row[]).map((x) => ({ id: Number(x.id), documentNo: str(x.document_no), title: str(x.title),
+      counterparty: str(x.counterparty), counterpartyId: x.counterparty_id == null ? null : Number(x.counterparty_id),
+      issuedOn: str(x.issued_on), conditions: Number(x.conditions ?? 0) }));
+  }
+
+  /**
    * 過去の発注を整理して台帳に取り込むための、条件明細の一覧（2026-12-02）。
    *
    * 既存の発注書（文書）には頼らない：文書に条件が結び付いていない、古い版の条件に結び付いている、文書の上で直した値が
@@ -324,8 +350,11 @@ export class OrdersService {
    *   ・過去分（閉じた条件）も出す。もう台帳に載っている条件は、その台帳の番号を返す（選ばせない）
    *   ・実績・支払の数（値を直すと過去の書類と数字が合わなくなる、の目印）、結び付いている発注書の番号（引用の候補）
    */
-  async reorgConditions(filter: { partyId?: number | null; matterId?: number | null }): Promise<ReorgCondition[]> {
-    if (!filter.partyId && !filter.matterId) throw new DomainError("VALIDATION", "相手先か案件を選んでください");
+  async reorgConditions(filter: { partyId?: number | null; matterId?: number | null;
+                                  documentId?: number | null; agreementId?: number | null }): Promise<ReorgCondition[]> {
+    if (!filter.partyId && !filter.matterId && !filter.documentId && !filter.agreementId) {
+      throw new DomainError("VALIDATION", "相手先・案件・発注書・単体契約のどれかを選んでください");
+    }
     const r = await this.database.query(
       `SELECT c.id, c.condition_no, c.name, c.status, c.closed_at, c.contract_form, c.pricing_model,
               c.rate_ppm, c.unit_amount, c.quantity, c.unit_label, c.flat_amount, c.currency,
@@ -353,8 +382,13 @@ export class OrdersService {
           AND ($1::bigint IS NULL OR c.counterparty_id = $1)
           AND ($2::bigint IS NULL OR EXISTS (SELECT 1 FROM matter_links ml
                 WHERE ml.matter_id = $2 AND ml.target_type = 'condition' AND ml.target_ref = c.id::text))
+          -- 既存の発注書から：その発注書に結び付いている条件（どの版に結び付いていても、いまの最新の版を出す）
+          AND ($3::bigint IS NULL OR EXISTS (SELECT 1 FROM document_conditions dc JOIN conditions x ON x.id = dc.condition_id
+                WHERE dc.document_id = $3 AND COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id)))
+          -- 業務委託の単体契約から：その契約に直接載っている条件
+          AND ($4::bigint IS NULL OR c.agreement_id = $4)
         ORDER BY p.name NULLS LAST, c.closed_at NULLS FIRST, c.condition_no NULLS LAST, c.id
-        LIMIT 500`, [filter.partyId ?? null, filter.matterId ?? null]);
+        LIMIT 500`, [filter.partyId ?? null, filter.matterId ?? null, filter.documentId ?? null, filter.agreementId ?? null]);
     return (r.rows as Row[]).map((x) => ({
       id: Number(x.id), conditionNo: str(x.condition_no), name: String(x.name ?? ""), status: String(x.status ?? ""),
       closed: Boolean(x.closed_at),
