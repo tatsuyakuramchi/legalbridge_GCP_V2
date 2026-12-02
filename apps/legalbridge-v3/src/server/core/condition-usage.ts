@@ -60,7 +60,7 @@ export const CONDITION_USAGE_TYPES: ConditionUsageSpec[] = [
 export type SublicenseKind = "translation" | "other";
 export const SUBLICENSE_KINDS: Array<{ value: SublicenseKind; label: string; hint: string }> = [
   { value: "translation", label: "翻訳版", hint: "翻訳して出版・配信させる（海外の出版社への翻訳出版の許諾など）" },
-  { value: "other", label: "その他（翻訳以外）", hint: "翻訳を伴わない再許諾（子会社の版元・電子書籍の配信事業者など）" }
+  { value: "other", label: "その他（翻訳以外）", hint: "翻訳を伴わない再許諾（商品化・グッズ、版元の先の第三者への許諾など）。国内の版元・配信事業者に出させる本は再許諾ではなく「出版（紙／電子）」で登録し、版元を選ぶ" }
 ];
 export const readSublicenseKind = (value: unknown): SublicenseKind | null =>
   value === "translation" || value === "other" ? value : null;
@@ -69,6 +69,19 @@ export const sublicenseKindLabel = (value: unknown): string =>
   value === "translation" ? "翻訳版" : value === "other" ? "再許諾（翻訳以外）" : "再許諾";
 
 /** 第三者への再許諾の形態か（翻訳版）。自社出版と区別する。 */
+/**
+ * 対象の許諾先（target_party_id）を持てる利用形態（取得＝IN の許諾の条件）。
+ * ゲームは再許諾・他社販売の許諾先。出版（紙・電子）は版元（国内の版元ごとに料率が違うとき）、出版の再許諾は再許諾先。
+ * 自社製造・自社販売は相手がいないので持たない。
+ */
+export const takesTargetParty = (value: unknown): boolean =>
+  value === "sublicense" || value === "oem" || isPublishingUsage(value) || isPublishingSublicense(value);
+const isPublishingUsage = (value: unknown): boolean => value === "pub_print" || value === "pub_digital";
+const isPublishingSublicense = (value: unknown): boolean => value === "pub_sub_print" || value === "pub_sub_digital";
+/** 画面での欄の名前。出版は「版元」、出版の再許諾は「再許諾先」。 */
+export const targetPartyLabel = (value: unknown): string =>
+  isPublishingUsage(value) ? "版元（対象の許諾先）" : isPublishingSublicense(value) ? "再許諾先（対象の許諾先）" : "対象の許諾先";
+
 export const isSublicensingUsage = (value: unknown): boolean =>
   conditionUsageSpec(value)?.sublicensing === true;
 

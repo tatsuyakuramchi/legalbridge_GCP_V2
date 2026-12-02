@@ -2816,7 +2816,9 @@ export function createRoutes(database: Transactable) {
     payMonth: z.coerce.number().int().min(1).max(12).nullable().optional(),
     payDay: z.union([z.literal("end"), z.coerce.number().int().min(1).max(28)]).nullable().optional(),
     // 電子の算定の基礎（配信価格 × ダウンロード数／受領額）。
-    priceBasis: z.enum(["list", "receipts"]).nullable().optional()
+    priceBasis: z.enum(["list", "receipts"]).nullable().optional(),
+    // 版元（対象の許諾先）。版元ごとに料率が違うときだけ。空は一律。
+    targetPartyId: z.coerce.number().int().positive().nullable().optional()
   }).nullable().optional();
   const publishingTranslationSchema = z.object({
     ratePct: z.coerce.number().min(0).max(100),

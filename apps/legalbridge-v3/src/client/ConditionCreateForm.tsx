@@ -9,7 +9,7 @@ import { createCompanionDocument, inLieuCheck, licensePayload, licensePeriodMiss
 import { CONDITION_KIND_LABEL } from "./labels.js";
 import { searchParties } from "./SearchSelect.js";
 import { minorPerMajor } from "../server/royalty/economics.js";
-import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, conditionUsageSpec, isSublicensingUsage } from "../server/core/condition-usage.js";
+import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, conditionUsageSpec, isSublicensingUsage, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
 import { CONTRACT_FORMS, CONTRACT_FORMS_EN, workShapeOf } from "../server/conditions/contract-form.js";
 import { isQuasiMandate } from "../server/conditions/time-settlement.js";
 import { firstEditionFee } from "../server/conditions/royalty-in-lieu.js";
@@ -483,10 +483,20 @@ export function ConditionCreateForm(
         // 利用形態（A-027）は ① で選ぶ（種類のすぐ下）。
         // 対象の許諾先（A-063）。ふつうは空＝一律（その作品の許諾先すべてに効く）。
         // 契約が特定の許諾先だけ別の料率にしているときだけ、その許諾先を選ぶ（許諾先専用）。
-        { name: "targetPartyId", label: "対象の許諾先", type: "search",
-          search: searchParties, placeholder: "空なら一律（その作品の許諾先すべてに効く）",
-          visibleWhen: (v) => v.kind === "license" && v.direction === "in" && (v.usageType === "sublicense" || v.usageType === "oem"),
-          hint: (v) => v.targetPartyId
+        // 出版（紙・電子）では版元。国内の版元ごとに料率が違うときだけ選ぶ（計算書の作品欄に「（◯◯ 版）」と出る）。
+        { name: "targetPartyId", label: (v) => targetPartyLabel(v.usageType), type: "search",
+          search: searchParties,
+          placeholder: "空なら一律",
+          visibleWhen: (v) => v.kind === "license" && v.direction === "in" && takesTargetParty(v.usageType),
+          hint: (v) => (v.usageType === "pub_print" || v.usageType === "pub_digital")
+            ? (v.targetPartyId
+              ? "版元専用：この版元から入る分だけがこの料率で計算されます。条件名と計算書に版元名が出ます（作品名｜紙出版（版元）／作品名（版元 版））"
+              : "一律：どの版元の分にもこの料率が効きます。新紀元社・KADOKAWA・SB クリエイティブなど、版元ごとに料率が違うときだけ選んでください")
+            : (v.usageType === "pub_sub_print" || v.usageType === "pub_sub_digital")
+            ? (v.targetPartyId
+              ? "この再許諾先の分だけに効く条件になります。条件名に名前が入ります"
+              : "空なら、どの再許諾先の分にも効きます。再許諾先が決まっていて料率が違うときだけ選んでください")
+            : v.targetPartyId
             ? "許諾先専用：この許諾先の報告だけがこの料率で計算されます。一律の条件からはこの許諾先が外れます"
             : "一律：この作品の許諾先すべてにこの料率が効きます。特定の許諾先だけ料率が違う契約のときだけ選んでください" },
         { name: "purpose", label: "再許諾の目的（任意）", placeholder: "英語版の製造販売",
@@ -496,7 +506,7 @@ export function ConditionCreateForm(
         { name: "sublicenseKind", label: "再許諾の種類", type: "select",
           visibleWhen: (v) => isSublicensingUsage(v.usageType),
           options: SUBLICENSE_KINDS.map((k) => ({ value: k.value, label: k.label })),
-          hint: "翻訳版＝翻訳して出版・配信させる。その他＝翻訳を伴わない（子会社の版元・配信事業者など）" },
+          hint: "翻訳版＝翻訳して出版・配信させる。その他＝翻訳を伴わない（商品化・グッズなど）。国内の版元・配信事業者に出させる本は再許諾ではなく「出版（紙／電子）」で登録し、版元を選びます" },
         // 翻訳版の再許諾（A-033）。再許諾先ごとに別途合意が要るかを条件に持たせる。
         { name: "sublicenseConsent", label: "再許諾ごとの別途合意", type: "select",
           visibleWhen: (v) => isSublicensingUsage(v.usageType),
@@ -568,7 +578,7 @@ export function ConditionCreateForm(
         return {
           // 作品に紐づく許諾は名前を送らない（サーバが 作品名｜取引モデル で付ける）。
           name: ruled ? "" : text(v.name), direction: v.direction, kind: v.kind,
-          targetPartyId: ruled ? int(v.targetPartyId) : undefined, purpose: ruled ? text(v.purpose) : undefined,
+          targetPartyId: ruled && takesTargetParty(v.usageType) ? int(v.targetPartyId) : undefined, purpose: ruled ? text(v.purpose) : undefined,
           counterpartyId: int(v.counterpartyId), workId: int(v.workId),
           agreementId: int(v.agreementId),
           // 見えていない期日は送らない（契約形式を切り替える前に入れた値が残っていても）。A-121
