@@ -1389,3 +1389,18 @@ tr.ledger-sec.band td{background:var(--accent)}
 .rq-check input { width: 16px; height: 16px; }
 .rq-foot { display: flex; gap: 12px; align-items: center; padding: 12px 14px; background: #FFFDF2; }
 @media (max-width: 900px) { .rq-row { grid-template-columns: 1fr; } }
+
+/* 作品・条件の登録（CreateForm layout="questions"）。許諾料の計算書と同じ質問の縦並び。 */
+.rq-form label.rq-row { cursor: default; }
+.rq-section { padding: 10px 14px 6px; border-bottom: 1px solid var(--line); background: #fff; }
+.rq-section b { font-size: 13.5px; }
+.rq-section small { display: block; color: var(--faint, #818C94); font-size: 11.5px; }
+.rq-ctl > input:not([type="checkbox"]), .rq-ctl > select, .rq-ctl > textarea, .rq-ctl > .search-select, .rq-ctl > .search-select input {
+  padding: 7px 10px; font-size: 14px; border-radius: 6px; min-width: 260px; max-width: 100%; }
+.rq-ctl.rq-wide > textarea { width: 100%; }
+.rq-ctl > input[type="checkbox"] { width: 18px; height: 18px; }
+.rq-ctl > input[type="number"] { min-width: 160px; }
+.rq-row.rq-miss .rq-q { box-shadow: inset 3px 0 0 var(--out, #8A4B12); }
+.create-form .rq-row { grid-template-columns: 330px 1fr; }
+.create-form .rq-q small + small { margin-top: 3px; }
+@media (max-width: 900px) { .create-form .rq-row { grid-template-columns: 1fr; } }

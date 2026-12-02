@@ -244,6 +244,7 @@ export function ConditionCreateForm(
 
   return (
 <CreateForm
+      layout="questions"
       title={title}
       path="/conditions"
       submitLabel={contractorMode && lic.mode !== "none" ? "委託料と利用許諾条件を登録する" : undefined}
