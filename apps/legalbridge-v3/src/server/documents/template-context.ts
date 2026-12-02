@@ -385,8 +385,14 @@ function timeSettledLines(condition: Ctx, event: Ctx, row: Row): Row[] {
  */
 function serviceCompletionExtras(context: Ctx, block: Record<string, unknown>, manual: Record<string, unknown>): Record<string, unknown> {
   const events = ((context.events ?? []) as Ctx[]).filter(Boolean);
-  const first = events[0] ?? context.event ?? null;
-  const condition = (first && (context.conditions ?? []).find((c: Ctx) => c.id === first.conditionId)) ?? context.condition ?? {};
+  // 通知書の頭書き（精算方法・役務提供期間・実績時間）は、委託料の実績から出す。実費（交通費など）の実績を
+  // 一緒に載せると、先頭がその実績になることがあり、時間精算の条件なのに「固定額」と出ていた（2026-12-02）。
+  // 時間精算の条件の実績 → 委託料の条件の実績 → 先頭、の順で選ぶ。
+  const conditionOf = (e: Ctx | null) => (e && (context.conditions ?? []).find((c: Ctx) => c.id === e.conditionId)) ?? null;
+  const first = events.find((e) => isTimeSettled(conditionOf(e) ?? {}))
+    ?? events.find((e) => !isSettlementKind(conditionOf(e)?.kind))
+    ?? events[0] ?? context.event ?? null;
+  const condition = conditionOf(first) ?? context.condition ?? {};
   const terms: TimeSettlementTerms = {
     timeSettlement: isTimeSettled(condition), hoursIncluded: num(condition.hoursIncluded),
     overageUnitAmount: condition.overageUnitAmount ?? null, shortfallUnitAmount: condition.shortfallUnitAmount ?? null
