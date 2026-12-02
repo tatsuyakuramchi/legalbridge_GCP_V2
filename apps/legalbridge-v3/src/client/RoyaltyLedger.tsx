@@ -6,6 +6,7 @@ import { BulkReport } from "./BulkReport.js";
 import { RoyaltyCloses } from "./RoyaltyCloses.js";
 import { StatementBreakdown, type StatementLine, type StatementTotals } from "./StatementLines.js";
 import { roundTargets, roundTitle } from "./RoundPicker.js";
+import { isGameUsage, openWorkRoyalty } from "./route.js";
 import type {
   LedgerCondition, LedgerEvent, LedgerView, Round
 } from "../server/royalty/ledger-service.js";
@@ -333,7 +334,7 @@ export function RoyaltyLedger(
                 </div>
                 <div className={cls(3)}><span className="k">3 報告を入れる</span>
                   <b>{!round ? "—" : waiting > 0 ? `報告待ち ${waiting} 行` : "入力済"}</b>
-                  <span className="faint">数字は作品の「実績マップ」で入れる。来ないものは「報告なし」</span>
+                  <span className="faint">数字は作品のページの「許諾料の計算書」で入れる。来ないものは「報告なし」</span>
                   {round && waiting > 0 && (
                     <button className="btn btn-sm primary" style={{ alignSelf: "flex-start", marginTop: 2 }}
                             onClick={() => document.querySelector("table.report tr.wait, table.report tr.plan")?.scrollIntoView({ block: "center", behavior: "smooth" })}>
@@ -718,6 +719,12 @@ function RoundDetail(
   const step1Done = !waitingLines && r.parts.every((p) => p.state === "issued" || p.state === "skipped" || p.state === "reported");
   const step2Done = r.documents.length > 0 && !entries.length;
   const canCompose = canWrite && Boolean(templateKey) && Boolean(preview) && Boolean(onCompose) && entries.length > 0;
+  // ボードゲームの許諾料（自社販売・他社販売・再許諾）の回は、作品のページの「許諾料の計算書」で作る（入口は 1 つ）。
+  // 決定済みの計算書を合わせて出し直す（退かせて 1 枚に）ときだけ、ここから作る。
+  const entryConditions = entries.map((e) => view.conditions.find((c) => c.id === e.conditionId)).filter(Boolean) as typeof view.conditions;
+  const gameWorks = entryConditions.length > 0 && entryConditions.every((c) => isGameUsage(c.usageType) && c.workId)
+    ? [...new Map(entryConditions.map((c) => [c.workId!, c.workTitle ?? `作品 #${c.workId}`])).entries()] : [];
+  const viaWorkPage = gameWorks.length > 0 && merging.size === 0;
   const pending = new Set(view.requests.map((x) => x.id));
   const candidates = openRequests
     .filter((x) => !r.requests.some((y) => y.id === x.id))
@@ -737,7 +744,7 @@ function RoundDetail(
           <div className="stack" style={{ gap: 4, minWidth: 0 }}>
             <div className="row" style={{ justifyContent: "space-between" }}>
               <b>報告を入れる</b>
-              <span className="faint">相手から来た数字は作品の「実績マップ」で入れる。ここは入った報告の確認と、報告なし・修正。</span>
+              <span className="faint">相手から来た数字は作品のページの「許諾料の計算書」で入れる。ここは入った報告の確認と、報告なし・修正。</span>
             </div>
             <RoundReport round={r} view={view} canWrite={canWrite} onChanged={onChanged} onError={onError} onOpenDocument={onOpenDocument}
                          adding={adding} setAdding={setAdding} isAdmin={isAdmin} onReissue={onCompose ? reissue : undefined}
@@ -756,18 +763,25 @@ function RoundDetail(
             {(entries.length > 0 || mergeable.length > 0) && (
               <div className="stack" style={{ gap: 8 }}>
                 <div className="row" style={{ gap: 8 }}>
-                  {canWrite && (
+                  {canWrite && viaWorkPage && gameWorks.map(([id, title]) => (
+                    <button key={id} className="btn primary" onClick={() => openWorkRoyalty(id)}>
+                      許諾料の計算書を作る（{title} のページへ）
+                    </button>
+                  ))}
+                  {canWrite && !viaWorkPage && (
                     <button className="btn primary" disabled={!canCompose} onClick={compose}
                             title={waitingLines ? `報告待ちが ${waitingLines} 行あります（待たずに出すと入力済の分だけの計算書になります）` : ""}>
                       {merging.size ? `計算書を作る（${merging.size} 枚を退かせて 1 枚に・文書の画面へ）` : "計算書を作る（文書の画面へ）"}
                     </button>
                   )}
-                  {canWrite && templates.length > 1 && (
+                  {canWrite && !viaWorkPage && templates.length > 1 && (
                     <select value={templateKey} onChange={(e) => setTemplateKey(e.target.value)} aria-label="ひな形">
                       {templates.map((t) => <option key={t.templateKey} value={t.templateKey}>{t.label}</option>)}
                     </select>
                   )}
-                  <span className="faint">文書の画面で本文を確かめ、見出しを直して決定します。決定するまで番号は振られません。</span>
+                  <span className="faint">{viaWorkPage
+                    ? "ボードゲームの許諾料の計算書は、作品のページの「許諾料の計算書」で明細を選んで作ります（作者の未計算の明細がまとめて出ます）。"
+                    : "文書の画面で本文を確かめ、見出しを直して決定します。決定するまで番号は振られません。"}</span>
                 </div>
                 {canWrite && mergeable.length > 0 && (
                   <div className="note stack" style={{ gap: 4 }}>

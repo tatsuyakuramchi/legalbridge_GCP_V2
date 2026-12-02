@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { isGameUsage, openWorkRoyalty } from "./route.js";
 import { ReceiptsForPayment } from "./RoyaltyReceipts.js";
 import { api, ApiError, money } from "./api.js";
 import { useReadOnly } from "./read-only.js";
@@ -20,6 +21,9 @@ import type { DealAction, DealRow, DealsList, DealsView } from "../server/deals/
 
 const VIEW_LABEL: Record<DealsView, string> = { due: "到来した未済の回", late: "遅れ・期限切れ", pay: "支払を立てた回", all: "すべての回" };
 const STAGES = ["予定", "実績", "決済文書", "支払"] as const;
+/** ボードゲームの作者への許諾料の行（取得 IN・許諾・自社販売／他社販売／再許諾）。作品のページで計算書を作る。 */
+export const gameRoyalty = (r: Pick<DealRow, "direction" | "kind" | "usageType" | "work">): boolean =>
+  r.direction === "in" && r.kind === "license" && isGameUsage(r.usageType) && r.work !== null;
 const stageIndex = (r: DealRow) => r.step === "event" ? 1 : r.step === "document" ? 2 : r.step === "payment" ? 3 : 4;
 const MODE_TONE: Record<string, string> = { once: "var(--sunken)", fixed_count: "var(--accent-soft)", term_bound: "var(--in-soft)", open: "var(--warn-soft)" };
 
@@ -112,6 +116,9 @@ export function DealsWorkspace(
         await api.post(`/conditions/${r.conditionId}/schedules/${r.scheduleId}/record`,
           { occurredOn: r.closingOn ?? data?.today ?? null, amount: r.plannedAmount });
         setNotice(`${r.conditionName} ${r.roundLabel}：予定どおりに実績を立てました`);
+      } else if ((action === "record" || action === "issue") && gameRoyalty(r)) {
+        // ボードゲームの許諾料は、実績の入力も計算書も作品のページの「許諾料の計算書」で（入口は 1 つ）。
+        openWorkRoyalty(r.work!.id); setBusy(null); return;
       } else if (action === "record") {
         setRecording(r); setBusy(null); return;
       } else if (action === "issue") {
@@ -405,6 +412,12 @@ function ActionButton({ row: r, busy, readOnly, onAct }: { row: DealRow; busy: b
     <span className="stack" style={{ gap: 2, display: "inline-flex" }}>
       <button className="btn btn-sm" disabled={readOnly || busy} onClick={() => onAct(a)}>{busy ? "…" : "回を並べる（周期と契約期間から）"}</button>
       <span className="faint">{r.rule.cycle ? `${r.rule.label}。並べたあと、到来した回から進める` : "周期が無い。条件の決済の型で周期を入れる"}</span>
+    </span>
+  );
+  if ((a === "record" || a === "issue") && gameRoyalty(r)) return (
+    <span className="stack" style={{ gap: 2, display: "inline-flex" }}>
+      <button className="btn btn-sm primary" disabled={readOnly || busy} onClick={() => onAct(a)}>許諾料の計算書を作る（作品のページへ）</button>
+      <span className="faint">取引モデル → OUT先 → 名目 の順に明細を足して、計算書にします</span>
     </span>
   );
   const label = a === "record_planned" ? "予定どおりに実績を立てる"

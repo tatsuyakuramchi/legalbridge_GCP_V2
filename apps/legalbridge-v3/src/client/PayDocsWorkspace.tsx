@@ -211,8 +211,8 @@ export function PayDocsWorkspace(
           <button role="tab" aria-selected={pane === "order"} onClick={() => setPane("order")}>発注書から検収書</button>
           {/* 取引先からの入金（OUT）ごとに、払うべき作者（IN）の報告と計算書（docs/royalty-ledger.md §10）。 */}
           {/* 入金 1 件から 報告 → 計算書 → 支払 まで 1 回で（イベント式）。 */}
-          <button role="tab" aria-selected={pane === "settle"} onClick={() => setPane("settle")}>入金から計算書</button>
-          <button role="tab" aria-selected={pane === "receipts"} onClick={() => setPane("receipts")}>入金と作者への支払</button>
+          {/* ボードゲームの許諾料の計算書は、作品のページの「許諾料の計算書」で作る（入口は 1 つ。docs/royalty-map.md）。
+              「入金から計算書」「入金と作者への支払」のタブは隠した（画面は残してあり、古い URL からは開ける）。 */}
           <button role="tab" aria-selected={pane === "author"} onClick={() => setPane("author")}>作家の報告と計算書</button>
           <button role="tab" aria-selected={pane === "imports"} onClick={() => setPane("imports")}>売上の取込（電子書籍・年次締め）</button>
           <button role="tab" aria-selected={pane === "plans"} onClick={() => setPane("plans")}>製造予定</button>
