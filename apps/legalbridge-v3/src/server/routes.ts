@@ -5125,6 +5125,10 @@ export function createRoutes(database: Transactable) {
       res.json({ partyId: mail.partyId, partyName: mail.partyName, parts });
     }));
 
+  // 過去文書との紐づけ（引き継いでいる過去の発注書／この文書を引き継いだ台帳と文書）。
+  router.get("/documents/:id/legacy-links", asyncRoute(async (req, res) => {
+    res.json(await orders.legacyLinks(z.coerce.number().int().positive().parse(req.params.id)));
+  }));
   router.get("/documents/:id", asyncRoute(async (req, res) => {
     const detail = await documents.find(Number(req.params.id));
     if (!detail) return res.status(404).json({ error: "文書が見つかりません" });

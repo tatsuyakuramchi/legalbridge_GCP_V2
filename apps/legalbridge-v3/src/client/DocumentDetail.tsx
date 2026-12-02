@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { DOCUMENT_STATE_NOTE, StatusTag } from "./labels.js";
 
 import { Relations, type EntityKind } from "./Relations.js";
@@ -390,11 +390,73 @@ export function DocumentDetail(
                         conditions={doc.conditions} onChanged={onChanged} />
       )}
 
+      <LegacyLinks documentId={doc.id} onOpen={onOpen} />
+
       {/* 連名の条件書・3 社契約：文書は 1 件のまま、関わる取引先を役割つきで持つ（docs/v3-tidy.md 型 3）。 */}
       <DocumentParties documentId={doc.id} onOpen={onOpen} onChanged={onChanged} />
 
       <Relations kind="document" id={doc.id} initialOpen={openConditions ? "conditions" : undefined}
                  onOpen={onOpen} onChanged={onChanged} />
+    </div>
+  );
+}
+
+interface LegacyLinkData {
+  predecessors: Array<{ documentId: number | null; documentNo: string; issuedOn: string | null; order: { id: number; orderNo: string } }>;
+  successors: Array<{ order: { id: number; orderNo: string; title: string };
+                      documents: Array<{ id: number; documentNo: string | null; title: string | null; templateLabel: string | null; status: string }> }>;
+}
+const LEGACY_STATUS: Record<string, string> = { draft: "下書き", issued: "決定済み", superseded: "訂正済み" };
+
+/**
+ * 過去文書との紐づけ。過去の発注を整理して取り込んだ台帳は、もとの発注書を番号で引用している。
+ * 新しい文書からはもとの発注書へ、もとの発注書からはそれを引き継いだ台帳と文書へ、ここから辿れる。繋がりが無ければ出さない。
+ */
+function LegacyLinks({ documentId, onOpen }: { documentId: number; onOpen?: (kind: EntityKind, id: number) => void }) {
+  const [data, setData] = useState<LegacyLinkData | null>(null);
+  useEffect(() => {
+    let live = true;
+    setData(null);
+    api.get<LegacyLinkData>(`/documents/${documentId}/legacy-links`).then((r) => { if (live) setData(r); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [documentId]);
+  if (!data || (!data.predecessors.length && !data.successors.length)) return null;
+  return (
+    <div className="panel">
+      <div className="panel-hd"><h2>過去文書との紐づけ</h2>
+        <span className="faint">過去の発注を整理して取り込んだ台帳が引用している、もとの発注書との繋がり</span></div>
+      <div className="panel-bd stack" style={{ gap: 8 }}>
+        {data.predecessors.length > 0 && (
+          <div className="stack" style={{ gap: 4 }}>
+            <div className="faint" style={{ fontWeight: 600 }}>引き継いでいる過去の文書（旧発注番号）</div>
+            {data.predecessors.map((p) => (
+              <div key={`${p.order.id}:${p.documentNo}`} className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                {p.documentId && onOpen
+                  ? <button className="linky code" onClick={() => onOpen("document", p.documentId!)}>{p.documentNo}</button>
+                  : <span className="code">{p.documentNo}</span>}
+                {p.issuedOn && <span className="faint">{p.issuedOn}</span>}
+                {!p.documentId && <span className="tag" title="この番号の文書はシステムに登録されていません。番号だけを引用しています">番号だけの引用</span>}
+                <span className="faint">発注台帳 {p.order.orderNo} が引用</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {data.successors.map((s) => (
+          <div key={s.order.id} className="stack" style={{ gap: 4 }}>
+            <div className="faint" style={{ fontWeight: 600 }}>この文書を引き継いだ発注台帳 <span className="code">{s.order.orderNo}</span> {s.order.title}</div>
+            {!s.documents.length && <span className="faint">この台帳からは、まだ文書が出ていません</span>}
+            {s.documents.map((d) => (
+              <div key={d.id} className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                {onOpen ? <button className="linky code" onClick={() => onOpen("document", d.id)}>{d.documentNo ?? `#${d.id}`}</button>
+                  : <span className="code">{d.documentNo ?? `#${d.id}`}</span>}
+                {d.templateLabel && <span className="tag">{d.templateLabel}</span>}
+                <span>{d.title}</span>
+                <span className="faint">{LEGACY_STATUS[d.status] ?? d.status}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

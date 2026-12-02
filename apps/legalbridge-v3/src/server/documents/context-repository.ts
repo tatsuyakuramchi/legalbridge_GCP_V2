@@ -206,6 +206,8 @@ export class DocumentContextRepository {
       // 同じ条件から出ている他の書類。検収書は親の発注番号を見出しに出す。
       const related = input.conditionIds.length
         ? await this.relatedDocuments(client, input.conditionIds) : [];
+      // 過去の発注を整理して取り込んだ台帳の条件なら、もとの発注書の番号（旧発注番号）。検収書・通知書の発注番号に添える。
+      const legacyOrderNos = input.conditionIds.length ? await this.legacyOrderNos(client, input.conditionIds) : [];
       const backlogKey = matterId ? await this.backlogKey(client, matterId) : null;
       // 作品の取得条件。条件書の「構成要素」はここから並ぶ（許諾できる上限を
       // 決めているのは作品の取得条件なので、書類に並ぶのもそれ）。
@@ -277,6 +279,8 @@ export class DocumentContextRepository {
          * この中の発注書から来る。人に打たせるものではない。
          */
         related,
+        /** 旧発注番号（過去の発注を取り込んだ台帳が引用している、もとの発注書の番号）。 */
+        legacyOrderNos,
         /** 案件に繋がっている Backlog 課題のキー。 */
         backlogKey,
         /**
@@ -480,6 +484,23 @@ export class DocumentContextRepository {
       templateKey: str(row.template_key),
       issuedAt: row.issued_at ? new Date(String(row.issued_at)).toISOString() : null
     }));
+  }
+
+  /**
+   * 旧発注番号。条件（系列のどの版でも）が載っている発注台帳が、もとの発注書を引用していればその番号
+   * （orders.supersedes_document_no。過去の発注を整理して取り込んだ台帳・既存の発注書から起こした台帳）。
+   */
+  private async legacyOrderNos(client: Queryable, conditionIds: number[]): Promise<string[]> {
+    const r = await client.query(
+      `SELECT DISTINCT COALESCE(o.supersedes_document_no, pd.document_no) AS legacy_no
+         FROM conditions w
+         JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(w.series_id, w.id)
+         JOIN order_lines ol ON ol.condition_id = x.id
+         JOIN orders o ON o.id = ol.order_id AND o.state <> 'void'
+         LEFT JOIN documents pd ON pd.id = o.supersedes_document_id
+        WHERE w.id = ANY($1::bigint[]) AND COALESCE(o.supersedes_document_no, pd.document_no) IS NOT NULL
+        ORDER BY 1`, [conditionIds]);
+    return (r.rows as Array<Record<string, any>>).map((x) => String(x.legacy_no ?? "").trim()).filter(Boolean);
   }
 
   /** 案件に繋がっている Backlog 課題。書類の見出しに出るものがある。 */

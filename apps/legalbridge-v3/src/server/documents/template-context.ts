@@ -74,6 +74,20 @@ export function inspectionContractRef(context: Ctx, manual: Record<string, unkno
   const masterNo = contextMasterAgreement(context)?.no;
   return contractRefText(masterNo, poNo == null ? null : String(poNo)) || undefined;
 }
+/**
+ * 見出しの「発注番号」に旧発注番号を添える（検収書・役務提供完了通知書。2026-12-02）。
+ * 過去の発注を整理して取り込んだ台帳は、もとの発注書の番号を引用している（文脈の legacyOrderNos）。
+ * 紙の上で過去の文書と繋がるよう「新しい番号（旧発注番号 もとの番号）」と出す。新しい番号が無ければ旧番号だけ。
+ * 人が欄に打った値があれば触らない。もう入っている番号は重ねない。
+ */
+export function withLegacyOrderNo(ref: string | undefined, context: Ctx, manual: Record<string, unknown>): string | undefined {
+  if (String(manual.parent_po_number ?? "").trim()) return ref;
+  const base = ref ?? (() => { const v = resolveLegacyVariable("parent_po_number", context); return v == null ? "" : String(v); })();
+  const legacy = (((context as { legacyOrderNos?: unknown }).legacyOrderNos ?? []) as unknown[])
+    .map((n) => String(n ?? "").trim()).filter((n) => n && !base.includes(n));
+  if (!legacy.length) return ref;
+  return base ? `${base}（旧発注番号 ${legacy.join("・")}）` : legacy.join("・");
+}
 const PURCHASE_ORDER_KEYS = new Set(["purchase_order", "intl_purchase_order"]);
 /**
  * 計算書のひな形。本文の金額は手入力ではなく、条件と実績からの試算で決まる。
@@ -791,7 +805,8 @@ export function buildTemplateContext(
     if (templateKey === INTL_INSPECTION_KEY) {
       return { ...common, ...block, ...intlInspectionExtras(context, block) };
     }
-    const ref = CONTRACT_REF_INSPECTION_KEYS.has(templateKey) ? inspectionContractRef(context, manual) : undefined;
+    const ref = CONTRACT_REF_INSPECTION_KEYS.has(templateKey)
+      ? withLegacyOrderNo(inspectionContractRef(context, manual), context, manual) : undefined;
     if (templateKey === SERVICE_COMPLETION_KEY) {
       return { ...common, ...block, ...(ref ? { parent_po_number: ref } : {}), ...serviceCompletionExtras(context, block, manual) };
     }
