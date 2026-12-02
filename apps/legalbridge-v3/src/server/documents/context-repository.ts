@@ -489,6 +489,8 @@ export class DocumentContextRepository {
   /**
    * 旧発注番号。条件（系列のどの版でも）が載っている発注台帳が、もとの発注書を引用していればその番号
    * （orders.supersedes_document_no。過去の発注を整理して取り込んだ台帳・既存の発注書から起こした台帳）。
+   * 台帳に旧文書を結んでいなくても、条件がもとの単体契約（以前の発注書を契約として登録したもの）に載っていて、
+   * その番号が台帳の発注番号と違えば、その番号を旧番号として扱う（台帳から発注書を出し直しても、もとの番号が紙から消えない）。
    */
   private async legacyOrderNos(client: Queryable, conditionIds: number[]): Promise<string[]> {
     const r = await client.query(
@@ -499,6 +501,18 @@ export class DocumentContextRepository {
          JOIN orders o ON o.id = ol.order_id AND o.state <> 'void'
          LEFT JOIN documents pd ON pd.id = o.supersedes_document_id
         WHERE w.id = ANY($1::bigint[]) AND COALESCE(o.supersedes_document_no, pd.document_no) IS NOT NULL
+       UNION
+       SELECT DISTINCT a.agreement_no AS legacy_no
+         FROM conditions w
+         JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(w.series_id, w.id)
+         JOIN order_lines ol ON ol.condition_id = x.id
+         JOIN orders o ON o.id = ol.order_id AND o.state <> 'void'
+         JOIN agreements a ON a.id = w.agreement_id
+        WHERE w.id = ANY($1::bigint[])
+          AND o.supersedes_document_no IS NULL AND o.supersedes_document_id IS NULL
+          AND COALESCE(a.kind, 'master') IN ('standalone', 'document') AND a.agreement_no IS NOT NULL
+          AND COALESCE(a.status, '') NOT IN ('void', 'superseded')
+          AND a.agreement_no <> o.order_no AND a.agreement_no NOT LIKE o.order_no || '-%'
         ORDER BY 1`, [conditionIds]);
     return (r.rows as Array<Record<string, any>>).map((x) => String(x.legacy_no ?? "").trim()).filter(Boolean);
   }

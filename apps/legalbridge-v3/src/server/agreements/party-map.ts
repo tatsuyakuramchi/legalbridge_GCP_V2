@@ -975,6 +975,19 @@ export class PartyAgreementMapService {
            JOIN orders o ON o.id = ol.order_id AND o.state <> 'void'
            LEFT JOIN documents pd ON pd.id = o.supersedes_document_id
           WHERE w.id = ANY($1::bigint[]) AND COALESCE(o.supersedes_document_no, pd.document_no) IS NOT NULL
+         UNION
+         -- 旧文書を結んでいない台帳：条件がもとの単体契約に載っていて、番号が台帳の発注番号と違えば、それが旧番号。
+         SELECT DISTINCT a.agreement_no AS no, o.order_no, a.executed_on AS issued_on
+           FROM conditions w
+           JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(w.series_id, w.id)
+           JOIN order_lines ol ON ol.condition_id = x.id
+           JOIN orders o ON o.id = ol.order_id AND o.state <> 'void'
+           JOIN agreements a ON a.id = w.agreement_id
+          WHERE w.id = ANY($1::bigint[])
+            AND o.supersedes_document_no IS NULL AND o.supersedes_document_id IS NULL
+            AND COALESCE(a.kind, 'master') IN ('standalone', 'document') AND a.agreement_no IS NOT NULL
+            AND COALESCE(a.status, '') NOT IN ('void', 'superseded')
+            AND a.agreement_no <> o.order_no AND a.agreement_no NOT LIKE o.order_no || '-%'
           ORDER BY 1`, [conditionIds]);
       return (r.rows as any[]).map((x) => ({ documentNo: String(x.no), issuedOn: dateStr(x.issued_on), orderNo: String(x.order_no ?? "") }));
     } catch { return []; }
