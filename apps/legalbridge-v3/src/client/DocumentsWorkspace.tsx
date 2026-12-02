@@ -1659,9 +1659,10 @@ export function DocumentsWorkspace(
                     </span>
                   </label>
                 )}
-                {/* 検収書の見出しの発注番号。自動では同じ条件から出ている発注書を辿る。
-                    別の発注書に対する検収なら、ここで選ぶ。 */}
-                {picked.length > 0 && partyId && /inspection/.test(templateKey) && (
+                {/* 検収書・役務提供完了通知書の見出しの発注番号。自動では同じ条件から出ている発注書を辿る。
+                    別の発注書に対する検収なら、ここで選ぶ。旧文書の番号（発注台帳が引き継いでいる過去の文書）も選べる。
+                    通知書（service_completion_notice）ではこの欄が出ておらず、番号を選べなかった（2026-12-02）。 */}
+                {picked.length > 0 && partyId && /inspection|service_completion|acceptance_certificate/.test(templateKey) && (
                   <label className="field" style={{ marginTop: 6 }}>
                     <span>発注書番号</span>
                     <span className="stack" style={{ gap: 2 }}>
