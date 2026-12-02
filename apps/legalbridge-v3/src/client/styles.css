@@ -1372,3 +1372,20 @@ tr.ledger-sec.band td{background:var(--accent)}
 .pt-result{padding:8px 16px;background:var(--surface);border-top:1px solid var(--line);max-height:22vh;overflow:auto}
 .pt-result ul{margin:4px 0 0;padding-left:18px}
 .pt-ft{padding:10px 16px;background:var(--surface);border-top:2px solid var(--accent);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+
+/* 許諾料の計算書（作品のページ）：質問に答えていくフォーム（client/RoyaltyMap.tsx）。 */
+.rq-form { border-top: 1px solid var(--line); }
+.rq-row { display: grid; grid-template-columns: 250px 1fr; border-bottom: 1px solid var(--line); }
+.rq-q { display: flex; gap: 8px; align-items: flex-start; padding: 12px 14px; background: var(--sunken, #f6f7f4); font-weight: 600; line-height: 1.45; }
+.rq-q small { display: block; font-weight: 400; font-size: 11.5px; color: var(--faint, #818C94); margin-top: 2px; }
+.rq-n { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--accent, #24466E); color: #fff; text-align: center; line-height: 20px; font-size: 11.5px; }
+.rq-n.rq-n-blank { background: transparent; }
+.rq-a { display: flex; gap: 10px 14px; flex-wrap: wrap; align-items: center; padding: 10px 14px; min-width: 0; }
+.rq-break { flex-basis: 100%; height: 0; }
+.rq-in { padding: 7px 10px; font-size: 14px; border: 1px solid var(--line-strong, #BEC7BB); border-radius: 6px; background: #fff; }
+.rq-in.rq-num { text-align: right; font-family: var(--mono, ui-monospace, monospace); }
+.rq-inline { display: inline-flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted, #5F6B75); }
+.rq-check { display: inline-flex; gap: 5px; align-items: center; padding: 4px 2px; cursor: pointer; }
+.rq-check input { width: 16px; height: 16px; }
+.rq-foot { display: flex; gap: 12px; align-items: center; padding: 12px 14px; background: #FFFDF2; }
+@media (max-width: 900px) { .rq-row { grid-template-columns: 1fr; } }

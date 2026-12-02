@@ -83,6 +83,8 @@ export interface StatementBasis {
   basisNote?: string | null;
   /** 入金区分（前金・後金）。 */
   paymentStage?: string | null;
+  /** 名目（240）。royalty＝ロイヤリティ／advance＝アドバンス。空は名目なし。 */
+  feeKind?: string | null;
   /** 相手へ許諾したアウト条件。再許諾・他社販売のとき。 */
   outConditionId?: number | null;
   outConditionNo?: string | null;
@@ -231,6 +233,7 @@ export class RoyaltyStatementService {
               e.sample_quantity, e.gross_amount, e.amount, e.document_id, e.status, e.note,
               e.usage_type, e.out_condition_id, e.unit_amount, e.payment_stage, e.tax_included,
               e.scope_languages, e.scope_regions, to_jsonb(e) ->> 'edition_label' AS edition_label,
+              to_jsonb(e) ->> 'fee_kind' AS fee_kind,
               COALESCE(e.rate_ppm, c.rate_ppm) AS rate_ppm,
               oc.condition_no AS out_condition_no, oc.name AS out_condition_name,
               oa.agreement_no AS out_agreement_no,
@@ -490,6 +493,8 @@ export class RoyaltyStatementService {
         paymentStage: shape.paymentStage,
         // 単価は、自社販売ならイン条件（基準価格）、他社販売ならアウト条件の通貨（受領価格）。
         basisNote: basisNoteOf(shape, usageType === "oem" ? (str(e.out_currency) ?? condition.currency) : condition.currency),
+        // 名目（240）。ロイヤリティ／アドバンス。計算書の但し書きに出す（documents/royalty-patch.ts）。
+        feeKind: str(e.fee_kind),
         outConditionId: int(e.out_condition_id),
         outConditionNo: str(e.out_condition_no),
         outAgreementNo: str(e.out_agreement_no),

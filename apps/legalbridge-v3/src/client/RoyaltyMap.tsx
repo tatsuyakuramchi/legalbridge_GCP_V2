@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
 
 /**
@@ -19,7 +19,7 @@ interface MapRow {
   key: string; status: "waiting" | "entered" | "issued"; occurredOn: string; period: string | null;
   languages: string[]; regions: string[]; edition: string | null;
   quantity: number | null; unitAmount: number | null; grossAmount: number | null; sampleQuantity: number | null; note: string | null;
-  payDueOn: string | null;
+  payDueOn: string | null; feeKind: "royalty" | "advance" | null;
   authors: RowAuthor[]; schedules: Array<{ conditionId: number; scheduleId: number }>;
 }
 interface MapBlock { key: string; usageType: Usage; label: string; timing: "periodic" | "event"; out: MapOut | null; ins: MapIn[]; rows: MapRow[]; languages: string[]; regions: string[] }
@@ -34,7 +34,14 @@ interface Unbilled {
   usageType: string | null; usageLabel: string; outPartyName: string | null; occurredOn: string; period: string | null;
   languages: string[]; regions: string[]; edition: string | null;
   quantity: number | null; unitAmount: number | null; grossAmount: number | null; sampleQuantity: number | null; amount: number;
-  payDueOn: string | null;
+  payDueOn: string | null; feeKind: "royalty" | "advance" | null;
+}
+
+/** 名目の札（ロイヤリティ／アドバンス）。名目の無い実績は出さない。 */
+export function FeeTag({ kind }: { kind: "royalty" | "advance" | null | undefined }) {
+  if (!kind) return null;
+  return <span className="tag" style={kind === "advance" ? { background: "#EFE6F7", color: "#6B3E8E" } : { background: "#E3ECF5", color: "#2F5D8A" }}>
+    {kind === "advance" ? "アドバンス" : "ロイヤリティ"}</span>;
 }
 
 const yen = (n: number | null | undefined) => n === null || n === undefined ? "—" : `¥${Math.round(n).toLocaleString("ja-JP")}`;
@@ -47,12 +54,6 @@ const numOf = (s: string): number | null => {
 };
 const splitList = (s: string) => String(s ?? "").split(/[、,・／/]/).map((x) => x.trim()).filter(Boolean);
 
-const HINT: Record<Usage, string> = {
-  sublicense: "受領した再許諾料を入れる",
-  oem: "製造数 × 受領価格（1 個あたり）、または卸代金の金額",
-  in_house: "販売数 × 基準価格"
-};
-const ADD_LABEL: Record<Usage, string> = { sublicense: "＋ 報告を足す", oem: "＋ 製造を足す", in_house: "＋ 報告を足す" };
 
 /** 版・地域・版名の表示。 */
 export function versionText(r: { languages: string[]; regions: string[]; edition: string | null }): string {
@@ -68,13 +69,52 @@ export function draftBasis(usage: Usage, d: { gross: string; quantity: string; u
   return Math.max(0, q - (numOf(d.sample) ?? 0)) * u;
 }
 
+type FeeKind = "royalty" | "advance";
 interface Draft {
-  block: string; occurredOn: string; period: string; scheduleDue: string | null;
-  languages: string[]; regionsText: string; edition: string;
+  occurredOn: string; period: string; scheduleDue: string | null;
+  /** 版（言語）と許諾地域は複数選べる（地域分・言語分をまとめた報告が来ることがある）。 */
+  languages: string[]; regions: string[]; regionsText: string; edition: string;
   gross: string; quantity: string; unit: string; sample: string; method: "unit" | "amount"; taxIncluded: boolean; note: string;
-  payDueOn: string;
 }
 
+/** チェックの入れ外し。並びは候補（許諾先の許諾言語・地域）の順にそろえる。純粋関数。 */
+export function toggled(options: string[], picked: string[], value: string, on: boolean): string[] {
+  const set = new Set(picked);
+  if (on) set.add(value); else set.delete(value);
+  return [...options.filter((o) => set.has(o)), ...[...set].filter((x) => !options.includes(x))];
+}
+/** 足す地域：チェックした地域（候補の順）＋ほかの地域（書いたもの）。重複は 1 つに。純粋関数。 */
+export function pickedRegions(options: string[], picked: string[], extraText: string): string[] {
+  return [...new Set([...options.filter((o) => picked.includes(o)), ...splitList(extraText)])];
+}
+
+/** 待ちの期間（締め日 × 期間名）。版ごとの待ちの行を期間でまとめる。純粋関数。 */
+export function waitingPeriods(rows: Array<{ status: string; occurredOn: string; period: string | null; languages: string[] }>):
+  Array<{ due: string; label: string; languages: string[] }> {
+  const m = new Map<string, { due: string; label: string; languages: string[] }>();
+  for (const r of rows) {
+    if (r.status !== "waiting") continue;
+    const hit = m.get(r.occurredOn) ?? { due: r.occurredOn, label: r.period ?? r.occurredOn, languages: [] };
+    hit.languages.push(...r.languages);
+    m.set(r.occurredOn, hit);
+  }
+  return [...m.values()].sort((a, b) => a.due.localeCompare(b.due));
+}
+
+/** 質問 1 つ分の行（左に質問、右に答え）。番号は上から選ぶ順。 */
+function Q({ n, q, hint, children }: { n?: number; q: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="rq-row">
+      <div className="rq-q">{n ? <span className="rq-n">{n}</span> : <span className="rq-n rq-n-blank" />}<span>{q}{hint && <small>{hint}</small>}</span></div>
+      <div className="rq-a">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * 作品 › 許諾料の計算書（単一入口）。上から 取引モデル → OUT先 → 名目 → 版と数字 の順に選んで「明細に足す」。
+ * 足した明細は下に溜まり（作者の未計算の行。全作品）、作者ごとに計算書を作る。
+ */
 export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument, onOpenFlow }: {
   workId: number;
   onCompose?: (conditionIds: number[], eventIds: number[], templateKey: string) => void;
@@ -87,56 +127,75 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
-  const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showIssued, setShowIssued] = useState(false);
-  const [author, setAuthor] = useState<{ partyId: number; partyName: string } | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [blockKey, setBlockKey] = useState<string | null>(null);
+  const [fee, setFee] = useState<FeeKind>("royalty");
+  /** 支払期日は足しても引き継ぐ（同じ依頼の行は同じ期日）。 */
+  const [payDueOn, setPayDueOn] = useState("");
+  const today = new Date().toISOString().slice(0, 10);
+  const emptyDraft = (b?: MapBlock | null): Draft => ({
+    occurredOn: today, period: "", scheduleDue: null,
+    languages: b && b.languages.length === 1 ? [b.languages[0]!] : [], regions: b && b.regions.length === 1 ? [b.regions[0]!] : [], regionsText: "", edition: "",
+    gross: "", quantity: "", sample: "", method: "unit",
+    unit: String(b ? (b.usageType === "oem" ? b.out?.unitAmount ?? b.ins[0]?.unitAmount ?? "" : b.usageType === "in_house" ? b.ins[0]?.unitAmount ?? "" : "") : ""),
+    taxIncluded: false, note: ""
+  });
+  const [draft, setDraft] = useState<Draft>(emptyDraft());
+  const [showHistory, setShowHistory] = useState(false);
+
   useEffect(() => {
     setError(null);
     api.get<RoyaltyMapData>(`/works/${workId}/royalty-map`).then(setData).catch((e: ApiError) => setError(e.message));
   }, [workId, tick]);
-  useEffect(() => { setData(null); setDraft(null); setAuthor(null); setMsg(null); }, [workId]);
+  useEffect(() => { setData(null); setUsage(null); setBlockKey(null); setMsg(null); setFee("royalty"); }, [workId]);
+
+  const blocks = data?.blocks ?? [];
+  const usages = useMemo(() => [...new Set(blocks.map((b) => b.usageType))], [data]);
+  const usageBlocks = blocks.filter((b) => b.usageType === usage);
+  const block = usageBlocks.find((b) => b.key === blockKey) ?? null;
+  // 取引モデルが 1 つ・OUT先が 1 つなら、選んだ状態で始める。
+  useEffect(() => { if (data && !usage && usages.length === 1) setUsage(usages[0]!); }, [data, usages.length]);
+  useEffect(() => {
+    if (!usage) return;
+    if (!usageBlocks.some((b) => b.key === blockKey)) setBlockKey(usageBlocks.length === 1 ? usageBlocks[0]!.key : null);
+  }, [usage, data]);
+  useEffect(() => { setDraft(emptyDraft(block)); }, [blockKey, fee]);
 
   const authors = useMemo(() => {
     const m = new Map<number, string>();
-    for (const b of data?.blocks ?? []) for (const c of b.ins) m.set(c.partyId, c.partyName);
+    for (const b of blocks) for (const c of b.ins) m.set(c.partyId, c.partyName);
     return [...m.entries()];
   }, [data]);
 
   if (error) return <div className="alert">{error}</div>;
   if (!data) return <div className="panel"><div className="panel-bd faint">読み込み中…</div></div>;
 
-  const today = new Date().toISOString().slice(0, 10);
-  const startDraft = (b: MapBlock, row?: MapRow) => {
-    setMsg(null);
-    setDraft({
-      block: b.key, occurredOn: row?.occurredOn ?? today, period: row?.period ?? "", scheduleDue: row ? row.occurredOn : null,
-      languages: row?.languages ?? (b.languages.length === 1 ? [b.languages[0]!] : []),
-      regionsText: (b.regions ?? []).length === 1 ? b.regions[0]! : "", edition: "",
-      gross: "", quantity: "", sample: "", method: "unit",
-      unit: String(b.usageType === "oem" ? b.out?.unitAmount ?? b.ins[0]?.unitAmount ?? "" : b.usageType === "in_house" ? b.ins[0]?.unitAmount ?? "" : ""),
-      taxIncluded: false, note: "", payDueOn: ""
-    });
-  };
+  const periods = block ? waitingPeriods(block.rows) : [];
+  const periodic = block?.timing === "periodic";
+  const amountMode = block ? (block.usageType === "sublicense" || (block.usageType === "oem" && draft.method === "amount")) : true;
+  const basis = block ? draftBasis(block.usageType, draft) : null;
+  const canAdd = !!block && block.ins.length > 0 && (block.out !== null || block.usageType === "in_house");
 
-  async function save(b: MapBlock) {
-    if (!draft) return;
+  async function add() {
+    if (!block) return;
     setBusy(true); setMsg(null);
-    const amountMode = b.usageType === "sublicense" || (b.usageType === "oem" && draft.method === "amount");
     try {
       await api.post("/royalty-map/entries", {
-        workId, usageType: b.usageType, outConditionId: b.out?.id ?? null,
-        occurredOn: draft.occurredOn, period: draft.period.trim() || null, scheduleDue: draft.scheduleDue,
-        languages: draft.languages, regions: splitList(draft.regionsText), edition: draft.edition.trim() || null,
+        workId, usageType: block.usageType, outConditionId: block.out?.id ?? null, feeKind: fee,
+        occurredOn: draft.occurredOn, period: draft.period.trim() || null, scheduleDue: fee === "royalty" ? draft.scheduleDue : null,
+        languages: draft.languages, regions: pickedRegions(block.regions, draft.regions, draft.regionsText), edition: draft.edition.trim() || null,
         grossAmount: amountMode ? numOf(draft.gross) : null,
         quantity: amountMode ? null : numOf(draft.quantity),
         unitAmount: amountMode ? null : numOf(draft.unit),
         sampleQuantity: amountMode ? null : numOf(draft.sample),
-        taxIncluded: b.usageType === "in_house" ? null : draft.taxIncluded,
-        payDueOn: draft.payDueOn || null,
-        note: draft.note.trim() || null
+        taxIncluded: block.usageType === "in_house" ? null : draft.taxIncluded,
+        payDueOn: payDueOn || null, note: draft.note.trim() || null
       });
-      setDraft(null); setMsg("入れました"); setTick((t) => t + 1);
+      // 続けて足せるように、版と数字だけ空にする（期間・発生日・期日はそのまま）。次の版を選んでおく。
+      const rest = block.languages.filter((l) => !draft.languages.includes(l));
+      setDraft({ ...draft, languages: rest.length === 1 ? [rest[0]!] : [], gross: "", quantity: "", sample: "", note: "" });
+      setMsg("明細に足しました。続けて足せます（版・数字を入れて「明細に足す」）"); setTick((t) => t + 1);
     } catch (e) { setMsg((e as ApiError).message); } finally { setBusy(false); }
   }
   async function cancelRow(row: MapRow) {
@@ -150,20 +209,32 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
       setMsg("取り消しました"); setTick((t) => t + 1);
     } catch (e) { setMsg((e as ApiError).message); } finally { setBusy(false); }
   }
-  async function skipRow(row: MapRow) {
+  async function skipPeriod(due: string) {
+    if (!block) return;
     setBusy(true); setMsg(null);
     try {
-      for (const s of row.schedules) await api.post("/royalty-ledger/skips", { conditionId: s.conditionId, scheduleId: s.scheduleId, reason: "実績マップで報告なし" });
+      const seen = new Set<string>();
+      for (const r of block.rows.filter((x) => x.status === "waiting" && x.occurredOn === due)) {
+        for (const s of r.schedules) {
+          const k = `${s.conditionId}:${s.scheduleId}`;
+          if (seen.has(k)) continue; seen.add(k);
+          await api.post("/royalty-ledger/skips", { conditionId: s.conditionId, scheduleId: s.scheduleId, reason: "許諾料の計算書で報告なし" });
+        }
+      }
       setMsg("報告なしにしました"); setTick((t) => t + 1);
     } catch (e) { setMsg((e as ApiError).message); } finally { setBusy(false); }
   }
 
   const valueOf = (b: MapBlock, r: MapRow) => {
-    if (r.status === "waiting") return <span className="faint">—</span>;
     if (r.grossAmount !== null) return <span>{yen(r.grossAmount)}</span>;
     return <span>{qty(r.quantity)} × {yen(r.unitAmount)}{r.sampleQuantity ? <span className="faint">（非加算 {qty(r.sampleQuantity)}）</span> : null}
       <div className="faint">{yen(Math.max(0, (r.quantity ?? 0) - (r.sampleQuantity ?? 0)) * (r.unitAmount ?? 0))}{b.usageType === "oem" ? "（卸代金）" : "（売上）"}</div></span>;
   };
+  const chip = (on: boolean, label: React.ReactNode, onClick: () => void, key?: string) => (
+    <button key={key} type="button" className="chip" aria-pressed={on} onClick={onClick}
+            style={on ? { background: "var(--ink, #16202A)", color: "#fff", borderColor: "var(--ink, #16202A)" } : undefined}>{label}</button>
+  );
+  const history = block ? block.rows.filter((r) => r.status !== "waiting") : [];
 
   return (
     <div className="stack">
@@ -174,109 +245,161 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
           {onOpenFlow && <button className="linky" style={{ alignSelf: "flex-start" }} onClick={onOpenFlow}>権利とお金の流れで直す</button>}
         </div>
       )}
-      {msg && <div className="note">{msg}</div>}
 
       <div className="panel">
         <div className="panel-hd">
-          <h2>実績マップ</h2>
-          <span className="faint">取引モデル × 相手先 ごとに、いつの分かを下へ積みます。数字を入れると作者ごとに許諾料が出ます</span>
-          <label className="row" style={{ gap: 4, marginLeft: "auto" }}><input type="checkbox" checked={showIssued} onChange={(e) => setShowIssued(e.target.checked)} />計算書済も出す</label>
+          <h2>許諾料の計算書を作る</h2>
+          <span className="faint">上から順に選んで「明細に足す」。足した明細は下に溜まり、作者ごとに計算書にします</span>
         </div>
-        {!data.blocks.length && (
+        {!blocks.length && (
           <div className="panel-bd faint">この作品にボードゲームの作者の条件（自社製造・自社販売／自社製造・他社販売／再許諾）がありません。
             {onOpenFlow && <button className="linky" onClick={onOpenFlow}>権利とお金の流れで条件を足す</button>}</div>
         )}
-        {data.blocks.map((b) => {
-          const rows = b.rows.filter((r) => showIssued || r.status !== "issued");
-          const hidden = b.rows.length - rows.length;
-          const open = draft?.block === b.key ? draft : null;
-          const basis = open ? draftBasis(b.usageType, open) : null;
-          return (
-            <div key={b.key} className="rmap-block" style={{ borderTop: "1px solid var(--line, #ddd)" }}>
-              <div className="panel-bd row" style={{ gap: 10, flexWrap: "wrap", background: "var(--sunken, #f6f7f4)", paddingTop: 8, paddingBottom: 8 }}>
-                <b style={{ minWidth: 140 }}>{b.label}<div className="faint" style={{ fontWeight: 400 }}>{HINT[b.usageType]}</div></b>
-                {b.out ? (
-                  <span><span className="tag warn">OUT</span>{onOpenCondition ? <button className="linky" onClick={() => onOpenCondition(b.out!.id)}><b>{b.out.partyName}</b></button> : <b>{b.out.partyName}</b>}
-                    <span className="faint"> {[b.out.languages.join("・"), b.out.regions.join("・")].filter(Boolean).join("／")}{b.out.unitAmount ? `　単価 ${yen(b.out.unitAmount)}` : ""}</span></span>
-                ) : b.usageType === "in_house" ? <b>当社（自社販売）</b> : (
-                  <span className="bad">相手先の条件がありません{onOpenFlow && <> — <button className="linky" onClick={onOpenFlow}>権利とお金の流れで足す</button></>}</span>
-                )}
-                <span className="faint">作者：{b.ins.map((c) => `${c.partyName} ${c.ratePct ?? "—"}%`).join("・") || "なし"}</span>
-                <span className="tag">{b.timing === "event" ? "イベント式・起きるたび" : "時限式・締めごと"}</span>
-                {(b.out || b.usageType === "in_house") && b.ins.length > 0 && (
-                  <button className="btn btn-sm" style={{ marginLeft: "auto" }} disabled={busy} onClick={() => startDraft(b)}>{ADD_LABEL[b.usageType]}</button>
-                )}
-              </div>
-              {open && (
-                <div className="panel-bd stack" style={{ gap: 6, background: "#FFFDF2" }}>
-                  <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-                    <label>いつの分（期間）<input value={open.period} placeholder={b.timing === "event" ? "例：第3刷" : "例：2026年7〜9月"} style={{ width: 150 }}
-                                              onChange={(e) => setDraft({ ...open, period: e.target.value })} /></label>
-                    <label>{b.timing === "event" ? "製造日・発生日" : "発生日（締め日）"}<input type="date" value={open.occurredOn} onChange={(e) => setDraft({ ...open, occurredOn: e.target.value })} /></label>
-                    {b.languages.length > 0 ? (
-                      <span className="stack" style={{ gap: 2 }}><span className="faint">版（言語）</span>
-                        <span className="row" style={{ gap: 8 }}>{b.languages.map((l) => (
-                          <label key={l} className="row" style={{ gap: 3 }}><input type="checkbox" checked={open.languages.includes(l)}
-                            onChange={(e) => setDraft({ ...open, languages: e.target.checked ? [...open.languages, l] : open.languages.filter((x) => x !== l) })} />{l}版</label>
-                        ))}</span></span>
-                    ) : null}
-                    {b.usageType !== "in_house" && (
-                      <label>許諾地域<input value={open.regionsText} placeholder={b.regions.length ? b.regions.join("・") : "例：北米・欧州"} style={{ width: 150 }}
-                                            onChange={(e) => setDraft({ ...open, regionsText: e.target.value })} /></label>
+        {blocks.length > 0 && (
+          <div className="rq-form">
+            <Q n={1} q="どの取引モデルの分ですか？">
+              {(["sublicense", "oem", "in_house"] as Usage[]).filter((u) => usages.includes(u)).map((u) => {
+                const b = blocks.find((x) => x.usageType === u)!;
+                return chip(usage === u, <>{b.label} <small style={{ opacity: 0.75 }}>{b.ins.map((c) => `${c.partyName} ${c.ratePct ?? "—"}%`).join("・")}</small></>, () => setUsage(u), u);
+              })}
+              {onOpenFlow && <button className="linky" onClick={onOpenFlow}>＋ 作者の条件を足す</button>}
+            </Q>
+            {usage && (
+              <Q n={2} q={usage === "in_house" ? "どこが売った分ですか？" : "どこから受け取りましたか？"} hint={usage === "in_house" ? undefined : "OUT先（許諾先・卸先）"}>
+                {usageBlocks.map((b) => chip(blockKey === b.key,
+                  b.out ? <>{b.out.partyName} <small style={{ opacity: 0.75 }}>{[b.out.languages.join("・"), b.out.regions.join("・")].filter(Boolean).join("／")}</small></>
+                    : b.usageType === "in_house" ? "当社（自社販売）" : "（OUT先の条件なし）",
+                  () => setBlockKey(b.key), b.key))}
+                {usage !== "in_house" && onOpenFlow && <button className="linky" onClick={onOpenFlow}>＋ OUT先を足す</button>}
+                {block?.out && onOpenCondition && <button className="linky faint" onClick={() => onOpenCondition(block.out!.id)}>条件 {block.out.conditionNo ?? ""} を開く</button>}
+              </Q>
+            )}
+            {block && !canAdd && (
+              <Q q=""><span className="bad">ここには{block.ins.length ? "OUT先の条件" : "作者の条件"}がありません。先に「権利とお金の流れ」で足してください。</span></Q>
+            )}
+            {block && canAdd && (<>
+              <Q n={3} q="何のお金ですか？" hint="名目。計算書の但し書きに出ます">
+                {chip(fee === "royalty", "ロイヤリティ（期間・製造ごとの報告）", () => setFee("royalty"), "r")}
+                {chip(fee === "advance", "アドバンス（初回・前払い）", () => setFee("advance"), "a")}
+                {fee === "advance" && <span className="faint">期間には結びません。後のロイヤリティから差し引かず、別建てで払います</span>}
+              </Q>
+              <Q n={4} q={fee === "advance" ? "何のアドバンスですか？" : periodic ? "いつの分ですか？" : "いつの製造・発生ですか？"}
+                 hint={fee === "advance" ? "名目の名前と入金日" : periodic ? "待ちの期間を選ぶか、期間を書きます" : "刷（第3刷など）と製造日"}>
+                {fee === "royalty" && periodic && periods.map((p) => (
+                  <span key={p.due} className="row" style={{ gap: 2 }}>
+                    {chip(draft.scheduleDue === p.due, <>{p.label} <small style={{ opacity: 0.75 }}>待ち{p.languages.length ? `（${p.languages.join("・")}）` : ""}</small></>,
+                      () => setDraft({ ...draft, scheduleDue: p.due, occurredOn: p.due, period: p.label }))}
+                    <button className="linky faint" disabled={busy} title="この期間は報告が来なかった" onClick={() => void skipPeriod(p.due)}>報告なし</button>
+                  </span>
+                ))}
+                {fee === "royalty" && periodic && periods.length > 0 && <span className="rq-break" />}
+                <input value={draft.period} className="rq-in" style={{ width: 220 }} aria-label={fee === "advance" ? "名目の名前" : "いつの分"}
+                       placeholder={fee === "advance" ? "初回アドバンス" : periodic ? "例：2026年7〜9月" : "例：第3刷"}
+                       onChange={(e) => setDraft({ ...draft, period: e.target.value, ...(fee === "royalty" && periodic && draft.scheduleDue ? { scheduleDue: null } : {}) })} />
+                <label className="rq-inline">{fee === "advance" ? "入金日" : periodic ? "締め日（発生日）" : "製造日・発生日"}
+                  <input type="date" className="rq-in" value={draft.occurredOn} onChange={(e) => setDraft({ ...draft, occurredOn: e.target.value })} /></label>
+              </Q>
+              {block.languages.length > 0 && (
+                <Q n={5} q="どの版（言語）の分ですか？" hint="まとめて来た報告は複数選べます">
+                  <span className="row" style={{ gap: 12, flexWrap: "wrap" }} role="group" aria-label="版（言語）">
+                    {block.languages.map((l) => (
+                      <label key={l} className="rq-check">
+                        <input type="checkbox" checked={draft.languages.includes(l)}
+                               onChange={(e) => setDraft({ ...draft, languages: toggled(block.languages, draft.languages, l, e.target.checked) })} />{l}版</label>
+                    ))}
+                    {block.languages.length > 1 && (
+                      <button type="button" className="linky" onClick={() => setDraft({ ...draft, languages: draft.languages.length === block.languages.length ? [] : [...block.languages] })}>
+                        {draft.languages.length === block.languages.length ? "すべて外す" : "すべて選ぶ"}</button>
                     )}
-                    {b.usageType !== "in_house" && (
-                      <label>版名<input value={open.edition} placeholder="例：FF版" style={{ width: 110 }} onChange={(e) => setDraft({ ...open, edition: e.target.value })} /></label>
-                    )}
-                  </div>
-                  <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "flex-end" }}>
-                    {b.usageType === "oem" && (
-                      <span className="row" style={{ gap: 8 }}>
-                        <label className="row" style={{ gap: 3 }}><input type="radio" checked={open.method === "unit"} onChange={() => setDraft({ ...open, method: "unit" })} />製造数 × 受領価格</label>
-                        <label className="row" style={{ gap: 3 }}><input type="radio" checked={open.method === "amount"} onChange={() => setDraft({ ...open, method: "amount" })} />卸代金の金額</label>
-                      </span>
-                    )}
-                    {(b.usageType === "sublicense" || (b.usageType === "oem" && open.method === "amount")) ? (
-                      <label>{b.usageType === "sublicense" ? "受領額（再許諾料）" : "卸代金（受領額）"}<input value={open.gross} inputMode="numeric" style={{ width: 130 }}
-                                       onChange={(e) => setDraft({ ...open, gross: e.target.value })} /></label>
-                    ) : (
-                      <>
-                        <label>{b.usageType === "oem" ? "製造数" : "販売数"}<input value={open.quantity} inputMode="numeric" style={{ width: 100 }} onChange={(e) => setDraft({ ...open, quantity: e.target.value })} /></label>
-                        <label>非加算個数<input value={open.sample} inputMode="numeric" placeholder="見本など" style={{ width: 90 }} onChange={(e) => setDraft({ ...open, sample: e.target.value })} /></label>
-                        <label>{b.usageType === "oem" ? "受領価格（1 個あたり）" : "基準価格"}<input value={open.unit} inputMode="numeric" style={{ width: 110 }} onChange={(e) => setDraft({ ...open, unit: e.target.value })} /></label>
-                      </>
-                    )}
-                    {b.usageType !== "in_house" && (
-                      <label className="row" style={{ gap: 3 }}><input type="checkbox" checked={open.taxIncluded} onChange={(e) => setDraft({ ...open, taxIncluded: e.target.checked })} />税込（割り戻す）</label>
-                    )}
-                    <label>支払期日（作者へ）<input type="date" value={open.payDueOn} onChange={(e) => setDraft({ ...open, payDueOn: e.target.value })} /></label>
-                    <label style={{ flex: "1 1 200px" }}>メモ<input value={open.note} placeholder="依頼の番号など" onChange={(e) => setDraft({ ...open, note: e.target.value })} /></label>
-                  </div>
-                  <span className="faint">支払期日を入れると、計算書の支払予定日になります（空なら締めの支払日、締めも無ければ発生日から：個人は翌月 20 日・法人は翌月末）。</span>
-                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-                    <span className="faint">試算：{basis === null ? "—" : b.ins.map((c) => `${c.partyName} ${c.ratePct ?? 0}% → ${yen(Math.floor((basis * (c.ratePct ?? 0)) / 100))}`).join("・")}（端数・税込の割戻しは保存のときに計算）</span>
-                    <button className="btn btn-sm primary" style={{ marginLeft: "auto" }} disabled={busy} onClick={() => void save(b)}>保存する</button>
-                    <button className="btn btn-sm" disabled={busy} onClick={() => setDraft(null)}>やめる</button>
-                  </div>
-                </div>
+                  </span>
+                </Q>
               )}
-              <div className="tablewrap">
+              {block.usageType !== "in_house" && (
+                <Q n={block.languages.length > 0 ? 6 : 5} q="どの地域の分ですか？" hint="複数選べます。選ばなければ計算書に出しません">
+                  <span className="row" style={{ gap: 12, flexWrap: "wrap" }} role="group" aria-label="許諾地域">
+                    {block.regions.map((r) => (
+                      <label key={r} className="rq-check">
+                        <input type="checkbox" checked={draft.regions.includes(r)}
+                               onChange={(e) => setDraft({ ...draft, regions: toggled(block.regions, draft.regions, r, e.target.checked) })} />{r}</label>
+                    ))}
+                    {block.regions.length > 1 && (
+                      <button type="button" className="linky" onClick={() => setDraft({ ...draft, regions: draft.regions.length === block.regions.length ? [] : [...block.regions] })}>
+                        {draft.regions.length === block.regions.length ? "すべて外す" : "すべて選ぶ"}</button>
+                    )}
+                    <input value={draft.regionsText} className="rq-in" aria-label="ほかの地域" style={{ width: 230 }}
+                           placeholder={block.regions.length ? "ほかの地域（「・」で区切る）" : "例：北米・欧州（「・」で区切る）"}
+                           onChange={(e) => setDraft({ ...draft, regionsText: e.target.value })} />
+                  </span>
+                </Q>
+              )}
+              {block.usageType !== "in_house" && (
+                <Q q="特別な版ですか？" hint="FF版など。無ければ空のまま">
+                  <input value={draft.edition} className="rq-in" aria-label="版名" placeholder="例：FF版" style={{ width: 220 }} onChange={(e) => setDraft({ ...draft, edition: e.target.value })} />
+                </Q>
+              )}
+              <Q q={block.usageType === "sublicense" ? "いくら受け取りましたか？" : block.usageType === "oem" ? "いくつ作り、いくらで卸しましたか？" : "いくつ売れましたか？"}
+                 hint={block.usageType === "sublicense" ? "受領した再許諾料" : block.usageType === "oem" ? "製造数 × 受領価格、または卸代金の金額" : "販売数 × 基準価格"}>
+                {block.usageType === "oem" && (<>
+                  <label className="rq-check"><input type="radio" checked={draft.method === "unit"} onChange={() => setDraft({ ...draft, method: "unit" })} />製造数 × 受領価格で入れる</label>
+                  <label className="rq-check"><input type="radio" checked={draft.method === "amount"} onChange={() => setDraft({ ...draft, method: "amount" })} />卸代金の金額で入れる</label>
+                  <span className="rq-break" />
+                </>)}
+                {amountMode ? (
+                  <label className="rq-inline">{block.usageType === "sublicense" ? "受領額（再許諾料）" : "卸代金（受領額）"}
+                    <span className="row" style={{ gap: 4 }}><span className="faint">¥</span>
+                      <input value={draft.gross} className="rq-in rq-num" inputMode="numeric" placeholder="0" style={{ width: 160 }}
+                             onChange={(e) => setDraft({ ...draft, gross: e.target.value })} /></span></label>
+                ) : (<>
+                  <label className="rq-inline">{block.usageType === "oem" ? "製造数" : "販売数"}
+                    <input value={draft.quantity} className="rq-in rq-num" inputMode="numeric" placeholder="0" style={{ width: 110 }} onChange={(e) => setDraft({ ...draft, quantity: e.target.value })} /></label>
+                  <label className="rq-inline">非加算個数<span className="faint">（見本など）</span>
+                    <input value={draft.sample} className="rq-in rq-num" inputMode="numeric" placeholder="0" style={{ width: 100 }} onChange={(e) => setDraft({ ...draft, sample: e.target.value })} /></label>
+                  <label className="rq-inline">{block.usageType === "oem" ? "受領価格（1 個あたり）" : "基準価格"}
+                    <span className="row" style={{ gap: 4 }}><span className="faint">¥</span>
+                      <input value={draft.unit} className="rq-in rq-num" inputMode="numeric" style={{ width: 120 }} onChange={(e) => setDraft({ ...draft, unit: e.target.value })} /></span></label>
+                </>)}
+                {block.usageType !== "in_house" && (
+                  <label className="rq-check"><input type="checkbox" checked={draft.taxIncluded} onChange={(e) => setDraft({ ...draft, taxIncluded: e.target.checked })} />税込の額（1.1 で割り戻す）</label>
+                )}
+              </Q>
+              <Q q="作者へはいつ払いますか？" hint="計算書の支払予定日。空なら自動（締めの支払日など）">
+                <input type="date" className="rq-in" aria-label="支払期日（作者へ）" value={payDueOn} onChange={(e) => setPayDueOn(e.target.value)} />
+                {payDueOn && <span className="faint">続けて足す行にも引き継ぎます</span>}
+              </Q>
+              <Q q="メモはありますか？" hint="依頼の番号など。無ければ空のまま">
+                <input value={draft.note} className="rq-in" aria-label="メモ" style={{ width: 420, maxWidth: "100%" }} onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
+              </Q>
+              <div className="rq-foot">
+                <div className="stack" style={{ gap: 2 }}>
+                  <b>作者への許諾料（試算）</b>
+                  <span>{basis === null ? <span className="faint">数字を入れると出ます</span>
+                    : block.ins.map((c) => <span key={c.id} style={{ marginRight: 14 }}>{c.partyName} {c.ratePct ?? 0}% → <b>{yen(Math.round((basis * (c.ratePct ?? 0)) / 100))}</b></span>)}</span>
+                  <span className="faint">税込の割戻しは足すときに計算します</span>
+                </div>
+                <button className="btn primary" style={{ marginLeft: "auto", padding: "8px 22px", fontSize: 14 }} disabled={busy} onClick={() => void add()}>明細に足す</button>
+              </div>
+            </>)}
+          </div>
+        )}
+        {msg && <div className="panel-bd" style={{ paddingTop: 0 }}><div className="note">{msg}</div></div>}
+        {block && history.length > 0 && (
+          <div className="panel-bd" style={{ borderTop: "1px solid var(--line, #ddd)" }}>
+            <button className="linky" onClick={() => setShowHistory(!showHistory)}>{showHistory ? "▾" : "▸"} これまでの分（{block.out?.partyName ?? "当社"}・{history.length} 行）</button>
+            {showHistory && (
+              <div className="tablewrap" style={{ marginTop: 6 }}>
                 <table className="table">
-                  <thead><tr><th style={{ width: 150 }}>いつの分</th><th>版・地域</th><th>入れた値</th><th>作者への許諾料</th><th>支払期日</th><th>状態</th><th>メモ</th></tr></thead>
+                  <thead><tr><th>名目・いつの分</th><th>版・地域</th><th>入れた値</th><th>作者への許諾料</th><th>支払期日</th><th>状態</th><th>メモ</th></tr></thead>
                   <tbody>
-                    {rows.map((r) => (
-                      <tr key={r.key} style={r.status === "waiting" ? { background: "#F3F5F8" } : undefined}>
-                        <td>{r.period ?? r.occurredOn}<div className="faint">{r.status === "waiting" ? `締め ${r.occurredOn}（待ち）` : r.occurredOn}</div></td>
+                    {history.map((r) => (
+                      <tr key={r.key}>
+                        <td><FeeTag kind={r.feeKind} /> {r.period ?? r.occurredOn}<div className="faint">{r.occurredOn}</div></td>
                         <td>{versionText(r)}</td>
-                        <td>{valueOf(b, r)}</td>
-                        <td>{r.authors.length ? r.authors.map((a) => <div key={a.eventId}>{a.partyName} <b>{yen(a.amount)}</b></div>) : <span className="faint">—</span>}</td>
+                        <td>{valueOf(block, r)}</td>
+                        <td>{r.authors.map((a) => <div key={a.eventId}>{a.partyName} <b>{yen(a.amount)}</b></div>)}</td>
                         <td>{r.payDueOn ?? <span className="faint">—</span>}</td>
                         <td>
-                          {r.status === "waiting" && <span className="row" style={{ gap: 6 }}>
-                            <button className="btn btn-sm primary" disabled={busy} onClick={() => startDraft(b, r)}>入れる</button>
-                            {r.schedules.length > 0 && <button className="btn btn-sm" disabled={busy} onClick={() => void skipRow(r)}>報告なし</button>}
-                          </span>}
-                          {r.status === "entered" && <span className="row" style={{ gap: 6 }}><span className="tag ok">入力済</span>
-                            {r.authors.some((a) => !a.documentId) && <button className="linky" disabled={busy} onClick={() => void cancelRow(r)}>取り消す</button>}</span>}
+                          {r.status === "entered" && <span className="row" style={{ gap: 6 }}><span className="tag ok">未計算</span>
+                            <button className="linky" disabled={busy} onClick={() => void cancelRow(r)}>取り消す</button></span>}
                           {r.status === "issued" && [...new Map(r.authors.filter((a) => a.documentId).map((a) => [a.documentId, a.documentNo])).entries()].map(([id, no]) => (
                             onOpenDocument ? <button key={id} className="linky code" onClick={() => onOpenDocument(id!)}>{no ?? `#${id}`}</button> : <span key={id} className="code">{no}</span>
                           ))}
@@ -284,31 +407,24 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
                         <td className="faint">{r.note ?? ""}</td>
                       </tr>
                     ))}
-                    {!rows.length && <tr><td colSpan={7} className="faint">{hidden ? `計算書済 ${hidden} 行（「計算書済も出す」で表示）` : b.timing === "event" ? "まだ製造の報告はありません" : "待ちの行はありません（締めが無ければ作家の台帳で締めを作る）"}</td></tr>}
                   </tbody>
                 </table>
               </div>
-            </div>
-          );
-        })}
-        {authors.length > 0 && (
-          <div className="panel-bd row" style={{ gap: 8, flexWrap: "wrap", borderTop: "1px solid var(--line, #ddd)" }}>
-            <span className="faint">作者の計算書</span>
-            {authors.map(([id, name]) => (
-              <button key={id} className={`btn btn-sm${author?.partyId === id ? " primary" : ""}`} onClick={() => setAuthor(author?.partyId === id ? null : { partyId: id, partyName: name })}>{name} の未計算の行</button>
-            ))}
+            )}
           </div>
         )}
       </div>
-      {author && <AuthorUnbilled partyId={author.partyId} tick={tick} onCompose={onCompose} />}
+      {authors.map(([id]) => <AuthorUnbilled key={id} partyId={id} tick={tick} onCompose={onCompose} onChanged={() => setTick((t) => t + 1)} />)}
     </div>
   );
 }
 
 /** 作者の未計算の行（全作品）。選んで 1 枚の計算書に。 */
-export function AuthorUnbilled({ partyId, tick = 0, onCompose }: {
+export function AuthorUnbilled({ partyId, tick = 0, onCompose, onChanged }: {
   partyId: number; tick?: number;
   onCompose?: (conditionIds: number[], eventIds: number[], templateKey: string) => void;
+  /** 行を取り消したあと（上の表を引き直す）。 */
+  onChanged?: () => void;
 }) {
   const [data, setData] = useState<{ partyName: string; rows: Unbilled[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -319,6 +435,14 @@ export function AuthorUnbilled({ partyId, tick = 0, onCompose }: {
       .then((r) => { setData(r); setPicked(r.rows.map((x) => x.eventId)); })
       .catch((e: ApiError) => setError(e.message));
   }, [partyId, tick]);
+  async function cancel(r: Unbilled) {
+    const reason = window.prompt("この明細を取り消す理由", "入れ間違い");
+    if (!reason) return;
+    try {
+      await api.post(`/conditions/${r.conditionId}/events/${r.eventId}/void`, { reason });
+      onChanged?.();
+    } catch (e) { setError((e as ApiError).message); }
+  }
   if (error) return <div className="alert">{error}</div>;
   if (!data) return <div className="panel"><div className="panel-bd faint">読み込み中…</div></div>;
   const chosen = data.rows.filter((r) => picked.includes(r.eventId));
@@ -326,14 +450,14 @@ export function AuthorUnbilled({ partyId, tick = 0, onCompose }: {
   return (
     <div className="panel">
       <div className="panel-hd">
-        <h2>{data.partyName} の未計算の行</h2>
-        <span className="faint">全作品の、まだ計算書に載っていない実績。選んで 1 枚の計算書にします（消費税・源泉・まとめ方は計算書で）</span>
+        <h2>{data.partyName} 宛ての明細（未計算）</h2>
+        <span className="faint">足した明細が溜まります（ほかの作品の分も）。選んで 1 枚の計算書にします（消費税・源泉は計算書で）</span>
       </div>
       <div className="tablewrap">
         <table className="table">
           <thead><tr><th><input type="checkbox" aria-label="すべて選ぶ" checked={picked.length === data.rows.length && data.rows.length > 0}
                                  onChange={(e) => setPicked(e.target.checked ? data.rows.map((r) => r.eventId) : [])} /></th>
-            <th>作品</th><th>取引モデル・相手先</th><th>いつの分</th><th>版・地域</th><th className="num">受領額・数量</th><th className="num">許諾料</th><th>支払期日</th></tr></thead>
+            <th>作品</th><th>取引モデル・OUT先</th><th>名目・いつの分</th><th>版・地域</th><th className="num">受領額・数量</th><th className="num">許諾料</th><th>支払期日</th><th /></tr></thead>
           <tbody>
             {data.rows.map((r) => (
               <tr key={r.eventId}>
@@ -341,14 +465,15 @@ export function AuthorUnbilled({ partyId, tick = 0, onCompose }: {
                            onChange={(e) => setPicked((p) => e.target.checked ? [...p, r.eventId] : p.filter((x) => x !== r.eventId))} /></td>
                 <td>{r.workTitle ?? "—"}</td>
                 <td>{r.usageLabel}{r.outPartyName ? `・${r.outPartyName}` : ""}</td>
-                <td>{r.period ?? r.occurredOn}</td>
+                <td><FeeTag kind={r.feeKind} /> {r.period ?? r.occurredOn}</td>
                 <td>{versionText(r)}</td>
                 <td className="num">{r.grossAmount !== null ? yen(r.grossAmount) : `${qty(r.quantity)}${r.sampleQuantity ? `（非加算 ${qty(r.sampleQuantity)}）` : ""}`}</td>
                 <td className="num">{yen(r.amount)}</td>
                 <td>{r.payDueOn ?? <span className="faint">—</span>}</td>
+                <td><button className="linky" onClick={() => void cancel(r)}>取り消す</button></td>
               </tr>
             ))}
-            {!data.rows.length && <tr><td colSpan={8} className="faint">未計算の行はありません</td></tr>}
+            {!data.rows.length && <tr><td colSpan={9} className="faint">未計算の明細はありません（上で足すとここに溜まります）</td></tr>}
           </tbody>
         </table>
       </div>

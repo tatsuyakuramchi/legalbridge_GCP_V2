@@ -123,6 +123,8 @@ export interface GridRow {
   settlement: ConditionSettlement;
   /** 作品。許諾条件を足すときの軸（作品 × 受注者）。 */
   workId: number | null;
+  /** 利用区分。ボードゲームの許諾料の計算書は作品のページで作る（画面が入口を振り分ける）。 */
+  usageType?: string | null;
   /** 作品の題名。作品別の一覧の束の見出し。 */
   workTitle?: string | null;
   /** 発注数量と単位（単価 × 数量の条件）。 */

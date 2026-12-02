@@ -463,6 +463,18 @@ export function bundleLinesFrom(source: Data): BundleLine[] {
 }
 
 /**
+ * 但し書きの頭に出す名目（240。純粋関数）。名目の無い実績は空（これまでどおり「対象期間 …」）。
+ *   ロイヤリティ … 「ロイヤリティ（2026年7〜9月分）」（期間が無ければ「ロイヤリティ」）
+ *   アドバンス   … 期間名そのまま（「初回アドバンス」）。「アドバンス」を含まない名前なら「アドバンス（名前）」
+ */
+export function feeHeadOf(feeKind: string | null | undefined, period: string | null | undefined): string {
+  const p = String(period ?? "").trim();
+  if (feeKind === "royalty") return p ? `ロイヤリティ（${p.replace(/分$/, "")}分）` : "ロイヤリティ";
+  if (feeKind === "advance") return !p ? "アドバンス" : p.includes("アドバンス") ? p : `アドバンス（${p}）`;
+  return "";
+}
+
+/**
  * 利用形態の付いた実績を、本文の行にする。
  *
  * 紙に出るのは「何を・どう使って・いくらの基礎に・何%を掛けたか」。
@@ -482,6 +494,7 @@ export function usageBundleLines(
     period?: string | null; occurredOn?: string | null;
     quantity?: number | null; sampleQuantity?: number | null;
     usageType?: string | null;
+    feeKind?: string | null;
   }>
 ): BundleLine[] {
   return events.map((e) => ({
@@ -495,7 +508,7 @@ export function usageBundleLines(
     salesJpy: e.basis,
     ratePct: Number(e.ratePct ?? 0),
     paymentJpy: Number(e.amount ?? 0),
-    basisNote: [e.basisNote, e.outScopes, e.period ? `対象期間 ${e.period}` : ""]
+    basisNote: [feeHeadOf(e.feeKind, e.period), e.basisNote, e.outScopes, !feeHeadOf(e.feeKind, e.period) && e.period ? `対象期間 ${e.period}` : ""]
       .map((x) => String(x ?? "").trim()).filter(Boolean).join("・"),
     payerName: e.outPartyName ?? "",
     intakeCurrency: e.outCurrency ?? "",

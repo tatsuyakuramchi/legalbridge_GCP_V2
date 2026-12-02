@@ -15,6 +15,7 @@ import { WorkRounds } from "./RoundsOverview.js";
 import { WorkLedger } from "./WorkLedger.js";
 import { WorkRightsFlow } from "./WorkRightsFlow.js";
 import { RoyaltyMap } from "./RoyaltyMap.js";
+import { wantsWorkRoyalty } from "./route.js";
 import { WorkRightsMatrix } from "./WorkRightsMatrix.js";
 import { RightsMatrixOverview } from "./RightsMatrixOverview.js";
 import { WorkMatrixEditor } from "./WorkMatrixEditor.js";
@@ -188,7 +189,8 @@ export function WorksWorkspace(
   const [selected, setSelected] = useState<number | undefined>(initialId);
   useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   // 「利用許諾計算」タブは閉じた（A-074）。報告・計算書は支払文書の「作家の報告と計算書」へ。
-  const [pane, setPane] = useState<"work" | "royaltyMap" | "rights" | "matrix" | "paydocs" | "ledger">("work");
+  // ほかの画面の「計算書を作る」から来たとき（#/works/<id>?tab=royalty）は「許諾料の計算書」を開く。
+  const [pane, setPane] = useState<"work" | "royaltyMap" | "rights" | "matrix" | "paydocs" | "ledger">(() => wantsWorkRoyalty() ? "royaltyMap" : "work");
   /** 支払文書のタブの見せ方：進み順（支払文書の表）か、条件ごと（回号・根拠の契約書・計算書）。 */
   const [payView, setPayView] = useState<"progress" | "conditions">("progress");
   /** 作品ごとの支払文書の数（一覧の札）。条件の付いた作品だけ聞く。 */
@@ -844,7 +846,7 @@ export function WorksWorkspace(
             <div className="tabs" role="tablist" aria-label="作品の見出し">
               <button role="tab" aria-selected={pane === "work"} onClick={() => setPane("work")}>作品</button>
               {/* 作者（IN）・作品の系譜・許諾先（OUT）とその対応、直近のお金（docs/navigation.md §5）。 */}
-              <button role="tab" aria-selected={pane === "royaltyMap"} onClick={() => setPane("royaltyMap")}>実績マップ</button>
+              <button role="tab" aria-selected={pane === "royaltyMap"} onClick={() => setPane("royaltyMap")}>許諾料の計算書</button>
               <button role="tab" aria-selected={pane === "rights"} onClick={() => setPane("rights")}>権利とお金の流れ</button>
               {/* 許諾地域 × 許諾言語。どこを誰に出したか・空き・独占のぶつかりを表で。 */}
               <button role="tab" aria-selected={pane === "matrix"} onClick={() => setPane("matrix")}>地域×言語</button>
@@ -866,7 +868,7 @@ export function WorksWorkspace(
           {work && pane === "rights" && (
             <WorkRightsFlow workId={work.id} onOpenCondition={onOpenCondition} onOpenWork={(id) => setSelected(id)}
                             onOpenCheck={onOpenCheck}
-                            onCompose={(ids, templateKey) => onCompose?.(ids, [], null, templateKey)}
+                            onOpenRoyalty={() => setPane("royaltyMap")}
                             onChanged={() => { void reloadWork(); void reloadTree(); }} />
           )}
           {work && pane === "matrix" && (

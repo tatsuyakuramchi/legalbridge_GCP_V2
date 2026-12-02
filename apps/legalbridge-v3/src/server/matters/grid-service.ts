@@ -129,7 +129,7 @@ const doc = (row: Record<string, any>, prefix: string): GridDocument | null => {
  */
 export const GRID_COLUMNS = `c.id, c.condition_no, c.name, c.kind, c.status, c.currency,
                 c.pricing_model, c.flat_amount, c.unit_amount, c.rate_ppm, c.term_end,
-                c.work_id, c.agreement_id, c.direction, c.deliverable_ownership, c.quantity, c.unit_label,
+                c.work_id, c.usage_type, c.agreement_id, c.direction, c.deliverable_ownership, c.quantity, c.unit_label,
                 ctr.id AS contract_id, ctr.agreement_no AS contract_no, ctr.title AS contract_title,
                 ctr.kind AS contract_kind, ctr.status AS contract_status, ctr.on_standalone AS contract_on_standalone,
                 ctr.individual_id, ctr.individual_no, ctr.individual_title,
@@ -262,6 +262,7 @@ export const gridRowOf = (row: Record<string, any>): GridRow => ({
   status: String(row.status),
   settlement: settlementOf(row),
   workId: int(row.work_id),
+  usageType: str(row.usage_type),
   workTitle: str(row.work_title),
   quantity: row.quantity === null || row.quantity === undefined ? null : Number(row.quantity),
   unitLabel: str(row.unit_label),

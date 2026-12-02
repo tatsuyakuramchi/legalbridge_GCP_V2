@@ -3938,6 +3938,7 @@ export function createRoutes(database: Transactable) {
       unitAmount: z.coerce.number().int().min(0).nullable().optional(),
       grossAmount: z.coerce.number().int().min(0).nullable().optional(),
       payDueOn: z.string().date().nullable().optional(),
+      feeKind: z.enum(["royalty", "advance"]).nullable().optional(),
       taxIncluded: z.boolean().nullable().optional(),
       note: z.string().trim().max(1000).nullable().optional()
     }).parse(req.body ?? {});

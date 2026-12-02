@@ -1,4 +1,5 @@
 import { ledgerStage, OrderLedgerTag } from "./OrderLedgerTag.js";
+import { isGameUsage, openWorkRoyalty } from "./route.js";
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { api, ApiError } from "./api.js";
 import { SettlementTag, StatusTag } from "./labels.js";
@@ -591,6 +592,9 @@ export function WorkLedger(
           ? onCompose && unbilledEventIds(r).length > 0
             && next("計算書を作る", () => onCompose([r.conditionId], unbilledEventIds(r), matterId, "royalty_statement"),
                     "一括の利用料。まだ計算書に載っていない実績で計算書を作る（実績の金額をそのまま払う）")
+          // ボードゲームの許諾料（自社販売・他社販売・再許諾）は、作品のページの「許諾料の計算書」で作る（入口は 1 つ）。
+          : r.direction !== "out" && isGameUsage(r.usageType) && r.workId
+          ? next("計算書を作る", () => openWorkRoyalty(r.workId!), "作品のページの「許諾料の計算書」を開いて、明細を足して計算書を作る")
           : r.direction !== "out" && r.terms && r.terms.phase !== "draft" && partyId !== null && flow.royalty
           && next("計算書を作る", () => flow.royalty!({ partyId, workId: r.workId }),
                   "作品 › 利用許諾計算の台帳（作家 × 作品）を開いて、回ごとに計算書を作る")}
