@@ -316,6 +316,69 @@ export class OrdersService {
   }
 
   /**
+   * 文書管理のための、過去文書との紐づけ（2026-12-02）。
+   *   predecessors … この文書が引き継いでいる過去の文書（この文書の台帳、または条件が載っている台帳が引用しているもとの発注書）
+   *   successors   … この文書を引き継いだ台帳と、その台帳・条件から出ている文書（この文書が「もとの発注書」のとき）
+   * もとの発注書がシステムに無ければ documentId は null（番号だけの引用）。
+   */
+  async legacyLinks(documentId: number): Promise<{
+    predecessors: Array<{ documentId: number | null; documentNo: string; issuedOn: string | null; order: { id: number; orderNo: string } }>;
+    successors: Array<{ order: { id: number; orderNo: string; title: string };
+                        documents: Array<{ id: number; documentNo: string | null; title: string | null; templateLabel: string | null; status: string }> }>;
+  }> {
+    const pre = await this.database.query(
+      `SELECT DISTINCT o.id AS order_id, o.order_no, o.supersedes_document_id,
+              COALESCE(o.supersedes_document_no, pd.document_no) AS legacy_no,
+              COALESCE(o.supersedes_issued_on::text, (pd.issued_at AT TIME ZONE 'Asia/Tokyo')::date::text) AS issued_on
+         FROM orders o
+         LEFT JOIN documents pd ON pd.id = o.supersedes_document_id
+        WHERE o.state <> 'void' AND COALESCE(o.supersedes_document_no, pd.document_no) IS NOT NULL
+          AND COALESCE(o.supersedes_document_id, 0) <> $1
+          AND (o.id = (SELECT d.order_id FROM documents d WHERE d.id = $1)
+               OR EXISTS (SELECT 1 FROM document_conditions dc
+                            JOIN conditions x ON x.id = dc.condition_id
+                            JOIN conditions y ON COALESCE(y.series_id, y.id) = COALESCE(x.series_id, x.id)
+                            JOIN order_lines ol ON ol.condition_id = y.id
+                           WHERE dc.document_id = $1 AND ol.order_id = o.id))
+        ORDER BY o.id`, [documentId]);
+    const suc = await this.database.query(
+      `SELECT o.id AS order_id, o.order_no, o.title
+         FROM orders o
+        WHERE o.state <> 'void'
+          AND (o.supersedes_document_id = $1
+               OR (o.supersedes_document_id IS NULL
+                   AND o.supersedes_document_no = (SELECT d.document_no FROM documents d WHERE d.id = $1)))
+        ORDER BY o.id`, [documentId]);
+    const successors = [];
+    for (const o of suc.rows as Row[]) {
+      const docs = await this.database.query(
+        `SELECT d.id, d.document_no, d.status, v.title, v.template_label
+           FROM documents d
+           LEFT JOIN v_document_display v ON v.document_id = d.id
+          WHERE d.status IN ('issued', 'draft', 'superseded') AND d.id <> $2
+            AND (d.order_id = $1
+                 OR EXISTS (SELECT 1 FROM document_conditions dc
+                              JOIN conditions x ON x.id = dc.condition_id
+                              JOIN conditions y ON COALESCE(y.series_id, y.id) = COALESCE(x.series_id, x.id)
+                              JOIN order_lines ol ON ol.condition_id = y.id
+                             WHERE dc.document_id = d.id AND ol.order_id = $1))
+          ORDER BY d.id LIMIT 100`, [Number(o.order_id), documentId]);
+      successors.push({
+        order: { id: Number(o.order_id), orderNo: String(o.order_no ?? ""), title: String(o.title ?? "") },
+        documents: (docs.rows as Row[]).map((d) => ({ id: Number(d.id), documentNo: str(d.document_no), title: str(d.title),
+          templateLabel: str(d.template_label), status: String(d.status ?? "") }))
+      });
+    }
+    return {
+      predecessors: (pre.rows as Row[]).map((x) => ({
+        documentId: x.supersedes_document_id == null ? null : Number(x.supersedes_document_id),
+        documentNo: String(x.legacy_no ?? ""), issuedOn: str(x.issued_on),
+        order: { id: Number(x.order_id), orderNo: String(x.order_no ?? "") } })),
+      successors
+    };
+  }
+
+  /**
    * 過去の発注を整理して取り込むときに、既存の発注書から探す（番号・件名・相手先）。
    * システムで作った発注書（国内・海外）と、取り込んで登録した発注書（ひな形なし・文書の種類が「発注書」）。無効は出さない。
    * 選んだ発注書は「結び付いている条件明細を表に出す」ためと「番号を引用する」ためだけに使う（中身は読まない）。
