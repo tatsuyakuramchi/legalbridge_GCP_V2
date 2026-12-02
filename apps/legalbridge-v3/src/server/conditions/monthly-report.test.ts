@@ -42,3 +42,20 @@ test("条件明細と Excel の設定値の食い違いは警告（Excel の値�
 test("xlsx でないものは読まない", () => {
   assert.throws(() => parseMonthlyReport(Buffer.from("not a workbook")), /xlsx ではありません/);
 });
+
+test("業務実績明細のある様式：業務区分ごとに集計する。案件別の表の説明だけの行は実績にしない。経費は別シートから読む", () => {
+  const r = parseMonthlyReport(readFileSync(new URL("./fixtures/monthly_report_entries.xlsx", import.meta.url)));
+  assert.deepEqual([r.targetMonth, r.submittedOn, r.actualHours, r.overtimeHours, r.baseHours, r.baseFee, r.unitRate],
+    ["2026-11", "2026-12-02", 70, 6, 64, 200000, 3125]);
+  assert.deepEqual([r.extraFee, r.expenseTotal, r.billTotal], [18750, 712, 219462]);
+  assert.equal(r.entries.length, 4);
+  // 「（5）その他関連業務」と「その他関連業務」は同じ区分に寄せる。
+  assert.deepEqual(r.byCategory, [
+    { category: "その他関連業務", hours: 46, count: 2 },
+    { category: "人事制度の企画・設計", hours: 16, count: 1 },
+    { category: "組織設計・業務改善支援", hours: 8, count: 1 }]);
+  assert.deepEqual(r.matters, [], "時間の入っていない案件の行は実績ではない");
+  assert.deepEqual(r.expenses.map((e) => [e.date, e.category, e.amount]), [["2026-11-04", "交通費", 356], ["2026-11-12", "交通費", 356]]);
+  assert.equal(matterLinesText(r), "その他関連業務 46 h（2 件）\n人事制度の企画・設計 16 h（1 件）\n組織設計・業務改善支援 8 h（1 件）");
+  assert.deepEqual(reportWarnings(r, { hoursIncluded: 64, flatAmount: 200000, overageUnitAmount: 3125, timeSettlement: true }), []);
+});

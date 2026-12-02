@@ -52,7 +52,9 @@ function sharedStrings(xml: string | undefined): string[] {
   if (!xml) return [];
   const out: string[] = [];
   for (const si of xml.matchAll(/<si>([\s\S]*?)<\/si>/g)) {
-    out.push([...si[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((m) => unescape(m[1])).join(""));
+    // ふりがな（<rPh>）は本文ではない。入れると「社内で打合せ等シャナイウチアワトウ」のように読みが付く。
+    const body = si[1].replace(/<rPh[\s\S]*?<\/rPh>/g, "");
+    out.push([...body.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((m) => unescape(m[1])).join(""));
   }
   return out;
 }

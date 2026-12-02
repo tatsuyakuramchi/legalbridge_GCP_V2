@@ -5,7 +5,7 @@ import { useReadOnly } from "./read-only.js";
 import { PaidOnDialog } from "./PaidOnDialog.js";
 import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { ClosingRun } from "./ClosingRun.js";
-import { EventEntryForm } from "./EventEntryForm.js";
+import { EventEntryForm, type ReportImport } from "./EventEntryForm.js";
 import type { DealAction, DealRow, DealsList, DealsView } from "../server/deals/service.js";
 
 /**
@@ -103,6 +103,56 @@ export function DealsWorkspace(
   useEffect(() => { void load(); }, [load]);
 
   const rowKey = (r: DealRow) => r.scheduleId ? `s${r.scheduleId}` : r.eventId ? `e${r.eventId}` : `c${r.conditionId}`;
+
+  /** 月次業務報告書（Excel）から集計した結果（どの回のものか）。実績を立てる前に確かめる。 */
+  const [reported, setReported] = useState<{ row: DealRow; got: ReportImport; fileName: string; expensesDone?: string } | null>(null);
+  async function readReport(r: DealRow, file: File) {
+    if (readOnly || !r.scheduleId) return;
+    setBusy(rowKey(r)); setError(null); setNotice(null);
+    try {
+      const got = await api.postRaw<ReportImport>(`/conditions/${r.conditionId}/report-import?scheduleId=${r.scheduleId}`, file,
+        file.type || "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+      setReported({ row: r, got, fileName: file.name });
+    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
+    finally { setBusy(null); }
+  }
+  /** 集計した内容で実績を立てる（額は条件明細で計算したもの。実績時間・報告書の受領日・業務区分ごとの集計を残す）。 */
+  async function recordReported() {
+    if (!reported) return;
+    const { row: r, got } = reported;
+    setBusy(rowKey(r)); setError(null);
+    try {
+      const amount = got.settlement?.amount ?? r.plannedAmount;
+      await api.post(`/conditions/${r.conditionId}/schedules/${r.scheduleId}/record`, {
+        occurredOn: r.closingOn ?? data?.today ?? null, amount, note: got.matterLines || null,
+        ...(got.report.actualHours !== null ? { hours: got.report.actualHours, eventType: "service_period" } : {}),
+        ...(got.report.submittedOn ? { reportReceivedOn: got.report.submittedOn } : {}),
+        ...(amount !== r.plannedAmount ? { varianceNote: `月次業務報告書（${got.report.targetMonth ?? ""}）の実績時間 ${got.report.actualHours ?? "—"} h による精算` } : {})
+      });
+      setNotice(`${r.conditionName} ${r.roundLabel}：報告書の集計で実績を立てました`);
+      setReported(null);
+      await load();
+    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
+    finally { setBusy(null); }
+  }
+  /** 経費明細を、実費の条件と実績として登録する。 */
+  async function recordReportedExpenses() {
+    if (!reported?.got.report.expenses.length) return;
+    const { row: r, got } = reported;
+    setBusy(rowKey(r)); setError(null);
+    try {
+      let n = 0;
+      for (const e of got.report.expenses) {
+        await api.post(`/conditions/${r.conditionId}/extras`, {
+          kind: "expense", name: [e.category, e.description].filter(Boolean).join(" "), amount: e.amount,
+          occurredOn: e.date ?? r.closingOn ?? data?.today ?? null,
+          note: got.report.targetMonth ? `${got.report.targetMonth} 月次業務報告書より` : null });
+        n += 1;
+      }
+      setReported((x) => (x ? { ...x, expensesDone: `実費 ${n} 件を登録しました` } : x));
+    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
+    finally { setBusy(null); }
+  }
 
   async function act(r: DealRow, action: DealAction) {
     if (readOnly) return;
@@ -237,6 +287,62 @@ export function DealsWorkspace(
                     onRan={() => void load()} onDone={() => { setRunning(false); setSelected(new Set()); }}
                     onCancel={() => setRunning(false)} />
       )}
+      {reported && (() => {
+        const { row: r, got } = reported; const rep = got.report; const st = got.settlement;
+        const yen = (n: number | null | undefined) => (n === null || n === undefined ? "—" : `¥${Math.round(n).toLocaleString("ja-JP")}`);
+        const expenseSum = rep.expenses.reduce((a, e) => a + e.amount, 0);
+        return (
+          <div className="panel">
+            <div className="panel-hd"><h2>報告書から集計：{r.conditionName}　{r.roundLabel}</h2>
+              <span className="faint">{reported.fileName}（まだ何も保存していません）</span>
+              <span style={{ flex: 1 }} />
+              <button className="btn btn-sm" onClick={() => setReported(null)}>閉じる</button></div>
+            <div className="panel-bd stack" style={{ gap: 10 }}>
+              {got.warnings.length > 0 && <div className="alert">{got.warnings.map((w) => <div key={w}>{w}</div>)}</div>}
+              <div className="row" style={{ gap: 24, flexWrap: "wrap", alignItems: "start" }}>
+                <table style={{ width: "auto" }}><tbody>
+                  <tr><td className="faint">対象月</td><td>{rep.targetMonth ?? "—"}</td></tr>
+                  <tr><td className="faint">提出日</td><td>{rep.submittedOn ?? "—"}</td></tr>
+                  <tr><td className="faint">実績時間</td><td><b>{rep.actualHours ?? "—"} h</b>{rep.baseHours != null ? `（基本枠 ${rep.baseHours} h）` : ""}</td></tr>
+                  <tr><td className="faint">超過時間</td><td>{rep.overtimeHours ?? 0} h</td></tr>
+                  <tr><td className="faint">Excel の請求総額</td><td>{yen(rep.billTotal)}{rep.baseFee != null ? `（基本報酬 ${yen(rep.baseFee)}・追加報酬 ${yen(rep.extraFee ?? 0)}・経費 ${yen(rep.expenseTotal ?? expenseSum)}）` : ""}</td></tr>
+                </tbody></table>
+                {(rep.byCategory ?? []).length > 0 && (
+                  <table style={{ width: "auto" }}>
+                    <thead><tr><th>業務区分</th><th className="num">稼働時間</th><th className="num">件数</th></tr></thead>
+                    <tbody>
+                      {(rep.byCategory ?? []).map((c) => <tr key={c.category}><td>{c.category}</td><td className="num">{c.hours} h</td><td className="num">{c.count}</td></tr>)}
+                      <tr><td><b>合計</b></td><td className="num"><b>{(rep.byCategory ?? []).reduce((a, c) => a + c.hours, 0)} h</b></td>
+                        <td className="num">{(rep.byCategory ?? []).reduce((a, c) => a + c.count, 0)}</td></tr>
+                    </tbody>
+                  </table>
+                )}
+                {rep.expenses.length > 0 && (
+                  <table style={{ width: "auto" }}>
+                    <thead><tr><th>経費</th><th>日付</th><th className="num">金額</th></tr></thead>
+                    <tbody>
+                      {rep.expenses.map((e, i) => <tr key={i}><td>{[e.category, e.description].filter(Boolean).join(" ")}</td><td>{e.date ?? ""}</td><td className="num">{yen(e.amount)}</td></tr>)}
+                      <tr><td><b>合計</b></td><td /><td className="num"><b>{yen(expenseSum)}</b></td></tr>
+                    </tbody>
+                  </table>
+                )}
+              </div>
+              <div className="row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                <span>この回に立てる実績：<b>{yen(st?.amount ?? r.plannedAmount)}</b>
+                  <span className="faint">　{st?.timeSettlement
+                    ? `基本 ${yen(st.planned)}${st.overageAmount ? ` ＋ 超過 ${st.overageHours} h ${yen(st.overageAmount)}` : ""}${st.shortfallAmount ? ` − 控除 ${st.shortfallHours} h ${yen(st.shortfallAmount)}` : ""}（条件明細で計算）`
+                    : "予定の額（時間精算の条件ではないので、実績時間は記録だけ）"}</span></span>
+                <span style={{ flex: 1 }} />
+                {rep.expenses.length > 0 && (reported.expensesDone
+                  ? <span className="faint">{reported.expensesDone}</span>
+                  : <button className="btn btn-sm" disabled={readOnly || busy !== null} onClick={() => void recordReportedExpenses()}>経費 {rep.expenses.length} 件（{yen(expenseSum)}）を実費に登録</button>)}
+                <button className="btn primary" disabled={readOnly || busy !== null} onClick={() => void recordReported()}>この内容で実績を立てる</button>
+              </div>
+              <span className="faint">実績には、実績時間・報告書の受領日（提出日）・業務区分ごとの集計（メモ）を残します。役務提供完了通知書の「業務内容」にそのまま出ます。</span>
+            </div>
+          </div>
+        );
+      })()}
       {recording && (
         <EventEntryForm key={`${recording.conditionId}-${recording.scheduleId ?? 0}`}
                         conditionId={recording.conditionId} scheduleId={recording.scheduleId} matterId={recording.matter?.id ?? null}
@@ -361,6 +467,15 @@ export function DealsWorkspace(
                     </td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       <ActionButton row={r} busy={busy === key} readOnly={readOnly} onAct={(a) => void act(r, a)} />
+                      {/* 業務委託の回：月次業務報告書（Excel）から実績時間・業務区分・経費を集計して実績を立てる。 */}
+                      {r.direction === "in" && r.kind === "service" && r.scheduleId && !r.skipped && !readOnly
+                        && (r.action === "record_planned" || r.action === "record") && (
+                        <label className="btn btn-sm" style={{ marginLeft: 6, cursor: "pointer" }} title="月次業務報告書兼フィー精算書（Excel）を読んで、実績時間・業務区分ごとの時間・経費を集計します。保存は確かめてから">
+                          報告書（Excel）から集計
+                          <input type="file" accept=".xlsx,.xlsm" style={{ display: "none" }}
+                                 onChange={(e) => { const file = e.target.files?.[0]; if (file) void readReport(r, file); e.target.value = ""; }} />
+                        </label>
+                      )}
                       {onComposeDocument && r.action === "issue" && r.eventId !== null && !readOnly && (
                         <label className="row faint" style={{ gap: 4, fontSize: 12, marginTop: 4 }}
                                title="同じ相手先の実績をまとめて 1 通の検収書・役務提供完了通知書にする">
