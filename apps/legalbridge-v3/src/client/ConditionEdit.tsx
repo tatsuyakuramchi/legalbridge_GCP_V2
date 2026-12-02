@@ -16,7 +16,7 @@ import { DIGITAL_CYCLES, DIGITAL_CYCLE_DEFAULTS, PAY_DAYS, digitalPaymentTerms, 
 import { PAYMENT_TERMS_PRESETS_EN, PAYMENT_TERMS_PRESETS_JA } from "../server/conditions/payment-terms.js";
 import { minorUnitHint, SETTLEMENT_CYCLE_OPTIONS, SETTLEMENT_MODE_OPTIONS } from "./ConditionCreateForm.js";
 import { SETTLEMENT_GRACE_DAYS_DEFAULT } from "../server/conditions/settlement-mode.js";
-import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, isSublicensingUsage } from "../server/core/condition-usage.js";
+import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, isSublicensingUsage, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
 import { conditionNameFor } from "../server/conditions/naming.js";
 
 /**
@@ -930,21 +930,28 @@ export function ConditionEdit(
               <small className="faint">条件名・利用形態は同じまま。条件書の算定式と、実績を入れるときの初期の形がこれになります（実績ごとに変えることもできます）</small>
             </label>
           )}
-          {kindNow === "license" && detail.direction === "in" && (v.usageType === "sublicense" || v.usageType === "oem") && (
+          {kindNow === "license" && detail.direction === "in" && takesTargetParty(v.usageType) && (() => {
+            const pubUsage = v.usageType === "pub_print" || v.usageType === "pub_digital";
+            return (
             <label className="field">
-              <span>対象の許諾先</span>
+              <span>{targetPartyLabel(v.usageType)}</span>
               <SearchSelect value={v.targetPartyId} search={searchParties}
-                            placeholder="空なら一律（その作品の許諾先すべてに効く）"
-                            emptyLabel="（一律：対象の許諾先を外す）"
+                            placeholder={pubUsage ? "空なら一律（どの版元の分にも効く）" : "空なら一律（その作品の許諾先すべてに効く）"}
+                            emptyLabel={pubUsage ? "（一律：版元を外す）" : "（一律：対象の許諾先を外す）"}
                             valueLabel={detail.targetParty?.name ?? null}
                             onChange={(id) => set("targetPartyId", id)} />
               <small className="faint">
-                {v.targetPartyId
+                {pubUsage
+                  ? (v.targetPartyId
+                    ? "版元専用：この版元から入る分だけがこの料率。計算書の作品欄に「（版元 版）」と出る。条件名は変わらないので、名前にも版元を入れるなら「名前・相手先・作品」で直す"
+                    : "一律：どの版元の分にも効く。新紀元社・KADOKAWA・SB クリエイティブなど、版元ごとに料率が違うときだけ選ぶ")
+                  : v.targetPartyId
                   ? "許諾先専用：この許諾先の報告だけがこの料率。一律の条件からはこの許諾先が外れる"
                   : "一律：この作品の許諾先すべてに効く。特定の許諾先だけ料率が違う契約のときだけ選ぶ"}
               </small>
             </label>
-          )}
+            );
+          })()}
           {isSublicensingUsage(v.usageType) && (
             <label className={`field${(v.sublicenseKind ?? "") !== (detail.sublicenseKind ?? "") ? " edited" : ""}`}>
               <span>再許諾の種類</span>
@@ -954,7 +961,7 @@ export function ConditionEdit(
               </select>
               <small className="faint">
                 {SUBLICENSE_KINDS.find((k) => k.value === v.sublicenseKind)?.hint
-                  ?? "翻訳版＝翻訳して出版・配信させる。その他＝翻訳を伴わない（子会社の版元・配信事業者など）。条件書の一覧に出る"}
+                  ?? "翻訳版＝翻訳して出版・配信させる。その他＝翻訳を伴わない（商品化・グッズなど）。条件書の一覧に出る"}
               </small>
             </label>
           )}

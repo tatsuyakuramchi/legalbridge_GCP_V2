@@ -71,7 +71,11 @@ const QUESTIONS: Record<string, string | ((label: string) => string)> = {
   paymentTerms: "支払条件はどうしますか？",
   ratePct: "料率は何 % ですか？",
   exclusivity: "独占ですか？",
-  targetPartyId: "特定の許諾先だけの条件ですか？",
+  targetPartyId: (label) => label.includes("版元") ? "特定の版元だけの条件ですか？"
+    : label.includes("再許諾先") ? "再許諾先は決まっていますか？" : "特定の許諾先だけの条件ですか？",
+  printTargetPartyId: "紙は、特定の版元だけの条件ですか？",
+  digitalTargetPartyId: "電子は、特定の版元だけの条件ですか？",
+  transTargetPartyId: "再許諾先は決まっていますか？",
   sublicensable: "第三者への再許諾はできますか？",
   settlementMode: "計算書・支払はどう進めますか？",
   settlementCycle: "どの周期ですか？",

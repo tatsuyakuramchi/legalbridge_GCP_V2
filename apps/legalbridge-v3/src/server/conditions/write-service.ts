@@ -44,6 +44,11 @@ export interface PublishingTerms {
    * 条件書V5 の第4条の電子の式と、一覧の電子の欄がここから決まる。
    */
   priceBasis?: "list" | "receipts" | null;
+  /**
+   * 版元（対象の許諾先）。国内の版元ごとに作者の料率が違うとき、その版元の分だけに効く条件にする。
+   * 空なら一律（どの版元の分にも効く）。名前が条件名に入る（作品名｜紙出版（版元））。
+   */
+  targetPartyId?: number | null;
 }
 /**
  * 翻訳版の再許諾（A-033）。乙が第三者に出させ、受領額から甲へ払う。
@@ -53,6 +58,8 @@ export interface PublishingTranslationTerms extends PublishingTerms {
   /** 再許諾ごとの別途合意。covered=不要（本条件書で許諾済み）/ required=要。 */
   consent?: "covered" | "required" | null;
   sublicensee?: string | null;
+  /** 再許諾先（取引先）。選べば対象の許諾先になり、名前が条件名に入る。 */
+  targetPartyId?: number | null;
   purpose?: string | null;
   /** 再許諾の種類（翻訳版／その他）。 */
   kind?: "translation" | "other" | null;
@@ -848,19 +855,22 @@ export class ConditionWriteService {
           // 同じ作品・相手先の生きた条件の利用形態。列が空の古い条件は媒体の範囲から読む。
           // 再許諾は相手・目的ごとに別の条件なので、名前が同じときだけ重複とみなす。
           const existing = await client.query(
-            `SELECT c.condition_no, c.usage_type, c.name,
+            `SELECT c.condition_no, c.usage_type, c.name, c.target_party_id,
                     (SELECT array_agg(coalesce(s.code, s.label)) FROM condition_scopes s
                       WHERE s.condition_id = c.id AND s.scope_type = 'media') AS media
                FROM conditions c
               WHERE c.work_id = $1 AND c.counterparty_id = $2 AND c.direction = 'in'
                 AND c.status IN ('active', 'scheduled')`,
             [input.workId, input.counterpartyId]);
-          for (const row of existing.rows as Array<{ condition_no: string | null; usage_type: string | null; name?: string | null; media: string[] | null }>) {
+          for (const row of existing.rows as Array<{ condition_no: string | null; usage_type: string | null; name?: string | null; target_party_id?: number | string | null; media: string[] | null }>) {
             const held: string | null = row.usage_type
               ?? (() => { const m = pubMediaOf((row.media ?? [])[0]); return m ? usageOfPubMedia(m) : null; })();
             const clash = held
               ? rows.find((r, i) => r.usageType === held
-                  && (held !== "sublicense" || String(row.name ?? "").trim() === inputs[i].name))
+                  && (held !== "sublicense" || String(row.name ?? "").trim() === inputs[i].name)
+                  // 出版・出版の再許諾は、版元／再許諾先（対象の許諾先）が違えば別の条件。
+                  && (held === "sublicense" || held === "oem"
+                      || Number(row.target_party_id ?? 0) === Number(r.targetPartyId ?? 0)))
               : undefined;
             if (clash) {
               throw new DomainError("CONFLICT",
@@ -895,6 +905,7 @@ export class ConditionWriteService {
       // 決済の型：紙は刷部数の確定ごと＝イベント式（open）。
       // 空のままだと推測（timingOf）で同じ出し方になるが、条件の点検に「決済の型が空」で残り続ける。
       rows.push({ usageType: "pub_print", ratePct: input.print.ratePct, exclusivity: input.print.exclusivity ?? null,
+                  targetPartyId: input.print.targetPartyId ?? null,
                   paymentTerms: String(input.print.paymentTerms ?? "").trim() || terms || PUB_PRINT_PAYMENT_TERMS,
                   settlementMode: "open" as const });
     }
@@ -913,6 +924,7 @@ export class ConditionWriteService {
       // 文だけ年 4 回で周期が年 1 回のままだと、紙面と計算書の回が食い違う。
       const cycleOfTerms = spec?.cycle ?? readDigitalCycle(digitalTerms)?.cycle ?? "year";
       rows.push({ usageType: "pub_digital", ratePct: input.digital.ratePct, exclusivity: input.digital.exclusivity ?? null,
+                  targetPartyId: input.digital.targetPartyId ?? null,
                   paymentTerms: digitalTerms, priceBasis: input.digital.priceBasis ?? null,
                   // 電子は集計期間ごと＝時限式（term_bound）。集計のしかたが無ければ支払条件の文、それも無ければ年 1 回。
                   settlementMode: "term_bound" as const, settlementCycle: settlementCycleOf(cycleOfTerms) });
@@ -928,6 +940,7 @@ export class ConditionWriteService {
       if (!terms) continue;
       rows.push({ usageType: usage, ratePct: terms.ratePct, exclusivity: terms.exclusivity ?? null,
                   sublicensee: terms.sublicensee ?? null, purpose: terms.purpose ?? null,
+                  targetPartyId: terms.targetPartyId ?? null,
                   sublicenseConsent: terms.consent ?? null, sublicenseKind: terms.kind ?? null });
     }
     const { print: _p, digital: _d, sublicense: _s,

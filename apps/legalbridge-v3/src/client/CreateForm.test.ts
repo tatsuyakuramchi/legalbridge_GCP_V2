@@ -13,3 +13,14 @@ test("登録フォームの質問：欄の名前ごとの聞き方。呼び名�
     { q: "自社の作品ですか、派生作品ですか？", sub: "種別" });
   assert.deepEqual(questionOf({ name: "printRate", label: "紙 料率（%）" }, {}), { q: "紙 料率（%）", sub: null });
 });
+
+test("対象の許諾先の質問：出版は版元、出版の再許諾は再許諾先で聞く", async () => {
+  const { takesTargetParty, targetPartyLabel } = await import("../server/core/condition-usage.js");
+  assert.deepEqual(["pub_print", "pub_digital", "pub_sub_print", "pub_sub_digital", "sublicense", "oem", "in_house", ""].map(takesTargetParty),
+                   [true, true, true, true, true, true, false, false]);
+  const q = (usage: string) => questionOf({ name: "targetPartyId", label: (v) => targetPartyLabel(v.usageType) }, { usageType: usage });
+  assert.equal(q("pub_print").q, "特定の版元だけの条件ですか？");
+  assert.equal(q("pub_print").sub, "版元（対象の許諾先）");
+  assert.equal(q("pub_sub_digital").q, "再許諾先は決まっていますか？");
+  assert.equal(q("sublicense").q, "特定の許諾先だけの条件ですか？");
+});
