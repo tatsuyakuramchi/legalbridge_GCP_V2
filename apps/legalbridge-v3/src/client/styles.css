@@ -1404,3 +1404,23 @@ tr.ledger-sec.band td{background:var(--accent)}
 .create-form .rq-row { grid-template-columns: 330px 1fr; }
 .create-form .rq-q small + small { margin-top: 3px; }
 @media (max-width: 900px) { .create-form .rq-row { grid-template-columns: 1fr; } }
+
+/* 条件明細の修正（ConditionEdit）：選んだ節だけを、左に欄の名前・右に入力の縦並びで出す。 */
+.cedit-pick { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 8px; }
+.cedit-pick .rq-row { border-bottom: 0; }
+.cedit-adv { margin: 8px 0 12px; border: 1px dashed var(--line-strong, #BEC7BB); border-radius: 8px; padding: 6px 10px; }
+.cedit-adv > summary { cursor: pointer; font-weight: 600; color: var(--muted, #5F6B75); }
+.cedit-adv > summary small { font-weight: 400; color: var(--faint, #818C94); }
+.cedit .form-grid { display: block; }
+.cedit .form-grid .form-section { margin-top: 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px 8px 0 0; background: var(--sunken, #f6f7f4); }
+.cedit .form-grid .form-section:first-child { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--line); }
+.cedit .form-grid > .field, .cedit .form-grid > label.field {
+  display: grid; grid-template-columns: 240px 1fr; column-gap: 14px; row-gap: 3px; align-items: start;
+  padding: 9px 12px; border: 1px solid var(--line); border-top: 0; background: #fff; }
+.cedit .form-grid > .field > span:first-child { grid-column: 1; grid-row: 1 / span 3; font-weight: 600; padding-top: 6px; }
+.cedit .form-grid > .field > :not(span:first-child) { grid-column: 2; min-width: 0; }
+.cedit .form-grid > .field > input:not([type="checkbox"]), .cedit .form-grid > .field > select, .cedit .form-grid > .field > textarea {
+  padding: 7px 10px; font-size: 14px; border-radius: 6px; max-width: 460px; }
+.cedit .form-grid > .field.wide > textarea { max-width: none; width: 100%; }
+.cedit .form-grid > .field.edited { box-shadow: inset 3px 0 0 var(--accent, #24466E); }
+@media (max-width: 900px) { .cedit .form-grid > .field { grid-template-columns: 1fr; } .cedit .form-grid > .field > span:first-child { grid-row: auto; } .cedit .form-grid > .field > :not(span:first-child) { grid-column: 1; } }
