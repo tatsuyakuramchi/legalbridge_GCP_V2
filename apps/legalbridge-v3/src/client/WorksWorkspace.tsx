@@ -1170,7 +1170,7 @@ export function WorksWorkspace(
               </summary>
               {creating === "part" && (
                 <div className="panel-bd">
-                  <CreateForm title="構成パートの追加" path={`/works/${work.id}/parts`}
+                  <CreateForm layout="questions" title="構成パートの追加" path={`/works/${work.id}/parts`}
                     initial={{ partType: "unspecified", royaltyBearing: "1" }}
                     fields={[
                       { name: "name", label: "パート名", required: true, placeholder: "本文 / 挿絵 / Original_Core_Logic など" },

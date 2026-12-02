@@ -99,6 +99,7 @@ export function OutConditionForm(
 
   return (
     <CreateForm
+      layout="questions"
       title="許諾先（OUT）の登録"
       path="/conditions"
       submitLabel="許諾先を登録"

@@ -60,16 +60,19 @@ export function ConditionEntryForm(
   return (
     <div className="stack" style={{ gap: 10 }}>
       <div className="panel">
-        <div className="panel-hd"><h2>条件明細を登録する</h2><span className="faint">まず取引の種類</span>
+        <div className="panel-hd"><h2>条件明細を登録する</h2><span className="faint">質問に上から答えていきます</span>
           <button className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={onCancel}>やめる</button></div>
-        <div className="panel-bd">
-          <div className="chips" role="radiogroup" aria-label="取引の種類">
-            {ENTRY_KINDS.map((k) => (
-              <button key={k.value} type="button" className="chip" role="radio" aria-checked={kind === k.value} aria-pressed={kind === k.value}
-                      title={k.hint} onClick={() => setKind(k.value)}>{k.label}</button>
-            ))}
+        <div className="rq-form">
+          <div className="rq-row">
+            <div className="rq-q"><span className="rq-n">1</span><span>どの取引の条件ですか？<small>選ぶと、その取引に要る質問だけが下に出ます</small></span></div>
+            <div className="rq-a" role="radiogroup" aria-label="取引の種類">
+              {ENTRY_KINDS.map((k) => (
+                <button key={k.value} type="button" className="chip" role="radio" aria-checked={kind === k.value} aria-pressed={kind === k.value}
+                        title={k.hint} onClick={() => setKind(k.value)}>{k.label}</button>
+              ))}
+              {kind && <><span className="rq-break" /><span className="faint">{ENTRY_KINDS.find((k) => k.value === kind)?.hint}</span></>}
+            </div>
           </div>
-          {kind && <div className="faint" style={{ marginTop: 6 }}>{ENTRY_KINDS.find((k) => k.value === kind)?.hint}</div>}
         </div>
       </div>
       {kind === "game_in" && (

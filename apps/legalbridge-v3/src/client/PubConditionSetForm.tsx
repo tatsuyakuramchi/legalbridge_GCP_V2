@@ -127,6 +127,7 @@ export function PubConditionSetForm(
 
   return (
     <CreateForm
+      layout="questions"
       title="出版の条件を登録（紙・電子・再許諾）"
       submitLabel="出版の条件を登録する"
       path="/conditions/publishing-set"
