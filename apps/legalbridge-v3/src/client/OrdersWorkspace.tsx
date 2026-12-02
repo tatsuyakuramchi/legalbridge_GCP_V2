@@ -275,6 +275,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
               ))}
             </div>
             {tab === "content" && <ContentTab order={order} locked={locked} busy={busy} setField={setField}
+              setFields={(fields) => run(() => api.post(`/orders/${id}/fields/batch`, { fields }))}
               onUpdate={(body) => run(() => api.patch(`/orders/${id}`, body), "保存しました")} />}
             {tab === "lines" && <LinesTab order={order} outlook={outlook} locked={locked} busy={busy}
               onSaveAll={async (fields, basis) => {
@@ -440,10 +441,41 @@ function fieldOf(order: OrderDetail, conditionId: number | null, key: string) {
 }
 
 interface StaffOption { id: number; name: string; department: string | null; email: string | null; status: string }
+/** 取引先情報に登録してある担当者（GET /parties/:id の contacts）。 */
+interface PartyContact { id: number; roles: string[]; name: string | null; email: string | null; phone: string | null; department: string | null }
+const CONTACT_ROLE: Record<string, string> = { primary: "主担当", signer: "署名者", billing: "請求先" };
+const contactName = (c: PartyContact) => [c.department, c.name].filter(Boolean).join("　") || c.email || `#${c.id}`;
 
-function ContentTab({ order, locked, busy, setField, onUpdate }: {
-  order: OrderDetail; locked: boolean; busy: boolean; setField: SetField; onUpdate: (body: Record<string, unknown>) => Promise<void>;
+function ContentTab({ order, locked, busy, setField, setFields, onUpdate }: {
+  order: OrderDetail; locked: boolean; busy: boolean; setField: SetField;
+  setFields: (fields: Array<Record<string, unknown>>) => Promise<void>;
+  onUpdate: (body: Record<string, unknown>) => Promise<void>;
 }) {
+  // 受注者の担当者・通知先は、取引先情報の担当者から探して入れられる（もとの文書作成フォームと同じ）。
+  const [contacts, setContacts] = useState<PartyContact[] | null>(null);
+  const counterpartyId = order.counterparty?.id ?? null;
+  useEffect(() => {
+    setContacts(null);
+    if (!counterpartyId) return;
+    let live = true;
+    api.get<{ contacts?: PartyContact[] }>(`/parties/${counterpartyId}`)
+      .then((r) => { if (live) setContacts(r.contacts ?? []); }).catch(() => { if (live) setContacts([]); });
+    return () => { live = false; };
+  }, [counterpartyId]);
+  const contactOptions = (contacts ?? []).map((c) => ({
+    value: String(c.id), label: contactName(c),
+    hint: [c.roles.map((r) => CONTACT_ROLE[r] ?? r).join("・"), c.email, c.phone].filter(Boolean).join("／")
+  }));
+  /** 選んだ担当者の氏名・メール・電話を、3 つの欄にまとめて入れる（無い値は空にする）。 */
+  const applyContact = (id: string) => {
+    const c = (contacts ?? []).find((x) => String(x.id) === id);
+    if (!c) return;
+    void setFields([
+      { conditionId: null, key: "VENDOR_CONTACT_NAME", state: "set", value: contactName(c) },
+      { conditionId: null, key: "VENDOR_EMAIL", state: "set", value: c.email ?? "" },
+      { conditionId: null, key: "VENDOR_CONTACT_PHONE", state: "set", value: c.phone ?? "" }
+    ]);
+  };
   const [title, setTitle] = useState(order.title);
   const [partyId, setPartyId] = useState(order.counterparty ? String(order.counterparty.id) : "");
   const [matterId, setMatterId] = useState(order.matter ? String(order.matter.id) : "");
@@ -465,7 +497,7 @@ function ContentTab({ order, locked, busy, setField, onUpdate }: {
             onSet={(v) => setField({ conditionId: null, key: def.key, state: "set", value: v })}
             onOpen={(reason, dueOn) => setField({ conditionId: null, key: def.key, state: "open", reason, dueOn })} />
         : def.input === "contacts"
-        ? <ContactsEditor value={valueOf(def.key)} disabled={locked || busy}
+        ? <ContactsEditor value={valueOf(def.key)} disabled={locked || busy} candidates={contacts ?? []}
             onSave={(rows) => setField({ conditionId: null, key: def.key, state: "set", value: rows })} />
         : <TextEditor multiline={def.input === "longtext"} value={String(valueOf(def.key) ?? "")}
             placeholder={def.fallback ? `空なら：${def.fallback}` : ""} disabled={locked || busy}
@@ -521,6 +553,24 @@ function ContentTab({ order, locked, busy, setField, onUpdate }: {
               <span className="faint" style={{ marginLeft: 8, fontSize: 12 }}>仕様の確定と校了の通知はこの人が行います</span>
             </td>
           </tr>
+          {!locked && (
+            <tr>
+              <td>取引先の担当者から探す</td>
+              <td className="faint">入力の補助</td>
+              <td>
+                {!counterpartyId ? <span className="faint">先に相手先（受注者）を選んで保存すると、取引先情報の担当者から選べます</span>
+                  : contacts === null ? <span className="faint">読み込んでいます…</span>
+                  : !contacts.length ? <span className="faint">{order.counterparty?.name} の取引先情報に、担当者が登録されていません（取引先の画面で登録すると、ここから選べます）</span>
+                  : <div className="row" style={{ alignItems: "center" }}>
+                      <div style={{ flex: "0 0 320px" }}>
+                        <SearchSelect value="" options={contactOptions} disabled={busy} placeholder="氏名・部署・メールで探す"
+                                      onChange={(v) => { if (v) applyContact(v); }} />
+                      </div>
+                      <span className="faint" style={{ fontSize: 12 }}>選ぶと、下の 氏名・メール・電話 に入ります（あとから手で直せます）</span>
+                    </div>}
+              </td>
+            </tr>
+          )}
           {noticeDefs.map(row)}
         </tbody>
       </table>
@@ -571,8 +621,10 @@ function DeferrableEditor({ field, disabled, fixed, issued, onSet, onOpen }: {
 }
 
 /** 通知先の追加（役割・氏名・連絡先の行）。外部ディレクター・CC 先など。 */
-function ContactsEditor({ value, disabled, onSave }: {
+function ContactsEditor({ value, disabled, candidates = [], onSave }: {
   value: unknown; disabled?: boolean; onSave: (rows: Array<{ label: string; name: string; contact: string }>) => Promise<void> | void;
+  /** 取引先情報の担当者。ここから行を足せる。 */
+  candidates?: PartyContact[];
 }) {
   const initial = useMemo(() => (Array.isArray(value) ? value as Array<Record<string, unknown>> : [])
     .map((r) => ({ label: String(r.label ?? ""), name: String(r.name ?? ""), contact: String(r.contact ?? "") })), [value]);
@@ -594,6 +646,16 @@ function ContactsEditor({ value, disabled, onSave }: {
       {!disabled && (
         <div className="row">
           <button className="btn btn-sm" onClick={() => setRows((x) => [...x, { label: "", name: "", contact: "" }])}>行を足す</button>
+          {candidates.length > 0 && (
+            <div style={{ width: 300 }}>
+              <SearchSelect value="" placeholder="取引先の担当者から足す"
+                options={candidates.map((c) => ({ value: String(c.id), label: contactName(c), hint: [c.email, c.phone].filter(Boolean).join("／") }))}
+                onChange={(v) => {
+                  const c = candidates.find((x) => String(x.id) === v);
+                  if (c) setRows((x) => [...x, { label: "", name: contactName(c), contact: c.email ?? c.phone ?? "" }]);
+                }} />
+            </div>
+          )}
           {dirty && <button className="btn btn-sm primary" onClick={() => void onSave(rows.filter((r) => r.name.trim() || r.contact.trim()))}>保存</button>}
         </div>
       )}
