@@ -1,3 +1,4 @@
+import { ResizeHandle, useResizableWidth } from "./ResizeHandle.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
@@ -193,6 +194,8 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showPaper, setShowPaper] = useState(false);
+  // 右の欄の幅（既定 340。紙を読むなら 700 前後まで広げる）。
+  const side = useResizableWidth("orders.side", 340, 260, 1100);
 
   const load = useCallback(async () => {
     try {
@@ -264,7 +267,8 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
       {/* 明細（表）は横に広いので、右の欄を上の帯にして表に幅を渡す。 */}
       {tab === "lines" && <OutlookStrip outlook={outlook} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
         onIssue={issue} />}
-      <div style={{ display: "grid", gridTemplateColumns: tab === "lines" ? "minmax(0, 1fr)" : "minmax(0, 1fr) 340px", gap: 12, alignItems: "start" }}>
+      {/* 右の欄（いま発行すると・紙のプレビュー）の幅は、境目をドラッグして変えられる（この端末に覚える）。 */}
+      <div style={{ display: "grid", gridTemplateColumns: tab === "lines" ? "minmax(0, 1fr)" : `minmax(280px, 1fr) 10px ${side.width}px`, gap: tab === "lines" ? 12 : 6, alignItems: "start" }}>
         <div className="panel">
           <div className="panel-bd">
             <div className="tabs" role="tablist">
@@ -313,6 +317,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
             {tab === "revisions" && <RevisionsTab order={order} onOpenDocument={onOpenDocument} />}
           </div>
         </div>
+        {tab !== "lines" && <ResizeHandle {...side} label="右の欄の幅を変える" />}
         {tab !== "lines" && <OutlookPanel outlook={outlook} lines={order.lines} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
           onIssue={issue} />}
       </div>
