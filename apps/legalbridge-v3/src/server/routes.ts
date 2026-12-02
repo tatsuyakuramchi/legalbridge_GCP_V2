@@ -157,7 +157,7 @@ import { GoogleSheetsReader, parseSaleLedgerSettings, SALE_LEDGER_KEY, SaleLedge
 import { ORDER_ALERT_KEY, parseOrderAlertSettings, withLegalCcList } from "./ops/order-alert-settings.js";
 import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
 import { PayDocsService } from "./paydocs/service.js";
-import { periodicLines } from "./conditions/write-service.js";
+import { periodicLines, periodicLinesByCount } from "./conditions/write-service.js";
 import { payDateFromTerms } from "./conditions/payment-terms.js";
 import { SETTLEMENT_CYCLE_MONTHS } from "./conditions/settlement-mode.js";
 import { IntakeRequestService } from "./intake/request-service.js";
@@ -510,9 +510,11 @@ export function createRoutes(database: Transactable) {
   // 過去の発注を整理して取り込む：条件明細の一覧（相手先か案件で）。文書には頼らず条件明細を直接読む。
   router.get("/orders/reorg/conditions", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
     const q = z.object({ partyId: z.coerce.number().int().positive().optional(), matterId: z.coerce.number().int().positive().optional(),
-                         documentId: z.coerce.number().int().positive().optional(), agreementId: z.coerce.number().int().positive().optional() }).parse(req.query);
+                         documentId: z.coerce.number().int().positive().optional(), agreementId: z.coerce.number().int().positive().optional(),
+                         orderId: z.coerce.number().int().positive().optional() }).parse(req.query);
     res.json({ conditions: await orders.reorgConditions({ partyId: q.partyId ?? null, matterId: q.matterId ?? null,
-                                                           documentId: q.documentId ?? null, agreementId: q.agreementId ?? null }) });
+                                                           documentId: q.documentId ?? null, agreementId: q.agreementId ?? null,
+                                                           orderId: q.orderId ?? null }) });
   }));
   // 既存の発注書と、業務委託の単体契約から探す（番号・件名・相手先）。選んだものの条件明細を表に出し、発注書は番号を引用する。
   router.get("/orders/reorg/sources", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
@@ -543,15 +545,34 @@ export function createRoutes(database: Transactable) {
       termEnd: z.string().date().nullable().optional(),
       deliverableOwnership: z.enum(["orderer", "contractor"]).nullable().optional(),
       spec: z.string().trim().max(4000).nullable().optional(),
-      periodUnitLabel: z.string().trim().max(20).nullable().optional()
+      periodUnitLabel: z.string().trim().max(20).nullable().optional(),
+      // 定期払いの、契約期間内の回数。期間（開始〜終了）をこの回数に分けて、予定の回を組み直す。
+      periodCount: z.coerce.number().int().min(1).max(120).optional()
     }).parse(req.body ?? {});
-    const { ratePct, periodUnitLabel, ...rest } = b;
+    const { ratePct, periodUnitLabel, periodCount, ...rest } = b;
     const patch = { ...rest, ...(ratePct === undefined ? {} : { ratePpm: ratePct === null ? null : Math.round(ratePct * 10000) }) };
     if (Object.keys(patch).length) {
       await conditionWrites.updateEconomics(id, patch, actor(res), null, { inPlace: true, allowPaid: true });
     }
     if (periodUnitLabel !== undefined) {
       await database.query("UPDATE conditions SET period_unit_label = $2 WHERE id = $1", [id, periodUnitLabel || null]);
+    }
+    if (periodCount !== undefined) {
+      // 金額・期間を直したあとの値で組む。実績の付いた回が外れる組み方は、予定の側（replace）が断る。
+      const c = (await database.query(
+        "SELECT name, pricing_model, flat_amount, term_start::text AS term_start, term_end::text AS term_end FROM conditions WHERE id = $1", [id])).rows[0] as
+        Record<string, any> | undefined;
+      if (!c) return res.status(404).json({ error: "条件明細が見つかりません" });
+      // 定期払いの条件と、定額の条件（業務委託の登録で「定期払い」にした条件は 定額 ＋ 予定の回 で持つ）。
+      if (!["subscription", "fixed"].includes(String(c.pricing_model))) {
+        return res.status(400).json({ error: "回数は、算定方式が 定期払い か 固定（定額）の条件にだけ入れられます" });
+      }
+      const amount = Number(c.flat_amount);
+      if (!c.term_start || !c.term_end) return res.status(400).json({ error: "回数を入れるには、期間の開始と終了が要ります" });
+      if (!(amount > 0)) return res.status(400).json({ error: "回数を入れるには、1 回あたりの額（定額）が要ります" });
+      const lines = periodicLinesByCount(String(c.term_start).slice(0, 10), String(c.term_end).slice(0, 10), periodCount, amount, String(c.name ?? ""));
+      if (!lines.length) return res.status(400).json({ error: "期間の開始・終了を確かめてください" });
+      await conditionSchedules.replace(id, lines, actor(res));
     }
     res.json({ ok: true });
   }));
