@@ -285,6 +285,11 @@ export interface ServicePaymentInput {
   periodUnit?: PeriodUnit | null;
   /** 任意の区間（periodUnit=range）。 */
   ranges?: Array<{ from: string; to: string }> | null;
+  /**
+   * 単位の呼び名（週・四半期・1開催 など。自由な言葉）。回の立て方は periodUnit のまま（区間ごとなら range、
+   * 何か月ごとなら month）。紙の根拠の行に「1週あたり ¥50,000（期間）」と出る。
+   */
+  periodUnitLabel?: string | null;
 }
 export type PeriodUnit = "month" | "half_year" | "day" | "range";
 export const PERIOD_UNITS: PeriodUnit[] = ["month", "half_year", "day", "range"];
@@ -1236,12 +1241,18 @@ export class ConditionWriteService {
         if (!lines.length) continue;
         await schedules.replace(made.id, lines, actor);
         // 単位は条件に持つ（紙の根拠の行「日額 × 日数」「◯〜◯ の分」がこれを読む）。列が無い（237 を流す前）なら持たない。
-        if (payment.periodUnit && payment.periodUnit !== "month") {
-          const col = await this.database.query(
-            `SELECT 1 FROM information_schema.columns
-              WHERE table_schema = current_schema() AND table_name = 'conditions' AND column_name = 'period_unit'`, []);
-          if (col.rows[0]) {
+        const unitLabel = String(payment.periodUnitLabel ?? "").trim().slice(0, 20) || null;
+        if ((payment.periodUnit && payment.periodUnit !== "month") || unitLabel) {
+          // 列が無い（237・238 を流す前）なら持たない。
+          const cols = new Set(((await this.database.query(
+            `SELECT column_name FROM information_schema.columns
+              WHERE table_schema = current_schema() AND table_name = 'conditions'
+                AND column_name IN ('period_unit', 'period_unit_label')`, [])).rows as Array<{ column_name: string }>).map((c) => c.column_name));
+          if (cols.has("period_unit") && payment.periodUnit && payment.periodUnit !== "month") {
             await this.database.query("UPDATE conditions SET period_unit = $2 WHERE id = $1", [made.id, payment.periodUnit]);
+          }
+          if (cols.has("period_unit_label") && unitLabel) {
+            await this.database.query("UPDATE conditions SET period_unit_label = $2 WHERE id = $1", [made.id, unitLabel]);
           }
         }
         result.scheduled += lines.length;

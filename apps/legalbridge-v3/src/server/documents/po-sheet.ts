@@ -205,6 +205,8 @@ const amountNum = (row: Row) => {
 
 /** 周期の呼び方（月額・年額 …）。分からなければ「1回」。 */
 function perLabel(row: Row): string {
+  // 単位の呼び名を自由に付けた定期払い（週・四半期・1開催 など）。
+  if (str(row.period_unit_label)) return `1${str(row.period_unit_label)}あたり`;
   const c = str(row.cycle).toLowerCase();
   if (!c || /month|月/.test(c)) return "月額";
   if (/quarter|四半期/.test(c)) return "四半期ごと";

@@ -224,10 +224,18 @@ export const INSPECTION_COLUMNS: Column[] = [
   { name: "item_name", label: "品目・成果物" },
   { name: "spec", label: "仕様", type: "textarea", helpText: "PDF に補足として印字" },
   { name: "quantity", label: "数量", type: "number" },
+  { name: "unit", label: "数量の単位", helpText: "個・点・本・ページ・時間 など自由に。数量の欄と根拠の行に出る（空なら数だけ）" },
   { name: "inspected_quantity", label: "検収数量", type: "number" },
   { name: "ordered_amount_ex_tax", label: "予定額（税抜）", type: "number", helpText: "発注時の金額。検収金額と違えば変更履歴に出る" },
   { name: "inspected_amount_ex_tax", label: "検収金額（税抜）", type: "number" },
   ...dateOrRange("delivery_date", "納品日"),
+  // 役務提供期間。実績・条件から入る。違っていたらここで直す（直した行は、実績を直しても上書きしない）。
+  { name: "term_start", label: "役務提供期間（開始）", type: "date", showWhen: notFolded,
+    helpText: "入れると紙は納品日の代わりに期間を出す。日額の行は、この期間の暦の日数で根拠を出す" },
+  { name: "term_end", label: "役務提供期間（終了）", type: "date", showWhen: notFolded },
+  { name: "period_unit_label", label: "定期払いの単位", helpText: "週・四半期・1開催 など自由に。根拠の行に「1週あたり ¥…」と出る（空なら条件明細のとおり）" },
+  { name: "basis_override", label: "算定の根拠（書き直すとき）", type: "textarea",
+    helpText: "空なら値から自動で組む（単価 × 数量、日額 × 日数、売上 × 料率 など）。書けばその文をそのまま出す" },
   { name: "inspection_date", label: "検収日", type: "date", showWhen: notFolded,
     helpText: "条件に繋がる行は実績の検収日（無ければ納品日）が入る。頭書きの検収日はこの列のいちばん遅い日" },
   ...dateOrRange("paid_date", "支払日"),
@@ -420,6 +428,8 @@ export function LineItemsEditor(
     const next = current.map((r, j) => {
       if (j !== i) return r;
       const row: Row = { ...r, [col.name]: value === "" ? null : col.type === "number" ? num(value) : value };
+      // 役務提供期間を手で直した行は、実績・条件から引き直さない（documents/template-context.ts の _typed）。
+      if (name === "delivery_line_items" && (col.name === "term_start" || col.name === "term_end")) row[`${col.name}_typed`] = true;
       // 検収書：予定額と検収金額が違えば「金額変更の理由」の欄を出す（本文の変更履歴と同じ条件）。
       if (name === "delivery_line_items" && (col.name === "ordered_amount_ex_tax" || col.name === "inspected_amount_ex_tax")) {
         const o = num(row.ordered_amount_ex_tax); const a = num(row.inspected_amount_ex_tax);

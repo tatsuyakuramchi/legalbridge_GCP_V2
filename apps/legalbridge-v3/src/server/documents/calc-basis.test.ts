@@ -63,3 +63,20 @@ test("根拠の行：レベニューシェアの初回はイニシャルを引�
   assert.equal(calcKindOf({ calc_method: "ROYALTY", amount_ex_tax: 200000 }), "fixed");
   assert.equal(calcBasisText({ calc_method: "ROYALTY", amount_ex_tax: 200000 }), "イニシャル（固定額）");
 });
+
+test("単位は自由な言葉：数量の単位（個・点）、定期払いの単位の呼び名（週）。行で直した期間・根拠が先", () => {
+  assert.equal(calcBasisText({ calc_method: "FIXED", unit_price: 30000, quantity: 12, unit: "点" }), "単価 ¥30,000 × 数量 12 点");
+  assert.equal(calcBasisText({ calc_method: "ROYALTY", rate_pct: 5, royalty_base_price: 1200, royalty_quantity: 3500, royalty_gross: 4200000, unit: "本" }),
+    "基準価格 ¥1,200 × 個数 3,500 本 × 料率 5%");
+  assert.equal(calcBasisText({ calc_method: "SUBSCRIPTION", period_unit: "range", period_unit_label: "週", period_from: "2026-12-01", period_to: "2026-12-07", amount_ex_tax: 50000 }),
+    "1週あたり ¥50,000（2026/12/1〜12/7）");
+  // 役務提供期間を行で直したら、その期間で数える（日額 × 日数）。
+  assert.equal(calcBasisText({ calc_method: "SUBSCRIPTION", period_unit: "day", period_from: "2026-12-01", period_to: "2026-12-20",
+    term_start: "2026-12-01", term_end: "2026-12-10", amount_ex_tax: 300000 }), "日額 ¥30,000 × 10日（2026/12/1〜12/10）");
+  const shown: Record<string, unknown> = withCalcBasis({ calc_method: "FIXED", unit_price: 30000, quantity: 12, unit: "点" });
+  assert.equal(shown.sc_hours_text, "12 点", "数量の欄に単位を添える");
+  const bare: Record<string, unknown> = withCalcBasis({ calc_method: "FIXED", unit_price: 30000, quantity: 12 });
+  assert.equal(bare.sc_hours_text, undefined);
+  assert.equal(withCalcBasis({ sc_role: "base", sc_hours_text: "40 h", unit: "式" }).sc_hours_text, "40 h", "時間精算の行はそのまま");
+  assert.equal(withCalcBasis({ calc_method: "FIXED", unit_price: 30000, quantity: 12, basis_override: "見積書 No.12 のとおり" }).basis_text, "見積書 No.12 のとおり");
+});

@@ -167,9 +167,10 @@ export function ClosingFlow({ rows: initialRows, onOpenDocument, onRan, onDone, 
                               {errors[r.scheduleId!] && <div className="danger">{errors[r.scheduleId!]}</div>}</td>
                             <td><input type="checkbox" checked={d.skip} disabled={roy} onChange={(e) => set(r.scheduleId!, { skip: e.target.checked })} /></td>
                             <td><input type="date" value={d.occurredOn} disabled={d.skip} onChange={(e) => set(r.scheduleId!, { occurredOn: e.target.value })} />
-                              {/* 定期払い・時間積算の回は対象期間も入れる（日額は日数で金額が決まる）。 */}
-                              {(kindOf(r) === "periodic" || kindOf(r) === "time") && (
-                                <div className="row" style={{ gap: 3, marginTop: 3 }} title="対象期間">
+                              {/* 役務提供期間（対象期間）。予定の回から入る。違っていればここで直す（日額は日数で金額が決まる）。
+                                  売上の報告の回には無い。 */}
+                              {!roy && (
+                                <div className="row" style={{ gap: 3, marginTop: 3 }} title="役務提供期間（対象期間）。空なら納品日だけ">
                                   <input type="date" value={d.serviceFrom ?? ""} disabled={d.skip} onChange={(e) => set(r.scheduleId!, { serviceFrom: e.target.value })} />
                                   <span>〜</span>
                                   <input type="date" value={d.serviceTo ?? ""} disabled={d.skip} onChange={(e) => set(r.scheduleId!, { serviceTo: e.target.value })} />

@@ -59,6 +59,8 @@ export function calcKindOf(line: Row): CalcKind {
 export function calcBasisText(line: Row, kind: CalcKind = calcKindOf(line)): string {
   const unit = numOf(line.unit_price);
   const count = numOf(line.inspected_quantity) ?? numOf(line.quantity);
+  // 数量の単位（個・点・本 など。自由な言葉）。
+  const unitWord = text(line.unit) ? ` ${text(line.unit)}` : "";
   if (kind === "time") {
     const role = text(line.sc_role);
     const hours = text(line.sc_hours_text);
@@ -75,7 +77,7 @@ export function calcBasisText(line: Row, kind: CalcKind = calcKindOf(line)): str
     const gross = numOf(line.royalty_gross);
     const less = numOf(line.royalty_deductions);
     // 算定の基礎：基準価格 × 個数（両方あるとき）、無ければ売上。控除があれば引いてから料率を掛ける。
-    const basis = base !== null && sold !== null ? `基準価格 ${yen(base)} × 個数 ${qty(sold)}`
+    const basis = base !== null && sold !== null ? `基準価格 ${yen(base)} × 個数 ${qty(sold)}${unitWord}`
       : gross !== null ? `売上 ${yen(gross)}` : "";
     const formula = basis && rate
       ? (less ? `（${basis} − 控除 ${yen(less)}）× 料率 ${rate}%` : `${basis} × 料率 ${rate}%`)
@@ -96,7 +98,11 @@ export function calcBasisText(line: Row, kind: CalcKind = calcKindOf(line)): str
     const amount = numOf(line.inspected_amount_ex_tax) ?? numOf(line.amount_ex_tax);
     if (amount === null) return "";
     const unitOf = text(line.period_unit);
-    const span = spanOf(line.period_from, line.period_to);
+    // 行で直した役務提供期間（term_start・term_end）が先。無ければ実績の期間。
+    const span = spanOf(text(line.term_start) || line.period_from, text(line.term_end) || line.period_to);
+    // 単位の呼び名を自由に付けた定期払い（週・四半期・1開催 など）。
+    const label = text(line.period_unit_label);
+    if (label && unitOf !== "day") return `1${label}あたり ${yen(amount)}${span ? `（${span.label}）` : ""}`;
     if (unitOf === "day" && span) {
       // 日額 × 暦の日数。割り切れない（回の額を手で直した）ときは日額を出さない。
       const daily = amount / span.days;
@@ -109,12 +115,18 @@ export function calcBasisText(line: Row, kind: CalcKind = calcKindOf(line)): str
   // レベニューシェアの条件のイニシャル（固定額）の行。
   if (text(line.calc_method).toUpperCase() === "ROYALTY") return "イニシャル（固定額）";
   // 固定：単価と数量が両方あるときだけ式にする。定額だけの行と、数量 1 の行（式にしても金額と同じ）は名前だけ。
-  if (unit !== null && unit !== 0 && count !== null && count !== 0 && count !== 1) return `単価 ${yen(unit)} × 数量 ${qty(count)}`;
+  if (unit !== null && unit !== 0 && count !== null && count !== 0 && count !== 1) return `単価 ${yen(unit)} × 数量 ${qty(count)}${unitWord}`;
   return "";
 }
 
 /** ひな形に渡す 3 つの欄（calc_kind・calc_label・basis_text）を行に足す。もとの欄は変えない。 */
 export function withCalcBasis<T extends Row>(line: T): T & { calc_kind: CalcKind; calc_label: string; basis_text: string } {
   const kind = calcKindOf(line);
-  return { ...line, calc_kind: kind, calc_label: CALC_LABEL[kind], basis_text: calcBasisText(line, kind) };
+  // 根拠の行は、行で書き直してあればそれ（basis_override）。無ければ値から組む。
+  const basis = text(line.basis_override) || calcBasisText(line, kind);
+  // 数量の欄に単位を添える（12 点・3,500 個）。ひな形は数量の欄で sc_hours_text を先に読むので、そこへ入れる
+  // （時間精算の行はもう「40 h」が入っている）。単位が無ければ数だけ。
+  const count = numOf(line.inspected_quantity) ?? numOf(line.quantity);
+  const shown = !text(line.sc_hours_text) && text(line.unit) && count !== null ? { sc_hours_text: `${qty(count)} ${text(line.unit)}` } : {};
+  return { ...line, ...shown, calc_kind: kind, calc_label: CALC_LABEL[kind], basis_text: basis };
 }

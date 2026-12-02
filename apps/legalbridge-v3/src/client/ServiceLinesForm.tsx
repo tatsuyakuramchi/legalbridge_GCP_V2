@@ -162,7 +162,10 @@ export function ServiceLinesForm(
   const [periodTo, setPeriodTo] = useState("");
   const [every, setEvery] = useState("1");
   // 定期払いの単位（月・半期・日・任意の区間）。日は行の金額が日額、任意の区間は区間ごとに 1 回。
-  const [periodUnit, setPeriodUnit] = useState<"month" | "half_year" | "day" | "range">("month");
+  const [periodUnit, setPeriodUnit] = useState<"month" | "half_year" | "day" | "range" | "custom">("month");
+  /** 単位の呼び名（その他を選んだとき。週・四半期・1開催 など自由に）。回は区間ごとに立てる。 */
+  const [periodUnitLabel, setPeriodUnitLabel] = useState("");
+  const byRanges = periodUnit === "range" || periodUnit === "custom";
   const [ranges, setRanges] = useState<Array<{ from: string; to: string }>>([{ from: "", to: "" }]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -219,7 +222,8 @@ export function ServiceLinesForm(
   const ready = Boolean(partyId) && title.trim() !== "" && serviceLines.length > 0
     && serviceLines.every((l) => l.name.trim() && (isRoyalty(l) ? amountOf(l) > 0 : num(l.unitPrice) >= 0))
     && (!hasContractor || licMode === "none" || contractorWithoutWork.length === 0)
-    && (payMode !== "periodic" || (periodUnit === "range" ? ranges.some((r) => r.from && r.to && r.from <= r.to) : (periodFrom && periodTo)))
+    && (payMode !== "periodic" || (byRanges ? ranges.some((r) => r.from && r.to && r.from <= r.to) : (periodFrom && periodTo)))
+    && (payMode !== "periodic" || periodUnit !== "custom" || periodUnitLabel.trim() !== "")
     && timeReady && inLieuReady;
   /** 登録ボタンが押せない理由。ボタンの横に出す。 */
   const missing = [
@@ -230,8 +234,9 @@ export function ServiceLinesForm(
       : [!l.name.trim() ? `${i + 1} 行目の品目名` : null, isRoyalty(l) && !(amountOf(l) > 0) ? `${i + 1} 行目のイニシャル（固定額。単価の欄。業績連動だけにはできません）`
           : String(l.unitPrice ?? "").trim() === "" ? `${i + 1} 行目の単価` : null]),
     hasContractor && licMode !== "none" && contractorWithoutWork.length > 0 ? "受注者帰属の行の作品" : null,
-    payMode === "periodic" && periodUnit === "range" && !ranges.some((r) => r.from && r.to && r.from <= r.to) ? "定期払いの区間（開始・終了）" : null,
-    payMode === "periodic" && periodUnit !== "range" && !(periodFrom && periodTo) ? "定期払いの期間（開始・終了）" : null,
+    payMode === "periodic" && byRanges && !ranges.some((r) => r.from && r.to && r.from <= r.to) ? "定期払いの区間（開始・終了）" : null,
+    payMode === "periodic" && periodUnit === "custom" && !periodUnitLabel.trim() ? "定期払いの単位の呼び名（週・四半期 など）" : null,
+    payMode === "periodic" && !byRanges && !(periodFrom && periodTo) ? "定期払いの期間（開始・終了）" : null,
     timeSettled && !(num(hoursIncluded) > 0) ? "月間包括枠（時間）" : null,
     timeSettled && overageUnit.trim() === "" ? "超過単価" : null,
     ...(inLieu ? check.missing : []),
@@ -328,7 +333,9 @@ export function ServiceLinesForm(
         license: hasContractor ? licensePayload(lic, { workId, termStart }) : null,
         payment: { mode: payMode, periodicFrom: text(periodFrom) ?? null, periodicTo: text(periodTo) ?? null,
                    everyMonths: int(every) ?? 1,
-                   ...(payMode === "periodic" ? { periodUnit, ranges: periodUnit === "range" ? ranges.filter((r) => r.from && r.to) : null } : {}) }
+                   ...(payMode === "periodic" ? { periodUnit: periodUnit === "custom" ? "range" : periodUnit,
+                                                  ranges: byRanges ? ranges.filter((r) => r.from && r.to) : null,
+                                                  periodUnitLabel: periodUnit === "custom" ? (text(periodUnitLabel) ?? null) : null } : {}) }
       });
       // 併せて作る条件書（A-080）。利用許諾条件を載せた下書きを先に起こす（発注書の特約が「その条件書に当たる」と書けるように）。
       const r: ServiceLinesCreated = { ...posted, companionDocument: null };
@@ -598,11 +605,15 @@ export function ServiceLinesForm(
             <div className="stack" style={{ gap: 8 }}>
               <div className="row" style={{ flexWrap: "wrap", gap: 6 }}>
                 <span className="faint">単位</span>
-                {([["month", "月（何か月ごと）"], ["half_year", "半期"], ["day", "日（日額 × 日数）"], ["range", "任意の区間"]] as const).map(([v, label]) => (
+                {([["month", "月（何か月ごと）"], ["half_year", "半期"], ["day", "日（日額 × 日数）"], ["range", "任意の区間"], ["custom", "その他（自由に入力）"]] as const).map(([v, label]) => (
                   <button key={v} type="button" className="chip" aria-pressed={periodUnit === v} onClick={() => setPeriodUnit(v)}>{label}</button>
                 ))}
+                {periodUnit === "custom" && (
+                  <input value={periodUnitLabel} onChange={(e) => setPeriodUnitLabel(e.target.value)} maxLength={20} style={{ width: 160 }}
+                         placeholder="週・四半期・1開催 など" title="単位の呼び名。紙に「1週あたり ¥50,000（期間）」と出ます" />
+                )}
               </div>
-              {periodUnit !== "range" && (
+              {!byRanges && (
                 <div className="form-grid">
                   <label className="field"><span>期間 開始</span><input type="date" value={periodFrom} onChange={(e) => setPeriodFrom(e.target.value)} /></label>
                   <label className="field"><span>期間 終了</span><input type="date" value={periodTo} onChange={(e) => setPeriodTo(e.target.value)} /></label>
@@ -611,7 +622,7 @@ export function ServiceLinesForm(
                   )}
                 </div>
               )}
-              {periodUnit === "range" && (
+              {byRanges && (
                 <div className="stack" style={{ gap: 4 }}>
                   {ranges.map((r, i) => (
                     <div key={i} className="row" style={{ gap: 6, alignItems: "center" }}>
@@ -627,6 +638,7 @@ export function ServiceLinesForm(
               )}
               <small className="faint">
                 {periodUnit === "day" ? "行の金額（単価×数量）が 1 日あたり（日額）。月ごとの回に分け、回の額は 日額 × 暦の日数（端の月は日割り）。紙には「日額 ¥30,000 × 20日（期間）」と出す。"
+                  : periodUnit === "custom" ? `行の金額（単価×数量）が 1${periodUnitLabel.trim() || "単位"}あたり。区間ごとに予定明細が立ち、区間の終わりの日に検収・支払が起きる。紙には「1${periodUnitLabel.trim() || "単位"}あたり ¥…（◯〜◯）」と出す。`
                   : periodUnit === "range" ? "行の金額（単価×数量）が 1 回あたり。区間ごとに予定明細が立ち、区間の終わりの日に検収・支払が起きる。紙には「定額 ¥200,000（◯〜◯ の分）」と出す。"
                   : periodUnit === "half_year" ? "行の金額（単価×数量）が半期 1 回あたり。6 か月ごとに予定明細が立ち、期の末日に検収・支払が起きる。"
                   : "行の金額（単価×数量）が 1 回あたり。期ごとに予定明細が立ち、期の末日に検収・支払が起きる。発注書には全回を 1 行にまとめて出す（例：全 12 回（毎月）1 回あたり ¥35,000）。"}
