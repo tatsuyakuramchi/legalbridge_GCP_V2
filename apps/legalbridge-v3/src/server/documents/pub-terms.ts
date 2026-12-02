@@ -303,6 +303,53 @@ const exclusivityText = (condition: Data | undefined): string =>
 const titleKeyOf = (condition: Data): string =>
   condition.workId != null ? `work:${condition.workId}` : `name:${text(condition.name)}`;
 
+/**
+ * 版元・再許諾先（条件明細の対象の許諾先）の名前。空なら一律（相手を決めていない条件）。
+ * 版元ごとに作者の料率が違う作品は、版元ごとに条件が立つ（紙出版（新紀元社）と紙出版（KADOKAWA））。
+ */
+export const targetNameOf = (condition: Data | null | undefined): string => text(condition?.targetPartyName);
+
+/**
+ * 一覧の行の鍵。作品 × 版元（自社で出す分＝紙・電子の条件の、対象の許諾先）。
+ * 同じ作品でも版元が違えば別の行（料率・独占区分が版元ごとに違うので、1 行に畳めない）。
+ * 版元を決めていない条件（一律）は今までどおり作品 1 点で 1 行。
+ */
+const rowKeyOf = (condition: Data): string => `${titleKeyOf(condition)}／to:${targetNameOf(condition)}`;
+
+/**
+ * 条件ごとの行の鍵。再許諾（翻訳版など）の条件は行を増やさず、作品の行の備考に出す：
+ *   再許諾先と同じ版元の行があればその行（KADOKAWA が出す本と、KADOKAWA の先の再許諾は同じ行）。
+ *   無ければ、版元を決めていない行（その作品に自社で出す条件が無ければ、再許諾だけの行）。
+ */
+function rowKeysOf(conditions: Data[]): Map<Data, string> {
+  const usable = conditions.filter((c) => !rowBlockerOf(c));
+  const ownKeys = new Set(usable.filter((c) => !isTranslationCondition(c)).map(rowKeyOf));
+  const out = new Map<Data, string>();
+  for (const c of usable) {
+    out.set(c, !isTranslationCondition(c) || (targetNameOf(c) && ownKeys.has(rowKeyOf(c))) ? rowKeyOf(c) : `${titleKeyOf(c)}／to:`);
+  }
+  return out;
+}
+
+/**
+ * 行の題名の下に出す版元の表示（対象出版物名の欄）。自社で出す分（紙・電子）の条件に版元があれば「◯◯ 版」
+ * （計算書の作品欄「作品名（◯◯ 版）」と同じ呼び方）。版元を決めていない行は空。
+ */
+export function publisherLabelOf(own: Array<Data | undefined>): string {
+  const name = own.map(targetNameOf).find(Boolean) ?? "";
+  return name ? `${name} 版` : "";
+}
+
+/**
+ * 再許諾の条件の再許諾先を、備考に添える形で（「（再許諾先：◯◯）」）。
+ * 行の版元と同じ相手（版元の先の再許諾）なら、題名の下にもう出ているので添えない。
+ */
+export function sublicenseeNoteOf(own: Array<Data | undefined>, sub: Array<Data | undefined>): string {
+  const publisher = own.map(targetNameOf).find(Boolean) ?? "";
+  const names = [...new Set(sub.map(targetNameOf).filter((n) => n && n !== publisher))];
+  return names.length ? `（再許諾先：${names.join("・")}）` : "";
+}
+
 /** 行に載せられる条件か。載せられない理由を返す（null なら載せられる）。 */
 export function rowBlockerOf(condition: Data): string | null {
   const no = text(condition.conditionNo) || `#${condition.id}`;
@@ -475,7 +522,7 @@ export function sharesMismatch(conditions: Data[]): string[] {
   const groups = new Map<string, Data[]>();
   for (const c of conditions) {
     if (rowBlockerOf(c) || isTranslationCondition(c)) continue;
-    const key = titleKeyOf(c);
+    const key = rowKeyOf(c);
     groups.set(key, [...(groups.get(key) ?? []), c]);
   }
   const out: string[] = [];
@@ -583,9 +630,7 @@ export function withPubRateDigits<T>(v5: boolean, fn: () => T): T {
 
 export function pubTitleSeeds(context: Data): Data[] {
   const groups = new Map<string, Data[]>();
-  for (const condition of list(context.conditions)) {
-    if (rowBlockerOf(condition)) continue;
-    const key = titleKeyOf(condition);
+  for (const [condition, key] of rowKeysOf(list(context.conditions))) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(condition);
   }
@@ -614,6 +659,8 @@ export function pubTitleSeeds(context: Data): Data[] {
       item_name: title,
       title,
       edition,
+      // 版元（紙・電子の条件の対象の許諾先）。同じ作品の行を版元で見分ける。紙には対象出版物名の欄に「◯◯ 版」と出す（条件から引き直す）。
+      publisher: [print, digital].map(targetNameOf).find(Boolean) ?? "",
       // 作品に持たせた著作権表示・第三者権利（A-027）。無ければ行で人が入れる。
       copyright: text(head.work?.copyrightNotice),
       // 作品の個別契約の番号（作品ごとに番号を持つ条件書の「条件書番号」欄）。紙・電子のどちらかが載っている個別契約。
@@ -679,19 +726,24 @@ export function pubTermsWarnings(context: Data, templateKey: string = PUB_TERMS_
     if (blocker) out.push({ kind: "other", message: `一覧に載せられない条件明細 ${blocker}` });
   }
   const seen = new Map<string, number>();
+  const rowKeys = rowKeysOf(conditions);
+  const slotOf = (c: Data) => `${rowKeys.get(c)}／${isTranslationCondition(c) ? "trans" : "own"}／${mediaOfCondition(c)}`;
   for (const condition of conditions) {
     if (rowBlockerOf(condition)) continue;
     // 自社出版と翻訳版は別の枠。紙出版と翻訳版（紙）が1本ずつあるのは重複ではない。
-    const key = `${titleKeyOf(condition)}／${isTranslationCondition(condition) ? "trans" : "own"}／${mediaOfCondition(condition)}`;
+    // 版元（対象の許諾先）が違えば別の行なので、重複に数えない。
+    const key = slotOf(condition);
     seen.set(key, (seen.get(key) ?? 0) + 1);
   }
   for (const [key, count] of seen) {
     if (count > 1) {
       const media = `${key.includes("／trans／") ? "翻訳版の" : ""}${key.endsWith("print") ? "紙" : "電子"}`;
-      const first = conditions.find((c) =>
-        `${titleKeyOf(c)}／${isTranslationCondition(c) ? "trans" : "own"}／${mediaOfCondition(c)}` === key);
+      const first = conditions.find((c) => !rowBlockerOf(c) && slotOf(c) === key);
+      const trans = key.includes("／trans／");
+      const to = trans ? "" : targetNameOf(first);
       out.push({ kind: "other",
-        message: `同じ作品「${text(first?.work?.title) || text(first?.name)}」に${media}の条件が${count}本あります。1本にしてください` });
+        message: `同じ作品「${text(first?.work?.title) || text(first?.name)}」に${to ? `${to} 向けの` : ""}${media}の条件が${count}本あります。1本にしてください`
+               + (to || trans ? "" : "（版元ごとに料率が違うなら、条件明細の「版元」で版元を選ぶと版元ごとの行になります）") });
     }
   }
   const parties = new Set(conditions.map((c) => c.counterpartyId).filter((v) => v != null));
@@ -786,9 +838,7 @@ const anyScopeSet = (conditions: Data[]): boolean =>
 /** 作品（一覧の行）ごとの地域・言語。行の分け方は一覧の種と同じ。 */
 function workScopes(context: Data): Array<{ region: string; language: string }> {
   const groups = new Map<string, Data[]>();
-  for (const condition of list(context.conditions)) {
-    if (rowBlockerOf(condition)) continue;
-    const key = titleKeyOf(condition);
+  for (const [condition, key] of rowKeysOf(list(context.conditions))) {
     groups.set(key, [...(groups.get(key) ?? []), condition]);
   }
   return [...groups.values()].map((group) => {
@@ -928,11 +978,18 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
 
   // 行に控えた条件 id が、いまの条件に無いことがある（条件を改訂した・重複を無効にして新しい方に付け替えた）。
   // そのときは同じ作品（題名）の種の行から引き直す。引けないと、行に書いてある古い料率・独占区分が紙に出続ける。
-  const seedByTitle = new Map(seeds.map((seed) => [text(seed.title) || text(seed.item_name), seed]));
+  // 同じ作品に版元ごとの行があるので、題名 × 版元で探す。版元を持たない古い行は、その題名の種が 1 つならそれ。
+  const titleOf = (row: Data) => text(row.title) || text(row.item_name);
+  const seedsByTitle = new Map<string, Data[]>();
+  for (const seed of seeds) seedsByTitle.set(titleOf(seed), [...(seedsByTitle.get(titleOf(seed)) ?? []), seed]);
+  const seedOf = (row: Data): Data | undefined => {
+    const same = seedsByTitle.get(titleOf(row)) ?? [];
+    return same.find((seed) => text(seed.publisher) === text(row.publisher)) ?? (same.length === 1 ? same[0] : undefined);
+  };
   const resolve = (row: Data, key: string): Data | undefined => {
     const direct = row[key] != null ? byId.get(Number(row[key])) : undefined;
     if (direct) return direct;
-    const seed = seedByTitle.get(text(row.title) || text(row.item_name));
+    const seed = seedOf(row);
     return seed && seed[key] != null ? byId.get(Number(seed[key])) : undefined;
   };
   /** 料率の欄（幅が狭い）での再許諾の呼び名。翻訳版＝「翻訳版」、それ以外＝「再許諾」（翻訳以外かどうかは備考に出る）。 */
@@ -952,8 +1009,11 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     // A4 縦に収まらない。片方だけの作品はその媒体だけ出す。
     const transPrintRate = transPrint ? percentText(transPrint.ratePct) : text(row.trans_print_rate);
     const transDigitalRate = transDigital ? percentText(transDigital.ratePct) : text(row.trans_digital_rate);
-    const transText = [transPrintRate ? `紙 ${transPrintRate}` : "",
-                       transDigitalRate ? `電子 ${transDigitalRate}` : ""].filter(Boolean).join("／");
+    // 再許諾先（再許諾の条件の対象の許諾先）。備考・翻訳版の欄に「（再許諾先：◯◯）」と添える。
+    const subTo = sublicenseeNoteOf([print, digital], [transPrint, transDigital]);
+    const transRates = [transPrintRate ? `紙 ${transPrintRate}` : "",
+                        transDigitalRate ? `電子 ${transDigitalRate}` : ""].filter(Boolean).join("／");
+    const transText = transRates ? `${transRates}${subTo}` : "";
     // 許諾期間は自社出版の条件から引く（紙→電子→翻訳版の順）。行を直して
     // いても条件があればそちらが正。条件が無い行は書いてある文字をそのまま出す。
     const termHead = print ?? digital ?? transPrint ?? transDigital;
@@ -996,7 +1056,7 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
           const what = rowSublicenseLabel([transPrint, transDigital].filter((c): c is Data => Boolean(c)));
           // 翻訳版は「翻訳版の再許諾」と書く（「翻訳版のみ」だと、当社が翻訳版を出すようにも読める）。
           const name = what === "翻訳版" ? "翻訳版の再許諾" : what;
-          const head = print || digital ? `${name}：${rates}（${basis}）` : `${name}のみ（料率は${basis}）`;
+          const head = print || digital ? `${name}${subTo}：${rates}（${basis}）` : `${name}${subTo}のみ（料率は${basis}）`;
           return transConsent === "要" ? `${head}／再許諾先ごとに甲乙の別途合意を要する` : head;
         })()
       : "";
@@ -1007,8 +1067,8 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
       && rowSublicenseLabel([transPrint, transDigital].filter((c): c is Data => Boolean(c))) === "翻訳版";
     const subBrief = transRow
       ? (print || digital
-          ? `翻訳版の再許諾：${[transPrintRate ? `紙 ${transPrintRate}` : "", transDigitalRate ? `電子 ${transDigitalRate}` : ""].filter(Boolean).join("・")}`
-          : "翻訳版の再許諾のみ")
+          ? `翻訳版の再許諾${subTo}：${[transPrintRate ? `紙 ${transPrintRate}` : "", transDigitalRate ? `電子 ${transDigitalRate}` : ""].filter(Boolean).join("・")}`
+          : `翻訳版の再許諾のみ${subTo}`)
       : subNote;
     if (transRow) transRows.set(index, transConsent === "要" ? "要" : "不要");
     const { note, noteBrief } = (() => {
@@ -1016,7 +1076,7 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
         .filter((s) => !s.startsWith("初版の出版に係る利用許諾料は") && !s.startsWith(EXEMPT_NOTE_HEAD) && s !== RECEIPTS_NOTE)
         .filter((s) => !s.startsWith(DISTRIBUTION_NOTE_HEAD))
         .filter((s) => !(showRowScope && (s.startsWith("許諾地域：") || s.startsWith("許諾言語："))))
-        .filter((s) => !(options.v5 && (/^(再許諾|翻訳版の再許諾|再許諾（翻訳以外）)(：|のみ（)/.test(s) || s === "再許諾先ごとに甲乙の別途合意を要する")));
+        .filter((s) => !(options.v5 && (/^(再許諾|翻訳版の再許諾|再許諾（翻訳以外）)(（再許諾先：[^）]*）)?(：|のみ)/.test(s) || s === "再許諾先ごとに甲乙の別途合意を要する")));
       const paidCond = fromLedger ? [print, digital].find((c) => c && String(c.licenseFeeBasis) === "in_lieu") : null;
       const fresh = paidCond ? inLieuPaidNote({ price: paidCond.firstEditionPrice, copies: paidCond.firstEditionCopies,
                                                ratePct: paidCond.firstEditionRatePct, exemptCopies: paidCond.royaltyExemptFirstCopies,
@@ -1034,7 +1094,16 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
       no: index + 1,
       termsNo,
       title: text(row.title) || text(row.item_name),
-      edition: text(row.edition),
+      // 対象出版物名の欄。条件から出た行は、版元（紙・電子の条件の対象の許諾先）を「◯◯ 版」で添える
+      // （条件が正。行に同じ名前がもう書いてあれば重ねない）。手で足した行は書いてある文字のまま。再許諾先は備考に出す。
+      edition: (() => {
+        const typed = text(row.edition);
+        const label = fromLedger ? publisherLabelOf([print, digital]) : "";
+        const name = [print, digital].map(targetNameOf).find(Boolean) ?? "";
+        return !label || (name && typed.includes(name)) ? typed : [typed, label].filter(Boolean).join("・");
+      })(),
+      /** 版元の名前（紙・電子の条件の対象の許諾先）。空なら一律。 */
+      publisher: fromLedger ? ([print, digital].map(targetNameOf).find(Boolean) ?? "") : text(row.publisher),
       copyright: text(row.copyright),
       thirdParty: text(row.third_party) || "なし",
       note,
