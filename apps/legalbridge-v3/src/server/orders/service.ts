@@ -106,7 +106,8 @@ export interface OrderDetail extends OrderSummary {
   /** 発注の種類：standard 通常／director 外部ディレクターへの発注（230。前の環境では standard）。 */
   kind: OrderKind;
   /** 差し替え元の発注書（既存の発注書から起こした台帳。230）。第 1 版に「改めて明示し、これに代わる」旨を書く。 */
-  supersedes: { documentId: number; documentNo: string | null; issuedOn: string | null } | null;
+  /** もとの発注書。documentId が null なら番号だけの引用（システムに文書が無い・文書の中身は読まない）。 */
+  supersedes: { documentId: number | null; documentNo: string | null; issuedOn: string | null } | null;
 }
 
 /** メールから拾った提出の候補（orders/mail-candidates.ts）。 */
@@ -292,7 +293,7 @@ export class OrdersService {
                  detail: (x.detail ?? {}) as Record<string, unknown>, status: x.status === "void" ? "void" : "active" };
       }),
       mailCandidates: await this.mailCandidates(id),
-      supersedes: await this.supersedesOf(row.supersedes_document_id),
+      supersedes: await this.supersedesOf(row.supersedes_document_id, row.supersedes_document_no, row.supersedes_issued_on),
       kind: row.kind === "director" ? "director" : "standard",
       revisionList: revisions.rows.map((d) => {
         const x = d as Row;
@@ -303,12 +304,71 @@ export class OrdersService {
   }
 
   /** 差し替え元の発注書（230 の前の環境・差し替えでない台帳は null）。 */
-  private async supersedesOf(documentId: unknown): Promise<OrderDetail["supersedes"]> {
+  private async supersedesOf(documentId: unknown, documentNo?: unknown, issuedOn?: unknown): Promise<OrderDetail["supersedes"]> {
     const id = int(documentId);
-    if (!id) return null;
+    // 番号だけの引用（239）。台帳に書いた番号・日付が先（文書の番号を引き直さない：引用は台帳に書いたとおり）。
+    const no = str(documentNo);
+    if (!id) return no ? { documentId: null, documentNo: no, issuedOn: dateOnly(issuedOn) } : null;
     const r = await this.database.query("SELECT id, document_no, issued_at FROM documents WHERE id = $1", [id]);
     const x = r.rows[0] as Row | undefined;
-    return x ? { documentId: Number(x.id), documentNo: str(x.document_no), issuedOn: dateOnly(x.issued_at) } : null;
+    if (!x) return no ? { documentId: null, documentNo: no, issuedOn: dateOnly(issuedOn) } : null;
+    return { documentId: Number(x.id), documentNo: no ?? str(x.document_no), issuedOn: dateOnly(issuedOn) ?? dateOnly(x.issued_at) };
+  }
+
+  /**
+   * 過去の発注を整理して台帳に取り込むための、条件明細の一覧（2026-12-02）。
+   *
+   * 既存の発注書（文書）には頼らない：文書に条件が結び付いていない、古い版の条件に結び付いている、文書の上で直した値が
+   * 落ちる、で取り込めないことがあった。条件明細を直接読み、文書は番号だけ引用する。
+   *   ・業務委託（委託料）の条件。改訂の系列ごとに最新の版だけ（旧版・無効は出さない）
+   *   ・過去分（閉じた条件）も出す。もう台帳に載っている条件は、その台帳の番号を返す（選ばせない）
+   *   ・実績・支払の数（値を直すと過去の書類と数字が合わなくなる、の目印）、結び付いている発注書の番号（引用の候補）
+   */
+  async reorgConditions(filter: { partyId?: number | null; matterId?: number | null }): Promise<ReorgCondition[]> {
+    if (!filter.partyId && !filter.matterId) throw new DomainError("VALIDATION", "相手先か案件を選んでください");
+    const r = await this.database.query(
+      `SELECT c.id, c.condition_no, c.name, c.status, c.closed_at, c.contract_form, c.pricing_model,
+              c.rate_ppm, c.unit_amount, c.quantity, c.unit_label, c.flat_amount, c.currency,
+              c.delivery_due, c.term_start, c.term_end, c.deliverable_ownership, c.spec,
+              to_jsonb(c) ->> 'period_unit_label' AS period_unit_label,
+              p.id AS party_id, p.name AS party_name,
+              (SELECT count(*) FROM condition_events e WHERE e.condition_id = c.id AND e.status = 'active')::int AS events,
+              (SELECT count(DISTINCT y.id) FROM payment_allocations al JOIN payments y ON y.id = al.payment_id
+                WHERE al.condition_id = c.id AND y.status <> 'canceled')::int AS payments,
+              (SELECT o.order_no FROM order_lines l JOIN orders o ON o.id = l.order_id
+                WHERE l.condition_id = c.id AND o.state <> 'void' ORDER BY o.id LIMIT 1) AS order_no,
+              (SELECT o.id FROM order_lines l JOIN orders o ON o.id = l.order_id
+                WHERE l.condition_id = c.id AND o.state <> 'void' ORDER BY o.id LIMIT 1) AS order_id,
+              (SELECT array_agg(DISTINCT d.document_no ORDER BY d.document_no)
+                 FROM document_conditions dc JOIN documents d ON d.id = dc.document_id
+                 LEFT JOIN document_template_versions v ON v.id = d.template_version_id
+                 LEFT JOIN document_templates t ON t.id = v.template_id
+                WHERE dc.condition_id IN (SELECT x.id FROM conditions x WHERE COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id))
+                  AND d.status <> 'void' AND d.document_no IS NOT NULL
+                  AND (t.template_key IN ('purchase_order', 'intl_purchase_order')
+                       OR (t.template_key IS NULL AND d.manual_inputs ->> 'documentKind' = '発注書'))) AS order_documents
+         FROM conditions c
+         LEFT JOIN parties p ON p.id = c.counterparty_id
+        WHERE c.kind = 'service' AND c.status IN ('active', 'draft', 'scheduled')
+          AND ($1::bigint IS NULL OR c.counterparty_id = $1)
+          AND ($2::bigint IS NULL OR EXISTS (SELECT 1 FROM matter_links ml
+                WHERE ml.matter_id = $2 AND ml.target_type = 'condition' AND ml.target_ref = c.id::text))
+        ORDER BY p.name NULLS LAST, c.closed_at NULLS FIRST, c.condition_no NULLS LAST, c.id
+        LIMIT 500`, [filter.partyId ?? null, filter.matterId ?? null]);
+    return (r.rows as Row[]).map((x) => ({
+      id: Number(x.id), conditionNo: str(x.condition_no), name: String(x.name ?? ""), status: String(x.status ?? ""),
+      closed: Boolean(x.closed_at),
+      counterparty: x.party_id ? { id: Number(x.party_id), name: String(x.party_name ?? "") } : null,
+      contractForm: str(x.contract_form), pricingModel: String(x.pricing_model ?? "none"),
+      ratePct: x.rate_ppm === null || x.rate_ppm === undefined ? null : Number(x.rate_ppm) / 10000,
+      unitAmount: int(x.unit_amount), quantity: x.quantity === null || x.quantity === undefined ? null : Number(x.quantity),
+      unitLabel: str(x.unit_label), flatAmount: int(x.flat_amount), currency: String(x.currency ?? "JPY"),
+      deliveryDue: dateOnly(x.delivery_due), termStart: dateOnly(x.term_start), termEnd: dateOnly(x.term_end),
+      deliverableOwnership: str(x.deliverable_ownership), spec: str(x.spec), periodUnitLabel: str(x.period_unit_label),
+      events: Number(x.events ?? 0), payments: Number(x.payments ?? 0),
+      order: x.order_id ? { id: Number(x.order_id), orderNo: String(x.order_no ?? "") } : null,
+      orderDocuments: Array.isArray(x.order_documents) ? (x.order_documents as unknown[]).map(String) : []
+    }));
   }
 
   /**
@@ -431,7 +491,8 @@ export class OrdersService {
     };
   }
 
-  async createFromConditions(conditionIds: number[], matterId: number | null, actor: string):
+  async createFromConditions(conditionIds: number[], matterId: number | null, actor: string,
+      options: { title?: string | null; supersedesDocumentNo?: string | null; supersedesIssuedOn?: string | null } = {}):
       Promise<Array<{ id: number; orderNo: string; counterparty: string | null; conditionIds: number[] }>> {
     const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) throw new DomainError("VALIDATION", "条件を選んでください");
@@ -449,13 +510,27 @@ export class OrdersService {
     }
     const out: Array<{ id: number; orderNo: string; counterparty: string | null; conditionIds: number[] }> = [];
     for (const g of groups.values()) {
-      const base = str(matter?.title) ?? String(g[0].name ?? "発注");
+      const base = str(options.title) ?? str(matter?.title) ?? String(g[0].name ?? "発注");
       const party = str(g[0].party_name);
       const created = await this.create({
         title: groups.size > 1 && party ? `${base}（${party}）` : base, style: "fixed",
         counterpartyId: int(g[0].counterparty_id), matterId, conditionIds: g.map((x) => Number(x.id))
       }, actor);
       out.push({ ...created, counterparty: party, conditionIds: g.map((x) => Number(x.id)) });
+    }
+    // もとの発注書を番号だけ引用する（文書の中身は読まない）。番号がシステムの文書に当たれば、その id と日付も入れる。
+    const citeNo = str(options.supersedesDocumentNo);
+    if (citeNo) {
+      const d = (await this.database.query(
+        "SELECT id, issued_at FROM documents WHERE upper(document_no) = upper($1) AND status <> 'void' ORDER BY id DESC LIMIT 1", [citeNo])).rows[0] as Row | undefined;
+      const on = str(options.supersedesIssuedOn) ?? (d ? dateOnly(d.issued_at) : null);
+      for (const o of out) {
+        await this.database.query(
+          "UPDATE orders SET supersedes_document_id = $2, supersedes_document_no = $3, supersedes_issued_on = $4::date WHERE id = $1",
+          [o.id, d ? Number(d.id) : null, citeNo, on]);
+        await recordAudit(this.database, { actor, action: "order.cite_document", targetType: "order", targetId: o.id,
+          detail: { documentNo: citeNo, issuedOn: on, documentId: d ? Number(d.id) : null } });
+      }
     }
     return out;
   }
@@ -1188,4 +1263,22 @@ export interface OrderOrigins {
   matters: Array<{ id: number; matterNo: string | null; title: string; status: string; openTasks: number }>;
   tasks: Array<{ id: number; title: string; status: string; dueOn: string | null }>;
   works: Array<{ id: number; title: string; code: string | null }>;
+}
+
+/** 過去の発注を整理して取り込むときの、条件明細の 1 行（表で直す値と、目印）。 */
+export interface ReorgCondition {
+  id: number; conditionNo: string | null; name: string; status: string;
+  /** 過去分として閉じた条件。 */
+  closed: boolean;
+  counterparty: { id: number; name: string } | null;
+  contractForm: string | null; pricingModel: string; ratePct: number | null;
+  unitAmount: number | null; quantity: number | null; unitLabel: string | null; flatAmount: number | null; currency: string;
+  deliveryDue: string | null; termStart: string | null; termEnd: string | null;
+  deliverableOwnership: string | null; spec: string | null; periodUnitLabel: string | null;
+  /** 生きている実績・取り消していない支払の数。あれば、値を直すと過去の書類と数字が合わなくなる。 */
+  events: number; payments: number;
+  /** もう載っている発注台帳（あれば選べない）。 */
+  order: { id: number; orderNo: string } | null;
+  /** 結び付いている発注書の番号（引用の候補）。 */
+  orderDocuments: string[];
 }

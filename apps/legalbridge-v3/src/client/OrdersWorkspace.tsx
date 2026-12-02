@@ -1,3 +1,4 @@
+import { OrderReorg } from "./OrderReorg.js";
 import { ResizeHandle, useResizableWidth } from "./ResizeHandle.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
@@ -76,6 +77,8 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
   const [rows, setRows] = useState<OrderSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  /** 過去の発注を整理して取り込む（OrderReorg）。同じ画面の中で開く。 */
+  const [reorg, setReorg] = useState(false);
   const [title, setTitle] = useState("");
   const [style, setStyle] = useState<"evolving" | "fixed">("evolving");
   const [partyId, setPartyId] = useState("");
@@ -88,16 +91,6 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
     catch (e) { setError(message(e)); }
   }, [filter, q]);
   useEffect(() => { void load(); }, [load]);
-
-  /** 既存の発注書から台帳を起こす（是正して新しい書式で出し直す）。 */
-  async function fromDocument() {
-    const documentNo = prompt("出し直す発注書の書類番号（例：ARC-PO-2026-0091）");
-    if (!documentNo?.trim()) return;
-    try {
-      const r = await api.post<{ id: number; carried: string[] }>("/orders/from-document", { documentNo: documentNo.trim() });
-      onOpen(r.id);
-    } catch (e) { setError(message(e)); }
-  }
 
   async function create() {
     try {
@@ -115,9 +108,9 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
           <h2>発注台帳</h2>
           <span className="faint">仕様を固めながら進める業務委託の発注。事項と未定の事項を積み上げ、いつでもその時点で発注書を出せます</span>
           <span style={{ flex: 1 }} />
-          {!readOnly && <button className="btn btn-sm" onClick={() => void fromDocument()}
-            title="発注台帳を使わずに出した発注書から台帳を起こし、新しい書式で出し直す（第 1 版に「これに代わる」旨を書く）">既存の発注書から起こす</button>}
-          {!readOnly && <button className="btn btn-sm primary" onClick={() => setCreating((v) => !v)}>新しい台帳</button>}
+          {!readOnly && <button className="btn btn-sm" onClick={() => { setReorg((v) => !v); setCreating(false); }}
+            title="条件明細を直接読んで台帳に取り込む。値が古ければその場で直せる。既存の発注書は番号だけ引用する">過去の発注を整理して取り込む</button>}
+          {!readOnly && <button className="btn btn-sm primary" onClick={() => { setCreating((v) => !v); setReorg(false); }}>新しい台帳</button>}
         </div>
         {creating && (
           <div className="panel-bd stack">
@@ -153,6 +146,7 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
         </div>
       </div>
       {error && <div className="alert">{error}</div>}
+      {reorg && <OrderReorg onCreated={(id) => onOpen(id)} onClose={() => setReorg(false)} />}
       <div className="panel tablewrap">
         <table>
           <thead><tr><th>発注番号</th><th>件名</th><th>相手先</th><th>状態</th><th className="num">明細</th><th className="num">未定</th><th>次の予定日</th><th className="num">版</th></tr></thead>
@@ -243,9 +237,10 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
           <span className="tag">{STYLE_LABEL[order.style]}</span>
           {order.kind === "director" && <span className="tag accent">外部ディレクター</span>}
           {order.supersedes && (
-            <button className="tag warn linky" onClick={() => onOpenDocument(order.supersedes!.documentId)}
+            <button className="tag warn linky" disabled={order.supersedes.documentId === null}
+                    onClick={() => { if (order.supersedes!.documentId !== null) onOpenDocument(order.supersedes!.documentId); }}
                     title="既存の発注書から起こした台帳。第 1 版に「改めて明示し、これに代わる」旨を書きます">
-              差し替え元 {order.supersedes.documentNo ?? `#${order.supersedes.documentId}`}</button>
+              {order.supersedes.documentId === null ? "引用" : "差し替え元"} {order.supersedes.documentNo ?? `#${order.supersedes.documentId}`}</button>
           )}
           <span className="faint">{order.counterparty?.name ?? "相手先 未設定"}</span>
           <span style={{ flex: 1 }} />

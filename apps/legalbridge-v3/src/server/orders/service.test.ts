@@ -204,3 +204,43 @@ test("台帳から元の作業へ：案件（開いているタスクの数）�
   assert.match(db.find("JOIN intake_request_links rl")!.text, /t\.matter_id IS NULL/, "案件に移した作業は案件から");
   assert.match(db.find("FROM matters m")!.text, /ml\.target_ref = l\.condition_id::text/);
 });
+
+test("過去の発注を整理して取り込む：条件から台帳を作り、もとの発注書は番号だけ引用する（文書があれば id と日付も）", async () => {
+  const mk = (doc: Record<string, unknown> | null) => new FakeDatabase((t) => {
+    if (t.includes("FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id") && t.includes("array_position")) {
+      return [{ id: 7, name: "背景美術", status: "active", counterparty_id: 4, party_name: "みなと工房" }];
+    }
+    if (t.includes("FROM documents WHERE upper(document_no) = upper($1)")) return doc ? [doc] : [];
+    if (t.includes("INSERT INTO document_sequences")) return [{ current_value: 100 }];
+    if (t.includes("INSERT INTO orders")) return [{ id: 30, order_no: "ARC-PO-2026-0100" }];
+    if (t.includes("FROM conditions WHERE id = ANY")) return [{ id: 7, status: "active" }];
+    return undefined;
+  });
+  const paper = mk(null);
+  await new OrdersService(paper, {} as never).createFromConditions([7], null, "legal@example.test",
+    { title: "背景美術（整理）", supersedesDocumentNo: "ARC-PO-2024-0033", supersedesIssuedOn: "2024-06-01" });
+  const u = paper.find("UPDATE orders SET supersedes_document_id = $2, supersedes_document_no = $3")!;
+  assert.deepEqual(u.params.slice(1), [null, "ARC-PO-2024-0033", "2024-06-01"], "システムに無い発注書は番号と日付だけ");
+  const known = mk({ id: 492, issued_at: new Date("2026-03-05T00:00:00Z") });
+  await new OrdersService(known, {} as never).createFromConditions([7], null, "legal@example.test", { supersedesDocumentNo: "ARC-PO-2026-0091" });
+  assert.deepEqual(known.find("UPDATE orders SET supersedes_document_id = $2, supersedes_document_no = $3")!.params.slice(1),
+    [492, "ARC-PO-2026-0091", "2026-03-05"], "文書があれば id と日付も入れる");
+  const none = mk(null);
+  await new OrdersService(none, {} as never).createFromConditions([7], null, "legal@example.test");
+  assert.equal(none.find("UPDATE orders SET supersedes_document_id = $2, supersedes_document_no = $3"), undefined, "番号が無ければ引用しない");
+});
+
+test("過去の発注を整理して取り込む：条件明細の一覧は相手先か案件が要る。業務委託の生きている最新の版だけ", async () => {
+  const db = new FakeDatabase((t) => (t.includes("FROM conditions c") && t.includes("order_documents")
+    ? [{ id: 7, condition_no: "CL-1", name: "背景美術", status: "active", closed_at: new Date(), contract_form: "請負", pricing_model: "unit_rate",
+         rate_ppm: null, unit_amount: 30000, quantity: "12", unit_label: "点", flat_amount: null, currency: "JPY", party_id: 4, party_name: "みなと工房",
+         events: 2, payments: 1, order_id: null, order_no: null, order_documents: ["ARC-PO-2024-0033"] }] : undefined));
+  const s = new OrdersService(db, {} as never);
+  await assert.rejects(s.reorgConditions({}), /相手先か案件を選んで/);
+  const r = await s.reorgConditions({ partyId: 4 });
+  assert.deepEqual([r[0].closed, r[0].unitAmount, r[0].quantity, r[0].unitLabel, r[0].events, r[0].payments, r[0].order, r[0].orderDocuments],
+    [true, 30000, 12, "点", 2, 1, null, ["ARC-PO-2024-0033"]]);
+  const q = db.find("order_documents")!;
+  assert.match(q.text, /c\.kind = 'service' AND c\.status IN \('active', 'draft', 'scheduled'\)/, "旧版・無効は出さない。閉じた条件は出す");
+  assert.deepEqual(q.params, [4, null]);
+});

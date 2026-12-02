@@ -1614,7 +1614,12 @@ export class ConditionWriteService {
 
   async updateEconomics(
     id: number, patch: EconomicsPatch, actor: string, effectiveFrom?: string | null,
-    options: { inPlace?: boolean } = {}
+    /**
+     * inPlace：実績や文書があっても改訂にせず、その場で書き換える（台帳の整理用）。
+     * allowPaid：支払が立っている条件も通す（2026-12-02 の決定：過去の発注を台帳に整理するときは、そのまま上書きする。
+     * 払った支払・決定済みの文書は変えないので、過去の書類と数字が合わなくなることがある。監査に残す）。
+     */
+    options: { inPlace?: boolean; allowPaid?: boolean } = {}
   ): Promise<WriteResult> {
     // 決済の型（A-071）は 4 列で 1 組。型が来たら要る値だけに整えて 4 列とも書く。
     if (patch.settlementMode !== undefined) {
@@ -1668,7 +1673,7 @@ export class ConditionWriteService {
                                          WHERE COALESCE(x.series_id, x.id) = COALESCE($2::bigint, $1::bigint))`,
             [id, before.series_id ?? null]);
           const row = paid.rows[0] as { nos: string | null; n: number } | undefined;
-          if (row && Number(row.n) > 0) {
+          if (row && Number(row.n) > 0 && !options.allowPaid) {
             throw new DomainError("CONFLICT",
               `支払が立っているので直接編集できません（${row.nos ?? ""}）。支払を取り消すか、改訂で直してください`,
               { blockingPayments: await blockingPayments(client, { conditionSeriesOf: id }) });
@@ -1678,7 +1683,8 @@ export class ConditionWriteService {
             effectiveFrom ? { effective_from: effectiveFrom } : {});
           await recordAudit(client, {
             actor, action: "condition.update", targetType: "condition", targetId: id,
-            detail: { patch, mode: "in_place_forced" }
+            detail: { patch, mode: options.allowPaid ? "in_place_reorg" : "in_place_forced",
+                      ...(row && Number(row.n) > 0 ? { paidPayments: row.nos } : {}) }
           });
           return result;
         }

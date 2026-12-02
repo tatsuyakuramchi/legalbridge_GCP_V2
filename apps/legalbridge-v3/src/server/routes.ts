@@ -498,9 +498,48 @@ export function createRoutes(database: Transactable) {
   router.post("/orders/from-conditions", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({
       conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(200),
-      matterId: z.coerce.number().int().positive().optional().nullable()
+      matterId: z.coerce.number().int().positive().optional().nullable(),
+      // 過去の発注を整理して取り込むとき：件名と、もとの発注書の番号（文字だけの引用）・日付。
+      title: z.string().trim().max(200).optional().nullable(),
+      supersedesDocumentNo: z.string().trim().max(100).optional().nullable(),
+      supersedesIssuedOn: z.string().date().optional().nullable()
     }).parse(req.body ?? {});
-    res.status(201).json({ orders: await orders.createFromConditions(b.conditionIds, b.matterId ?? null, actor(res)) });
+    res.status(201).json({ orders: await orders.createFromConditions(b.conditionIds, b.matterId ?? null, actor(res),
+      { title: b.title ?? null, supersedesDocumentNo: b.supersedesDocumentNo ?? null, supersedesIssuedOn: b.supersedesIssuedOn ?? null }) });
+  }));
+  // 過去の発注を整理して取り込む：条件明細の一覧（相手先か案件で）。文書には頼らず条件明細を直接読む。
+  router.get("/orders/reorg/conditions", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const q = z.object({ partyId: z.coerce.number().int().positive().optional(), matterId: z.coerce.number().int().positive().optional() }).parse(req.query);
+    res.json({ conditions: await orders.reorgConditions({ partyId: q.partyId ?? null, matterId: q.matterId ?? null }) });
+  }));
+  // その表の上で条件明細を直す（画面を移らない）。実績・支払があっても、その場で上書きする（2026-12-02 の決定。監査に残す）。
+  router.patch("/orders/reorg/conditions/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const b = z.object({
+      name: z.string().trim().min(1).max(300).optional(),
+      contractForm: z.string().trim().max(60).nullable().optional(),
+      pricingModel: z.enum(["fixed", "unit_rate", "revenue_rate", "subscription"]).optional(),
+      ratePct: z.coerce.number().min(0).max(100).nullable().optional(),
+      unitAmount: z.coerce.number().int().min(0).nullable().optional(),
+      quantity: z.coerce.number().nullable().optional(),
+      unitLabel: z.string().trim().max(20).nullable().optional(),
+      flatAmount: z.coerce.number().int().min(0).nullable().optional(),
+      deliveryDue: z.string().date().nullable().optional(),
+      termStart: z.string().date().nullable().optional(),
+      termEnd: z.string().date().nullable().optional(),
+      deliverableOwnership: z.enum(["orderer", "contractor"]).nullable().optional(),
+      spec: z.string().trim().max(4000).nullable().optional(),
+      periodUnitLabel: z.string().trim().max(20).nullable().optional()
+    }).parse(req.body ?? {});
+    const { ratePct, periodUnitLabel, ...rest } = b;
+    const patch = { ...rest, ...(ratePct === undefined ? {} : { ratePpm: ratePct === null ? null : Math.round(ratePct * 10000) }) };
+    if (Object.keys(patch).length) {
+      await conditionWrites.updateEconomics(id, patch, actor(res), null, { inPlace: true, allowPaid: true });
+    }
+    if (periodUnitLabel !== undefined) {
+      await database.query("UPDATE conditions SET period_unit_label = $2 WHERE id = $1", [id, periodUnitLabel || null]);
+    }
+    res.json({ ok: true });
   }));
   // 既存の発注書から台帳を起こす（是正して新しい書式で出し直す）。文書の id か書類番号で指す。
   router.post("/orders/from-document", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
