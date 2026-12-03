@@ -41,7 +41,9 @@ export type WorkbenchEntry =
       /** 店舗イベント審判の画面で、この決定済みの発注書の訂正版を作る。 */
       reviseDocumentId?: number | null }
   /** 文書の画面から：訂正版を作る（revise）／下敷きにして次を作る（derive）。 */
-  | { kind: "document"; documentId: number; mode: "revise" | "derive" };
+  | { kind: "document"; documentId: number; mode: "revise" | "derive";
+      /** 元の文書に無い条件明細（①の「条件を足す」「条件明細から繋ぐ」で足したもの）。訂正版・下敷きの文書に一緒に載せる。 */
+      conditionIds?: number[] };
 
 export type BulkMode = "orders" | "judge" | "settled" | "missing";
 const ENTRY_KIND_LABEL: Record<WorkbenchEntry["kind"], string> = {
@@ -353,7 +355,10 @@ function Workbench(
       if (e.matterId) q.set("matterId", String(e.matterId));
       if (e.requestId) q.set("requestId", String(e.requestId));
     }
-    if (e.kind === "document") { q.set("documentId", String(e.documentId)); q.set("documentMode", e.mode); }
+    if (e.kind === "document") {
+      q.set("documentId", String(e.documentId)); q.set("documentMode", e.mode);
+      if (e.conditionIds?.length) q.set("conditionIds", e.conditionIds.join(","));
+    }
     if (e.kind === "round") {
       q.set("conditionId", String(e.conditionId));
       if (e.scheduleId) q.set("scheduleId", String(e.scheduleId));
@@ -462,6 +467,8 @@ function Workbench(
       if (e.kind === "task") await api.post(`/intake/${e.requestId}/conditions`, { conditionIds: ids });
       else if (e.kind === "matter" && templateKey === null) await api.post(`/matters/${e.matterId}/conditions`, { conditionIds: ids });
       else if (e.kind === "conditions") onState({ ...state, entry: { ...e, conditionIds: [...new Set([...e.conditionIds, ...ids])] } });
+      // 文書から入ったとき（訂正版・下敷き）：元の文書の条件明細に足して載せる。
+      else if (e.kind === "document") onState({ ...state, entry: { ...e, conditionIds: [...new Set([...(e.conditionIds ?? []), ...ids])] } });
       setReload((n) => n + 1);
     } catch (x) { setError(x instanceof ApiError ? x.message : String(x)); }
     finally { setBusy(false); }
@@ -631,7 +638,7 @@ function ConditionsPanel(
   const [checked, setChecked] = useState<number[]>([]);
   const [q, setQ] = useState("");
   const linkedIds = new Set([...plan.conditions, ...plan.otherConditions].map((c) => c.id));
-  const canLink = ctx.kind === "task" || ctx.kind === "matter" || ctx.kind === "conditions";
+  const canLink = ctx.kind === "task" || ctx.kind === "matter" || ctx.kind === "conditions" || ctx.kind === "document";
   useEffect(() => {
     if (mode !== "pick") return;
     const p = new URLSearchParams({ limit: "200" });

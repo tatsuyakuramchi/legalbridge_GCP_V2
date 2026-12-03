@@ -5462,6 +5462,8 @@ export function createRoutes(database: Transactable) {
         warnings: result.warnings,
         // 明細の欄と、その種になる行。
         lines: result.lines,
+        // 出版の条件書：一覧の番号（訂正版は訂正元の番号を引き継ぐ）と欠番。
+        pubTitles: result.pubTitles ?? null,
         // 計算書か。画面は金額の枠（対象期間・実績・試算）をこれで出し分ける。
         statement: isStatementTemplate(parsed.templateKey)
       });

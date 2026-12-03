@@ -134,7 +134,8 @@ export class WorkbenchPlanService {
       const mode = query.documentMode === "derive" ? "derive" : "revise";
       if (mode === "revise" && doc.status !== "issued") throw new DomainError("VALIDATION", "訂正版を作れるのは決定済みの文書だけです");
       if (mode === "revise" && doc.imported) throw new DomainError("VALIDATION", "外で作った文書に訂正版は作れません（登録し直してください）");
-      const ids = doc.conditions.map((c) => c.id);
+      // 元の文書の条件明細に、①で足した条件明細（conditionIds）を加える（訂正版で作品を足す）。
+      const ids = [...new Set([...doc.conditions.map((c) => c.id), ...(query.conditionIds ?? [])])];
       conditions = ids.length ? await this.conditionsById(ids) : [];
       const matterRow = doc.matterId ? await this.deps.matters.find(doc.matterId) : null;
       const partyRow = (await this.database.query(
