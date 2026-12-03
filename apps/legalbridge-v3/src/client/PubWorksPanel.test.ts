@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pubConditionsToAdd } from "./PubWorksPanel.js";
+import { addOutcome, filterWorks, pubConditionsToAdd } from "./PubWorksPanel.js";
 import { missingPubRows } from "./DocumentsWorkspace.js";
 import type { ConditionSummary } from "../server/core/model.js";
 
@@ -38,4 +38,31 @@ test("訂正版の手入力の一覧に、足した作品の行だけを足す�
   ];
   assert.deepEqual(missingPubRows(rows, seeds).map((r) => [r.title, r.publisher ?? ""]), [["丙の本", "新紀元社"], ["丁の本", ""]]);
   assert.deepEqual(missingPubRows(rows, [{ title: "手の行" }]), [], "条件の無い種は足さない");
+});
+
+test("作品をまとめて載せる：載せる条件・載せ済み・別の許諾者・出版の条件なし", () => {
+  const conds = [c(1, {}), c(2, { usageType: "pub_digital" })];
+  assert.deepEqual(addOutcome(conds, 5, new Set()), { kind: "added", conds });
+  assert.deepEqual(addOutcome(conds, 5, new Set([1])), { kind: "added", conds: [conds[1]] });
+  assert.deepEqual(addOutcome(conds, 5, new Set([1, 2])), { kind: "already" });
+  assert.deepEqual(addOutcome(conds, 9, new Set()), { kind: "other_party", names: ["甲"] });
+  assert.deepEqual(addOutcome([c(3, { usageType: "sublicense" })], 5, new Set()), { kind: "none" });
+});
+
+test("作品一覧の絞り込み：作品名・版元・No.、追加／欠番", () => {
+  const numbering = { fixed: true, titles: [
+    { no: 1, title: "クトゥルフと帝国", publisher: "", conditionIds: [1], prevNo: 1, isNew: false },
+    { no: 3, title: "るるいえはいすくーる", publisher: "株式会社ＫＡＤＯＫＡＷＡ", conditionIds: [2], prevNo: null, isNew: true }
+  ], dropped: [{ no: 2, title: "幻夢境", publisher: "" }] };
+  const titles = (q: string, tab: "all" | "new" | "gap") => {
+    const r = filterWorks(numbering, q, tab);
+    return [...r.titles.map((t) => t.no), ...r.dropped.map((d) => `欠${d.no}`)];
+  };
+  assert.deepEqual(titles("", "all"), [1, 3, "欠2"]);
+  assert.deepEqual(titles("るるいえ", "all"), [3]);
+  assert.deepEqual(titles("KADOKAWA", "all"), [3], "全角半角を見ない");
+  assert.deepEqual(titles("1", "all"), [1], "No. で");
+  assert.deepEqual(titles("", "new"), [3]);
+  assert.deepEqual(titles("", "gap"), ["欠2"]);
+  assert.deepEqual(filterWorks(null, "", "all"), { titles: [], dropped: [] });
 });

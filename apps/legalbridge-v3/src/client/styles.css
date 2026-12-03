@@ -1424,3 +1424,16 @@ tr.ledger-sec.band td{background:var(--accent)}
 .cedit .form-grid > .field.wide > textarea { max-width: none; width: 100%; }
 .cedit .form-grid > .field.edited { box-shadow: inset 3px 0 0 var(--accent, #24466E); }
 @media (max-width: 900px) { .cedit .form-grid > .field { grid-template-columns: 1fr; } .cedit .form-grid > .field > span:first-child { grid-row: auto; } .cedit .form-grid > .field > :not(span:first-child) { grid-column: 1; } }
+
+/* 出版の条件書の作品一覧（PubWorksPanel）。作品が数十になっても、探す欄は見える位置に、一覧は枠の中でスクロール。 */
+.pub-works{padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.pub-works-search{position:sticky;top:0;z-index:5;background:var(--surface);padding:4px 0}
+.pub-works-drop{position:absolute;left:0;right:0;top:calc(100% + 2px);background:var(--surface);border:1px solid var(--line-strong);
+  border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14)}
+.pub-works-hits{max-height:320px;overflow:auto}
+.pub-works-hit{display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.pub-works-hit:last-child{border-bottom:0}
+.pub-works-hit.done{opacity:.6;cursor:default}
+.pub-works-drop-foot{padding:8px 10px;border-top:1px solid var(--line);background:var(--sunken);border-radius:0 0 8px 8px}
+.pub-works-list{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.pub-works-list thead th{position:sticky;top:0;background:var(--surface);z-index:1}
