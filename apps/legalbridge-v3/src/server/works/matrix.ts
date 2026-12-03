@@ -21,7 +21,7 @@ import { dateStr, inTransaction, int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { PinnedDatabase } from "../core/pinned-db.js";
-import { ConditionWriteService } from "../conditions/write-service.js";
+import { ConditionWriteService, pubExclusivityProblem } from "../conditions/write-service.js";
 import { conditionNameFor, NAME_SEPARATOR, USAGE_NAME_LABEL } from "../conditions/naming.js";
 import { readSublicenseKind, takesTargetParty, type ConditionUsageType } from "../core/condition-usage.js";
 import { upsertCredit } from "./credits.js";
@@ -50,6 +50,8 @@ export interface MatrixCondition {
   counterpartyId: number | null; counterpartyName: string | null;
   /** 対象の許諾先（再許諾先・版元）。空は一律（その作品の許諾先すべて）。 */
   targetPartyId?: number | null; targetPartyName?: string | null;
+  /** 版元からさらに再許諾している（241）と、その再許諾先（手入力）。出版（紙・電子）の作者の条件だけ。 */
+  publisherSublicense?: boolean; publisherSublicensee?: string | null;
   distribution: string | null; shares: MatrixShare[];
   hasDocument: boolean; hasEvents: boolean; hasPayment: boolean;
   /** 規則どおりの名前（作品名｜取引モデル）。決められなければ null。 */
@@ -93,6 +95,9 @@ export interface MatrixConditionChange {
   /** 自動更新・更新の単位（月。null は 1 年）。金額に関わらないので、支払があってもその場で直す。 */
   autoRenew?: boolean;
   renewMonths?: number | null;
+  /** 版元からの再許諾の印と再許諾先（手入力。241）。金額に関わらないので、その場で直す。 */
+  publisherSublicense?: boolean;
+  publisherSublicensee?: string | null;
 }
 export interface MatrixWorkChange { id: number; copyrightNotice?: string; thirdPartyRights?: string | null }
 
@@ -372,6 +377,8 @@ export class WorkMatrixService {
     try {
       if (!head) throw new DomainError("NOT_FOUND", `作品 ${a.workId} が見つかりません`);
       if (!head.party) throw new DomainError("NOT_FOUND", `相手先（取引先 ${a.counterpartyId}）が見つかりません`);
+      { const exclusive = pubExclusivityProblem({ direction: a.direction, kind: "license", usageType: a.usageType, exclusivity: a.exclusivity });
+        if (exclusive) throw new DomainError("VALIDATION", exclusive); }
       const pricingModel = a.flatAmount ? "fixed" : a.unitAmount ? "unit_rate" : "revenue_rate";
       if (pricingModel === "revenue_rate" && !(Number(a.ratePpm) > 0)) throw new DomainError("VALIDATION", "料率を入れてください（定額・卸単価なら、その額）");
       const media = a.direction === "out" && a.usageType === "sublicense" && a.media ? a.media : null;
@@ -440,6 +447,7 @@ export class WorkMatrixService {
       `SELECT c.id, c.condition_no, c.name, c.status, c.rate_ppm, c.pricing_model, c.distribution,
               c.flat_amount, c.unit_amount, c.mg_amount, c.ag_amount, c.term_start, c.term_end, c.exclusivity, c.auto_renew,
               c.renew_months, c.direction, c.kind, c.usage_type, c.work_id, c.work_part_id, c.counterparty_id, c.target_party_id,
+              (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
               (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name
          FROM conditions c WHERE c.id = $1`, [c.id])).rows[0] as any;
     const label = head ? `${head.condition_no ?? `#${c.id}`} ${head.name}` : `条件 #${c.id}`;
@@ -455,6 +463,7 @@ export class WorkMatrixService {
     if (c.distribution !== undefined) what.push("分配方法");
     if (c.targetPartyId !== undefined) what.push(head?.usage_type === "pub_print" || head?.usage_type === "pub_digital" ? "版元" : "対象の許諾先");
     if (c.autoRenew !== undefined || c.renewMonths !== undefined) what.push("自動更新");
+    if (c.publisherSublicense !== undefined || c.publisherSublicensee !== undefined) what.push("版元からの再許諾");
     const result: MatrixItemResult = { target: "condition", id: c.id, label, what, ok: true, message: null, revisedTo: null };
     try {
       if (!head) throw new DomainError("NOT_FOUND", `条件 ${c.id} が見つかりません`);
@@ -491,6 +500,16 @@ export class WorkMatrixService {
       const endAfter = c.termEnd !== undefined ? c.termEnd : dateStr(head.term_end);
       if ((c.autoRenew === true || (c.renewMonths != null && renewOn)) && !endAfter) {
         throw new DomainError("VALIDATION", "自動更新にするには、期間の終了日が要ります（終了日が来るたびに更新します）。先に期間を入れてください");
+      }
+      // 出版の条件は独占区分が要る（空のままでは保存しない。同じ変更で独占区分を入れれば通る）。
+      {
+        const exclusive = pubExclusivityProblem({ direction: head.direction, kind: head.kind, usageType: head.usage_type,
+          exclusivity: c.exclusivity !== undefined ? c.exclusivity : head.exclusivity });
+        if (exclusive) throw new DomainError("VALIDATION", exclusive);
+      }
+      const pubIn = head.direction === "in" && head.kind === "license" && (head.usage_type === "pub_print" || head.usage_type === "pub_digital");
+      if ((c.publisherSublicense !== undefined || c.publisherSublicensee !== undefined) && !pubIn) {
+        throw new DomainError("VALIDATION", "版元からの再許諾は、出版（紙・電子）の作者の条件だけに付けられます");
       }
       await savepoint(db, async () => {
         // 1. 名前はその場で（版を立てない。支払があっても直せる）。改訂する前に直すので、新しい版にも写る。
@@ -587,6 +606,20 @@ export class WorkMatrixService {
                       shares: c.shares ?? null, distribution: c.distribution ?? null, revisedTo: target !== c.id ? target : null }
           });
         }
+        // 2b. 版元からの再許諾の印と再許諾先（241）。金額に関わらないので、その場で直す（同じ変更で改訂の新しい版ができていれば、その版）。
+        const nowOn = head.publisher_sublicense === "true" || head.publisher_sublicense === true;
+        const nowTo = str(head.publisher_sublicensee);
+        const nextOn = c.publisherSublicense !== undefined ? c.publisherSublicense : nowOn;
+        const nextTo = nextOn ? (c.publisherSublicensee !== undefined ? (String(c.publisherSublicensee ?? "").trim() || null) : nowTo) : null;
+        if (nextOn !== nowOn || nextTo !== nowTo) {
+          await db.query("UPDATE conditions SET publisher_sublicense = $2, publisher_sublicensee = $3, updated_at = now() WHERE id = $1",
+            [target, nextOn, nextTo]);
+          await recordAudit(db, {
+            actor, action: "condition.update", targetType: "condition", targetId: target,
+            detail: { patch: { publisherSublicense: nextOn, publisherSublicensee: nextTo }, from: { publisherSublicense: nowOn, publisherSublicensee: nowTo },
+                      mode: "in_place", reason, via: "matrix", ...(target !== c.id ? { revisedFrom: c.id } : {}) }
+          });
+        }
         // 3. 自動更新・更新の単位。金額に関わらないので、支払があってもその場で直す（改訂で新しい版ができていれば、そちらにも）。
         const renewPatch: Record<string, unknown> = {};
         if (c.autoRenew !== undefined && c.autoRenew !== (head.auto_renew === true)) renewPatch.auto_renew = c.autoRenew;
@@ -645,6 +678,7 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
       `SELECT c.id, c.condition_no, c.name, c.work_id, c.direction, c.kind, c.usage_type, c.pricing_model, c.rate_ppm,
               c.flat_amount, c.price_basis, c.currency, c.status, c.effective_from, c.term_start, c.term_end,
               c.unit_amount, c.mg_amount, c.ag_amount, c.exclusivity, c.auto_renew, c.renew_months,
+              (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
               c.counterparty_id, p.name AS counterparty_name, c.distribution, c.sublicense_kind, wp.name AS part_name,
               c.target_party_id, (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name,
               EXISTS (SELECT 1 FROM document_conditions dc JOIN documents d ON d.id = dc.document_id
@@ -683,6 +717,7 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
           ratePpm: int(c.rate_ppm), flatAmount: int(c.flat_amount), priceBasis: str(c.price_basis), currency: String(c.currency ?? "JPY"),
           unitAmount: int(c.unit_amount), mgAmount: int(c.mg_amount), agAmount: int(c.ag_amount),
           exclusivity: str(c.exclusivity) === "exclusive" ? "exclusive" : str(c.exclusivity) === "non_exclusive" ? "non_exclusive" : null,
+          publisherSublicense: c.publisher_sublicense === "true" || c.publisher_sublicense === true, publisherSublicensee: str(c.publisher_sublicensee),
           autoRenew: c.auto_renew === true, renewMonths: c.renew_months === null || c.renew_months === undefined ? null : Number(c.renew_months),
           status: String(c.status), effectiveFrom: dateStr(c.effective_from), termStart: dateStr(c.term_start), termEnd: dateStr(c.term_end),
           counterpartyId: int(c.counterparty_id), counterpartyName: str(c.counterparty_name),

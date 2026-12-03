@@ -883,3 +883,14 @@ test("条件書の一覧：同じ題名の別の作品（重複）は、その�
   const again = pubTermsPatch(ctx, { [PUB_TITLES_FIELD]: rows }, { v5: true }) as any;
   assert.deepEqual(again.titles.map((t: any) => t.conditionIds), [[1], [2]]);
 });
+
+test("版元からの再許諾：作品の行の備考に「版元から再許諾：◯◯」（紙・電子で先が違えば媒体ごと）", async () => {
+  const { publisherSublicenseNote } = await import("./pub-terms.js");
+  const print = { usageType: "pub_print", publisherSublicense: true, publisherSublicensee: "○○出版" };
+  const digital = { usageType: "pub_digital", publisherSublicense: true, publisherSublicensee: "△△電子書店" };
+  assert.equal(publisherSublicenseNote([print, undefined]), "版元から再許諾：○○出版");
+  assert.equal(publisherSublicenseNote([print, { ...digital, publisherSublicensee: "○○出版" }]), "版元から再許諾：○○出版");
+  assert.equal(publisherSublicenseNote([{ ...print, publisherSublicensee: null }]), "版元から再許諾あり");
+  assert.equal(publisherSublicenseNote([print, digital]), "版元から再許諾：紙 ○○出版・電子 △△電子書店");
+  assert.equal(publisherSublicenseNote([{ ...print, publisherSublicense: false }, undefined]), "");
+});

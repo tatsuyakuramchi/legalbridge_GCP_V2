@@ -5,6 +5,7 @@ import { parseLanguages, parseRegions } from "../server/core/rights-scope.js";
 import { DIGITAL_CYCLES, DIGITAL_CYCLE_DEFAULTS, PAY_DAYS, digitalPaymentTerms, payDayLabel, payScheduleText, type DigitalCycle, type PayDay } from "../server/conditions/pub-digital-cycle.js";
 import { CreateForm } from "./CreateForm.js";
 import { searchParties } from "./SearchSelect.js";
+import { PublisherSelect } from "./PublisherSelect.js";
 import { conditionNameFor } from "../server/conditions/naming.js";
 import { SUBLICENSE_KINDS, sublicenseKindLabel } from "../server/core/condition-usage.js";
 
@@ -183,15 +184,26 @@ export function PubConditionSetForm(
         { name: "printRate", label: "紙 料率（%）", type: "number", placeholder: "空なら作らない",
           hint: "例：11。税抜定価 × 印税対象部数 × 料率。空なら紙の条件は作らない" },
         // 版元（対象の許諾先）。版元ごとに料率が違うときだけ選ぶ。計算書の作品欄に「（◯◯ 版）」と出る。
-        { name: "printTargetPartyId", label: "紙 版元（この版元の分だけの料率のとき）", type: "search",
+        { name: "printTargetPartyId", label: "紙 版元", type: "search",
           search: searchParties, placeholder: "空なら一律（どの版元の分にも効く）",
+          render: (v, set) => <PublisherSelect value={v.printTargetPartyId ?? ""} valueLabel={v._printTargetName || null}
+                                               ariaLabel="紙 版元"
+                                               excludeId={v.counterpartyId ? Number(v.counterpartyId) : null}
+                                               onChange={(id, name) => { set("printTargetPartyId", id); set("_printTargetName", name ?? ""); }} />,
           visibleWhen: (v) => String(v.printRate ?? "").trim() !== "",
           hint: (v) => v.printTargetPartyId
             ? "版元専用：この版元から入る分だけがこの料率。条件名と計算書に版元名が出ます（作品名｜紙出版（版元）／作品名（版元 版））"
             : "一律：どの版元の分にもこの料率が効きます。新紀元社・KADOKAWA など版元ごとに料率が違うときだけ選び、版元ごとに 1 本ずつ登録します" },
-        { name: "printExclusivity", label: "紙 独占区分", type: "select",
+        { name: "printExclusivity", label: "紙 独占区分", type: "select", required: true,
           options: [{ value: "non_exclusive", label: "非独占" }, { value: "exclusive", label: "独占" }],
-          visibleWhen: (v) => String(v.printRate ?? "").trim() !== "" },
+          visibleWhen: (v) => String(v.printRate ?? "").trim() !== "",
+          hint: "必須。条件書の一覧に「独占／非独占」で出ます" },
+        // 版元からさらに再許諾している（241）。条件書の作品の行の備考に「版元から再許諾：◯◯」と出る。
+        { name: "printPublisherSublicense", label: "紙 版元からさらに再許諾している", type: "checkbox",
+          visibleWhen: (v) => String(v.printRate ?? "").trim() !== "",
+          hint: "お金は版元から受け取る。再許諾先は条件書の作品の行の備考に出ます（翻訳版・グッズ等は ④ で別に登録）" },
+        { name: "printPublisherSublicensee", label: "紙 再許諾先", placeholder: "○○出版、△△電子書店",
+          visibleWhen: (v) => String(v.printRate ?? "").trim() !== "" && v.printPublisherSublicense === "1" },
         { name: "digitalRate", label: "電子 料率（%）", type: "number", placeholder: "空なら作らない",
           hint: "例：15。空なら電子の条件は作らない（条件書は「—」）。何に掛ける率かは次の「電子 算定の基礎」で選ぶ" },
         // 電子の算定の基礎。同じ料率でも配信価格と受領額では払う額が大きく違うので、必ず選ばせる（初期値なし）。
@@ -199,15 +211,26 @@ export function PubConditionSetForm(
           options: DIGITAL_BASIS_OPTIONS,
           visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "",
           hint: "契約書どおりに。例：受領額 × 42.5%（KADOKAWA などの版元・配信事業者から受け取った額に掛ける）／配信価格 × ダウンロード数 × 15%" },
-        { name: "digitalTargetPartyId", label: "電子 版元（この版元の分だけの料率のとき）", type: "search",
+        { name: "digitalTargetPartyId", label: "電子 版元", type: "search",
           search: searchParties, placeholder: "空なら一律（どの版元の分にも効く）",
+          render: (v, set) => <PublisherSelect value={v.digitalTargetPartyId ?? ""} valueLabel={v._digitalTargetName || null}
+                                               ariaLabel="電子 版元"
+                                               excludeId={v.counterpartyId ? Number(v.counterpartyId) : null}
+                                               onChange={(id, name) => { set("digitalTargetPartyId", id); set("_digitalTargetName", name ?? ""); }} />,
           visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "",
           hint: (v) => v.digitalTargetPartyId
             ? "版元専用：この版元から入る分（入金・電子書籍の売上の取込）だけがこの料率。条件名と計算書に版元名が出ます"
             : "一律：どの版元の分にもこの料率が効きます。新紀元社・KADOKAWA・SB クリエイティブなど版元ごとに料率が違うときだけ選びます" },
-        { name: "digitalExclusivity", label: "電子 独占区分", type: "select",
+        { name: "digitalExclusivity", label: "電子 独占区分", type: "select", required: true,
           options: [{ value: "non_exclusive", label: "非独占" }, { value: "exclusive", label: "独占" }],
-          visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "" },
+          visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "",
+          hint: "必須。条件書の一覧に「独占／非独占」で出ます" },
+        // 版元からさらに再許諾している（241）。条件書の作品の行の備考に「版元から再許諾：◯◯」と出る。
+        { name: "digitalPublisherSublicense", label: "電子 版元からさらに再許諾している", type: "checkbox",
+          visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "",
+          hint: "お金は版元から受け取る。再許諾先は条件書の作品の行の備考に出ます（翻訳版・グッズ等は ④ で別に登録）" },
+        { name: "digitalPublisherSublicensee", label: "電子 再許諾先", placeholder: "○○出版、△△電子書店",
+          visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "" && v.digitalPublisherSublicense === "1" },
         // 電子の集計のしかた。支払条件の文（計算書の回・条件書の支払の表が読む）と決済の型がここから決まる。
         { name: "digitalCycle", label: "電子 集計のしかた", type: "select",
           options: DIGITAL_CYCLES.map((c) => ({ value: c.value, label: c.label })),
@@ -299,6 +322,8 @@ export function PubConditionSetForm(
           kind: v.transKind === "translation" || v.transKind === "other" ? v.transKind : null,
           sublicensee: null, targetPartyId: int(v.transTargetPartyId), purpose: null
         });
+        const viaPublisher = (m: "print" | "digital") => v[`${m}PublisherSublicense`] === "1"
+          ? { publisherSublicense: true, publisherSublicensee: text(v[`${m}PublisherSublicensee`]) ?? null } : {};
         return {
           title: null,
           sublicense: sub === null ? null
@@ -313,9 +338,9 @@ export function PubConditionSetForm(
           taxCategory: v.taxCategory, notes: text(v.notes),
           scopes: scopes.length ? scopes : undefined,
           print: print === null ? null : { ratePct: print, exclusivity: v.printExclusivity || null,
-                                           targetPartyId: int(v.printTargetPartyId) },
+                                           targetPartyId: int(v.printTargetPartyId), ...viaPublisher("print") },
           digital: digital === null ? null : { ratePct: digital, exclusivity: v.digitalExclusivity || null,
-                                               targetPartyId: int(v.digitalTargetPartyId),
+                                               targetPartyId: int(v.digitalTargetPartyId), ...viaPublisher("digital"),
                                                priceBasis: isDigitalBasis(v.digitalPriceBasis) ? v.digitalPriceBasis : null,
                                                ...digitalCycleOf(v) },
           translationPrint: transPrint === null ? null : translation(transPrint),
