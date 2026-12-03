@@ -332,6 +332,71 @@ export class StoreEventService {
    * 発注書の下書きを作る。条件明細（委託料は明細の行ごと・実費は 1 本）→ 予定明細 → 下書き。
    * 決定・送付はいつもの文書の画面から。
    */
+  /**
+   * 発注台帳に載せる条件明細を作る（2026-12-03）。文書の下書きは作らない（発注書は台帳から出す）。
+   * 案件（無ければ作る）・条件明細（委託料。同じイベントは 1 行、数量＝日数）・予定明細・交通費の条件明細（実費）まで。
+   * 台帳の明細に載せるのは委託料の条件（serviceIds）。交通費は台帳の備考に書く（呼ぶ側。routes.ts）。
+   */
+  async createConditions(input: JudgeOrderInput, actor: string): Promise<{
+    partyId: number; matterId: number; matterCreated: boolean; subject: string;
+    serviceIds: number[]; expenseId: number | null; travelNote: string | null;
+    conditions: Array<{ id: number; conditionNo: string | null; kind: string }>;
+  }> {
+    if (input.revise) throw new DomainError("VALIDATION", "訂正版は発注台帳では作れません（台帳の補充・変更の書面で出します）");
+    const preview = await this.preview(input);
+    if (preview.issues.length) throw new DomainError("VALIDATION", preview.issues.join("／"));
+    const party = preview.party!;
+    const plan = preview.plan;
+    try {
+      let matterId = preview.matter?.id ?? null;
+      let matterCreated = false;
+      if (!matterId) {
+        const made = await this.matters.create({
+          kind: "outsourcing", businessLine: "store", businessName: JUDGE_BUSINESS_NAME,
+          counterpartyId: party.id, ownerStaffId: input.ownerStaffId ?? null
+        }, actor);
+        matterId = made.id; matterCreated = true;
+      }
+      const lines = plan.lines;
+      const first = lines.map((l) => l.termStart).sort()[0];
+      const last = lines.map((l) => l.termEnd).sort().at(-1)!;
+      const set = await this.conditions.createServiceSet({
+        matterId, title: plan.subject, counterpartyId: party.id,
+        agreementId: preview.agreement?.id ?? null,
+        termStart: first, termEnd: last, contractForm: JUDGE_CONTRACT_FORM, deliverableOwnership: "orderer",
+        rows: [
+          ...lines.map((l) => ({
+            kind: "service" as const, name: l.itemName, pricingModel: "fixed" as const,
+            flatAmount: l.amount, unitAmount: l.unitPrice, quantity: l.quantity, unitLabel: "日",
+            spec: l.spec, deliveryDue: l.termEnd, contractForm: JUDGE_CONTRACT_FORM, deliverableOwnership: "orderer" as const
+          })),
+          ...(plan.travelTotal > 0 ? [{
+            kind: "expense" as const, name: `${plan.subject} 交通費`, flatAmount: plan.travelTotal,
+            notes: `税込の実費（${plan.expenses.map((e) => `${e.date} ¥${e.amount.toLocaleString("ja-JP")}`).join("・")}）`
+          }] : [])
+        ]
+      }, actor);
+      const serviceIds = set.conditions.slice(0, lines.length).map((c) => c.id);
+      for (const [i, l] of lines.entries()) {
+        await this.schedules.replace(serviceIds[i], [{
+          seq: 1, label: l.itemName, triggerKind: "on_inspection", plannedAmount: l.amount,
+          dueOn: l.termEnd, payOn: plan.payOn, serviceFrom: l.termStart, serviceTo: l.termEnd
+        }], actor);
+      }
+      const expenseId = plan.travelTotal > 0 ? set.conditions[lines.length]?.id ?? null : null;
+      const travelNote = plan.travelTotal > 0
+        ? `交通費：実費（税込）を別途支払う。${plan.expenses.map((e) => `${e.date} ¥${e.amount.toLocaleString("ja-JP")}`).join("・")}（計 ¥${plan.travelTotal.toLocaleString("ja-JP")}）`
+        : null;
+      await recordAudit(this.database, { actor, action: "condition.store_event_ledger", targetType: "matter",
+        targetId: matterId, detail: { partyId: party.id, month: plan.month, lines: lines.length, days: input.days.length,
+          subtotal: plan.subtotal, travelTotal: plan.travelTotal, matterCreated, agreementId: preview.agreement?.id ?? null } });
+      return {
+        partyId: party.id, matterId, matterCreated, subject: plan.subject, serviceIds, expenseId, travelNote,
+        conditions: set.conditions.map((c, i) => ({ id: c.id, conditionNo: c.conditionNo ?? null, kind: i < lines.length ? "service" : "expense" }))
+      };
+    } catch (error) { throw translate(error); }
+  }
+
   async createOrder(input: JudgeOrderInput, actor: string): Promise<JudgeOrderResult> {
     const preview = await this.preview(input);
     if (preview.issues.length) throw new DomainError("VALIDATION", preview.issues.join("／"));

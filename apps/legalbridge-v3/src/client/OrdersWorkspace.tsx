@@ -1,6 +1,7 @@
 import { OrderReorg } from "./OrderReorg.js";
 import { SnippetPicker } from "./SnippetPicker.js";
 import { ServiceLinesForm } from "./ServiceLinesForm.js";
+import { StoreJudgeOrders } from "./StoreJudgeOrders.js";
 import { ResizeHandle, useResizableWidth } from "./ResizeHandle.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
@@ -760,6 +761,8 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
   const [editingConditions, setEditingConditions] = useState(false);
   /** 新しい条件明細（業務委託）をここで作って、そのまま明細に足す。 */
   const [creating, setCreating] = useState(false);
+  /** 店舗イベント審判業務のかんたん入力（店舗 → 担当取引先 → 開催日）で条件を作って足す。 */
+  const [judging, setJudging] = useState(false);
   const [pending, setPending] = useState<Map<string, PendingCell>>(new Map());
   const [cell, setCell] = useState<{ conditionId: number; key: LineKey } | null>(null);
   const [showPrinciple, setShowPrinciple] = useState(false);
@@ -802,7 +805,13 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
           <button className="btn btn-sm" disabled={!adding || busy} onClick={() => { void onAdd([Number(adding)]); setAdding(""); }}>明細に足す</button>
           {!creating && <button className="btn btn-sm" disabled={busy} onClick={() => setCreating(true)}
                                 title="条件明細（業務委託）を新しく登録して、そのままこの台帳の明細に足します">＋ 新しい条件を作って足す</button>}
+          {!judging && <button className="btn btn-sm" disabled={busy} onClick={() => setJudging(true)}
+                               title="店舗 → 担当取引先 → 開催日 を入れるだけで、条件明細を作ってこの台帳の明細に足します">＋ イベント審判業務から足す</button>}
         </div>
+      )}
+      {judging && !locked && (
+        <StoreJudgeOrders onOpenDocument={() => undefined}
+          ledger={{ orderId: order.id, onDone: () => { setJudging(false); onReload(); }, onCancel: () => setJudging(false) }} />
       )}
       {creating && !locked && (
         <ServiceLinesForm
