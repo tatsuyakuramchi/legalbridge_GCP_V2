@@ -1,4 +1,6 @@
 import { OrderReorg } from "./OrderReorg.js";
+import { SnippetPicker } from "./SnippetPicker.js";
+import { ServiceLinesForm } from "./ServiceLinesForm.js";
 import { ResizeHandle, useResizableWidth } from "./ResizeHandle.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
@@ -504,7 +506,12 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
         : def.input === "contacts"
         ? <ContactsEditor value={valueOf(def.key)} disabled={locked || busy} candidates={contacts ?? []}
             onSave={(rows) => setField({ conditionId: null, key: def.key, state: "set", value: rows })} />
+        : def.input === "date"
+        ? <DateEditor value={String(valueOf(def.key) ?? "")} disabled={locked || busy || issued}
+            note={issued ? "発行済みの発注書の日付は変えられません" : "第 1 版の発注書の「発注日」になります。空なら発行した日。先の日付は置けません"}
+            onSave={(v) => setField({ conditionId: null, key: def.key, state: v ? "set" : "blank", value: v })} />
         : <TextEditor multiline={def.input === "longtext"} value={String(valueOf(def.key) ?? "")} suggestions={def.suggestions}
+            snippets={def.input === "longtext" ? (def.key === "DIRECTOR_SCOPE" ? "work_item" : "special_terms") : undefined}
             placeholder={def.fallback ? `空なら：${def.fallback}` : ""} disabled={locked || busy}
             onSave={(v) => setField({ conditionId: null, key: def.key, state: "set", value: v })} />}</td>
     </tr>
@@ -671,7 +678,25 @@ function ContactsEditor({ value, disabled, candidates = [], onSave }: {
   );
 }
 
-function TextEditor({ value, onSave, disabled, multiline, placeholder, suggestions }: {
+/** 日付の欄（発注日）。空にもできる。 */
+function DateEditor({ value, onSave, disabled, note }: {
+  value: string; onSave: (v: string) => Promise<void> | void; disabled?: boolean; note?: string;
+}) {
+  const [text, setText] = useState(value);
+  useEffect(() => { setText(value); }, [value]);
+  const dirty = text !== value;
+  return (
+    <div className="row" style={{ alignItems: "center", flexWrap: "wrap" }}>
+      <input type="date" value={text} disabled={disabled} onChange={(e) => setText(e.target.value)} />
+      {dirty && !disabled && <button className="btn btn-sm" onClick={() => void onSave(text)}>保存</button>}
+      {note && <span className="faint" style={{ fontSize: 12 }}>{note}</span>}
+    </div>
+  );
+}
+
+function TextEditor({ value, onSave, disabled, multiline, placeholder, suggestions, snippets }: {
+  /** 定型文から呼び出す（長文の欄）。値は最初に開く区分（特約・備考／業務明細・仕様）。入れたあと「保存」で確定。 */
+  snippets?: string;
   value: string; onSave: (v: string) => Promise<void> | void; disabled?: boolean; multiline?: boolean; placeholder?: string;
   /** よく使う書き方。「候補」から選ぶと欄に入る（保存は別。自由に書き直せる）。 */
   suggestions?: string[];
@@ -691,6 +716,7 @@ function TextEditor({ value, onSave, disabled, multiline, placeholder, suggestio
         </select>
       )}
       {dirty && !disabled && <button className="btn btn-sm" onClick={() => void onSave(text)}>保存</button>}
+      {!disabled && snippets && <SnippetPicker value={text} hint={snippets} onInsert={(next) => setText(next)} />}
     </div>
   );
 }
@@ -732,6 +758,8 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
   const [adding, setAdding] = useState("");
   /** 条件明細をここで直す表（OrderReorg の埋め込み）を開いているか。 */
   const [editingConditions, setEditingConditions] = useState(false);
+  /** 新しい条件明細（業務委託）をここで作って、そのまま明細に足す。 */
+  const [creating, setCreating] = useState(false);
   const [pending, setPending] = useState<Map<string, PendingCell>>(new Map());
   const [cell, setCell] = useState<{ conditionId: number; key: LineKey } | null>(null);
   const [showPrinciple, setShowPrinciple] = useState(false);
@@ -772,7 +800,17 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
             <SearchSelect value={adding} onChange={(v) => setAdding(v)} search={searchServiceConditions} placeholder="明細に足す条件（業務委託）を探す" />
           </div>
           <button className="btn btn-sm" disabled={!adding || busy} onClick={() => { void onAdd([Number(adding)]); setAdding(""); }}>明細に足す</button>
+          {!creating && <button className="btn btn-sm" disabled={busy} onClick={() => setCreating(true)}
+                                title="条件明細（業務委託）を新しく登録して、そのままこの台帳の明細に足します">＋ 新しい条件を作って足す</button>}
         </div>
+      )}
+      {creating && !locked && (
+        <ServiceLinesForm
+          preset={{ ...(order.counterparty ? { counterpartyId: String(order.counterparty.id) } : {}),
+                    ...(order.matter ? { matterId: String(order.matter.id) } : {}) }}
+          counterpartyName={order.counterparty?.name ?? null} initialTitle={order.title}
+          onDone={(r) => { setCreating(false); const ids = r.conditions.map((c) => c.id); if (ids.length) void onAdd(ids); }}
+          onCancel={() => setCreating(false)} />
       )}
       {order.lines.length > 0 && !locked && order.state === "drafting" && !editingConditions && (
         <div className="row" style={{ alignItems: "center" }}>

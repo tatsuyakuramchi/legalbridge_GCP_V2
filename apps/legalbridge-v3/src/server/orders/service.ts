@@ -1239,7 +1239,11 @@ export class OrdersService {
       }
     }
     const lines = overlayLines(seeds, fields);
-    let cur = snapshotOf(lines, orderSnapshotValues({ ...ledgerInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }), orderOpen);
+    // 発注日は写しに入れない（紙の日付であって、取引の条件ではない。変えても変更の書面にしない）。
+    const { ORDER_DATE: orderDate, ...snapshotInputs } = ledgerInputs as Record<string, unknown>;
+    // 第 1 版だけ、発注日を発行の日付にする（文書の決定日と紙の「発注日」。プレビューにも効く）。
+    if (nextRevisionNo === 1 && typeof orderDate === "string" && orderDate) inputs._issuedOn = orderDate;
+    let cur = snapshotOf(lines, orderSnapshotValues({ ...snapshotInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }), orderOpen);
     let cls = classify(prevSnapshot, cur);
     // 補充と変更が混ざったら分けて出す（先に補充）。補充の版は、補充にあたるところだけを当てた写しで組む。
     let onlyItems: number[] | null = null;
@@ -1336,7 +1340,9 @@ export class OrdersService {
     const created = await this.documents.createDraft(draft, actor);
     let issued: IssuedDocument;
     try {
+      const issuedOn = typeof draft.manualInputs?._issuedOn === "string" ? String(draft.manualInputs._issuedOn) : null;
       issued = await this.documents.issue(created.id, actor, {
+        ...(issuedOn ? { issuedOn } : {}),
         orderLink: { orderId: id, documentNo: revisionDocumentNo(order.orderNo, nextRevisionNo),
                      revisionNo: nextRevisionNo, revisionKind, snapshot: cur }
       });
@@ -1467,6 +1473,12 @@ function checkField(input: FieldInput): void {
   }
   if (input.state === "blank" && def.cls !== "optional") {
     throw new DomainError("VALIDATION", `${def.label}は空のままにできません`);
+  }
+  if ("input" in def && def.input === "date" && input.state === "set" && str(input.value)) {
+    const v = str(input.value)!;
+    if (!isDate(v)) throw new DomainError("VALIDATION", `${def.label}は 2026-12-01 の形で入れてください（${v}）`);
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    if (v > today) throw new DomainError("VALIDATION", `${def.label}に先の日付は置けません（${v}）。発行する日か、それより前の日付にしてください`);
   }
   if ("input" in def && def.input === "contacts" && input.state === "set"
       && input.value !== null && input.value !== undefined && !Array.isArray(input.value)) {

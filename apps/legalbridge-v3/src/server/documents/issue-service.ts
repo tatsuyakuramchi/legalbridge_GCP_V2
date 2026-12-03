@@ -103,6 +103,12 @@ export interface IssuedDocument {
  * 先の日付は受け取らない。まだ出していない紙に決定日を付けると、
  * 期日の計算も滞留の集計も未来から始まってしまう。
  */
+/** プレビュー用：manual._issuedOn が日付として通ればそれ。通らなければ null（今日で出す。止めない）。 */
+function previewIssuedOn(manual: Record<string, unknown> | null | undefined): string | null {
+  try { return readIssuedOn(typeof manual?._issuedOn === "string" ? String(manual._issuedOn) : null); }
+  catch { return null; }
+}
+
 export function readIssuedOn(raw: string | null | undefined, today = new Date()): string | null {
   const text = String(raw ?? "").trim();
   if (!text) return null;
@@ -183,7 +189,8 @@ export class DocumentIssueService {
           [input.documentId])).rows[0] as any)?.request_id);
       }
       const context = await withSecondaryUseWorks(this.database, template.templateKey, withInspectionLines(template.templateKey,
-        await this.buildContext(this.database, input, await this.previewNumber(input, manual), null, ownerStaffId,
+        // 発注台帳の「発注日」（manual._issuedOn）。プレビューの紙にも、その日付で出す。読めない・先の日付なら今日。
+        await this.buildContext(this.database, input, await this.previewNumber(input, manual), previewIssuedOn(manual), ownerStaffId,
                                 chosenRefs(manual)), manual), manual);
       // 明細・合計・消費税。本文はこれを差すだけなので、作らないと空欄で出る。
       // 先に一度束縛して、項目に入った値も計算ブロックに渡す（条件書は本文の
