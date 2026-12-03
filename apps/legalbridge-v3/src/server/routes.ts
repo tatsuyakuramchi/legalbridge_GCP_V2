@@ -4438,7 +4438,11 @@ export function createRoutes(database: Transactable) {
       agAmount: z.coerce.number().int().min(0).nullable().optional(),
       termStart: z.string().date().nullable().optional(),
       termEnd: z.string().date().nullable().optional(),
-      exclusivity: z.enum(["exclusive", "non_exclusive"]).nullable().optional()
+      exclusivity: z.enum(["exclusive", "non_exclusive"]).nullable().optional(),
+      // 版元・再許諾先（対象の許諾先。null は一律に戻す）と、自動更新・更新の単位（月）。その場で直す。
+      targetPartyId: z.coerce.number().int().positive().nullable().optional(),
+      autoRenew: z.boolean().optional(),
+      renewMonths: z.coerce.number().int().min(1).max(120).nullable().optional()
     })).max(500),
     works: z.array(z.object({
       id: z.coerce.number().int().positive(),
