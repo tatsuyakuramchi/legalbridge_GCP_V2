@@ -536,6 +536,21 @@ export function ConditionsWorkspace(
                             <div className="faint">版元（KADOKAWA・新紀元社など）ごとに料率が違うときだけ選びます。選ぶと、計算書の作品欄に「（版元 版）」と出ます</div>
                           )}
                         </dd>
+                        {pub && (<>
+                          <dt>版元からの再許諾</dt>
+                          <dd>{detail.publisherSublicense
+                            ? <b>{detail.publisherSublicensee?.trim() || "あり（再許諾先は未記入）"}</b>
+                            : <span className="faint">なし</span>}
+                            {canEdit && (
+                              <button className="btn btn-sm" style={{ marginLeft: 8 }}
+                                      onClick={() => { setEditSection("⑥"); setEditing(true); }}>直す</button>
+                            )}
+                          </dd>
+                          {!detail.exclusivity && (<>
+                            <dt>独占性</dt>
+                            <dd><span style={{ color: "var(--out)" }}>未設定（出版は独占・非独占が必須。直すときに選んでください）</span></dd>
+                          </>)}
+                        </>)}
                       </>);
                     })()}
                     <dt>期間</dt><dd className="code">{detail.termStart ?? "—"} → {detail.termHistory?.currentEnd ?? detail.termEnd ?? "期限なし"}

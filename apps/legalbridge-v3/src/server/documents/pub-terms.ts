@@ -331,6 +331,20 @@ function rowKeysOf(conditions: Data[]): Map<Data, string> {
   return out;
 }
 
+/** 版元からの再許諾の備考の頭（行の備考から古い文を落とすのに使う）。 */
+export const PUBLISHER_SUBLICENSE_HEAD = "版元から再許諾";
+/**
+ * 版元からさらに再許諾している作品の備考（純粋関数。241）。「版元から再許諾：◯◯」、再許諾先が空なら「版元から再許諾あり」。
+ * 紙・電子で再許諾先が違えば「紙 ◯◯・電子 △△」。どちらにも印が無ければ空。
+ */
+export function publisherSublicenseNote(own: Array<Data | undefined>): string {
+  const marked = own.filter((c): c is Data => Boolean(c) && c!.publisherSublicense === true);
+  if (!marked.length) return "";
+  const names = [...new Set(marked.map((c) => text(c.publisherSublicensee)))];
+  if (names.length === 1) return names[0] ? `${PUBLISHER_SUBLICENSE_HEAD}：${names[0]}` : `${PUBLISHER_SUBLICENSE_HEAD}あり`;
+  return `${PUBLISHER_SUBLICENSE_HEAD}：${marked.map((c) => `${mediaOfCondition(c) === "digital" ? "電子" : "紙"} ${text(c.publisherSublicensee) || "（先は未記入）"}`).join("・")}`;
+}
+
 /**
  * 行の題名の下に出す版元の表示（対象出版物名の欄）。自社で出す分（紙・電子）の条件に版元があれば「◯◯ 版」
  * （計算書の作品欄「作品名（◯◯ 版）」と同じ呼び方）。版元を決めていない行は空。
@@ -1177,7 +1191,7 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     const { note, noteBrief } = (() => {
       const typed = text(row.note).split("／").map((s) => s.trim()).filter(Boolean)
         .filter((s) => !s.startsWith("初版の出版に係る利用許諾料は") && !s.startsWith(EXEMPT_NOTE_HEAD) && s !== RECEIPTS_NOTE)
-        .filter((s) => !s.startsWith(DISTRIBUTION_NOTE_HEAD))
+        .filter((s) => !s.startsWith(DISTRIBUTION_NOTE_HEAD) && !s.startsWith(PUBLISHER_SUBLICENSE_HEAD))
         .filter((s) => !(showRowScope && (s.startsWith("許諾地域：") || s.startsWith("許諾言語："))))
         .filter((s) => !(options.v5 && (/^(再許諾|翻訳版の再許諾|再許諾（翻訳以外）)(（再許諾先：[^）]*）)?(：|のみ)/.test(s) || s === "再許諾先ごとに甲乙の別途合意を要する")));
       const paidCond = fromLedger ? [print, digital].find((c) => c && String(c.licenseFeeBasis) === "in_lieu") : null;
@@ -1187,7 +1201,9 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
       // 増刷時の非加算と電子の料率の基準も台帳から引き直す（行を直していてもそちらが正）。
       const exempt = fromLedger ? exemptLaterNote(number(print?.royaltyExemptLaterPct)) : "";
       const receipts = !options.v5 && fromLedger && digital && String(digital.priceBasis) === "receipts" ? RECEIPTS_NOTE : "";
-      const join = (sub: string) => [scopeNote, distributionNote, sub, fresh, exempt, receipts, ...typed].filter(Boolean).join("／");
+      // 版元からさらに再許諾している（241）。条件から引き直す（行の備考に書いた古い文は落とす）。
+      const viaPublisher = fromLedger ? publisherSublicenseNote([print, digital]) : "";
+      const join = (sub: string) => [scopeNote, distributionNote, sub, viaPublisher, fresh, exempt, receipts, ...typed].filter(Boolean).join("／");
       return { note: join(subNote), noteBrief: join(subBrief) };
     })();
     // 作品の個別契約の番号。条件から出た行は条件の個別契約が正（決定のときに作品ごとに立てる）。
@@ -1268,10 +1284,8 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
   const transConsentMixed = new Set(transRows.values()).size > 1;
   // 紙に出す一覧。行の位置で決める加工（翻訳版の承諾の要否）を済ませてから、番号を決めて番号順に並べる。
   // 訂正版は訂正元の番号を固定して引き継ぎ、足した作品は次の番号から（numberTitles）。
-  const numbered = numberTitles((options.v5 && digitalConds.some((c) => String(c.priceBasis) === "receipts")
-    && !digitalConds.every((c) => String(c.priceBasis) === "receipts")
-    ? titles.map((t) => ({ ...t, digitalBasisTag: t.hasDigital && t.digitalBasis ? `（${t.digitalBasis}）` : "" }))
-    : titles)
+  // 電子の欄に算定の基礎（受領額・配信価格）は添えない（2026-12。一覧は料率と独占区分だけにする。基礎は第4条と条件明細）。
+  const numbered = numberTitles(titles
     // 翻訳版の再許諾先ごとの甲の承諾の要否が作品で違うときは、本文が備考を指すので、作品の備考に要否を書く。
     .map((t, i) => (transConsentMixed && transRows.has(i)
       ? { ...t, noteBrief: [t.noteBrief, `再許諾先ごとの甲の承諾：${transRows.get(i)}`].filter(Boolean).join("／") } : t)),

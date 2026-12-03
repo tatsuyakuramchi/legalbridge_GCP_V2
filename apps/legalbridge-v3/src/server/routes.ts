@@ -12,7 +12,7 @@ import { matterLinesText, parseMonthlyReport, reportWarnings } from "./condition
 import { settleHours } from "./conditions/time-settlement.js";
 import { requireRole, requireWritable } from "./auth.js";
 import { ConditionRepository } from "./conditions/repository.js";
-import { ConditionWriteService } from "./conditions/write-service.js";
+import { ConditionWriteService, pubExclusivityProblem } from "./conditions/write-service.js";
 import { ConditionEventService, EVENT_TYPES } from "./conditions/event-service.js";
 import { ConditionScheduleService, TRIGGER_KINDS, EVENT_TYPE_BY_TRIGGER,
          generateLines } from "./conditions/schedule-service.js";
@@ -2739,6 +2739,8 @@ export function createRoutes(database: Transactable) {
     name: z.string().trim().max(300).default(""),
     sublicensee: z.string().trim().max(200).nullable().optional(),
     targetPartyId: z.coerce.number().int().positive().nullable().optional(),
+    publisherSublicense: z.boolean().nullable().optional(),
+    publisherSublicensee: z.string().trim().max(200).nullable().optional(),
     purpose: z.string().trim().max(200).nullable().optional(),
     direction: z.enum(["in", "out"]),
     kind: z.enum(["license", "product", "service", "expense", "fee"]),
@@ -2798,6 +2800,8 @@ export function createRoutes(database: Transactable) {
   router.post("/conditions", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const input = conditionSchema.parse(req.body ?? {});
+      // 出版（紙・電子）の作者の条件は独占区分が要る（画面からの登録。条件書の一覧に「—」で出る）。
+      { const exclusive = pubExclusivityProblem(input); if (exclusive) throw new DomainError("VALIDATION", exclusive); }
       res.status(201).json(await conditionWrites.create(
         { ...input, scopes: input.scopes?.map((s) => ({ ...s, code: s.code ?? null })) },
         actor(res)));
@@ -2818,7 +2822,10 @@ export function createRoutes(database: Transactable) {
     // 電子の算定の基礎（配信価格 × ダウンロード数／受領額）。
     priceBasis: z.enum(["list", "receipts"]).nullable().optional(),
     // 版元（対象の許諾先）。版元ごとに料率が違うときだけ。空は一律。
-    targetPartyId: z.coerce.number().int().positive().nullable().optional()
+    targetPartyId: z.coerce.number().int().positive().nullable().optional(),
+    // 版元からさらに再許諾している（チェック）と、その再許諾先（手入力）。241
+    publisherSublicense: z.boolean().nullable().optional(),
+    publisherSublicensee: z.string().trim().max(200).nullable().optional()
   }).nullable().optional();
   const publishingTranslationSchema = z.object({
     ratePct: z.coerce.number().min(0).max(100),
@@ -2864,6 +2871,12 @@ export function createRoutes(database: Transactable) {
   router.post("/conditions/publishing-set", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const input = publishingSetSchema.parse(req.body ?? {});
+      // 出版（紙・電子）は独占区分が要る（画面からの登録。CSV の取込は止めない）。
+      for (const [label, t] of [["紙", input.print], ["電子", input.digital]] as const) {
+        if (t && t.exclusivity !== "exclusive" && t.exclusivity !== "non_exclusive") {
+          throw new DomainError("VALIDATION", `${label}：出版の条件は独占・非独占を選んでください（条件書の一覧に「—」で出てしまいます）`);
+        }
+      }
       res.status(201).json(await conditionWrites.createPublishingSet(
         { ...input, scopes: input.scopes?.map((s) => ({ ...s, code: s.code ?? null })) },
         actor(res)));
@@ -3116,6 +3129,8 @@ export function createRoutes(database: Transactable) {
     sublicenseConsent: sublicenseConsentSchema,
     sublicenseKind: sublicenseKindSchema,
     targetPartyId: z.coerce.number().int().positive().nullable().optional(),
+    publisherSublicense: z.boolean().nullable().optional(),
+    publisherSublicensee: z.string().trim().max(200).nullable().optional(),
     licenseFeeBasis: licenseFeeBasisSchema,
     rewardLabel: z.string().trim().max(60).nullable().optional(),
     royaltyExemptFirstCopies: z.coerce.number().int().min(0).max(1_000_000).nullable().optional(),
@@ -3149,6 +3164,14 @@ export function createRoutes(database: Transactable) {
         effectiveFrom: z.string().date().nullable().optional(),
         inPlace: z.boolean().optional()
       }).parse(req.body ?? {});
+      // 出版の条件は独占区分が要る（空のままでは保存しない。条件書の一覧に「—」で出る）。
+      const before = await conditions.find(Number(req.params.id));
+      if (before) {
+        const exclusive = pubExclusivityProblem({ direction: before.direction, kind: before.kind,
+          usageType: patch.usageType !== undefined ? patch.usageType : before.usageType,
+          exclusivity: patch.exclusivity !== undefined ? patch.exclusivity : before.exclusivity });
+        if (exclusive) throw new DomainError("VALIDATION", exclusive);
+      }
       res.json(await conditionWrites.updateEconomics(
         Number(req.params.id), patch, actor(res), effectiveFrom ?? null, { inPlace: inPlace === true }));
     }));
@@ -4442,7 +4465,10 @@ export function createRoutes(database: Transactable) {
       // 版元・再許諾先（対象の許諾先。null は一律に戻す）と、自動更新・更新の単位（月）。その場で直す。
       targetPartyId: z.coerce.number().int().positive().nullable().optional(),
       autoRenew: z.boolean().optional(),
-      renewMonths: z.coerce.number().int().min(1).max(120).nullable().optional()
+      renewMonths: z.coerce.number().int().min(1).max(120).nullable().optional(),
+      // 版元からさらに再許諾している（241）と再許諾先（手入力）。出版（紙・電子）の作者の条件だけ。
+      publisherSublicense: z.boolean().optional(),
+      publisherSublicensee: z.string().trim().max(200).nullable().optional()
     })).max(500),
     works: z.array(z.object({
       id: z.coerce.number().int().positive(),
@@ -6150,6 +6176,24 @@ export function createRoutes(database: Transactable) {
     }));
 
   // ---- 取引先・担当者 ----
+  /**
+   * 版元の候補（出版の条件の「版元」を選ぶ欄。2026-12）。出版の作者の条件で版元に選ばれている取引先と、
+   * 刊行物の版元（自社を除く）を、使われている数の多い順に。名寄せ済みは除く。
+   */
+  router.get("/publishers", asyncRoute(async (_req, res) => {
+    const r = await database.query(
+      `WITH used AS (
+         SELECT c.target_party_id AS id FROM conditions c
+          WHERE c.direction = 'in' AND c.kind = 'license' AND c.usage_type IN ('pub_print', 'pub_digital')
+            AND c.target_party_id IS NOT NULL AND c.status IN ('active', 'scheduled', 'draft')
+         UNION ALL
+         SELECT e.publisher_party_id FROM work_editions e
+          WHERE e.status = 'active' AND e.relation <> 'own' AND e.publisher_party_id IS NOT NULL)
+       SELECT p.id, p.name, count(*)::int AS uses FROM used u JOIN parties p ON p.id = u.id
+        WHERE p.merged_into_id IS NULL GROUP BY p.id, p.name ORDER BY uses DESC, p.name LIMIT 50`).catch(() => ({ rows: [] }));
+    res.json({ publishers: (r.rows as Array<{ id: unknown; name: unknown; uses: unknown }>)
+      .map((x) => ({ id: Number(x.id), name: String(x.name), uses: Number(x.uses) })) });
+  }));
   router.get("/parties", asyncRoute(async (req, res) => {
     res.json({ parties: await parties.list(String(req.query.q ?? "")) });
   }));

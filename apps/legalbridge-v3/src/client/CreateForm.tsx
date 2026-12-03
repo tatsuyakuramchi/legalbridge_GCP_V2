@@ -21,7 +21,8 @@ export interface Field {
   /** 見出し。計算方式で意味が変わる欄（定額／1回あたり）は関数で渡す。 */
   label: string | ((values: Record<string, string>) => string);
   type?: FieldType;
-  required?: boolean;
+  /** 必須か。他の項目で変わるとき（出版の独占性など）は関数で渡す。 */
+  required?: boolean | ((values: Record<string, string>) => boolean);
   placeholder?: string;
   /** 補足。他の項目に応じて変えたいときは関数で渡す（通貨で単位が変わる欄など）。 */
   hint?: string | ((values: Record<string, string>) => string);
@@ -39,6 +40,8 @@ export interface Field {
   suggestions?: string[];
   /** 質問の形の見出し（layout="questions" のとき）。無ければ欄の名前から決める（questionOf）。 */
   question?: string | ((values: Record<string, string>) => string);
+  /** 部品を差し替える（版元の選択など）。null を返したら type どおりの部品。 */
+  render?: (values: Record<string, string>, set: (name: string, value: string) => void) => ReactNode | null;
 }
 
 /**
@@ -150,11 +153,12 @@ export function CreateForm(props: CreateFormProps) {
   }
 
   const visible = props.fields.filter((f) => !f.visibleWhen || f.visibleWhen(values));
-  const missing = visible.filter((f) => f.required && !String(values[f.name] ?? "").trim());
+  const req = (f: Field) => typeof f.required === "function" ? f.required(values) : Boolean(f.required);
+  const missing = visible.filter((f) => req(f) && !String(values[f.name] ?? "").trim());
 
   /** 欄の入力部品（並べ方に依らず同じ）。 */
   const control = (f: Field) => (<>
-              {f.type === "select" ? (
+              {f.render?.(values, set) ?? (f.type === "select" ? (
       <select value={values[f.name] ?? ""} onChange={(e) => set(f.name, e.target.value)}>
         <option value="">—</option>
         {(f.options ?? []).map((o) => (
@@ -163,7 +167,7 @@ export function CreateForm(props: CreateFormProps) {
       </select>
     ) : f.type === "search" ? (
       <SearchSelect value={values[f.name] ?? ""} options={f.search ? undefined : (f.options ?? [])}
-        search={f.search} emptyLabel={f.required ? undefined : "—"}
+        search={f.search} emptyLabel={req(f) ? undefined : "—"}
         valueLabel={values[f.name] && values[f.name] === (props.initial?.[f.name] ?? "") ? f.valueLabel : null}
         placeholder={f.placeholder ?? "名前の一部で探す"}
         onChange={(v) => set(f.name, v)} />
@@ -192,7 +196,7 @@ export function CreateForm(props: CreateFormProps) {
           </datalist>
         ) : null}
       </>
-    )}
+    ))}
   </>);
   const hintOf = (f: Field) => typeof f.hint === "function" ? f.hint(values) : f.hint;
   const labelOf = (f: Field) => typeof f.label === "function" ? f.label(values) : f.label;
@@ -202,7 +206,7 @@ export function CreateForm(props: CreateFormProps) {
     <div className="panel create-form">
       <div className="panel-hd">
         <h2>{props.title}</h2>
-        <span className="faint">必須は {visible.filter((f) => f.required).length} 項目</span>
+        <span className="faint">必須は {visible.filter((f) => req(f)).length} 項目</span>
       </div>
       {questions && (
         <div className="rq-form">
@@ -210,11 +214,11 @@ export function CreateForm(props: CreateFormProps) {
             <div key={f.name} className="rq-section"><b>{labelOf(f)}</b>{hintOf(f) && <small>{hintOf(f)}</small>}</div>
           ) : (() => {
             const { q, sub } = questionOf(f, values);
-            const blank = f.required && !String(values[f.name] ?? "").trim();
+            const blank = req(f) && !String(values[f.name] ?? "").trim();
             return (
               <label key={f.name} className={`rq-row${blank ? " rq-miss" : ""}`}>
                 <div className="rq-q"><span className="rq-n rq-n-blank" />
-                  <span>{q}{f.required && <em className="req"> 必須</em>}
+                  <span>{q}{req(f) && <em className="req"> 必須</em>}
                     {sub && <small>{sub}</small>}
                     {hintOf(f) && <small>{hintOf(f)}</small>}</span></div>
                 <div className={`rq-a rq-ctl${f.type === "textarea" ? " rq-wide" : ""}`}>{control(f)}</div>
@@ -237,7 +241,7 @@ export function CreateForm(props: CreateFormProps) {
             <label key={f.name} className={f.type === "textarea" ? "field wide" : "field"}>
               <span>
                 {typeof f.label === "function" ? f.label(values) : f.label}
-                {f.required && <em className="req"> 必須</em>}
+                {req(f) && <em className="req"> 必須</em>}
               </span>
               {control(f)}
               {(typeof f.hint === "function" ? f.hint(values) : f.hint) && (

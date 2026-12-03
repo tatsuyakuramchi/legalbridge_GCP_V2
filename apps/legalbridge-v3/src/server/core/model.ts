@@ -104,6 +104,10 @@ export interface ConditionDetail extends ConditionSummary {
   sublicenseConsent: "covered" | "required" | null;
   /** 再許諾の種類（翻訳版／その他）。出版の再許諾の条件だけが持つ。空は未設定。 */
   sublicenseKind: "translation" | "other" | null;
+  /** 版元（対象の許諾先）がさらに第三者へ再許諾している（241）。出版（紙・電子）の作者の条件だけ。 */
+  publisherSublicense?: boolean;
+  /** 版元からの再許諾先（手入力。241）。 */
+  publisherSublicensee?: string | null;
   /**
    * 許諾料の扱い（A-048）。受注者帰属の成果物を使う許諾の対価。
    * separate=別途（率・額）／included=業務委託報酬に含む／free=無償。許諾条件だけが意味を持つ。

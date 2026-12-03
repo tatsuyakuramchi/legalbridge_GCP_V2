@@ -162,6 +162,8 @@ export class ConditionRepository {
               c.first_edition_price, c.first_edition_copies, c.first_edition_rate_ppm, c.confirm_within_days,
               c.distribution,
               c.target_party_id, tp.name AS target_party_name,
+              -- 版元からの再許諾（241）。列の無い DB でも落ちないように JSON で読む。
+              (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
               c.tax_category, c.payment_terms, c.contract_form, c.cycle, c.notes,
               c.settlement_mode, c.settlement_count, c.settlement_cycle, c.settlement_grace_days, c.report_due_days,
               c.time_settlement, c.hours_included, c.overage_unit_amount, c.shortfall_unit_amount,
@@ -201,6 +203,8 @@ export class ConditionRepository {
       sublicenseKind: readSublicenseKind(row.sublicense_kind),
       distribution: row.distribution === "representative" ? "representative" : row.distribution === "direct" ? "direct" : null,
       targetParty: row.target_party_id ? { id: Number(row.target_party_id), name: String(row.target_party_name ?? "") } : null,
+      publisherSublicense: row.publisher_sublicense === "true" || row.publisher_sublicense === true,
+      publisherSublicensee: str(row.publisher_sublicensee),
       licenseFeeBasis: (str(row.license_fee_basis) as LicenseFeeBasis | null) ?? "separate",
       rewardLabel: str(row.reward_label),
       royaltyExemptFirstCopies: int(row.royalty_exempt_first_copies),

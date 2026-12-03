@@ -60,7 +60,7 @@ export const CONDITION_USAGE_TYPES: ConditionUsageSpec[] = [
 export type SublicenseKind = "translation" | "other";
 export const SUBLICENSE_KINDS: Array<{ value: SublicenseKind; label: string; hint: string }> = [
   { value: "translation", label: "翻訳版", hint: "翻訳して出版・配信させる（海外の出版社への翻訳出版の許諾など）" },
-  { value: "other", label: "その他（翻訳以外）", hint: "翻訳を伴わない再許諾（商品化・グッズ、版元の先の第三者への許諾など）。国内の版元・配信事業者に出させる本は再許諾ではなく「出版（紙／電子）」で登録し、版元を選ぶ" }
+  { value: "other", label: "商品化・グッズなど（翻訳以外）", hint: "翻訳を伴わない二次著作物の再許諾（商品化・グッズなど）。版元がさらに別の会社に出させているだけなら、出版（紙／電子）の条件の「版元からさらに再許諾している」にチェックします。国内の版元・配信事業者に出させる本は再許諾ではなく「出版（紙／電子）」で登録し、版元を選ぶ" }
 ];
 export const readSublicenseKind = (value: unknown): SublicenseKind | null =>
   value === "translation" || value === "other" ? value : null;

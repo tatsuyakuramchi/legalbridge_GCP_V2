@@ -705,6 +705,8 @@ export class DocumentContextRepository {
               c.license_fee_basis, c.first_edition_price, c.first_edition_copies, c.first_edition_rate_ppm,
               c.royalty_exempt_first_copies, c.royalty_exempt_later_pct, c.confirm_within_days, c.price_basis,
               (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name,
+              -- 版元からの再許諾（241）。列の無い DB でも落ちないように JSON で読む。
+              (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
               -- 条件が載っている単体契約の番号（取り込んだ発注書を契約として登録したもの）。
               -- 検収書の行の発注番号が、発注書の文書も控えも無いときにこれを使う。
               (SELECT a.agreement_no FROM agreements a
@@ -806,6 +808,9 @@ export class DocumentContextRepository {
         /** 価格の基準（A-091）と、卸価格の相手（対象の許諾先）の名前。 */
         priceBasis: str(row.price_basis),
         targetPartyName: str(row.target_party_name),
+        /** 版元からさらに再許諾している（241）と、その再許諾先（手入力）。条件書の作品の行の備考に出る。 */
+        publisherSublicense: row.publisher_sublicense === "true" || row.publisher_sublicense === true,
+        publisherSublicensee: str(row.publisher_sublicensee),
         sublicensable: row.sublicensable,
         /** 計算書の出し方（periodic=締めごと / event=製造ごと）。条件書の文に入る。 */
         statementTiming: str(row.statement_timing),

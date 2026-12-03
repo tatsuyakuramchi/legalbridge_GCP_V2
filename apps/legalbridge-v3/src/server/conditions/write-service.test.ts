@@ -715,3 +715,16 @@ test("既存の委託料（初版の利用許諾料を報酬として払う形�
   await assert.rejects(() => new ConditionWriteService(db3).createInLieuLicenses(40, { rates: [{ usageType: "pub_print", ratePct: 7 }] }, "a"),
     /初版の利用許諾料を報酬として払う/);
 });
+
+test("出版（紙・電子）の作者の条件は独占・非独占が要る（ほかの条件は問わない）", async () => {
+  const { pubExclusivityProblem } = await import("./write-service.js");
+  const pub = { direction: "in", kind: "license", usageType: "pub_print" };
+  assert.match(pubExclusivityProblem({ ...pub, exclusivity: null }) ?? "", /独占・非独占/);
+  assert.match(pubExclusivityProblem({ ...pub, usageType: "pub_digital", exclusivity: "" }) ?? "", /独占・非独占/);
+  assert.equal(pubExclusivityProblem({ ...pub, exclusivity: "exclusive" }), null);
+  assert.equal(pubExclusivityProblem({ ...pub, exclusivity: "non_exclusive" }), null);
+  // 再許諾（翻訳版・グッズ等）・OUT・業務委託は対象外。
+  assert.equal(pubExclusivityProblem({ ...pub, usageType: "pub_sub_print", exclusivity: null }), null);
+  assert.equal(pubExclusivityProblem({ ...pub, direction: "out", exclusivity: null }), null);
+  assert.equal(pubExclusivityProblem({ ...pub, kind: "service", exclusivity: null }), null);
+});

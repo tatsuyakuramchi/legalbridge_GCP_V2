@@ -17,6 +17,7 @@ import { PAYMENT_TERMS_PRESETS_EN, PAYMENT_TERMS_PRESETS_JA } from "../server/co
 import { minorUnitHint, SETTLEMENT_CYCLE_OPTIONS, SETTLEMENT_MODE_OPTIONS } from "./ConditionCreateForm.js";
 import { SETTLEMENT_GRACE_DAYS_DEFAULT } from "../server/conditions/settlement-mode.js";
 import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, isSublicensingUsage, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
+import { PublisherSelect } from "./PublisherSelect.js";
 import { conditionNameFor } from "../server/conditions/naming.js";
 
 /**
@@ -105,6 +106,9 @@ export function ConditionEdit(
     usageType: detail.usageType ?? "",
     currency: detail.currency,
     targetPartyId: detail.targetParty ? String(detail.targetParty.id) : "",
+    // 版元からさらに再許諾している（241）と、その再許諾先（手入力）。
+    publisherSublicense: detail.publisherSublicense ? "1" : "",
+    publisherSublicensee: detail.publisherSublicensee ?? "",
     sublicenseConsent: detail.sublicenseConsent ?? "",
     sublicenseKind: detail.sublicenseKind ?? "",
     licenseFeeBasis: detail.licenseFeeBasis ?? "separate",
@@ -266,6 +270,13 @@ export function ConditionEdit(
       ["reportDueDays", patchInt(v.reportDueDays, detail.reportDueDays ?? null)]
     ];
     for (const [key, value] of pairs) if (value !== undefined) patch[key] = value;
+    // 版元からの再許諾（241）。印を外したら再許諾先も消す。
+    {
+      const on = v.publisherSublicense === "1";
+      const to = on ? (v.publisherSublicensee ?? "").trim() || null : null;
+      if (on !== Boolean(detail.publisherSublicense)) patch.publisherSublicense = on;
+      if (to !== (detail.publisherSublicensee ?? null)) patch.publisherSublicensee = to;
+    }
     // クレジット表記を作品から引用するか（A-076）。変わったときだけ送る。
     if ((v.creditFromWork === "1") !== Boolean(detail.creditFromWork)) patch.creditFromWork = v.creditFromWork === "1";
     // 初版の料率は % で見せて ppm で保存する（A-077）。
@@ -333,6 +344,8 @@ export function ConditionEdit(
    */
   const gridRef = useRef<HTMLDivElement | null>(null);
   // 「何を直しますか？」で選んだ節だけを出す（選ぶまではどの節も出さない）。直した欄のある節は出したまま。
+  /** 版元を選び直したときの名前（候補の表示に使う）。 */
+  const [pubName, setPubName] = useState<string | null>(null);
   const [openSecs, setOpenSecs] = useState<Set<string>>(new Set(openSection ? [openSection] : []));
   useLayoutEffect(() => {
     const grid = gridRef.current;
@@ -432,6 +445,12 @@ export function ConditionEdit(
       const check = digitalBasisCheck(v.priceBasis, v.ratePct);
       if (check.error) { setError(check.error); return; }
       if (check.confirm && !window.confirm(check.confirm)) return;
+    }
+    // 出版（紙・電子）の作者の条件は独占・非独占が要る（条件書の一覧に「—」で出てしまう）。サーバも止める。
+    if (kindNow === "license" && detail.direction === "in" && (v.usageType === "pub_print" || v.usageType === "pub_digital") && !v.exclusivity) {
+      setError("出版の条件は独占・非独占を選んでください（条件書の一覧に「—」で出てしまいます）。「許諾の内容」の独占性で選びます");
+      setOpenSecs((s) => new Set([...s, "⑥"]));
+      return;
     }
     setBusy(true); setError(null); setBlocked(null);
     try {
@@ -937,11 +956,14 @@ export function ConditionEdit(
             return (
             <label className="field">
               <span>{targetPartyLabel(v.usageType)}</span>
-              <SearchSelect value={v.targetPartyId} search={searchParties}
-                            placeholder={pubUsage ? "空なら一律（どの版元の分にも効く）" : "空なら一律（その作品の許諾先すべてに効く）"}
-                            emptyLabel={pubUsage ? "（一律：版元を外す）" : "（一律：対象の許諾先を外す）"}
+              {pubUsage
+                ? <PublisherSelect value={v.targetPartyId} valueLabel={pubName ?? detail.targetParty?.name ?? null} excludeId={detail.counterparty?.id ?? null}
+                                   onChange={(id, name) => { set("targetPartyId", id); setPubName(name); }} />
+                : <SearchSelect value={v.targetPartyId} search={searchParties}
+                            placeholder="空なら一律（その作品の許諾先すべてに効く）"
+                            emptyLabel="（一律：対象の許諾先を外す）"
                             valueLabel={detail.targetParty?.name ?? null}
-                            onChange={(id) => set("targetPartyId", id)} />
+                            onChange={(id) => set("targetPartyId", id)} />}
               <small className="faint">
                 {pubUsage
                   ? (v.targetPartyId
@@ -954,6 +976,25 @@ export function ConditionEdit(
             </label>
             );
           })()}
+          {/* 版元からさらに再許諾している（241）。チェックして再許諾先を手入力。条件書の作品の行の備考に「版元から再許諾：◯◯」と出る。
+              翻訳版・グッズ等の二次著作物は別の条件明細（出版の再許諾）で持つ。 */}
+          {kindNow === "license" && detail.direction === "in" && (v.usageType === "pub_print" || v.usageType === "pub_digital") && (
+            <div className={`field${(v.publisherSublicense === "1") !== Boolean(detail.publisherSublicense) || (v.publisherSublicensee ?? "") !== (detail.publisherSublicensee ?? "") ? " edited" : ""}`}>
+              <span>版元からの再許諾</span>
+              <span className="stack" style={{ gap: 4 }}>
+                <label className="row" style={{ gap: 6 }}>
+                  <input type="checkbox" checked={v.publisherSublicense === "1"} aria-label="版元からさらに再許諾している"
+                         onChange={(e) => set("publisherSublicense", e.target.checked ? "1" : "")} />
+                  版元からさらに再許諾している
+                </label>
+                {v.publisherSublicense === "1" && (
+                  <input value={v.publisherSublicensee ?? ""} placeholder="再許諾先（例：○○出版、△△電子書店）" aria-label="版元からの再許諾先"
+                         onChange={(e) => set("publisherSublicensee", e.target.value)} />
+                )}
+                <small className="faint">条件書の作品の行の備考に「版元から再許諾：◯◯」と出ます。翻訳版・グッズ等は別の条件明細（再許諾）で持ちます</small>
+              </span>
+            </div>
+          )}
           {isSublicensingUsage(v.usageType) && (
             <label className={`field${(v.sublicenseKind ?? "") !== (detail.sublicenseKind ?? "") ? " edited" : ""}`}>
               <span>再許諾の種類</span>
@@ -1049,8 +1090,8 @@ export function ConditionEdit(
             </div>
           </>)}
           {kindNow === "license" && (
-            <label className="field">
-              <span>独占性</span>
+            <label className={`field${detail.direction === "in" && (v.usageType === "pub_print" || v.usageType === "pub_digital") && !v.exclusivity ? " missing" : ""}`}>
+              <span>独占性{detail.direction === "in" && (v.usageType === "pub_print" || v.usageType === "pub_digital") && <em className="faint">（出版は必須）</em>}</span>
               <select value={v.exclusivity} onChange={(e) => set("exclusivity", e.target.value)}>
                 <option value="">—</option>
                 <option value="exclusive">独占</option>
