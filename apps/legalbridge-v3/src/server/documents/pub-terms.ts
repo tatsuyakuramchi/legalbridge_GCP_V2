@@ -1123,7 +1123,10 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
   const transRows = new Map<number, "要" | "不要">();
   /** V5 で、その媒体が「自社の条件なし・再許諾の条件あり」か。 */
   const subOnly = (own: Data | undefined, sub: Data | undefined): boolean => options.v5 === true && !own && Boolean(sub);
-  const titles = rows.map((row, index) => {
+  // 条件明細から出た行（条件 id を持つ行）で、どの媒体の条件も文書に無くなった行は出さない
+  // （訂正版で、元の文書の一覧を引き継いだあとに作品の条件を削除・外した）。条件 id を持たない、手で足した行は出す。
+  const liveRows = rows.filter((row) => !isStalePubRow(row, (r, key) => resolve(r, key)));
+  const titles = liveRows.map((row, index) => {
     const print = resolve(row, "print_condition_id");
     const digital = resolve(row, "digital_condition_id");
     const transPrint = resolve(row, "trans_print_condition_id");
@@ -1296,8 +1299,8 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     // 翻訳版の再許諾先ごとの甲の承諾の要否が作品で違うときは、本文が備考を指すので、作品の備考に要否を書く。
     .map((t, i) => (transConsentMixed && transRows.has(i)
       ? { ...t, noteBrief: [t.noteBrief, `再許諾先ごとの甲の承諾：${transRows.get(i)}`].filter(Boolean).join("／") } : t)),
-    Array.isArray(context.previousTitles) ? context.previousTitles as PrevTitle[] : null,
-    { keepOrder: options.keepOrder === true });
+    // 一覧の No. は、訂正版でも行の並びのまま 1 から詰めて振る（外した作品の番号を欠番にしない。2026-12）。
+    null, { keepOrder: options.keepOrder === true });
   const counterparty = context.condition?.counterparty ?? {};
   const primaryContact = list(context.contacts).find((c) => c.role === "primary") ?? {};
   const translationShare = number(pick("翻訳版取り分"));
@@ -1477,6 +1480,19 @@ export const PUB_TERMS_MULTI_EXTRA_VARIABLES: TemplateVariable[] = [
   { name: "特記事項（作品ごと）", label: "特記事項（1 行 1 項。最後に「本個別契約に定めのない事項は基本契約の定めによる。」が付く）",
     type: "textarea", group: "VI. 特記事項", noGuess: true }
 ];
+
+/** 条件の媒体ごとの id の欄（一覧の行）。 */
+export const PUB_ROW_CONDITION_KEYS = ["print_condition_id", "digital_condition_id", "trans_print_condition_id", "trans_digital_condition_id"] as const;
+
+/**
+ * 一覧の行が、文書に無くなった条件だけを指しているか（その行は紙に出さない）。
+ * 条件 id を 1 つも持たない行（手で足した行）は false。resolve は、行の id の条件（改訂・重複の付け替え後を含む）を返す。
+ */
+export function isStalePubRow(row: Data, resolve: (row: Data, key: string) => Data | undefined): boolean {
+  const ids = PUB_ROW_CONDITION_KEYS.filter((k) => row[k] != null && String(row[k]).trim() !== "");
+  if (!ids.length) return false;
+  return !ids.some((k) => resolve(row, k));
+}
 
 /** 頭が同じ番号の並び（ARC-PUBT-2026-0012 …）を、末尾の数字の順に。頭が違う・数字で終わらない番号が混ざれば null。 */
 function numberedRun(nos: string[]): Array<{ n: string; head: string; digits: string; num: number }> | null {

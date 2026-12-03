@@ -863,16 +863,34 @@ test("訂正元の一覧の読み方：焼き付いた titles、無ければ手�
   assert.deepEqual(numberTitles([{ title: "D" }], [{ no: 4, title: "D" }]).titles.map((t) => t.no), [4], "外した作品を戻すと元の番号");
 });
 
-test("条件書の一覧：訂正版（previousTitles のある文脈）は訂正元の番号で出し、足した作品は次の番号から", () => {
+test("条件書の一覧：訂正版（previousTitles のある文脈）でも No. は行の並びのまま 1 から詰めて振る", () => {
   const w = (id: number, title: string) => ({ id, title });
   const c = (id: number, workId: number, title: string) =>
     cond({ id, conditionNo: `CL-${id}`, workId, work: w(workId, title), usageType: "pub_print", ratePct: 10, name: `${title}｜紙出版` });
   const ctx = { ...context, previousTitles: [{ no: 1, title: "甲の本", publisher: "" }, { no: 2, title: "乙の本", publisher: "" }],
                 conditions: [c(1, 51, "丙の本"), c(2, 52, "乙の本")] };
   const patch = pubTermsPatch(ctx, {}, { v5: true }) as any;
-  assert.deepEqual(patch.titles.map((x: any) => [x.no, x.title]), [[2, "乙の本"], [3, "丙の本"]]);
-  assert.deepEqual(patch.pubNumbering.dropped.map((x: any) => x.no), [1]);
-  assert.deepEqual(patch.titles.map((x: any) => x.conditionIds), [[2], [1]], "載っている条件明細を焼き付ける");
+  assert.deepEqual(patch.titles.map((x: any) => x.no), [1, 2], "外した作品（甲の本）の番号を欠番にしない");
+  assert.deepEqual(patch.pubNumbering.dropped, []);
+  assert.equal(patch.titles.length, 2);
+});
+
+test("条件書の一覧：条件を削除・外した作品の行（訂正元から引き継いだ行）は出さない。手で足した行は出す", () => {
+  const c = (id: number, workId: number, title: string) =>
+    cond({ id, conditionNo: `CL-${id}`, workId, work: { id: workId, title }, usageType: "pub_print", ratePct: 10, name: `${title}｜紙出版` });
+  const ctx = { ...context, conditions: [c(2, 52, "乙の本"), c(3, 53, "丙の本")] };
+  const rows = [
+    { title: "甲の本", print_condition_id: 1, condition_ids: [1] },   // 条件を削除した作品
+    { title: "乙の本", print_condition_id: 2, condition_ids: [2] },
+    { title: "手で足した本", print_rate: "8%" },                      // 条件 id を持たない行
+    { title: "丙の本", print_condition_id: 3, condition_ids: [3] }
+  ];
+  const patch = pubTermsPatch(ctx, { [PUB_TITLES_FIELD]: rows }, { v5: true }) as any;
+  assert.deepEqual(patch.titles.map((x: any) => [x.no, x.title]), [[1, "乙の本"], [2, "手で足した本"], [3, "丙の本"]]);
+  // 条件を改訂して id が変わった行は、同じ題名の条件から引き直して残す。
+  const revised = pubTermsPatch({ ...ctx, conditions: [c(9, 52, "乙の本"), c(3, 53, "丙の本")] },
+    { [PUB_TITLES_FIELD]: rows.slice(1) }, { v5: true }) as any;
+  assert.deepEqual(revised.titles.map((x: any) => x.title), ["乙の本", "手で足した本", "丙の本"]);
 });
 
 test("条件書の一覧：同じ題名の別の作品（重複）は、その媒体の条件を持たない行に、もう一方の条件を拾わない", () => {
