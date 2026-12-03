@@ -815,6 +815,18 @@ export class DocumentIssueService {
           [documentId]);
         const releasedEvents = (released.rows as Array<{ id: number; condition_id: number }>)
           .map((e) => ({ id: Number(e.id), conditionId: Number(e.condition_id) }));
+        // 発注台帳の版を無効にしたとき：この版に付いていた契約の器（発注書の個別契約）を、同じ台帳の生きている
+        // 直前の版へ戻す（その版が自分の器を持っていなければ）。無効の文書を指したままにしない。
+        await client.query(
+          `UPDATE agreements a SET order_document_id = prev.id, updated_at = now()
+             FROM documents me
+             JOIN LATERAL (
+               SELECT o.id FROM documents o
+                WHERE o.order_id = me.order_id AND o.id <> me.id AND o.status = 'issued'
+                ORDER BY o.revision_no DESC NULLS LAST, o.id DESC LIMIT 1
+             ) prev ON true
+            WHERE me.id = $1 AND me.order_id IS NOT NULL AND a.order_document_id = me.id
+              AND NOT EXISTS (SELECT 1 FROM agreements x WHERE x.order_document_id = prev.id)`, [documentId]);
         await recordAudit(client, {
           actor, action: "document.void", targetType: "document", targetId: documentId,
           detail: { documentNo: row.document_no, from: row.status, reason: note,
