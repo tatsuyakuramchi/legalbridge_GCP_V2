@@ -21,7 +21,8 @@ test("測るスクリプトは最後の </body> の前に入る", () => {
 // 実際の Chromium で測る（ある環境だけ。本番の PDF と同じブラウザ）。
 const chrome = process.env.CHROMIUM_PATH ?? ["/opt/pw-browsers/chromium-1243/chrome-linux64/chrome", "/usr/bin/chromium-browser"]
   .find((p) => existsSync(p));
-test("Chromium で r7 の 1 ページ目を測る：収まる本文は 268mm、行が多ければ超過", { skip: !chrome }, async () => {
+// 表の固定の高さは 262mm（下に 6mm の余裕。2026-12-03）。収まるかの上限は 268mm のまま。
+test("Chromium で r7 の 1 ページ目を測る：収まる本文は 262mm（固定の高さ）、行が多ければ超過", { skip: !chrome }, async () => {
   const css = readFileSync(new URL("../../../../../infra/v3/templates/purchase_order_r7_css.txt", import.meta.url), "utf8");
   const page = (rows: number) => `<html><head><meta charset="utf-8"><style>${css}</style></head><body>
     <table class="r7-p1" cellspacing="0" cellpadding="0"><tr><td class="r7-top">${"<p>行</p>".repeat(rows)}</td></tr>
@@ -29,7 +30,7 @@ test("Chromium で r7 の 1 ページ目を測る：収まる本文は 268mm、�
   const fit = new ChromiumPageFit(chrome);
   const ok = await fit.firstPage(page(5));
   assert.equal(ok?.overflow, false);
-  assert.ok(Math.abs((ok?.heightMm ?? 0) - 268) < 1, String(ok?.heightMm));
+  assert.ok(Math.abs((ok?.heightMm ?? 0) - 262) < 1, String(ok?.heightMm));
   const over = await fit.firstPage(page(200));
   assert.equal(over?.overflow, true);
   assert.equal(await fit.firstPage("<html><body>r7 ではない</body></html>"), null);
