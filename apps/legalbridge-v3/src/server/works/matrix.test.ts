@@ -39,3 +39,17 @@ test("取り分：実質料率から 100 分率を出し、端数のずれは合
   assert.deepEqual(sharePpmFromEffective([50000, 10000], 110000), [454545, 90909]);
   assert.deepEqual(roundToMillion([333333.4, 333333.3, 333333.3]).reduce((a, b) => a + b, 0), 1_000_000);
 });
+
+test("版元・再許諾先を替えたときの条件名：規則どおりの名前だけ（相手）を付け替える", async () => {
+  const { nameWithTarget } = await import("./matrix.js");
+  // 付ける・替える・外す。
+  assert.equal(nameWithTarget("カルト・ナウ｜紙出版", "pub_print", null, "株式会社KADOKAWA"), "カルト・ナウ｜紙出版（株式会社KADOKAWA）");
+  assert.equal(nameWithTarget("カルト・ナウ｜紙出版（株式会社KADOKAWA）", "pub_print", "株式会社KADOKAWA", "株式会社新紀元社"), "カルト・ナウ｜紙出版（株式会社新紀元社）");
+  assert.equal(nameWithTarget("カルト・ナウ｜電子出版（SBクリエイティブ株式会社）", "pub_digital", "SBクリエイティブ株式会社", null), "カルト・ナウ｜電子出版");
+  // 翻訳版の再許諾（label は「再許諾（紙）」。名前は「翻訳版再許諾（紙）」）。
+  assert.equal(nameWithTarget("カルト・ナウ｜翻訳版再許諾（紙）", "pub_sub_print", null, "Editions X"), "カルト・ナウ｜翻訳版再許諾（紙）（Editions X）");
+  // 人が目的を書いた名前・規則でない名前・利用形態の無い条件は変えない。
+  assert.equal(nameWithTarget("カルト・ナウ｜再許諾（Asmodee／英語版）", "sublicense", null, "Asmodee"), "カルト・ナウ｜再許諾（Asmodee／英語版）");
+  assert.equal(nameWithTarget("カルト紙出版（初版）", "pub_print", null, "株式会社KADOKAWA"), "カルト紙出版（初版）");
+  assert.equal(nameWithTarget("なにか", null, null, "X"), "なにか");
+});

@@ -23,7 +23,7 @@ import { recordAudit } from "../core/audit.js";
 import { PinnedDatabase } from "../core/pinned-db.js";
 import { ConditionWriteService } from "../conditions/write-service.js";
 import { conditionNameFor, NAME_SEPARATOR, USAGE_NAME_LABEL } from "../conditions/naming.js";
-import { readSublicenseKind, type ConditionUsageType } from "../core/condition-usage.js";
+import { readSublicenseKind, takesTargetParty, type ConditionUsageType } from "../core/condition-usage.js";
 import { upsertCredit } from "./credits.js";
 import { editionsOfWorks, publicationOuts } from "./editions.js";
 import type { FlowEdition, PubMedia } from "./pub-flow.js";
@@ -44,6 +44,8 @@ export interface MatrixCondition {
   exclusivity: "exclusive" | "non_exclusive" | null;
   /** 自動更新（終了日は当初の満了日。表では直さない）。 */
   autoRenew: boolean;
+  /** 更新の単位（月）。空なら 1 年。 */
+  renewMonths?: number | null;
   status: string; effectiveFrom: string | null; termStart: string | null; termEnd: string | null;
   counterpartyId: number | null; counterpartyName: string | null;
   /** 対象の許諾先（再許諾先・版元）。空は一律（その作品の許諾先すべて）。 */
@@ -83,6 +85,14 @@ export interface MatrixConditionChange {
   shares?: Array<{ partyId: number; sharePpm: number; note?: string | null; viaCounterparty?: boolean | null }>;
   /** 分配方法。direct＝当社（被許諾者）から各人に直接、representative＝許諾者（代表者）が受け取って分配。 */
   distribution?: "direct" | "representative";
+  /**
+   * 版元・再許諾先（対象の許諾先。IN の許諾の条件だけ）。null は一律に戻す。
+   * 金額に関わらないので、版を立てずその場で直す（規則どおりの条件名なら「（版元）」も付け替える）。
+   */
+  targetPartyId?: number | null;
+  /** 自動更新・更新の単位（月。null は 1 年）。金額に関わらないので、支払があってもその場で直す。 */
+  autoRenew?: boolean;
+  renewMonths?: number | null;
 }
 export interface MatrixWorkChange { id: number; copyrightNotice?: string; thirdPartyRights?: string | null }
 
@@ -167,6 +177,22 @@ export function matrixSuggestedName(
   const keep = /^[（(].*[）)]$/.test(tail) ? tail.replace(/^\(/, "（").replace(/\)$/, "）") : "";
   const next = `${rule}${keep}`;
   return next === cur ? null : next;
+}
+
+/**
+ * 版元・再許諾先（対象の許諾先）を替えたときの条件名（純粋関数）。
+ * 規則どおりの名前（…｜紙出版 で終わる／うしろが（前の相手）だけ）なら、（相手）を付け替える・外す。
+ * 人が目的を書いた名前（…｜再許諾（◯◯／英語版）など）は変えない。
+ */
+export function nameWithTarget(current: string, usageType: string | null, oldTarget: string | null, newTarget: string | null): string {
+  const label = usageType && usageType in USAGE_NAME_LABEL ? USAGE_NAME_LABEL[usageType as ConditionUsageType] : null;
+  if (!label) return current;
+  const cur = current.trim();
+  const tail = (name: string | null) => (name ? `（${name}）` : "");
+  // 翻訳版の再許諾は「翻訳版再許諾（紙）」。label は「再許諾（紙）」なので、うしろが label で終わるかで見る。
+  const base = oldTarget && cur.endsWith(`${label}${tail(oldTarget)}`) ? cur.slice(0, cur.length - tail(oldTarget).length)
+    : cur.endsWith(label) ? cur : null;
+  return base === null ? current : `${base}${tail(newTarget)}`;
 }
 
 /** 取り分の合計が 100% か・同じ相手が重なっていないか。画面と同じ確かめ。 */
@@ -412,7 +438,9 @@ export class WorkMatrixService {
   ): Promise<MatrixItemResult> {
     const head = (await db.query(
       `SELECT c.id, c.condition_no, c.name, c.status, c.rate_ppm, c.pricing_model, c.distribution,
-              c.flat_amount, c.unit_amount, c.mg_amount, c.ag_amount, c.term_start, c.term_end, c.exclusivity, c.auto_renew
+              c.flat_amount, c.unit_amount, c.mg_amount, c.ag_amount, c.term_start, c.term_end, c.exclusivity, c.auto_renew,
+              c.renew_months, c.direction, c.kind, c.usage_type, c.work_id, c.work_part_id, c.counterparty_id, c.target_party_id,
+              (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name
          FROM conditions c WHERE c.id = $1`, [c.id])).rows[0] as any;
     const label = head ? `${head.condition_no ?? `#${c.id}`} ${head.name}` : `条件 #${c.id}`;
     const what: string[] = [];
@@ -425,6 +453,8 @@ export class WorkMatrixService {
     if (c.exclusivity !== undefined) what.push("独占性");
     if (c.shares !== undefined) what.push("取り分");
     if (c.distribution !== undefined) what.push("分配方法");
+    if (c.targetPartyId !== undefined) what.push(head?.usage_type === "pub_print" || head?.usage_type === "pub_digital" ? "版元" : "対象の許諾先");
+    if (c.autoRenew !== undefined || c.renewMonths !== undefined) what.push("自動更新");
     const result: MatrixItemResult = { target: "condition", id: c.id, label, what, ok: true, message: null, revisedTo: null };
     try {
       if (!head) throw new DomainError("NOT_FOUND", `条件 ${c.id} が見つかりません`);
@@ -456,6 +486,12 @@ export class WorkMatrixService {
         const end = c.termEnd !== undefined ? c.termEnd : dateStr(head.term_end);
         if (start && end && end < start) throw new DomainError("VALIDATION", `期間の終了（${end}）が開始（${start}）より前です`);
       }
+      // 自動更新は終了日が要る（終了日が来るたびに更新したことにする）。
+      const renewOn = c.autoRenew !== undefined ? c.autoRenew : head.auto_renew === true;
+      const endAfter = c.termEnd !== undefined ? c.termEnd : dateStr(head.term_end);
+      if ((c.autoRenew === true || (c.renewMonths != null && renewOn)) && !endAfter) {
+        throw new DomainError("VALIDATION", "自動更新にするには、期間の終了日が要ります（終了日が来るたびに更新します）。先に期間を入れてください");
+      }
       await savepoint(db, async () => {
         // 1. 名前はその場で（版を立てない。支払があっても直せる）。改訂する前に直すので、新しい版にも写る。
         if (c.name !== undefined) {
@@ -465,6 +501,41 @@ export class WorkMatrixService {
           await recordAudit(db, {
             actor, action: "condition.rename", targetType: "condition", targetId: c.id,
             detail: { from: head.name, to: name, reason, via: "matrix" }
+          });
+        }
+        // 1b. 版元・再許諾先（対象の許諾先）もその場で（金額に関わらない。改訂する前に直すので、新しい版にも写る）。
+        const oldTarget = head.target_party_id === null || head.target_party_id === undefined ? null : Number(head.target_party_id);
+        if (c.targetPartyId !== undefined && c.targetPartyId !== oldTarget) {
+          if (head.direction !== "in" || head.kind !== "license" || !takesTargetParty(head.usage_type)) {
+            throw new DomainError("VALIDATION", "版元・対象の許諾先を持てるのは、取得（IN）の出版・再許諾・他社販売の条件だけです");
+          }
+          let newName: string | null = null;
+          if (c.targetPartyId !== null) {
+            const tp = (await db.query("SELECT name, merged_into_id FROM parties WHERE id = $1", [c.targetPartyId])).rows[0] as any;
+            if (!tp) throw new DomainError("NOT_FOUND", `取引先 ${c.targetPartyId} が見つかりません`);
+            if (tp.merged_into_id != null) throw new DomainError("VALIDATION", `${tp.name} は名寄せ済みの取引先です。名寄せ先を選んでください`);
+            if (Number(c.targetPartyId) === Number(head.counterparty_id)) throw new DomainError("VALIDATION", "相手先（作者）と同じ取引先は選べません");
+            newName = String(tp.name);
+          }
+          // 同じ作品・同じ作者・同じ利用形態で、その相手向け（外すなら一律）の生きた条件がもうあれば止める（どちらの料率か決められない）。
+          const dup = (await db.query(
+            `SELECT x.condition_no FROM conditions x
+              WHERE x.id <> $1 AND x.work_id IS NOT DISTINCT FROM $2 AND x.counterparty_id = $3 AND x.direction = 'in' AND x.kind = 'license'
+                AND x.usage_type IS NOT DISTINCT FROM $4 AND x.work_part_id IS NOT DISTINCT FROM $5 AND x.target_party_id IS NOT DISTINCT FROM $6
+                AND x.status IN ('active', 'scheduled', 'draft')
+                AND COALESCE(x.series_id, x.id) <> (SELECT COALESCE(s.series_id, s.id) FROM conditions s WHERE s.id = $1) LIMIT 1`,
+            [c.id, head.work_id, head.counterparty_id, head.usage_type, head.work_part_id, c.targetPartyId])).rows[0] as any;
+          if (dup) {
+            throw new DomainError("CONFLICT", `${newName ? `${newName} 向けの` : "相手を決めていない（一律の）"}条件がもうあります（${dup.condition_no ?? "番号なし"}）。そちらを使うか、どちらかを削除してください`);
+          }
+          // 名前を同じ変更で直していなければ、規則どおりの名前の「（相手）」を付け替える。
+          const nameNow = c.name !== undefined ? c.name.trim() : String(head.name ?? "");
+          const renamed = c.name !== undefined ? nameNow : nameWithTarget(nameNow, str(head.usage_type), str(head.target_party_name), newName);
+          await db.query("UPDATE conditions SET target_party_id = $2, name = $3, updated_at = now() WHERE id = $1", [c.id, c.targetPartyId, renamed]);
+          await recordAudit(db, {
+            actor, action: "condition.update", targetType: "condition", targetId: c.id,
+            detail: { patch: { targetPartyId: c.targetPartyId, ...(renamed !== nameNow ? { name: renamed } : {}) },
+                      from: { targetPartyId: oldTarget, ...(renamed !== nameNow ? { name: nameNow } : {}) }, mode: "in_place", reason, via: "matrix" }
           });
         }
         // 2. 料率・取り分。
@@ -516,6 +587,25 @@ export class WorkMatrixService {
                       shares: c.shares ?? null, distribution: c.distribution ?? null, revisedTo: target !== c.id ? target : null }
           });
         }
+        // 3. 自動更新・更新の単位。金額に関わらないので、支払があってもその場で直す（改訂で新しい版ができていれば、そちらにも）。
+        const renewPatch: Record<string, unknown> = {};
+        if (c.autoRenew !== undefined && c.autoRenew !== (head.auto_renew === true)) renewPatch.auto_renew = c.autoRenew;
+        if (c.renewMonths !== undefined && c.renewMonths !== (head.renew_months === null || head.renew_months === undefined ? null : Number(head.renew_months))) {
+          renewPatch.renew_months = c.renewMonths;
+        }
+        if (Object.keys(renewPatch).length) {
+          const cols = Object.keys(renewPatch);
+          // 同じ変更の改訂で新しい版ができていれば、その版を直す（退いた旧版は触らない）。
+          await db.query(`UPDATE conditions SET ${cols.map((k, i) => `${k} = $${i + 2}`).join(", ")}, updated_at = now() WHERE id = $1`,
+            [target, ...cols.map((k) => renewPatch[k])]);
+          await recordAudit(db, {
+            actor, action: "condition.update", targetType: "condition", targetId: target,
+            detail: { patch: { ...(renewPatch.auto_renew !== undefined ? { autoRenew: renewPatch.auto_renew } : {}),
+                               ...(renewPatch.renew_months !== undefined ? { renewMonths: renewPatch.renew_months } : {}) },
+                      from: { autoRenew: head.auto_renew === true, renewMonths: head.renew_months ?? null },
+                      mode: "in_place", reason, via: "matrix", ...(target !== c.id ? { revisedFrom: c.id } : {}) }
+          });
+        }
         if (target !== c.id) {
           const v = (await db.query("SELECT id, condition_no, effective_from, status FROM conditions WHERE id = $1", [target])).rows[0] as any;
           result.revisedTo = { id: target, conditionNo: str(v?.condition_no), effectiveFrom: dateStr(v?.effective_from), status: String(v?.status ?? "") };
@@ -554,7 +644,7 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
     const conds = (await db.query(
       `SELECT c.id, c.condition_no, c.name, c.work_id, c.direction, c.kind, c.usage_type, c.pricing_model, c.rate_ppm,
               c.flat_amount, c.price_basis, c.currency, c.status, c.effective_from, c.term_start, c.term_end,
-              c.unit_amount, c.mg_amount, c.ag_amount, c.exclusivity, c.auto_renew,
+              c.unit_amount, c.mg_amount, c.ag_amount, c.exclusivity, c.auto_renew, c.renew_months,
               c.counterparty_id, p.name AS counterparty_name, c.distribution, c.sublicense_kind, wp.name AS part_name,
               c.target_party_id, (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name,
               EXISTS (SELECT 1 FROM document_conditions dc JOIN documents d ON d.id = dc.document_id
@@ -593,7 +683,7 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
           ratePpm: int(c.rate_ppm), flatAmount: int(c.flat_amount), priceBasis: str(c.price_basis), currency: String(c.currency ?? "JPY"),
           unitAmount: int(c.unit_amount), mgAmount: int(c.mg_amount), agAmount: int(c.ag_amount),
           exclusivity: str(c.exclusivity) === "exclusive" ? "exclusive" : str(c.exclusivity) === "non_exclusive" ? "non_exclusive" : null,
-          autoRenew: c.auto_renew === true,
+          autoRenew: c.auto_renew === true, renewMonths: c.renew_months === null || c.renew_months === undefined ? null : Number(c.renew_months),
           status: String(c.status), effectiveFrom: dateStr(c.effective_from), termStart: dateStr(c.term_start), termEnd: dateStr(c.term_end),
           counterpartyId: int(c.counterparty_id), counterpartyName: str(c.counterparty_name),
           ...(c.target_party_id ? { targetPartyId: int(c.target_party_id), targetPartyName: str(c.target_party_name) } : {}),
