@@ -53,8 +53,13 @@ const jaDate = (iso: string | null) => {
 };
 const MODE_LABEL = { auto: "自動（締結済みの基本契約が 1 本ならそれ）", none: "基本契約なし（標準約款）", fixed: "この契約に載せる" } as const;
 
-export function StoreJudgeOrders({ onOpenDocument, reviseDocumentId = null }: {
+export function StoreJudgeOrders({ onOpenDocument, reviseDocumentId = null, ledger }: {
   onOpenDocument: (id: number) => void;
+  /**
+   * 発注台帳から開いたとき（2026-12-03）。文書の下書きは作らず、条件明細を作って台帳の明細に載せる
+   * （orderId があればその台帳に足す。無ければ新しい台帳を作る）。発注書は台帳から出す。
+   */
+  ledger?: { orderId?: number | null; onDone: (orderId: number) => void; onCancel?: () => void };
   /** 訂正版を作る元の発注書（文書の「訂正版を作る（店舗イベント審判）」から）。 */
   reviseDocumentId?: number | null;
 }) {
@@ -167,6 +172,11 @@ export function StoreJudgeOrders({ onOpenDocument, reviseDocumentId = null }: {
     if (!body) return;
     setBusy(true); setError(null);
     try {
+      if (ledger) {
+        const r = await api.post<{ orderId: number }>("/store-events/orders/ledger", { ...body, revise: null, orderId: ledger.orderId ?? null });
+        ledger.onDone(r.orderId);
+        return;
+      }
       const r = await api.post<Created>("/store-events/orders", body);
       setCreated(r);
       // 同じ人の次の月を続けて作りやすいよう、行は残す。
@@ -182,10 +192,11 @@ export function StoreJudgeOrders({ onOpenDocument, reviseDocumentId = null }: {
     <section className="stack">
       <div className="panel">
         <div className="panel-hd">
-          <h2>店舗イベント審判業務の発注書</h2>
+          <h2>{ledger ? "店舗イベント審判業務（発注台帳に載せる）" : "店舗イベント審判業務の発注書"}</h2>
           <span className="faint">1 取引先 × 1 か月 ＝ 1 枚。同じイベントは 1 行（数量＝日数）、違うイベントは行を分ける</span>
           <span style={{ flex: 1 }} />
           <button className="btn btn-sm" onClick={() => setShowMaster((v) => !v)}>{showMaster ? "店舗の設定を閉じる" : "店舗と担当取引先の設定"}</button>
+          {ledger?.onCancel && <button className="btn btn-sm" onClick={ledger.onCancel}>閉じる</button>}
         </div>
         <div className="panel-bd stack">
           {error && <div className="note warn">{error}</div>}
@@ -365,13 +376,16 @@ export function StoreJudgeOrders({ onOpenDocument, reviseDocumentId = null }: {
               <div className="note warn">{preview!.issues.map((i) => <div key={i}>{i}</div>)}</div>
             )}
             <div className="faint">
-              作るもの：条件明細（委託料）{plan.lines.length} 本{plan.travelTotal > 0 ? "・条件明細（実費：交通費）1 本" : ""}・発注書の下書き 1 枚。
+              作るもの：条件明細（委託料）{plan.lines.length} 本{plan.travelTotal > 0 ? "・条件明細（実費：交通費）1 本" : ""}
+              {ledger ? `。委託料の条件を${ledger.orderId ? "この台帳の明細に足します" : "新しい発注台帳の明細に載せます"}（発注書は台帳から発行。交通費は台帳の備考に書きます）。`
+                : "・発注書の下書き 1 枚。"}
               役務完了報告はこの発注書の明細の並び（同じイベントは 1 行）でまとめて 1 枚。
             </div>
             <div className="row">
               <button className="btn primary" disabled={busy || readOnly || preview!.issues.length > 0 || Boolean(created)}
                       title={readOnly ? "いまは読み取り専用です" : undefined} onClick={() => void create()}>
-                {busy ? "作っています…" : reviseDocumentId ? "訂正版の下書きを作る" : "発注書の下書きを作る"}
+                {busy ? "作っています…" : ledger ? (ledger.orderId ? "条件を作ってこの台帳に足す" : "条件を作って発注台帳を作る")
+                  : reviseDocumentId ? "訂正版の下書きを作る" : "発注書の下書きを作る"}
               </button>
               {created && (
                 <>

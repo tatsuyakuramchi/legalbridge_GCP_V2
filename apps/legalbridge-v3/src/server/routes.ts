@@ -5066,6 +5066,41 @@ export function createRoutes(database: Transactable) {
     asyncRoute(async (req, res) => {
       res.json(await storeEvents.preview(judgeOrderInput.parse(req.body ?? {})));
     }));
+  // 発注台帳に載せる：条件明細（と案件・予定明細）を作り、台帳の明細に足す。台帳が無ければ作る。発注書は台帳から出す。
+  router.post("/store-events/orders/ledger", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const { orderId: rawOrderId, ...rest } = (req.body ?? {}) as Record<string, unknown>;
+      const input = judgeOrderInput.parse(rest);
+      const orderId = rawOrderId === undefined || rawOrderId === null ? null : z.coerce.number().int().positive().parse(rawOrderId);
+      if (orderId) {
+        const o = await orders.get(orderId);
+        if (o.state === "void" || o.state === "closed") return res.status(409).json({ error: "この台帳には足せません" });
+        if (o.counterparty && o.counterparty.id !== input.partyId) {
+          return res.status(400).json({ error: `この台帳の相手先（${o.counterparty.name}）と、選んだ担当取引先が違います。同じ相手先の開催日を入れるか、新しい台帳で作ってください` });
+        }
+      }
+      const made = await storeEvents.createConditions(input, actor(res));
+      let target = orderId;
+      if (target) {
+        await orders.addLines(target, made.serviceIds, actor(res));
+        // 相手先・案件がまだ空の台帳なら、この条件のものを入れる。
+        const o = await orders.get(target);
+        if (!o.counterparty || !o.matter) {
+          await orders.update(target, { ...(o.counterparty ? {} : { counterpartyId: made.partyId }),
+                                        ...(o.matter ? {} : { matterId: made.matterId }) }, actor(res));
+        }
+      }
+      else target = (await orders.createFromConditions(made.serviceIds, made.matterId, actor(res), { title: made.subject }))[0].id;
+      // 交通費は台帳の備考に書く（台帳の紙には経費の表が無い。実費の条件明細は別に作ってある）。
+      if (made.travelNote) {
+        const now = await orders.get(target);
+        const f = now.fields.find((x) => x.conditionId === null && x.key === "REMARKS" && x.state === "set");
+        const before = typeof f?.value === "string" ? f.value.trim() : "";
+        await orders.setField(target, { conditionId: null, key: "REMARKS", state: "set",
+          value: before ? `${before}\n${made.travelNote}` : made.travelNote }, actor(res));
+      }
+      res.status(201).json({ orderId: target, ...made });
+    }));
   router.post("/store-events/orders", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       res.status(201).json(await storeEvents.createOrder(judgeOrderInput.parse(req.body ?? {}), actor(res)));
