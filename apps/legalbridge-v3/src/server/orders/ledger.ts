@@ -63,7 +63,10 @@ export const ORDER_FIELDS: OrderFieldDef[] = [
   { key: "PAYMENT_DAY", label: "支払日（受領月の翌月）", cls: "required", input: "text", fallback: "個人は20日・法人は末日",
     suggestions: ["末日", "20日", "10日", "15日", "25日"] },
   { key: "APPLICABLE_LAW", label: "適用される法令", cls: "required", input: "text", fallback: "個人はフリーランス法・法人は取適法",
-    suggestions: ["中小受託取引適正化法", "特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）"] },
+    // 両方が適用される取引（個人の受注者で、取適法の対象にもなる）と、どちらも適用されない取引（相手が大企業など）もある。
+    suggestions: ["中小受託取引適正化法", "特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）",
+                  "中小受託取引適正化法 および 特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）",
+                  "適用なし（中小受託取引適正化法・フリーランス法のいずれも適用されない取引）"] },
   { key: "AI_POLICY", label: "生成AIの利用", cls: "required", input: "text", fallback: "事前に発注者の承諾が必要（約款第9条）",
     suggestions: ["成果物に生成AIの出力を含めるときは、事前に発注者の承諾が必要（約款第9条）",
                   "成果物に生成AIの出力を含めることはできない",
