@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   PUB_TERMS_VARIABLES, PUB_TITLES_FIELD, distributionNoteOf, licensorShareMissing, licensorShareNote, isPubTermsTemplate, mediaOfCondition, mediaSharesText, payeeRateText, payeeShareText, percentText, sharesMismatch,
-  pubTermsPatch, pubTermsSuggestions, pubTermsWarnings, pubTitleSeeds, renewUnitOf, rowBlockerOf, sharesText, withPubRateDigits
+  pubTermsPatch, pubTermsSuggestions, pubTermsWarnings, pubTitleSeeds, renewUnitOf, rowBlockerOf, sharesText, withPubRateDigits,
+  numberTitles, prevTitlesOf
 } from "./pub-terms.js";
 import { pubMediaOf, pubMediaOfScopes } from "../core/pub-media.js";
 
@@ -159,7 +160,9 @@ test("本文の文脈：甲＝取引先、乙＝当社、通知先・源泉・�
     term: "2026.10.1〜2032.3.31（更新なし）", hasTerm: true, hasNoteRow: true,
     coAuthors: "", payeeShare: "", hasShares: false, shareNote: "", shareMissing: false,
     // 版元・再許諾先（対象の許諾先）。この条件は相手を決めていない（一律）ので空。
-    publisher: ""
+    publisher: "",
+    // 載っている条件明細（訂正版で番号を引き継ぐのに使う）。
+    conditionIds: [3]
   });
 });
 
@@ -820,4 +823,63 @@ test("許諾者経由（221）：備考の分配は「〇〇分は許諾者か�
   assert.equal(licensorShareNote(undefined, noLicensor), "");
   assert.equal(licensorShareMissing(noLicensor), false);
   assert.equal(licensorShareNote(undefined, mixed), "電子 取り分 7.5%（全体 16%）", "許諾者自身の取り分（経由の分は足さない）");
+});
+
+test("一覧の番号：訂正版は訂正元の番号を固定して引き継ぎ、足した作品は次の番号から。消えた作品は欠番", () => {
+  const t = (title: string, publisher = "", conditionIds: number[] = []) => ({ title, publisher, conditionIds });
+  // 訂正元が無ければ並び順に 1 から。
+  assert.deepEqual(numberTitles([t("A"), t("B")], null).titles.map((x) => x.no), [1, 2]);
+  const prev = [{ no: 1, title: "A", publisher: "" }, { no: 2, title: "B", publisher: "株式会社KADOKAWA" }, { no: 3, title: "C", publisher: "" }];
+  // B を消し、D・E を足し、A の前に並べても、A は 1・C は 3 のまま。足した D・E は 4・5。番号の順に並ぶ。
+  const r = numberTitles([t("Ｄ"), t("Ａ"), t("C"), t("E")], prev);
+  assert.deepEqual(r.titles.map((x) => [x.no, x.title]), [[1, "Ａ"], [3, "C"], [4, "Ｄ"], [5, "E"]]);
+  assert.deepEqual(r.numbering.dropped, [{ no: 2, title: "B", publisher: "株式会社KADOKAWA" }]);
+  assert.deepEqual(r.numbering.titles.map((x) => [x.no, x.prevNo, x.isNew]), [[1, 1, false], [3, 3, false], [4, null, true], [5, null, true]]);
+  // 同じ題名で版元が 2 つ：版元の合う行が元の番号、もう一方は新しい番号。
+  const two = numberTitles([t("B", "株式会社新紀元社"), t("B", "株式会社KADOKAWA")], prev);
+  assert.deepEqual(two.titles.map((x) => [x.no, x.publisher]), [[2, "株式会社KADOKAWA"], [4, "株式会社新紀元社"]]);
+  // 題名を直した作品は、載っている条件明細で合わせる。
+  const renamed = numberTitles([t("A 改題", "", [11])], [{ no: 7, title: "A", conditionIds: [11, 12] }]);
+  assert.equal(renamed.titles[0]!.no, 7);
+  // 版元の分からない古い訂正元：題名で合わせる（今回の同じ題名の行のうち、版元の無い行に元の番号）。
+  const old = numberTitles([t("B", "株式会社KADOKAWA"), t("B")], [{ no: 5, title: "B" }]);
+  assert.deepEqual(old.titles.map((x) => [x.no, x.publisher]), [[5, ""], [6, "株式会社KADOKAWA"]]);
+});
+
+test("訂正元の一覧の読み方：焼き付いた titles、無ければ手入力の一覧の並び", () => {
+  assert.deepEqual(prevTitlesOf([{ no: 2, title: "A", edition: "", publisher: "X", conditionIds: [3] }, { no: null, title: "x" }], null),
+    [{ no: 2, title: "A", edition: "", publisher: "X", conditionIds: [3] }]);
+  assert.deepEqual(prevTitlesOf(null, [{ title: "A", condition_ids: [1] }, { item_name: "B" }, {}]),
+    [{ no: 1, title: "A", edition: "", conditionIds: [1] }, { no: 2, title: "B", edition: "" }]);
+  assert.equal(prevTitlesOf(null, null), null);
+  // 訂正元でもう欠番だった番号も持つ（使い回さない。外した作品を戻せば元の番号）。
+  assert.deepEqual(prevTitlesOf([{ no: 1, title: "A" }], null, [{ no: 4, title: "D", publisher: "X" }, { no: 1, title: "dup" }])!.map((p) => [p.no, p.title]),
+    [[1, "A"], [4, "D"]]);
+  const r = numberTitles([{ title: "A" }, { title: "E" }], prevTitlesOf([{ no: 1, title: "A" }], null, [{ no: 4, title: "D" }]));
+  assert.deepEqual(r.titles.map((t) => t.no), [1, 5], "欠番の 4 は使わず、次は 5");
+  assert.deepEqual(numberTitles([{ title: "D" }], [{ no: 4, title: "D" }]).titles.map((t) => t.no), [4], "外した作品を戻すと元の番号");
+});
+
+test("条件書の一覧：訂正版（previousTitles のある文脈）は訂正元の番号で出し、足した作品は次の番号から", () => {
+  const w = (id: number, title: string) => ({ id, title });
+  const c = (id: number, workId: number, title: string) =>
+    cond({ id, conditionNo: `CL-${id}`, workId, work: w(workId, title), usageType: "pub_print", ratePct: 10, name: `${title}｜紙出版` });
+  const ctx = { ...context, previousTitles: [{ no: 1, title: "甲の本", publisher: "" }, { no: 2, title: "乙の本", publisher: "" }],
+                conditions: [c(1, 51, "丙の本"), c(2, 52, "乙の本")] };
+  const patch = pubTermsPatch(ctx, {}, { v5: true }) as any;
+  assert.deepEqual(patch.titles.map((x: any) => [x.no, x.title]), [[2, "乙の本"], [3, "丙の本"]]);
+  assert.deepEqual(patch.pubNumbering.dropped.map((x: any) => x.no), [1]);
+  assert.deepEqual(patch.titles.map((x: any) => x.conditionIds), [[2], [1]], "載っている条件明細を焼き付ける");
+});
+
+test("条件書の一覧：同じ題名の別の作品（重複）は、その媒体の条件を持たない行に、もう一方の条件を拾わない", () => {
+  const c = (id: number, workId: number, usageType: string) =>
+    cond({ id, conditionNo: `CL-${id}`, workId, work: { id: workId, title: "同じ題名" }, usageType, ratePct: 10, name: "同じ題名｜x" });
+  const ctx = { ...context, conditions: [c(1, 60, "pub_digital"), c(2, 61, "pub_sub_digital")] };
+  const patch = pubTermsPatch(ctx, {}, { v5: true }) as any;
+  assert.deepEqual(patch.titles.map((t: any) => t.conditionIds), [[1], [2]]);
+  // 手入力の行（訂正版で引き継いだ行）でも同じ。
+  const rows = pubTitleSeeds(ctx);
+  const again = pubTermsPatch(ctx, { [PUB_TITLES_FIELD]: rows }, { v5: true }) as any;
+  assert.deepEqual(again.titles.map((t: any) => t.conditionIds), [[1], [2]]);
 });

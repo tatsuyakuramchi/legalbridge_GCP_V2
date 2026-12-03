@@ -930,6 +930,106 @@ const joinContact = (parts: unknown[]) =>
  * 独占区分は、行を直していても条件から引き直す（紙は台帳の写し。料率を
  * 変えるなら条件を直す）。
  */
+/**
+ * 訂正元の一覧の行（決定した文書に焼き付いた titles）。番号を引き継ぐのに使う。
+ * 古い文書は publisher・conditionIds を持たない（題名で合わせる）。
+ */
+export interface PrevTitle { no: number; title: string; publisher?: string; edition?: string; conditionIds?: number[] }
+
+/** 番号の引き継ぎの結果。画面の作品一覧と、訂正元にあって今回の一覧に無い番号（欠番）。 */
+export interface TitleNumbering {
+  titles: Array<{ no: number; title: string; publisher: string; conditionIds: number[]; prevNo: number | null; isNew: boolean }>;
+  dropped: Array<{ no: number; title: string; publisher: string }>;
+  /** 訂正元があって、番号を引き継いだか。 */
+  fixed: boolean;
+}
+
+const titleMatchKey = (title: unknown): string => String(title ?? "").normalize("NFKC").replace(/[\s　]/g, "").toLowerCase();
+
+/**
+ * 一覧の番号（No.）を決める（純粋関数）。
+ *
+ * 訂正元が無い（初めて出す）ときは並び順に 1 から。訂正元があるときは、訂正元で付けた番号を固定して引き継ぐ：
+ *   1. 題名と版元が同じ行
+ *   2. 載っている条件明細が重なる行（版元を選び直した・題名を直した作品）
+ *   3. 題名が同じ行（訂正元の版元が分からない古い文書。同じ題名の行が複数あれば、版元の無い行 → 先の行）
+ * 訂正元に無い作品（足した作品）は、訂正元のいちばん大きい番号の次から並び順に振る。
+ * 訂正元にあって今回無い作品の番号は欠番のまま（振り直さない）。一覧は番号の順に並べる。
+ */
+export function numberTitles<T extends Data>(titles: T[], prev: PrevTitle[] | null | undefined): { titles: Array<T & { no: number }>; numbering: TitleNumbering } {
+  const pubOf = (t: Data) => text(t.publisher);
+  const idsOf = (t: Data) => (Array.isArray(t.conditionIds) ? (t.conditionIds as unknown[]).map(Number).filter((n) => n > 0) : []);
+  if (!prev?.length) {
+    const out = titles.map((t, i) => ({ ...t, no: i + 1 }));
+    return { titles: out, numbering: { fixed: false, dropped: [],
+      titles: out.map((t) => ({ no: t.no, title: text(t.title), publisher: pubOf(t), conditionIds: idsOf(t), prevNo: null, isNew: false })) } };
+  }
+  const left = prev.filter((p) => Number(p.no) > 0).map((p) => ({ ...p, no: Number(p.no) }));
+  const claimed = new Set<number>();
+  const take = (p: PrevTitle | undefined): number | null => { if (!p) return null; claimed.add(p.no); return p.no; };
+  const open = () => left.filter((p) => !claimed.has(p.no));
+  const assigned: Array<number | null> = titles.map(() => null);
+  // 1. 題名と版元が同じ。
+  titles.forEach((t, i) => {
+    const hit = open().find((p) => titleMatchKey(p.title) === titleMatchKey(t.title) && text(p.publisher) === pubOf(t) && p.publisher !== undefined);
+    assigned[i] = take(hit);
+  });
+  // 2. 載っている条件明細が重なる。
+  titles.forEach((t, i) => {
+    if (assigned[i] !== null) return;
+    const ids = new Set(idsOf(t));
+    const hit = ids.size ? open().find((p) => (p.conditionIds ?? []).some((id) => ids.has(Number(id)))) : undefined;
+    assigned[i] = take(hit);
+  });
+  // 3. 題名が同じ（訂正元にその題名の行が 1 つだけ残っているとき）。今回の同じ題名の行のうち、版元の同じ行 → 版元の無い行 → 先の行。
+  const order = titles.map((t, i) => i).sort((a, b) => {
+    const rank = (i: number) => (pubOf(titles[i]!) === "" ? 0 : 1);
+    return rank(a) - rank(b) || a - b;
+  });
+  for (const i of order) {
+    if (assigned[i] !== null) continue;
+    const same = open().filter((p) => titleMatchKey(p.title) === titleMatchKey(titles[i]!.title));
+    if (same.length === 1) assigned[i] = take(same[0]);
+  }
+  // 足した作品は、訂正元のいちばん大きい番号の次から。
+  let next = Math.max(0, ...left.map((p) => p.no));
+  const out = titles.map((t, i) => {
+    const prevNo = assigned[i];
+    const no = prevNo ?? (next += 1);
+    return { ...t, no, _prevNo: prevNo };
+  }).sort((a, b) => a.no - b.no);
+  const numbering: TitleNumbering = {
+    fixed: true,
+    titles: out.map((t) => ({ no: t.no, title: text(t.title), publisher: pubOf(t), conditionIds: idsOf(t), prevNo: t._prevNo, isNew: t._prevNo === null })),
+    dropped: open().sort((a, b) => a.no - b.no).map((p) => ({ no: p.no, title: text(p.title), publisher: text(p.publisher) }))
+  };
+  return { titles: out.map(({ _prevNo, ...t }) => t as unknown as T & { no: number }), numbering };
+}
+
+/**
+ * 訂正元の文書から、一覧の行（番号・題名・版元・条件明細）を読む。焼き付いた titles が無い古い文書は、
+ * 手入力の一覧（pub_titles）の並び順を番号とみなす。どちらも無ければ null（番号を引き継がない）。
+ * 訂正元でもう欠番だった番号（renderedDropped）も持つ：その番号を別の作品に使い回さず、外した作品を戻せば元の番号に戻る。
+ */
+export function prevTitlesOf(renderedTitles: unknown, manualRows: unknown, renderedDropped?: unknown): PrevTitle[] | null {
+  const rendered = list(renderedTitles).filter((t) => number(t.no) != null && text(t.title));
+  if (rendered.length) {
+    const live = rendered.map((t) => ({ no: Number(t.no), title: text(t.title), edition: text(t.edition),
+                                        ...(t.publisher !== undefined ? { publisher: text(t.publisher) } : {}),
+                                        ...(Array.isArray(t.conditionIds) ? { conditionIds: (t.conditionIds as unknown[]).map(Number) } : {}) }));
+    const used = new Set(live.map((t) => t.no));
+    const gone = list(renderedDropped).filter((d) => number(d.no) != null && !used.has(Number(d.no)))
+      .map((d) => ({ no: Number(d.no), title: text(d.title), publisher: text(d.publisher) }));
+    return [...live, ...gone];
+  }
+  const rows = list(manualRows).filter((r) => text(r.title) || text(r.item_name));
+  if (rows.length) {
+    return rows.map((r, i) => ({ no: i + 1, title: text(r.title) || text(r.item_name), edition: text(r.edition),
+                                 ...(Array.isArray(r.condition_ids) ? { conditionIds: (r.condition_ids as unknown[]).map(Number) } : {}) }));
+  }
+  return null;
+}
+
 export interface PubTermsOptions {
   /**
    * V5（pub_license_terms_v5/_annex）。電子の算定の基礎（配信価格／受領額）は第4条と一覧の料率の欄で示すので、
@@ -987,7 +1087,10 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     return same.find((seed) => text(seed.publisher) === text(row.publisher)) ?? (same.length === 1 ? same[0] : undefined);
   };
   const resolve = (row: Data, key: string): Data | undefined => {
-    const direct = row[key] != null ? byId.get(Number(row[key])) : undefined;
+    // その媒体の条件を持たない行（id が空）は引き直さない。引き直すと、同じ題名の別の作品（重複した作品）や
+    // 別の版元の行の条件を拾って、一覧に二重に載る。
+    if (row[key] == null) return undefined;
+    const direct = byId.get(Number(row[key]));
     if (direct) return direct;
     const seed = seedOf(row);
     return seed && seed[key] != null ? byId.get(Number(seed[key])) : undefined;
@@ -1104,6 +1207,8 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
       })(),
       /** 版元の名前（紙・電子の条件の対象の許諾先）。空なら一律。 */
       publisher: fromLedger ? ([print, digital].map(targetNameOf).find(Boolean) ?? "") : text(row.publisher),
+      /** 載っている条件明細（決定した文書に焼き付き、訂正版で番号を引き継ぐのに使う）。 */
+      conditionIds: [print, digital, transPrint, transDigital].filter((c): c is Data => Boolean(c)).map((c) => Number(c.id)),
       copyright: text(row.copyright),
       thirdParty: text(row.third_party) || "なし",
       note,
@@ -1161,6 +1266,16 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
   // 翻訳版の条件がある作品。別途合意の要否は、この中だけで数える。
   const transTitles = titles.filter((t) => t.hasTranslation);
   const transConsentMixed = new Set(transRows.values()).size > 1;
+  // 紙に出す一覧。行の位置で決める加工（翻訳版の承諾の要否）を済ませてから、番号を決めて番号順に並べる。
+  // 訂正版は訂正元の番号を固定して引き継ぎ、足した作品は次の番号から（numberTitles）。
+  const numbered = numberTitles((options.v5 && digitalConds.some((c) => String(c.priceBasis) === "receipts")
+    && !digitalConds.every((c) => String(c.priceBasis) === "receipts")
+    ? titles.map((t) => ({ ...t, digitalBasisTag: t.hasDigital && t.digitalBasis ? `（${t.digitalBasis}）` : "" }))
+    : titles)
+    // 翻訳版の再許諾先ごとの甲の承諾の要否が作品で違うときは、本文が備考を指すので、作品の備考に要否を書く。
+    .map((t, i) => (transConsentMixed && transRows.has(i)
+      ? { ...t, noteBrief: [t.noteBrief, `再許諾先ごとの甲の承諾：${transRows.get(i)}`].filter(Boolean).join("／") } : t)),
+    Array.isArray(context.previousTitles) ? context.previousTitles as PrevTitle[] : null);
   const counterparty = context.condition?.counterparty ?? {};
   const primaryContact = list(context.contacts).find((c) => c.role === "primary") ?? {};
   const translationShare = number(pick("翻訳版取り分"));
@@ -1253,13 +1368,9 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
 
     hasBank: Boolean(bank),
     // V5：電子の算定の基礎が作品で混ざるときだけ、一覧の電子の欄に「（受領額）」「（配信価格）」を添える。
-    titles: (options.v5 && digitalConds.some((c) => String(c.priceBasis) === "receipts")
-      && !digitalConds.every((c) => String(c.priceBasis) === "receipts")
-      ? titles.map((t) => ({ ...t, digitalBasisTag: t.hasDigital && t.digitalBasis ? `（${t.digitalBasis}）` : "" }))
-      : titles)
-      // 翻訳版の再許諾先ごとの甲の承諾の要否が作品で違うときは、本文が備考を指すので、作品の備考に要否を書く。
-      .map((t, i) => (transConsentMixed && transRows.has(i)
-        ? { ...t, noteBrief: [t.noteBrief, `再許諾先ごとの甲の承諾：${transRows.get(i)}`].filter(Boolean).join("／") } : t)),
+    titles: numbered.titles,
+    /** 一覧の番号の引き継ぎ（訂正版）。画面の作品一覧が読む。本文は差さない。 */
+    pubNumbering: numbered.numbering,
     // V5 の本文の「翻訳版」の行（許諾内容・許諾料・支払時期。r11 から）。翻訳版の再許諾の条件が載っているときだけ出す。
     v5Translation: transRows.size > 0,
     v5TransConsentRequired: transRows.size > 0 && !transConsentMixed && [...transRows.values()][0] === "要",
