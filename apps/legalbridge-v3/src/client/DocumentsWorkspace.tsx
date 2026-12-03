@@ -756,8 +756,13 @@ export function DocumentsWorkspace(
   // 足さないと、条件明細を選んでも紙の一覧に出ない（「自動に戻す」で手で直した行ごと作り直すしかなかった）。
   useEffect(() => {
     if (!isPubTerms || !lines.pub_titles || !spec) return;
-    const add = missingPubRows(lines.pub_titles, spec.lines.find((l) => l.name === "pub_titles")?.rows ?? []);
-    if (add.length) setLines((prev) => (prev.pub_titles ? { ...prev, pub_titles: [...prev.pub_titles, ...add] } : prev));
+    const seeds = spec.lines.find((l) => l.name === "pub_titles")?.rows ?? [];
+    // 条件を削除・外した作品の行（訂正元から引き継いだ行）は外す。紙にも出ない（サーバの isStalePubRow と同じ見方）。
+    const kept = lines.pub_titles.filter((r) => !isStalePubTitleRow(r, seeds));
+    const add = missingPubRows(kept, seeds);
+    if (add.length || kept.length !== lines.pub_titles.length) {
+      setLines((prev) => (prev.pub_titles ? { ...prev, pub_titles: [...prev.pub_titles.filter((r) => !isStalePubTitleRow(r, seeds)), ...add] } : prev));
+    }
   }, [spec]);
   const partyId = (() => {
     // 受取人宛ての条件書は、契約・文書の引き先も受取人。
@@ -2282,6 +2287,23 @@ export function DocumentsWorkspace(
  * 載っている条件明細が重なる行があれば足さない。条件を改訂して id が替わった作品もあるので、
  * 題名と版元が同じ行（版元を持たない古い行は、その題名の種が 1 つだけなら題名）でも足さない。
  */
+/**
+ * 一覧の行が、いまの条件明細（種の行）のどれにも当たらないか。条件 id を持たない行（手で足した行）は false。
+ * 当たる＝行の媒体ごとの id が種の行の id にある、または同じ題名（版元があれば版元も）の種の行がある（改訂で id が変わった）。
+ */
+export function isStalePubTitleRow(row: Row, seeds: Row[]): boolean {
+  const keys = ["print_condition_id", "digital_condition_id", "trans_print_condition_id", "trans_digital_condition_id"];
+  const ids = keys.map((k) => row[k]).filter((v) => v != null && String(v).trim() !== "").map(Number);
+  if (!ids.length) return false;
+  const seedIds = new Set(seeds.flatMap((s) => [...keys.map((k) => s[k]), ...(Array.isArray(s.condition_ids) ? s.condition_ids as unknown[] : [])])
+    .filter((v) => v != null).map(Number));
+  if (ids.some((id) => seedIds.has(id))) return false;
+  const key = (v: unknown) => String(v ?? "").normalize("NFKC").replace(/[\s　]/g, "");
+  const same = seeds.filter((s) => key(s.title || s.item_name) === key(row.title || row.item_name));
+  // サーバの seedOf と同じ：題名 × 版元の種、無ければその題名の種が 1 つならそれ。
+  return !(same.some((s) => key(s.publisher) === key(row.publisher)) || same.length === 1);
+}
+
 export function missingPubRows(rows: Row[], seeds: Row[]): Row[] {
   const ids = (r: Row) => (Array.isArray(r.condition_ids) ? (r.condition_ids as unknown[]).map(Number) : []);
   const key = (v: unknown) => String(v ?? "").normalize("NFKC").replace(/[\s　]/g, "");

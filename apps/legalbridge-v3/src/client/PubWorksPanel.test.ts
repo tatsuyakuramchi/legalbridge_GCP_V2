@@ -66,3 +66,12 @@ test("作品一覧の絞り込み：作品名・版元・No.、追加／欠番",
   assert.deepEqual(titles("", "gap"), ["欠2"]);
   assert.deepEqual(filterWorks(null, "", "all"), { titles: [], dropped: [] });
 });
+
+test("一覧の行：条件を削除・外した作品の行は外す（手で足した行・改訂で id が変わった行は残す）", async () => {
+  const { isStalePubTitleRow } = await import("./DocumentsWorkspace.js");
+  const seeds = [{ title: "乙の本", print_condition_id: 9, condition_ids: [9], publisher: "" }];
+  assert.equal(isStalePubTitleRow({ title: "甲の本", print_condition_id: 1 }, seeds), true);
+  assert.equal(isStalePubTitleRow({ title: "乙の本", print_condition_id: 9 }, seeds), false);
+  assert.equal(isStalePubTitleRow({ title: "乙の本", print_condition_id: 2 }, seeds), false, "改訂で id が変わった");
+  assert.equal(isStalePubTitleRow({ title: "手で足した本", print_rate: "8%" }, seeds), false);
+});
