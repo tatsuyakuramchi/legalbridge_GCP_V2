@@ -844,6 +844,9 @@ test("一覧の番号：訂正版は訂正元の番号を固定して引き継�
   // 版元の分からない古い訂正元：題名で合わせる（今回の同じ題名の行のうち、版元の無い行に元の番号）。
   const old = numberTitles([t("B", "株式会社KADOKAWA"), t("B")], [{ no: 5, title: "B" }]);
   assert.deepEqual(old.titles.map((x) => [x.no, x.publisher]), [[5, ""], [6, "株式会社KADOKAWA"]]);
+  // 作品ごとに番号を持つ条件書（keepOrder）：番号は引き継ぐが、並びは行の順のまま（発売日順に並べ直した一覧が効く）。
+  const kept = numberTitles([t("Ｄ"), t("C"), t("Ａ"), t("E")], prev, { keepOrder: true });
+  assert.deepEqual(kept.titles.map((x) => [x.no, x.title]), [[4, "Ｄ"], [3, "C"], [1, "Ａ"], [5, "E"]]);
 });
 
 test("訂正元の一覧の読み方：焼き付いた titles、無ければ手入力の一覧の並び", () => {

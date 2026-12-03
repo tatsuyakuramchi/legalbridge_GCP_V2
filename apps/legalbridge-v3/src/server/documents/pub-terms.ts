@@ -968,9 +968,11 @@ const titleMatchKey = (title: unknown): string => String(title ?? "").normalize(
  *   2. 載っている条件明細が重なる行（版元を選び直した・題名を直した作品）
  *   3. 題名が同じ行（訂正元の版元が分からない古い文書。同じ題名の行が複数あれば、版元の無い行 → 先の行）
  * 訂正元に無い作品（足した作品）は、訂正元のいちばん大きい番号の次から並び順に振る。
- * 訂正元にあって今回無い作品の番号は欠番のまま（振り直さない）。一覧は番号の順に並べる。
+ * 訂正元にあって今回無い作品の番号は欠番のまま（振り直さない）。一覧は番号の順に並べる
+ * （keepOrder のときは並べ直さず、行の並びのまま。作品ごとに番号を持つ条件書）。
  */
-export function numberTitles<T extends Data>(titles: T[], prev: PrevTitle[] | null | undefined): { titles: Array<T & { no: number }>; numbering: TitleNumbering } {
+export function numberTitles<T extends Data>(titles: T[], prev: PrevTitle[] | null | undefined,
+                                             opts: { keepOrder?: boolean } = {}): { titles: Array<T & { no: number }>; numbering: TitleNumbering } {
   const pubOf = (t: Data) => text(t.publisher);
   const idsOf = (t: Data) => (Array.isArray(t.conditionIds) ? (t.conditionIds as unknown[]).map(Number).filter((n) => n > 0) : []);
   if (!prev?.length) {
@@ -1011,7 +1013,7 @@ export function numberTitles<T extends Data>(titles: T[], prev: PrevTitle[] | nu
     const prevNo = assigned[i];
     const no = prevNo ?? (next += 1);
     return { ...t, no, _prevNo: prevNo };
-  }).sort((a, b) => a.no - b.no);
+  }).sort((a, b) => (opts.keepOrder ? 0 : a.no - b.no));
   const numbering: TitleNumbering = {
     fixed: true,
     titles: out.map((t) => ({ no: t.no, title: text(t.title), publisher: pubOf(t), conditionIds: idsOf(t), prevNo: t._prevNo, isNew: t._prevNo === null })),
@@ -1050,6 +1052,11 @@ export interface PubTermsOptions {
    * 備考に「電子の料率は乙の入金額に対する率」を足さない。基礎が混ざるときは一覧の電子の欄に基礎を添える。
    */
   v5?: boolean;
+  /**
+   * 一覧を行の並び（手入力の一覧の順）のまま出す。作品ごとに番号を持つ条件書（A4 横）は No. の欄が無く、
+   * 行ごとに個別契約の番号を出すので、訂正版でも訂正元の番号の順に並べ直さない（番号の引き継ぎはする）。
+   */
+  keepOrder?: boolean;
 }
 
 export function pubTermsPatch(context: Data, manual: Data = {}, options: PubTermsOptions = {}): Data {
@@ -1289,7 +1296,8 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     // 翻訳版の再許諾先ごとの甲の承諾の要否が作品で違うときは、本文が備考を指すので、作品の備考に要否を書く。
     .map((t, i) => (transConsentMixed && transRows.has(i)
       ? { ...t, noteBrief: [t.noteBrief, `再許諾先ごとの甲の承諾：${transRows.get(i)}`].filter(Boolean).join("／") } : t)),
-    Array.isArray(context.previousTitles) ? context.previousTitles as PrevTitle[] : null);
+    Array.isArray(context.previousTitles) ? context.previousTitles as PrevTitle[] : null,
+    { keepOrder: options.keepOrder === true });
   const counterparty = context.condition?.counterparty ?? {};
   const primaryContact = list(context.contacts).find((c) => c.role === "primary") ?? {};
   const translationShare = number(pick("翻訳版取り分"));
