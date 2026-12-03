@@ -134,14 +134,14 @@ BEGIN
     -- 2. 発売日（紙の刊行物）。
     IF r.isbn IS NOT NULL THEN
       SELECT string_agg(w.title, '／') INTO v_list FROM v3.work_editions e JOIN v3.works w ON w.id = e.work_id
-       WHERE e.isbn = r.isbn AND e.status = 'active' AND e.work_id <> v_work;
+       WHERE replace(e.isbn, '-', '') = replace(r.isbn, '-', '') AND e.status = 'active' AND e.work_id <> v_work;
       IF v_list IS NOT NULL THEN RAISE EXCEPTION 'ISBN % はほかの作品の刊行物に付いています（%）', r.isbn, v_list; END IF;
     END IF;
     SELECT count(*), min(id) INTO v_n, v_ed FROM v3.work_editions
      WHERE work_id = v_work AND status = 'active' AND COALESCE(media, 'print') = 'print';
     IF v_n > 1 THEN
       SELECT min(id) INTO v_ed FROM v3.work_editions
-       WHERE work_id = v_work AND status = 'active' AND COALESCE(media, 'print') = 'print' AND isbn = r.isbn;
+       WHERE work_id = v_work AND status = 'active' AND COALESCE(media, 'print') = 'print' AND replace(isbn, '-', '') = replace(r.isbn, '-', '');
       IF v_ed IS NULL THEN
         RAISE EXCEPTION '%：紙の刊行物が % 行あり、ISBN % の行がありません。刊行物の画面で 1 行にしてから流してください', r.pubt, v_n, COALESCE(r.isbn, '（表に無し）');
       END IF;
