@@ -62,8 +62,17 @@ export async function ensureAgreementForOrder(
        SELECT d.supersedes_id, c.depth + 1 FROM documents d JOIN chain c ON d.id = c.id
         WHERE d.supersedes_id IS NOT NULL AND c.depth < 100
      )
+     , versions(id, depth) AS (
+       SELECT id, depth FROM chain
+       UNION ALL
+       -- 発注台帳から出す版（第 2 版＝-v2 …）は、同じ台帳の前の版の器を引き継ぐ（2026-12-03）。
+       -- 版ごとに番号（-v2）が違うので、引き継がないと版のたびに「ARC-PO-…-v2」の器が増えていた。
+       SELECT o.id, 1000 - COALESCE(o.revision_no, 0)
+         FROM documents me JOIN documents o ON o.order_id = me.order_id AND o.id <> me.id
+        WHERE me.id = $1::bigint AND me.order_id IS NOT NULL
+     )
      SELECT a.id, a.agreement_no, a.parent_id, a.counterparty_id, a.direction, a.order_document_id
-       FROM chain c JOIN agreements a ON a.order_document_id = c.id
+       FROM versions c JOIN agreements a ON a.order_document_id = c.id
       WHERE NOT EXISTS (SELECT 1 FROM agreements rp WHERE (to_jsonb(rp) ->> 'replaces_id')::bigint = a.id)
       ORDER BY c.depth, a.id LIMIT 1`, [input.documentId])).rows[0] as any;
   if (!rows.length && !existing) return null;

@@ -43,7 +43,7 @@ export interface OrderFieldDef {
   key: string;
   label: string;
   cls: FieldClass;
-  input: "text" | "longtext" | "contacts";
+  input: "text" | "longtext" | "contacts" | "date";
   /** 担当者・通知先の欄（変えると補充。受注者の承諾を要しない通知。§3）。 */
   notice?: boolean;
   /** 空のとき紙に出る既定（説明用。値はテンプレートの文脈が決める）。 */
@@ -57,10 +57,16 @@ export interface OrderFieldDef {
  * 既定のあるもの（支払日・法令・生成AI・検査・受領の場所）は空でも紙に既定が出るので、空欄にできない欄でも止めない。
  */
 export const ORDER_FIELDS: OrderFieldDef[] = [
+  // 発注日（紙の「発注日」）。第 1 版の発注書の日付になる。空なら発行した日。先の日付は置けない。
+  // 発行後は変えない（紙の日付は発行のときに決まる）。写し（変更の判定）には入れない。
+  { key: "ORDER_DATE", label: "発注日", cls: "optional", input: "date", fallback: "発行した日" },
   { key: "PAYMENT_DAY", label: "支払日（受領月の翌月）", cls: "required", input: "text", fallback: "個人は20日・法人は末日",
     suggestions: ["末日", "20日", "10日", "15日", "25日"] },
   { key: "APPLICABLE_LAW", label: "適用される法令", cls: "required", input: "text", fallback: "個人はフリーランス法・法人は取適法",
-    suggestions: ["中小受託取引適正化法", "特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）"] },
+    // 両方が適用される取引（個人の受注者で、取適法の対象にもなる）と、どちらも適用されない取引（相手が大企業など）もある。
+    suggestions: ["中小受託取引適正化法", "特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）",
+                  "中小受託取引適正化法 および 特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）",
+                  "適用なし（中小受託取引適正化法・フリーランス法のいずれも適用されない取引）"] },
   { key: "AI_POLICY", label: "生成AIの利用", cls: "required", input: "text", fallback: "事前に発注者の承諾が必要（約款第9条）",
     suggestions: ["成果物に生成AIの出力を含めるときは、事前に発注者の承諾が必要（約款第9条）",
                   "成果物に生成AIの出力を含めることはできない",

@@ -1192,7 +1192,11 @@ export class OrdersService {
       }
     }
     const maxR = await this.database.query(
-      "SELECT COALESCE(max(revision_no), 0)::int AS n FROM documents WHERE order_id = $1 AND status <> 'void'", [id]);
+      // 版の番号は、無効にした版も数えて進める（無効にした第 2 版の番号 -v2 は文書に残る。次は -v3）。
+      // 無効を除いて数えると、次の版が同じ番号（-v2）になって、発行で番号が重なって失敗していた（2026-12-03）。
+      "SELECT COALESCE(max(revision_no), 0)::int AS n FROM documents WHERE order_id = $1", [id]);
+    // 当初の発注（生きている発行済みの版がまだ無い）か。第 1 版を無効にして出し直すときも当初の発注。
+    const isFirstIssue = !prevRow;
     const nextRevisionNo = Number((maxR.rows[0] as Row | undefined)?.n ?? 0) + 1;
     // _orderLedger：明細を条件そのもので組む（受領で立てた予定の回から組まない。documents/issue-service.ts の chosenRefs）。
     // 発注者の担当者（社員）は _ownerStaffId で渡す（文書の担当者の選び方と同じ。STAFF_* に出る）。
@@ -1209,7 +1213,7 @@ export class OrdersService {
                                               // 外部ディレクターへの発注（紙の題と業務の範囲の節）。
                                               ...(order.kind === "director" ? { _director: true } : {}),
                                               // 差し替え元（既存の発注書から起こした台帳の第 1 版だけ）。
-                                              ...(order.supersedes && nextRevisionNo === 1 ? { _supersedes: order.supersedes } : {}) };
+                                              ...(order.supersedes && isFirstIssue ? { _supersedes: order.supersedes } : {}) };
     const base: DraftInput = {
       templateKey: "purchase_order", conditionIds,
       matterId: order.matterId, agreementId: order.agreementId, manualInputs: inputs
@@ -1239,7 +1243,11 @@ export class OrdersService {
       }
     }
     const lines = overlayLines(seeds, fields);
-    let cur = snapshotOf(lines, orderSnapshotValues({ ...ledgerInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }), orderOpen);
+    // 発注日は写しに入れない（紙の日付であって、取引の条件ではない。変えても変更の書面にしない）。
+    const { ORDER_DATE: orderDate, ...snapshotInputs } = ledgerInputs as Record<string, unknown>;
+    // 第 1 版だけ、発注日を発行の日付にする（文書の決定日と紙の「発注日」。プレビューにも効く）。
+    if (isFirstIssue && typeof orderDate === "string" && orderDate) inputs._issuedOn = orderDate;
+    let cur = snapshotOf(lines, orderSnapshotValues({ ...snapshotInputs, ...(staffLabel ? { _ownerStaff: staffLabel } : {}) }), orderOpen);
     let cls = classify(prevSnapshot, cur);
     // 補充と変更が混ざったら分けて出す（先に補充）。補充の版は、補充にあたるところだけを当てた写しで組む。
     let onlyItems: number[] | null = null;
@@ -1336,7 +1344,9 @@ export class OrdersService {
     const created = await this.documents.createDraft(draft, actor);
     let issued: IssuedDocument;
     try {
+      const issuedOn = typeof draft.manualInputs?._issuedOn === "string" ? String(draft.manualInputs._issuedOn) : null;
       issued = await this.documents.issue(created.id, actor, {
+        ...(issuedOn ? { issuedOn } : {}),
         orderLink: { orderId: id, documentNo: revisionDocumentNo(order.orderNo, nextRevisionNo),
                      revisionNo: nextRevisionNo, revisionKind, snapshot: cur }
       });
@@ -1467,6 +1477,12 @@ function checkField(input: FieldInput): void {
   }
   if (input.state === "blank" && def.cls !== "optional") {
     throw new DomainError("VALIDATION", `${def.label}は空のままにできません`);
+  }
+  if ("input" in def && def.input === "date" && input.state === "set" && str(input.value)) {
+    const v = str(input.value)!;
+    if (!isDate(v)) throw new DomainError("VALIDATION", `${def.label}は 2026-12-01 の形で入れてください（${v}）`);
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    if (v > today) throw new DomainError("VALIDATION", `${def.label}に先の日付は置けません（${v}）。発行する日か、それより前の日付にしてください`);
   }
   if ("input" in def && def.input === "contacts" && input.state === "set"
       && input.value !== null && input.value !== undefined && !Array.isArray(input.value)) {

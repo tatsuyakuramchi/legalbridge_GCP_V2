@@ -93,8 +93,11 @@ DECLARE
   table.items thead { display: table-header-group; }
   table.items tr, table.box { page-break-inside: avoid; break-inside: avoid-page; }
 
-  /* 1 ページ目：印刷できる高さ（297 − 12 − 14 = 271mm）より少し低い固定の表。上の段は上詰め、下の段（署名欄）は下詰め。 */
-  table.r7-p1 { width: 100%; height: 268mm; border-collapse: collapse; page-break-inside: avoid; break-inside: avoid-page; }
+  /* 1 ページ目：印刷できる高さ（297 − 12 − 14 = 271mm）より低い固定の表。上の段は上詰め、下の段（署名欄）は下詰め。
+     268mm では余裕が 1mm ほどしか無く、PDF を作る環境の字の高さの違いで、最後の 1 行（※ の注記）だけが
+     次ページへ落ちることがあった。262mm にして署名欄を 6mm 上げ、下に余裕を持たせる（2026-12-03）。
+     中身が多くて表が伸びる場合の上限（収まるかの判定）は 268mm のまま（documents/page-fit-core.ts）。 */
+  table.r7-p1 { width: 100%; height: 262mm; border-collapse: collapse; page-break-inside: avoid; break-inside: avoid-page; }
   table.r7-p1 > tbody > tr > td, table.r7-p1 > tr > td { border: 0; padding: 0; }
   td.r7-top { vertical-align: top; }
   td.r7-bottom { vertical-align: bottom; height: 1px; }

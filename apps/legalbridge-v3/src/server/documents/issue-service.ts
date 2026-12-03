@@ -120,6 +120,12 @@ export interface IssuedDocument {
  * 先の日付は受け取らない。まだ出していない紙に決定日を付けると、
  * 期日の計算も滞留の集計も未来から始まってしまう。
  */
+/** プレビュー用：manual._issuedOn が日付として通ればそれ。通らなければ null（今日で出す。止めない）。 */
+function previewIssuedOn(manual: Record<string, unknown> | null | undefined): string | null {
+  try { return readIssuedOn(typeof manual?._issuedOn === "string" ? String(manual._issuedOn) : null); }
+  catch { return null; }
+}
+
 export function readIssuedOn(raw: string | null | undefined, today = new Date()): string | null {
   const text = String(raw ?? "").trim();
   if (!text) return null;
@@ -205,7 +211,8 @@ export class DocumentIssueService {
         : null);
       const context = await withPreviousTitles(this.database, template.templateKey, supersedesId,
         await withSecondaryUseWorks(this.database, template.templateKey, withInspectionLines(template.templateKey,
-        await this.buildContext(this.database, input, await this.previewNumber(input, manual), null, ownerStaffId,
+        // 発注台帳の「発注日」（manual._issuedOn）。プレビューの紙にも、その日付で出す。読めない・先の日付なら今日。
+        await this.buildContext(this.database, input, await this.previewNumber(input, manual), previewIssuedOn(manual), ownerStaffId,
                                 chosenRefs(manual)), manual), manual));
       // 明細・合計・消費税。本文はこれを差すだけなので、作らないと空欄で出る。
       // 先に一度束縛して、項目に入った値も計算ブロックに渡す（条件書は本文の
@@ -831,6 +838,18 @@ export class DocumentIssueService {
           [documentId]);
         const releasedEvents = (released.rows as Array<{ id: number; condition_id: number }>)
           .map((e) => ({ id: Number(e.id), conditionId: Number(e.condition_id) }));
+        // 発注台帳の版を無効にしたとき：この版に付いていた契約の器（発注書の個別契約）を、同じ台帳の生きている
+        // 直前の版へ戻す（その版が自分の器を持っていなければ）。無効の文書を指したままにしない。
+        await client.query(
+          `UPDATE agreements a SET order_document_id = prev.id, updated_at = now()
+             FROM documents me
+             JOIN LATERAL (
+               SELECT o.id FROM documents o
+                WHERE o.order_id = me.order_id AND o.id <> me.id AND o.status = 'issued'
+                ORDER BY o.revision_no DESC NULLS LAST, o.id DESC LIMIT 1
+             ) prev ON true
+            WHERE me.id = $1 AND me.order_id IS NOT NULL AND a.order_document_id = me.id
+              AND NOT EXISTS (SELECT 1 FROM agreements x WHERE x.order_document_id = prev.id)`, [documentId]);
         await recordAudit(client, {
           actor, action: "document.void", targetType: "document", targetId: documentId,
           detail: { documentNo: row.document_no, from: row.status, reason: note,
