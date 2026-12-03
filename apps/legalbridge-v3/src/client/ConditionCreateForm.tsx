@@ -8,8 +8,9 @@ import { createCompanionDocument, inLieuCheck, licensePayload, licensePeriodMiss
          type LicenseDeliverable, type LicenseDraft } from "./LicenseTermsSection.js";
 import { CONDITION_KIND_LABEL } from "./labels.js";
 import { searchParties } from "./SearchSelect.js";
+import { PublisherSelect } from "./PublisherSelect.js";
 import { minorPerMajor } from "../server/royalty/economics.js";
-import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, conditionUsageSpec, isSublicensingUsage } from "../server/core/condition-usage.js";
+import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, conditionUsageSpec, isSublicensingUsage, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
 import { CONTRACT_FORMS, CONTRACT_FORMS_EN, workShapeOf } from "../server/conditions/contract-form.js";
 import { isQuasiMandate } from "../server/conditions/time-settlement.js";
 import { firstEditionFee } from "../server/conditions/royalty-in-lieu.js";
@@ -47,6 +48,9 @@ function periodShapeOf(v: Record<string, string>): PeriodShape {
   const shape = workShapeOf(v.contractForm);
   return shape === "unknown" ? "service" : shape;
 }
+/** 出版（紙・電子）の作者の条件（版元を選ぶ・独占性が必須）。 */
+const isPubIn = (v: Record<string, string>) =>
+  v.kind === "license" && v.direction === "in" && (v.usageType === "pub_print" || v.usageType === "pub_digital");
 /** 準委任で成果物がある（納期・帰属先が要る）か。 */
 const juninWithDeliverable = (v: Record<string, string>) => v.hasDeliverable === "1";
 /** ② の期間（開始・終了）を出すか。請負は納期だけ（期間で回数が決まる決済の型のときだけ期間も）。 */
@@ -244,6 +248,7 @@ export function ConditionCreateForm(
 
   return (
 <CreateForm
+      layout="questions"
       title={title}
       path="/conditions"
       submitLabel={contractorMode && lic.mode !== "none" ? "委託料と利用許諾条件を登録する" : undefined}
@@ -482,12 +487,34 @@ export function ConditionCreateForm(
         // 利用形態（A-027）は ① で選ぶ（種類のすぐ下）。
         // 対象の許諾先（A-063）。ふつうは空＝一律（その作品の許諾先すべてに効く）。
         // 契約が特定の許諾先だけ別の料率にしているときだけ、その許諾先を選ぶ（許諾先専用）。
-        { name: "targetPartyId", label: "対象の許諾先", type: "search",
-          search: searchParties, placeholder: "空なら一律（その作品の許諾先すべてに効く）",
-          visibleWhen: (v) => v.kind === "license" && v.direction === "in" && (v.usageType === "sublicense" || v.usageType === "oem"),
-          hint: (v) => v.targetPartyId
+        // 出版（紙・電子）では版元。国内の版元ごとに料率が違うときだけ選ぶ（計算書の作品欄に「（◯◯ 版）」と出る）。
+        { name: "targetPartyId", label: (v) => targetPartyLabel(v.usageType), type: "search",
+          search: searchParties,
+          placeholder: "空なら一律",
+          // 出版（紙・電子）は版元を候補から選ぶ（新紀元社・KADOKAWA・SB クリエイティブ …）。
+          render: (v, set) => isPubIn(v)
+            ? <PublisherSelect value={v.targetPartyId ?? ""} valueLabel={v._targetPartyName || null}
+                               excludeId={v.counterpartyId ? Number(v.counterpartyId) : null}
+                               onChange={(id, name) => { set("targetPartyId", id); set("_targetPartyName", name ?? ""); }} />
+            : null,
+          visibleWhen: (v) => v.kind === "license" && v.direction === "in" && takesTargetParty(v.usageType),
+          hint: (v) => (v.usageType === "pub_print" || v.usageType === "pub_digital")
+            ? (v.targetPartyId
+              ? "版元専用：この版元から入る分だけがこの料率で計算されます。条件名と計算書に版元名が出ます（作品名｜紙出版（版元）／作品名（版元 版））"
+              : "一律：どの版元の分にもこの料率が効きます。新紀元社・KADOKAWA・SB クリエイティブなど、版元ごとに料率が違うときだけ選んでください")
+            : (v.usageType === "pub_sub_print" || v.usageType === "pub_sub_digital")
+            ? (v.targetPartyId
+              ? "この再許諾先の分だけに効く条件になります。条件名に名前が入ります"
+              : "空なら、どの再許諾先の分にも効きます。再許諾先が決まっていて料率が違うときだけ選んでください")
+            : v.targetPartyId
             ? "許諾先専用：この許諾先の報告だけがこの料率で計算されます。一律の条件からはこの許諾先が外れます"
             : "一律：この作品の許諾先すべてにこの料率が効きます。特定の許諾先だけ料率が違う契約のときだけ選んでください" },
+        // 版元からさらに再許諾している（241）。チェックして再許諾先を手入力。条件書の作品の行の備考に出る。
+        { name: "publisherSublicense", label: "版元からさらに再許諾している", type: "checkbox",
+          visibleWhen: isPubIn,
+          hint: "版元がさらに別の会社に出させている（お金は版元から受け取る）。条件書の作品の行の備考に「版元から再許諾：◯◯」と出ます。翻訳版・グッズ等は別の条件明細（再許諾）で登録します" },
+        { name: "publisherSublicensee", label: "再許諾先", placeholder: "○○出版、△△電子書店",
+          visibleWhen: (v) => isPubIn(v) && v.publisherSublicense === "1" },
         { name: "purpose", label: "再許諾の目的（任意）", placeholder: "英語版の製造販売",
           visibleWhen: (v) => v.kind === "license" && v.direction === "in" && v.usageType === "sublicense",
           hint: "条件名に添える（作品名｜再許諾（許諾先／目的））" },
@@ -495,7 +522,7 @@ export function ConditionCreateForm(
         { name: "sublicenseKind", label: "再許諾の種類", type: "select",
           visibleWhen: (v) => isSublicensingUsage(v.usageType),
           options: SUBLICENSE_KINDS.map((k) => ({ value: k.value, label: k.label })),
-          hint: "翻訳版＝翻訳して出版・配信させる。その他＝翻訳を伴わない（子会社の版元・配信事業者など）" },
+          hint: "翻訳版＝翻訳して出版・配信させる。その他＝翻訳を伴わない（商品化・グッズなど）。国内の版元・配信事業者に出させる本は再許諾ではなく「出版（紙／電子）」で登録し、版元を選びます" },
         // 翻訳版の再許諾（A-033）。再許諾先ごとに別途合意が要るかを条件に持たせる。
         { name: "sublicenseConsent", label: "再許諾ごとの別途合意", type: "select",
           visibleWhen: (v) => isSublicensingUsage(v.usageType),
@@ -544,6 +571,9 @@ export function ConditionCreateForm(
           hint: (v) => v.creditFromWork ? "引用するときは、作品に表記が無いときの控えとして使う" : "そのまま文書に出る" },
         { name: "exclusivity", label: "独占性", type: "select",
           visibleWhen: (v) => v.kind === "license",
+          // 出版（紙・電子）の作者の条件は必須（条件書の一覧に「—」で出てしまう）。サーバも止める。
+          required: isPubIn,
+          hint: (v) => isPubIn(v) ? "出版は必須。条件書の一覧に「独占／非独占」で出ます" : "",
           options: [{ value: "exclusive", label: "独占" }, { value: "non_exclusive", label: "非独占" }] },
         { name: "regions", label: "地域（許諾範囲）", type: "regions",
           visibleWhen: (v) => v.kind === "license",
@@ -567,7 +597,7 @@ export function ConditionCreateForm(
         return {
           // 作品に紐づく許諾は名前を送らない（サーバが 作品名｜取引モデル で付ける）。
           name: ruled ? "" : text(v.name), direction: v.direction, kind: v.kind,
-          targetPartyId: ruled ? int(v.targetPartyId) : undefined, purpose: ruled ? text(v.purpose) : undefined,
+          targetPartyId: ruled && takesTargetParty(v.usageType) ? int(v.targetPartyId) : undefined, purpose: ruled ? text(v.purpose) : undefined,
           counterpartyId: int(v.counterpartyId), workId: int(v.workId),
           agreementId: int(v.agreementId),
           // 見えていない期日は送らない（契約形式を切り替える前に入れた値が残っていても）。A-121
@@ -590,6 +620,8 @@ export function ConditionCreateForm(
             ? { priceBasis: text(v.priceBasisOem) } : {}),
           sublicenseConsent: isSublicensingUsage(v.usageType) ? text(v.sublicenseConsent) : undefined,
           sublicenseKind: isSublicensingUsage(v.usageType) ? text(v.sublicenseKind) : undefined,
+          ...(ruled && isPubIn(v) && v.publisherSublicense === "1"
+            ? { publisherSublicense: true, publisherSublicensee: text(v.publisherSublicensee) ?? null } : {}),
           licenseFeeBasis: v.kind === "license" ? (text(v.licenseFeeBasis) ?? undefined) : undefined,
           paymentTerms: text(v.paymentTerms), notes: text(v.notes),
           settlementMode: text(v.settlementMode), settlementCount: int(v.settlementCount),

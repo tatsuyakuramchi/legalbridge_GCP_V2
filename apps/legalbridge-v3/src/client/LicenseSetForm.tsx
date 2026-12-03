@@ -143,6 +143,7 @@ export function LicenseSetForm(
 
   return (
     <CreateForm
+      layout="questions"
       title="許諾の条件を登録（利用形態ごとに1本）"
       submitLabel="利用形態ぶんの条件を登録する"
       path="/conditions/license-set"

@@ -26,9 +26,12 @@ export const unitBasisNote = (x: { copies: number; exempt: number; pct: number |
     ? `（${copies} − 非加算 ${x.exempt.toLocaleString("ja-JP")}部${x.pct ? `（${x.pct}%）` : ""}）× ${price}`
     : `${copies} × ${price}`;
 };
+/** 紙出版の受領額建ての報告の但し書き（定価基準の条件に載ったとき）。 */
+export const RECEIPTS_FORM_NOTE = "受領額 × 料率";
 const laterExemptNote = (x: { copies: number; exempt: number; pct: number | null }, gross: number) =>
   `報告額 ¥${Math.round(gross).toLocaleString("ja-JP")} ×（${x.copies.toLocaleString("ja-JP")}部 − 非加算 ${
     x.exempt.toLocaleString("ja-JP")}部${x.pct ? `（${x.pct}%）` : ""}）÷ ${x.copies.toLocaleString("ja-JP")}部`;
+import { printReportForm, type PrintReportForm } from "./print-form.js";
 import { allocateShares, loadDistribution, loadShares, payeeShares, pickShare, viaText, type PayeeShareRow } from "./shares.js";
 import { rootAgreementJoin } from "../conditions/contracts.js";
 
@@ -311,32 +314,46 @@ export class RoyaltyStatementService {
      * 人が実績に非加算部数（見本・献本の欄）を入れていればそれを使い、無ければ 部数 × % を切り捨てる
      * （作者に不利にならない向き）。受領額基準（receipts）は部数を掛けないので効かない。
      */
+    /**
+     * 紙出版の報告の形（報告ごと。royalty/print-form.ts）。版元・再許諾先の報告のしかたに合わせて、同じ条件で両方を受ける。
+     *   copies＝（部数 − 非加算）× 基準価格／legacy＝報告額から非加算を割り引く（基準価格の無い古い報告）／
+     *   receipts＝受領額 × 料率（部数の無い報告。非加算は掛けない）。紙出版でなければ null。
+     */
+    const printFormOf = (e: Record<string, any>): PrintReportForm | null => condition.usageType !== "pub_print" ? null
+      : printReportForm(condition.priceBasis, { quantity: e.quantity, unitAmount: e.unit_amount, grossAmount: e.gross_amount ?? e.amount });
     const laterExemptOf = (e: Record<string, any>): { copies: number; exempt: number; pct: number | null } | null => {
-      if (condition.usageType !== "pub_print" || condition.priceBasis === "receipts") return null;
+      const form = printFormOf(e);
+      if (!form) return null;
       // 人が入れた非加算部数（献本・見本など）があればそれ。無ければ条件の「2 版目以降は発行部数の X%」。
       const manual = e.sample_quantity === null || e.sample_quantity === undefined ? null : Number(e.sample_quantity);
       const hasManual = manual !== null && manual > 0;
+      if (form === "receipts") {
+        // 受領額建て。非加算は掛けない。定価基準の条件で、非加算部数だけ入っていて部数の無い報告は入れ間違い。
+        if (hasManual && condition.priceBasis !== "receipts" && !(Number(e.quantity ?? 0) > 0)) {
+          throw new DomainError("VALIDATION", `実績 #${e.id} に部数が入っていません（非加算部数を引くので部数が要ります）`);
+        }
+        return null;
+      }
       if (!hasManual && !condition.exemptLaterPct) return null;
       const copies = Number(e.quantity ?? 0);
-      if (!(copies > 0)) {
-        throw new DomainError("VALIDATION", hasManual
-          ? `実績 #${e.id} に部数が入っていません（非加算部数を引くので部数が要ります）`
-          : `実績 #${e.id} に発行部数が入っていません（この条件は発行部数の${condition.exemptLaterPct}%を非加算にするので部数が要ります）`);
-      }
       const exempt = hasManual ? Math.floor(manual!) : Math.floor((copies * condition.exemptLaterPct!) / 100);
       if (exempt >= copies) throw new DomainError("VALIDATION", `実績 #${e.id} の非加算部数が部数以上です`);
       return { copies, exempt, pct: hasManual ? null : condition.exemptLaterPct };
     };
     /**
-     * 紙出版（受領額基準を除く）で基準価格（本体価格）の入った報告は、（部数 − 非加算部数）× 基準価格 が算定の基礎。
+     * 紙出版で基準価格（本体価格）と部数の入った報告は、（部数 − 非加算部数）× 基準価格 が算定の基礎
+     * （受領額基準の条件でも、部数建てで入れた報告はこの形）。
      * 基準価格の無い古い報告は、今までどおり報告額（本体価格 × 部数）から非加算の分を割り引く。
+     * 部数の無い報告（受領額建て）は、受領額がそのまま算定の基礎。
      */
     const unitBasisOf = (e: Record<string, any>): { copies: number; exempt: number; pct: number | null; unit: number } | null => {
-      if (condition.usageType !== "pub_print" || condition.priceBasis === "receipts") return null;
       const unit = Number(e.unit_amount ?? 0);
-      if (!(unit > 0)) return null;
       const copies = Number(e.quantity ?? 0);
-      if (!(copies > 0)) throw new DomainError("VALIDATION", `実績 #${e.id} に部数が入っていません（基準価格 × 部数で計算します）`);
+      // 定価基準の条件で、基準価格だけ入っていて部数の無い報告は入れ間違い（受領額建てなら基準価格は入れない）。
+      if (condition.usageType === "pub_print" && condition.priceBasis !== "receipts" && unit > 0 && !(copies > 0)) {
+        throw new DomainError("VALIDATION", `実績 #${e.id} に部数が入っていません（基準価格 × 部数で計算します）`);
+      }
+      if (printFormOf(e) !== "copies") return null;
       const ex = laterExemptOf(e);
       return { copies, exempt: ex?.exempt ?? 0, pct: ex?.pct ?? null, unit };
     };
@@ -394,7 +411,10 @@ export class RoyaltyStatementService {
       ...(model === "revenue_rate" && unitBasisOf(e)
         ? { basisNote: unitBasisNote(unitBasisOf(e)!) }
         : model === "revenue_rate" && laterExemptOf(e)
-        ? { basisNote: laterExemptNote(laterExemptOf(e)!, Number(e.gross_amount ?? e.amount ?? 0)) } : {}),
+        ? { basisNote: laterExemptNote(laterExemptOf(e)!, Number(e.gross_amount ?? e.amount ?? 0)) }
+        // 定価基準の条件に、受領額建てで入れた報告。部数建ての報告と並ぶので、紙でも見分けられるようにする。
+        : model === "revenue_rate" && printFormOf(e) === "receipts" && condition.priceBasis !== "receipts"
+        ? { basisNote: RECEIPTS_FORM_NOTE } : {}),
       salesInput: model === "revenue_rate" ? basis[i] : null,
       share: total > 0 ? basis[i] / total : 0,
       note: e.note ? String(e.note) : null,

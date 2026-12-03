@@ -16,7 +16,8 @@ import { DIGITAL_CYCLES, DIGITAL_CYCLE_DEFAULTS, PAY_DAYS, digitalPaymentTerms, 
 import { PAYMENT_TERMS_PRESETS_EN, PAYMENT_TERMS_PRESETS_JA } from "../server/conditions/payment-terms.js";
 import { minorUnitHint, SETTLEMENT_CYCLE_OPTIONS, SETTLEMENT_MODE_OPTIONS } from "./ConditionCreateForm.js";
 import { SETTLEMENT_GRACE_DAYS_DEFAULT } from "../server/conditions/settlement-mode.js";
-import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, isSublicensingUsage } from "../server/core/condition-usage.js";
+import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, isSublicensingUsage, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
+import { PublisherSelect } from "./PublisherSelect.js";
 import { conditionNameFor } from "../server/conditions/naming.js";
 
 /**
@@ -75,8 +76,10 @@ const PRICING_LABEL: Record<string, string> = {
 };
 
 export function ConditionEdit(
-  { detail, onDone, onCancel, onOpenCondition }:
+  { detail, onDone, onCancel, onOpenCondition, openSection }:
   { detail: ConditionDetail; onDone: (result: EditResult) => void; onCancel: () => void;
+    /** 開いたときに出しておく節（"⑥" など）。詳細の「版元を選ぶ」から来たとき。 */
+    openSection?: string | null;
     /** 関連する条件（同じ相手先・作品の委託料／利用許諾）を開く。手順ナビの「開く」が使う。 */
     onOpenCondition?: (id: number) => void }
 ) {
@@ -103,6 +106,9 @@ export function ConditionEdit(
     usageType: detail.usageType ?? "",
     currency: detail.currency,
     targetPartyId: detail.targetParty ? String(detail.targetParty.id) : "",
+    // 版元からさらに再許諾している（241）と、その再許諾先（手入力）。
+    publisherSublicense: detail.publisherSublicense ? "1" : "",
+    publisherSublicensee: detail.publisherSublicensee ?? "",
     sublicenseConsent: detail.sublicenseConsent ?? "",
     sublicenseKind: detail.sublicenseKind ?? "",
     licenseFeeBasis: detail.licenseFeeBasis ?? "separate",
@@ -264,6 +270,13 @@ export function ConditionEdit(
       ["reportDueDays", patchInt(v.reportDueDays, detail.reportDueDays ?? null)]
     ];
     for (const [key, value] of pairs) if (value !== undefined) patch[key] = value;
+    // 版元からの再許諾（241）。印を外したら再許諾先も消す。
+    {
+      const on = v.publisherSublicense === "1";
+      const to = on ? (v.publisherSublicensee ?? "").trim() || null : null;
+      if (on !== Boolean(detail.publisherSublicense)) patch.publisherSublicense = on;
+      if (to !== (detail.publisherSublicensee ?? null)) patch.publisherSublicensee = to;
+    }
     // クレジット表記を作品から引用するか（A-076）。変わったときだけ送る。
     if ((v.creditFromWork === "1") !== Boolean(detail.creditFromWork)) patch.creditFromWork = v.creditFromWork === "1";
     // 初版の料率は % で見せて ppm で保存する（A-077）。
@@ -330,7 +343,10 @@ export function ConditionEdit(
    * 描いたあとに見出しから次の見出しまでを隠す。
    */
   const gridRef = useRef<HTMLDivElement | null>(null);
-  const [openSecs, setOpenSecs] = useState<Set<string>>(new Set(["②", "③"]));
+  // 「何を直しますか？」で選んだ節だけを出す（選ぶまではどの節も出さない）。直した欄のある節は出したまま。
+  /** 版元を選び直したときの名前（候補の表示に使う）。 */
+  const [pubName, setPubName] = useState<string | null>(null);
+  const [openSecs, setOpenSecs] = useState<Set<string>>(new Set(openSection ? [openSection] : []));
   useLayoutEffect(() => {
     const grid = gridRef.current;
     if (!grid) return;
@@ -344,7 +360,9 @@ export function ConditionEdit(
       const key = (g.head.textContent ?? "").trim().charAt(0);
       g.head.dataset.sec = key;
       const hasEdited = g.body.some((el) => el.classList.contains("edited") || el.querySelector(".edited"));
-      const open = openSecs.has(key) || hasEdited;
+      const open = (openSecs.has(key) || hasEdited) && !hiddenSecs.has(key);
+      // 選んでいない節は見出しごと出さない（上の「何を直しますか？」で選ぶ）。
+      g.head.hidden = !open;
       g.head.classList.toggle("collapsed", !open);
       g.head.setAttribute("role", "button");
       g.head.setAttribute("aria-expanded", String(open));
@@ -352,6 +370,8 @@ export function ConditionEdit(
       for (const el of g.body) el.hidden = !open;
     }
   });
+  /** 節を 1 つ選ぶ（もう一度押すと閉じる）。選び直すと前の節は閉じる（直した欄のある節は残る）。 */
+  const pickSec = (key: string) => setOpenSecs((cur) => cur.has(key) && cur.size === 1 ? new Set() : new Set([key]));
   const toggleSec = (target: EventTarget | null) => {
     const head = (target as HTMLElement | null)?.closest?.(".form-section") as HTMLElement | null;
     const key = head?.dataset.sec;
@@ -425,6 +445,12 @@ export function ConditionEdit(
       const check = digitalBasisCheck(v.priceBasis, v.ratePct);
       if (check.error) { setError(check.error); return; }
       if (check.confirm && !window.confirm(check.confirm)) return;
+    }
+    // 出版（紙・電子）の作者の条件は独占・非独占が要る（条件書の一覧に「—」で出てしまう）。サーバも止める。
+    if (kindNow === "license" && detail.direction === "in" && (v.usageType === "pub_print" || v.usageType === "pub_digital") && !v.exclusivity) {
+      setError("出版の条件は独占・非独占を選んでください（条件書の一覧に「—」で出てしまいます）。「許諾の内容」の独占性で選びます");
+      setOpenSecs((s) => new Set([...s, "⑥"]));
+      return;
     }
     setBusy(true); setError(null); setBlocked(null);
     try {
@@ -524,6 +550,24 @@ export function ConditionEdit(
   /** 出し分けに使う種類。直接編集で種類を変えたら、その種類の欄を出す（保存前でも）。 */
   const kindNow = inPlace ? (v.kind || detail.kind) : detail.kind;
   /**
+   * 直す場所（節）。「何を直しますか？」に並べる。条件の種類に関係のない節は出さない：
+   * 許諾の条件に ⑤ 成果物・発注書（業務委託の欄）、業務委託の条件に ⑥ 利用許諾の条件。
+   * 値が入っている ⑤（許諾料を報酬として払う形など）は出す。
+   */
+  const hiddenSecs = new Set<string>([
+    ...(kindNow === "license" && !(v.spec ?? "").trim() && !(v.rewardLabel ?? "").trim() && !(v.orderNo ?? "").trim() ? ["⑤"] : []),
+    ...(kindNow !== "license" ? ["⑥"] : [])
+  ]);
+  const SECS: Array<[string, string, string]> = ([
+    ["①", "名前・相手先・作品", "条件名・種類・相手先・作品・契約"],
+    ["②", kindNow === "license" ? "許諾の期間" : "期間・納期", "開始・終了・自動更新"],
+    ["③", "料率・金額", "通貨・計算方式・料率・単価・MG/AG・税区分"],
+    ["④", "支払", "支払条件・回数・周期・報告期限"],
+    ["⑤", "成果物・発注書", "仕様・契約形式・帰属先・報酬名"],
+    ["⑥", "許諾の内容", "利用形態・独占性・クレジット表記・地域と言語"],
+    ["⑦", "備考", "台帳の控え"]
+  ] as Array<[string, string, string]>).filter(([k]) => !hiddenSecs.has(k));
+  /**
    * 「初版の利用許諾料を報酬として払う」を選ぶ（支払の形のチップと手順ナビの両方から）。
    * 報酬名・確定期限を入れ、計算方式が定額でなければ定額に直す。計算方式の変更は直接編集でしか
    * 送られないので、支払が無ければ直接編集に切り替える。
@@ -545,18 +589,21 @@ export function ConditionEdit(
 
       <div className="panel-bd fix cedit">
        <div className="fix-in" style={{ minWidth: 0 }}>
-        <label className="row" style={{ gap: 8, marginBottom: 8, alignItems: "flex-start" }}>
-          <input type="checkbox" checked={inPlace} disabled={hasPayment}
-                 onChange={(e) => setInPlace(e.target.checked)} style={{ marginTop: 3 }} />
-          <span>
-            <b>直接編集</b>（改訂にせず、その場で書き換える。種類と計算方式も変えられる）
-            <small className="faint" style={{ display: "block" }}>
-              {hasPayment
-                ? "支払済み（一部でも）の条件は直接編集できません。支払を取り消すか、改訂で直してください"
-                : "台帳の整理用。決定済みの文書は焼き付いた値のまま残るので、金額を変えると「金額の取り残し」に出ます"}
-            </small>
-          </span>
-        </label>
+        {/* まず「何を直すか」を選ぶ。選んだ節だけが下に出る（質問の縦並び）。 */}
+        <div className="rq-form cedit-pick">
+          <div className="rq-row">
+            <div className="rq-q"><span className="rq-n">1</span><span>何を直しますか？<small>選んだところだけが下に出ます。直した欄は右に「前 → 後」で出ます</small></span></div>
+            <div className="rq-a" role="group" aria-label="直すところ">
+              {SECS.map(([k, label, hint]) => (
+                <button key={k} type="button" className="chip" aria-pressed={openSecs.has(k)} title={hint} onClick={() => pickSec(k)}>{label}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+        {!openSecs.size && !changedCount && (
+          <div className="faint" style={{ margin: "10px 2px" }}>上で直すところを選んでください（例：料率を変えるなら「料率・金額」、契約を更新するなら「{kindNow === "license" ? "許諾の期間" : "期間・納期"}」）。</div>
+        )}
+        {(changedCount > 0 || inPlace) && (
         <div className={noteRevise || later ? "note warn" : "note"} style={{ marginBottom: 12 }}>
           {inPlace
             ? <>直接編集です。実績が {detail.events.length} 件あっても<b>改訂にせず、この条件をその場で書き換えます</b>。
@@ -572,7 +619,21 @@ export function ConditionEdit(
             : <>実績がまだ無いので、保存すると<b>その場で書き換えます</b>。
                 実績が付いたあとは、同じ操作が改訂（新版の作成）になります。</>}
         </div>
-
+        )}
+        <details className="cedit-adv" open={inPlace || licBlockOn || undefined}>
+          <summary>詳しい操作<small>　直接編集（改訂にしない）{detail.direction === "in" && (kindNow === "service" || kindNow === "license") ? "・初版の利用許諾料を報酬として払う形の手順" : ""}</small></summary>
+        <label className="row" style={{ gap: 8, marginBottom: 8, alignItems: "flex-start" }}>
+          <input type="checkbox" checked={inPlace} disabled={hasPayment}
+                 onChange={(e) => setInPlace(e.target.checked)} style={{ marginTop: 3 }} />
+          <span>
+            <b>直接編集</b>（改訂にせず、その場で書き換える。種類と計算方式も変えられる）
+            <small className="faint" style={{ display: "block" }}>
+              {hasPayment
+                ? "支払済み（一部でも）の条件は直接編集できません。支払を取り消すか、改訂で直してください"
+                : "台帳の整理用。決定済みの文書は焼き付いた値のまま残るので、金額を変えると「金額の取り残し」に出ます"}
+            </small>
+          </span>
+        </label>
         {/* 初版の利用許諾料を報酬として払う形に直すときの手順ナビ（委託料・取得側の利用許諾のとき）。 */}
         {detail.direction === "in" && (kindNow === "service" || kindNow === "license") && (
           <InLieuGuide detail={detail} v={v} set={set} pm={pm} hasPayment={hasPayment} chooseInLieu={chooseInLieu} onOpenCondition={onOpenCondition} />
@@ -635,6 +696,8 @@ export function ConditionEdit(
             <small className="faint">作る本は 許諾料の扱い＝初版の利用許諾料を委託報酬として支払済み、初版の算定の基礎（紙の 1 本）、クレジット表記は作品から引用。条件書の第三者権利・備考は作品の値から出ます</small>
           </div>
         )}
+
+        </details>
 
         {/* 並びは登録のフォームと同じ。見出しを押すと節を開け閉めする。 */}
         <div className="form-grid" ref={gridRef}
@@ -842,8 +905,8 @@ export function ConditionEdit(
                   <span className="row" style={{ gap: 8, alignItems: "center" }}>
                     <span>{v.termStart || "（開始 未設定）"} 〜 {v.termEnd || "（期間の定めなし）"}</span>
                     <button type="button" className="linky"
-                            onClick={() => { const el = document.getElementById("f-termStart"); el?.scrollIntoView({ behavior: "smooth", block: "center" }); (el?.querySelector("input") as HTMLElement | null)?.focus(); }}>
-                      ② で直す
+                            onClick={() => { setOpenSecs((cur) => new Set([...cur, "②"])); window.setTimeout(() => { const el = document.getElementById("f-termStart"); el?.scrollIntoView({ behavior: "smooth", block: "center" }); (el?.querySelector("input") as HTMLElement | null)?.focus(); }, 60); }}>
+                      「許諾の期間」で直す
                     </button>
                   </span>
                   <small className="faint">開始・終了・自動更新は ② 利用許諾期間の欄で入れる</small>
@@ -888,20 +951,49 @@ export function ConditionEdit(
               <small className="faint">条件名・利用形態は同じまま。条件書の算定式と、実績を入れるときの初期の形がこれになります（実績ごとに変えることもできます）</small>
             </label>
           )}
-          {kindNow === "license" && detail.direction === "in" && (v.usageType === "sublicense" || v.usageType === "oem") && (
+          {kindNow === "license" && detail.direction === "in" && takesTargetParty(v.usageType) && (() => {
+            const pubUsage = v.usageType === "pub_print" || v.usageType === "pub_digital";
+            return (
             <label className="field">
-              <span>対象の許諾先</span>
-              <SearchSelect value={v.targetPartyId} search={searchParties}
+              <span>{targetPartyLabel(v.usageType)}</span>
+              {pubUsage
+                ? <PublisherSelect value={v.targetPartyId} valueLabel={pubName ?? detail.targetParty?.name ?? null} excludeId={detail.counterparty?.id ?? null}
+                                   onChange={(id, name) => { set("targetPartyId", id); setPubName(name); }} />
+                : <SearchSelect value={v.targetPartyId} search={searchParties}
                             placeholder="空なら一律（その作品の許諾先すべてに効く）"
                             emptyLabel="（一律：対象の許諾先を外す）"
                             valueLabel={detail.targetParty?.name ?? null}
-                            onChange={(id) => set("targetPartyId", id)} />
+                            onChange={(id) => set("targetPartyId", id)} />}
               <small className="faint">
-                {v.targetPartyId
+                {pubUsage
+                  ? (v.targetPartyId
+                    ? "版元専用：この版元から入る分だけがこの料率。計算書の作品欄に「（版元 版）」と出る。条件名は変わらないので、名前にも版元を入れるなら「名前・相手先・作品」で直す"
+                    : "一律：どの版元の分にも効く。新紀元社・KADOKAWA・SB クリエイティブなど、版元ごとに料率が違うときだけ選ぶ")
+                  : v.targetPartyId
                   ? "許諾先専用：この許諾先の報告だけがこの料率。一律の条件からはこの許諾先が外れる"
                   : "一律：この作品の許諾先すべてに効く。特定の許諾先だけ料率が違う契約のときだけ選ぶ"}
               </small>
             </label>
+            );
+          })()}
+          {/* 版元からさらに再許諾している（241）。チェックして再許諾先を手入力。条件書の作品の行の備考に「版元から再許諾：◯◯」と出る。
+              翻訳版・グッズ等の二次著作物は別の条件明細（出版の再許諾）で持つ。 */}
+          {kindNow === "license" && detail.direction === "in" && (v.usageType === "pub_print" || v.usageType === "pub_digital") && (
+            <div className={`field${(v.publisherSublicense === "1") !== Boolean(detail.publisherSublicense) || (v.publisherSublicensee ?? "") !== (detail.publisherSublicensee ?? "") ? " edited" : ""}`}>
+              <span>版元からの再許諾</span>
+              <span className="stack" style={{ gap: 4 }}>
+                <label className="row" style={{ gap: 6 }}>
+                  <input type="checkbox" checked={v.publisherSublicense === "1"} aria-label="版元からさらに再許諾している"
+                         onChange={(e) => set("publisherSublicense", e.target.checked ? "1" : "")} />
+                  版元からさらに再許諾している
+                </label>
+                {v.publisherSublicense === "1" && (
+                  <input value={v.publisherSublicensee ?? ""} placeholder="再許諾先（例：○○出版、△△電子書店）" aria-label="版元からの再許諾先"
+                         onChange={(e) => set("publisherSublicensee", e.target.value)} />
+                )}
+                <small className="faint">条件書の作品の行の備考に「版元から再許諾：◯◯」と出ます。翻訳版・グッズ等は別の条件明細（再許諾）で持ちます</small>
+              </span>
+            </div>
           )}
           {isSublicensingUsage(v.usageType) && (
             <label className={`field${(v.sublicenseKind ?? "") !== (detail.sublicenseKind ?? "") ? " edited" : ""}`}>
@@ -912,7 +1004,7 @@ export function ConditionEdit(
               </select>
               <small className="faint">
                 {SUBLICENSE_KINDS.find((k) => k.value === v.sublicenseKind)?.hint
-                  ?? "翻訳版＝翻訳して出版・配信させる。その他＝翻訳を伴わない（子会社の版元・配信事業者など）。条件書の一覧に出る"}
+                  ?? "翻訳版＝翻訳して出版・配信させる。その他＝翻訳を伴わない（商品化・グッズなど）。条件書の一覧に出る"}
               </small>
             </label>
           )}
@@ -998,8 +1090,8 @@ export function ConditionEdit(
             </div>
           </>)}
           {kindNow === "license" && (
-            <label className="field">
-              <span>独占性</span>
+            <label className={`field${detail.direction === "in" && (v.usageType === "pub_print" || v.usageType === "pub_digital") && !v.exclusivity ? " missing" : ""}`}>
+              <span>独占性{detail.direction === "in" && (v.usageType === "pub_print" || v.usageType === "pub_digital") && <em className="faint">（出版は必須）</em>}</span>
               <select value={v.exclusivity} onChange={(e) => set("exclusivity", e.target.value)}>
                 <option value="">—</option>
                 <option value="exclusive">独占</option>
@@ -1140,24 +1232,25 @@ export function ConditionEdit(
           </>)}
           <div className="form-section"><b>⑦ 備考</b><small>台帳の控え。発注書・検収書には出ません（明細に出すものは ⑤ の仕様へ）</small></div>
           {field("notes", "備考", { type: "textarea", wide: true })}
-
-          <label className="field wide">
-            <span>この変更の適用開始日</span>
-            <input type="date" value={effectiveFrom}
-                   onChange={(e) => setEffectiveFrom(e.target.value)} />
-            <small className="faint">
-              契約変更で「2027-04-01 から料率が変わる」ときは、その日を入れます。
-              契約期間そのものは動きません。空欄なら今日から効きます。
-              {detail.effectiveFrom && `　いまの版は ${detail.effectiveFrom} から適用中`}
-            </small>
-          </label>
         </div>
+
+        {/* いつから変えるか。備考の節の中にあって、節を開かないと見えなかった。直した欄があるときに下に出す。 */}
+        {changedCount > 0 && !inPlace && (
+          <div className="rq-form cedit-pick" style={{ marginTop: 14 }}>
+            <label className="rq-row">
+              <div className="rq-q"><span className="rq-n">2</span><span>いつから変えますか？<small>この変更の適用開始日。空なら今日から。先の日付なら、その日からの改訂として予約します（契約期間は動きません）
+                {detail.effectiveFrom && `。いまの版は ${detail.effectiveFrom} から適用中`}</small></span></div>
+              <div className="rq-a"><input type="date" className="rq-in" aria-label="この変更の適用開始日" value={effectiveFrom}
+                                           onChange={(e) => setEffectiveFrom(e.target.value)} /></div>
+            </label>
+          </div>
+        )}
 
         {blocked
           ? <PaymentBlock payments={blocked} message={error} onCanceled={() => save()} />
           : error && <div className="alert">{error}</div>}
 
-        <div className="row">
+        <div className="row" style={{ marginTop: 14 }}>
           <button className="btn primary" disabled={busy || !changedCount}
                   onClick={() => void save()}>
             {busy ? "保存中…" : inPlace ? "直接書き換えて保存"

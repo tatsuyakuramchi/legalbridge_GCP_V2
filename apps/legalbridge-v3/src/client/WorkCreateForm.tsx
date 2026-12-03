@@ -16,6 +16,7 @@ export function WorkCreateForm(
 ) {
   return (
     <CreateForm
+      layout="questions"
       title={title}
       path="/works"
       initial={{ kind: "own", status: "planning" }}
@@ -26,7 +27,7 @@ export function WorkCreateForm(
         { name: "titleKana", label: "カナ" },
         // 原作は作品の「原作名」で持つ（docs/work-editions.md §8）。原作を作品として立てるのは
         // 1 つの原作を複数の作品に使うときだけで、それは作品画面の「原作を共有する」から作る。
-        { name: "kind", label: "種別", type: "select", required: true,
+        { name: "kind", label: "種別", type: "select", required: true, question: "自社の作品ですか、派生作品ですか？",
           options: [{ value: "own", label: "自社作品" }, { value: "derivative", label: "派生作品" }] },
         { name: "status", label: "状態", type: "select", required: true,
           options: [{ value: "planning", label: "企画中" }, { value: "in_production", label: "制作中" },

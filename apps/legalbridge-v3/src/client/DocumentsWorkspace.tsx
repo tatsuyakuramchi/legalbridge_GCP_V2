@@ -3,6 +3,8 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ListCount, ListLimit, ListSearch, useDebounced } from "./ListTools.js";
 import { StatusTag, SettlementTag } from "./labels.js";
 import type { ConditionSummary } from "../server/core/model.js";
+import type { TitleNumbering } from "../server/documents/pub-terms.js";
+import { PubWorksPanel } from "./PubWorksPanel.js";
 import { api, ApiError, money } from "./api.js";
 import type { EntityKind } from "./Relations.js";
 import { DocumentDetail, type DocumentRow } from "./DocumentDetail.js";
@@ -65,6 +67,8 @@ interface PreviewResponse {
   lines: Array<{ name: string; rows: Row[] }>;
   /** 計算書か。金額の枠（対象期間・実績・試算）を出すかどうか。 */
   statement?: boolean;
+  /** 出版の条件書：一覧の番号（訂正版は訂正元の番号を引き継ぐ）と欠番。 */
+  pubTitles?: TitleNumbering | null;
 }
 interface EventRow {
   id: number; eventType: string; occurredOn: string | null; period: string | null;
@@ -742,6 +746,24 @@ export function DocumentsWorkspace(
    * 「探して入れる」でこの取引先の契約・文書を引くのに使う。
    * 混ざっているときは絞らない（どちらの契約かを決められない）。
    */
+  /** 選んだ条件の相手先（許諾者）。1 社に決まるときだけ。出版の条件書の「作品名で足す」はこの相手先の条件だけ載せる。 */
+  const licensorId = (() => {
+    const ids = [...new Set(picked.map((id) => conditions.find((c) => c.id === id)?.counterparty?.id)
+      .filter((v): v is number => typeof v === "number"))];
+    return ids.length === 1 ? ids[0]! : null;
+  })();
+  // 出版の条件書で一覧を手で直している（訂正版で引き継いだ）とき、足した条件明細の作品の行を一覧の後ろに足す。
+  // 足さないと、条件明細を選んでも紙の一覧に出ない（「自動に戻す」で手で直した行ごと作り直すしかなかった）。
+  useEffect(() => {
+    if (!isPubTerms || !lines.pub_titles || !spec) return;
+    const seeds = spec.lines.find((l) => l.name === "pub_titles")?.rows ?? [];
+    // 条件を削除・外した作品の行（訂正元から引き継いだ行）は外す。紙にも出ない（サーバの isStalePubRow と同じ見方）。
+    const kept = lines.pub_titles.filter((r) => !isStalePubTitleRow(r, seeds));
+    const add = missingPubRows(kept, seeds);
+    if (add.length || kept.length !== lines.pub_titles.length) {
+      setLines((prev) => (prev.pub_titles ? { ...prev, pub_titles: [...prev.pub_titles.filter((r) => !isStalePubTitleRow(r, seeds)), ...add] } : prev));
+    }
+  }, [spec]);
   const partyId = (() => {
     // 受取人宛ての条件書は、契約・文書の引き先も受取人。
     if (isPubTerms && payeePartyId) return payeePartyId;
@@ -847,11 +869,13 @@ export function DocumentsWorkspace(
     if (!templateKey) { setSpec(null); setRendered(null); return; }
     let live = true;
     api.post<PreviewResponse>("/documents/preview",
-      { templateKey, conditionIds: picked, eventIds: pickedEvents, manualInputs: JSON.parse(chosenJson), agreementId, matterId, requestId, documentId: draft?.id ?? null })
+      { templateKey, conditionIds: picked, eventIds: pickedEvents, manualInputs: JSON.parse(chosenJson), agreementId, matterId, requestId, documentId: draft?.id ?? null,
+        // 訂正版：出版の条件書の一覧の番号を訂正元から引き継ぐのに使う。
+        supersedesId: reviseCtx?.ids[0] ?? null })
       .then((r) => { if (live) { setSpec(r); setSpecKey(templateKey); } })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [templateKey, picked.join(","), pickedEvents.join(","), agreementId, matterId, requestId, draft?.id, chosenJson, ledgerTick]);
+  }, [templateKey, picked.join(","), pickedEvents.join(","), agreementId, matterId, requestId, draft?.id, chosenJson, ledgerTick, reviseCtx?.ids[0]]);
 
   // 本文は打った値で作り直す。iframe の中身が変わるだけで、入力欄には触らない。
   useEffect(() => {
@@ -859,7 +883,8 @@ export function DocumentsWorkspace(
     let live = true;
     api.post<PreviewResponse>("/documents/preview",
       { templateKey, conditionIds: picked, eventIds: pickedEvents,
-        manualInputs: JSON.parse(manualJson), agreementId, matterId, requestId, documentId: draft?.id ?? null })
+        manualInputs: JSON.parse(manualJson), agreementId, matterId, requestId, documentId: draft?.id ?? null,
+        supersedesId: reviseCtx?.ids[0] ?? null })
       .then((r) => { if (live) setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings, pageFit: r.pageFit, fields: r.fields }); })
       .catch(() => undefined);
     return () => { live = false; };
@@ -1518,6 +1543,24 @@ export function DocumentsWorkspace(
               {/* 二次利用追加条件書は条件明細を選ばない（利用の行から決定のときに作る）。選ぶ欄は出さない。 */}
               {!linesFirst && (
               <div className="stack" style={{ gap: 6 }}>
+                {/* 出版の条件書：作品で見る・作品名で足す。条件明細の一覧だけでは数十タイトルの中身が分からない。 */}
+                {isPubTerms && (
+                  <PubWorksPanel numbering={spec?.pubTitles ?? null} picked={picked} known={conditions}
+                    partyId={licensorId} partyName={licensorId ? conditions.find((c) => c.counterparty?.id === licensorId)?.counterparty?.name ?? null : null}
+                    onAdd={(add) => {
+                      setConditions((prev) => [...prev, ...add.filter((c) => !prev.some((p) => p.id === c.id))]);
+                      setPicked((prev) => [...new Set([...prev, ...add.map((c) => c.id)])]);
+                    }}
+                    onRemove={(ids) => {
+                      const drop = new Set(ids);
+                      setPicked((prev) => prev.filter((id) => !drop.has(id)));
+                      // 手入力の一覧（訂正版で引き継いだ行など）からも、その作品の行を外す。
+                      setLines((prev) => prev.pub_titles
+                        ? { ...prev, pub_titles: prev.pub_titles.filter((r) => !(Array.isArray(r.condition_ids) && r.condition_ids.length
+                            && (r.condition_ids as unknown[]).every((id) => drop.has(Number(id))))) }
+                        : prev);
+                    }} />
+                )}
                 <div className="row">
                   <span className="faint">
                     この文書に載せる条件明細（契約の中の行）を選ぶ
@@ -2237,6 +2280,42 @@ export function DocumentsWorkspace(
       </div>
     </section>
   );
+}
+
+/**
+ * 手入力の一覧（出版の条件書）に無い作品の種の行（純粋関数）。足した条件明細の作品を一覧の後ろに足すのに使う。
+ * 載っている条件明細が重なる行があれば足さない。条件を改訂して id が替わった作品もあるので、
+ * 題名と版元が同じ行（版元を持たない古い行は、その題名の種が 1 つだけなら題名）でも足さない。
+ */
+/**
+ * 一覧の行が、いまの条件明細（種の行）のどれにも当たらないか。条件 id を持たない行（手で足した行）は false。
+ * 当たる＝行の媒体ごとの id が種の行の id にある、または同じ題名（版元があれば版元も）の種の行がある（改訂で id が変わった）。
+ */
+export function isStalePubTitleRow(row: Row, seeds: Row[]): boolean {
+  const keys = ["print_condition_id", "digital_condition_id", "trans_print_condition_id", "trans_digital_condition_id"];
+  const ids = keys.map((k) => row[k]).filter((v) => v != null && String(v).trim() !== "").map(Number);
+  if (!ids.length) return false;
+  const seedIds = new Set(seeds.flatMap((s) => [...keys.map((k) => s[k]), ...(Array.isArray(s.condition_ids) ? s.condition_ids as unknown[] : [])])
+    .filter((v) => v != null).map(Number));
+  if (ids.some((id) => seedIds.has(id))) return false;
+  const key = (v: unknown) => String(v ?? "").normalize("NFKC").replace(/[\s　]/g, "");
+  const same = seeds.filter((s) => key(s.title || s.item_name) === key(row.title || row.item_name));
+  // サーバの seedOf と同じ：題名 × 版元の種、無ければその題名の種が 1 つならそれ。
+  return !(same.some((s) => key(s.publisher) === key(row.publisher)) || same.length === 1);
+}
+
+export function missingPubRows(rows: Row[], seeds: Row[]): Row[] {
+  const ids = (r: Row) => (Array.isArray(r.condition_ids) ? (r.condition_ids as unknown[]).map(Number) : []);
+  const key = (v: unknown) => String(v ?? "").normalize("NFKC").replace(/[\s　]/g, "");
+  const covered = new Set(rows.flatMap(ids));
+  return seeds.filter((s) => {
+    const sid = ids(s);
+    if (!sid.length || sid.some((id) => covered.has(id))) return false;
+    const sameTitle = (r: Row) => key(r.title || r.item_name) === key(s.title || s.item_name);
+    const seedsOfTitle = seeds.filter(sameTitle).length;
+    return !rows.some((r) => sameTitle(r)
+      && (r.publisher !== undefined ? key(r.publisher) === key(s.publisher) : seedsOfTitle === 1));
+  });
 }
 
 /**

@@ -832,7 +832,7 @@ export function buildTemplateContext(
     return { ...common, ...licenseTermsPatch(context, { ...manual, ...bound }) };
   }
   if (isPubTermsTemplate(templateKey)) {
-    return { ...common, ...pubTermsPatch(context, { ...manual, ...bound }, { v5: isPubTermsV5(templateKey) }) };
+    return { ...common, ...pubTermsPatch(context, { ...manual, ...bound }, { v5: isPubTermsV5(templateKey), keepOrder: isPubTermsMulti(templateKey) }) };
   }
   if (isLicenseMasterV5Template(templateKey)) {
     return { ...common, ...licenseMasterV5Patch(context, { ...manual, ...bound }) };

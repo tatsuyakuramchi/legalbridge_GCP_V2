@@ -525,6 +525,33 @@ test("出版セット：支払条件が空なら媒体ごとの既定（紙は�
   assert.deepEqual(given.all("INSERT INTO conditions").map((q) => q.params[22]), ["月末締め翌月末払い", "月末締め翌月末払い"]);
 });
 
+test("出版セット：版元（対象の許諾先）を選ぶと、一律の条件があっても版元専用の条件を足せる。条件名に版元が入る", async () => {
+  const mk = () => new FakeDatabase((t, params) => {
+    if (t.includes("SELECT name FROM parties WHERE id = $1")) return Number(params?.[0]) === 7 ? [{ name: "株式会社KADOKAWA" }] : [{ name: "権利元" }];
+    if (t.includes("FROM parties WHERE id")) return [{ id: 3, name: "権利元" }];
+    if (t.includes("SELECT title FROM works")) return [{ title: "作品A" }];
+    if (t.includes("FROM works WHERE id")) return [{ id: 5, title: "作品A" }];
+    // もうある条件：一律の紙出版（版元なし）。
+    if (t.includes("c.target_party_id") && t.includes("FROM conditions c")) {
+      return [{ condition_no: "CL-9", usage_type: "pub_print", name: "作品A｜紙出版", target_party_id: null, media: ["print"] }];
+    }
+    if (t.includes("current_value")) return [{ current_value: 1 }];
+    if (t.includes("INSERT INTO conditions")) return [{ id: 1, condition_no: "CL-1" }];
+    return [];
+  });
+  const db = mk();
+  await new ConditionWriteService(db).createPublishingSet({
+    counterpartyId: 3, workId: 5, print: { ratePct: 8, exclusivity: null, targetPartyId: 7 }
+  }, "a");
+  const q = db.all("INSERT INTO conditions")[0]!;
+  assert.equal(q.params[4], "作品A｜紙出版（株式会社KADOKAWA）");
+  assert.equal(q.params[35], 7, "対象の許諾先（版元）");
+  // 版元を選ばない（一律）なら、もうある一律の条件とぶつかる。
+  await assert.rejects(
+    () => new ConditionWriteService(mk()).createPublishingSet({ counterpartyId: 3, workId: 5, print: { ratePct: 8, exclusivity: null } }, "a"),
+    (e: unknown) => e instanceof DomainError && /既にあります/.test(e.message));
+});
+
 test("出版セット：電子の支払条件の文が年 4 回なら、周期も四半期になる（文だけ年 4 回で周期が年 1 回のままにしない）", async () => {
   const mk = () => new FakeDatabase((t) => {
     if (t.includes("FROM parties WHERE id")) return [{ id: 3, name: "甲", kind: "corporate" }];
@@ -687,4 +714,17 @@ test("既存の委託料（初版の利用許諾料を報酬として払う形�
   const db3 = new FakeDatabase((t) => t.includes("FROM conditions c LEFT JOIN works w") ? [{ ...service, reward_label: null }] : []);
   await assert.rejects(() => new ConditionWriteService(db3).createInLieuLicenses(40, { rates: [{ usageType: "pub_print", ratePct: 7 }] }, "a"),
     /初版の利用許諾料を報酬として払う/);
+});
+
+test("出版（紙・電子）の作者の条件は独占・非独占が要る（ほかの条件は問わない）", async () => {
+  const { pubExclusivityProblem } = await import("./write-service.js");
+  const pub = { direction: "in", kind: "license", usageType: "pub_print" };
+  assert.match(pubExclusivityProblem({ ...pub, exclusivity: null }) ?? "", /独占・非独占/);
+  assert.match(pubExclusivityProblem({ ...pub, usageType: "pub_digital", exclusivity: "" }) ?? "", /独占・非独占/);
+  assert.equal(pubExclusivityProblem({ ...pub, exclusivity: "exclusive" }), null);
+  assert.equal(pubExclusivityProblem({ ...pub, exclusivity: "non_exclusive" }), null);
+  // 再許諾（翻訳版・グッズ等）・OUT・業務委託は対象外。
+  assert.equal(pubExclusivityProblem({ ...pub, usageType: "pub_sub_print", exclusivity: null }), null);
+  assert.equal(pubExclusivityProblem({ ...pub, direction: "out", exclusivity: null }), null);
+  assert.equal(pubExclusivityProblem({ ...pub, kind: "service", exclusivity: null }), null);
 });

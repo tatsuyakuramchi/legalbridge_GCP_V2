@@ -3,6 +3,7 @@ import { api, ApiError } from "./api.js";
 import { BulkReport } from "./BulkReport.js";
 import { loadStageNote, saveStageNote, STAGE_LABEL, STAGE_NOTE_PLACEHOLDER, type Stage } from "./stage-notes.js";
 import type { LedgerCondition, LedgerEvent, LedgerView, Round, RoundPart } from "../server/royalty/ledger-service.js";
+import { defaultPrintEntry, printReportForm } from "../server/royalty/print-form.js";
 
 /**
  * 回の「報告を入れる」表。docs/royalty-ledger.md §3
@@ -39,7 +40,10 @@ interface Line {
 interface Draft { quantity: string; unit: string; gross: string; taxIncluded: boolean; on: string; note: string;
                   /** 非加算部数（紙出版。献本・見本など）。 */
                   sample?: string;
-                  /** 自社製造・他社販売の算定の形。per_unit＝受領価格×製造個数／lump＝受領額×料率（為替で個数建てにできない取引）。 */
+                  /**
+                   * 算定の形。per_unit＝受領価格×製造個数（紙出版は（部数 − 非加算部数）× 基準価格）／lump＝受領額×料率。
+                   * 自社製造・他社販売、再許諾、紙出版（版元・再許諾先の報告のしかたに合わせて報告ごとに選ぶ）。
+                   */
                   basis?: "per_unit" | "lump";
                   /** 前金・後金。説明は note（計算書の備考に出る）。 */
                   stage?: Stage;
@@ -53,6 +57,16 @@ const splitScope = (s: string | undefined) => String(s ?? "").split(/[・,、\s]
  */
 export const isPrintRun = (c: { usageType: string | null; pricingModel: string; priceBasis?: string | null }) =>
   c.usageType === "pub_print" && c.pricingModel === "revenue_rate" && c.priceBasis !== "receipts";
+/**
+ * 紙出版の料率条件（算定の基礎を問わない）。報告ごとに 部数建て／受領額建て を選べる。
+ * 版元・再許諾先の報告が「部数と定価」で来るか「受け取った額だけ」で来るかは相手によるので、条件では固定しない。
+ * 条件の算定の基礎は既定の形を決める（royalty/print-form.ts）。
+ */
+export const isPubPrint = (c: { usageType: string | null; pricingModel: string }) =>
+  c.usageType === "pub_print" && c.pricingModel === "revenue_rate";
+/** 紙出版の報告の、いま選んでいる形（選んでいなければ条件の算定の基礎から）。 */
+export const printEntryOf = (c: { priceBasis?: string | null }, basis?: "per_unit" | "lump"): "per_unit" | "lump" =>
+  basis ?? defaultPrintEntry(c.priceBasis);
 
 /** 利用形態ごとに、どの欄を使うか。 */
 function fieldsFor(usage: string | null, pricingModel: string, basis?: "per_unit" | "lump",
@@ -60,8 +74,11 @@ function fieldsFor(usage: string | null, pricingModel: string, basis?: "per_unit
   // sample：非加算部数の欄。copies：部数・非加算部数・基準価格の欄（PrintRunFields）。
   // printRun：紙出版（利用形態なし）。報告額 ＝ 部数 × 基準価格 で記録する。
   const plain = { sample: false, printRun: false, copies: false };
-  if (!usage && cond && isPrintRun(cond)) {
-    return { quantity: true, unit: true, gross: false, tax: false, grossLabel: "", sample: true, printRun: true, copies: true };
+  if (!usage && cond && isPubPrint(cond)) {
+    // 部数建て：部数・非加算部数・基準価格。受領額建て：受領額だけ（部数・非加算は使わない）。
+    return printEntryOf(cond, basis) === "per_unit"
+      ? { quantity: true, unit: true, gross: false, tax: false, grossLabel: "", sample: true, printRun: true, copies: true }
+      : { ...plain, quantity: false, unit: false, gross: true, tax: false, grossLabel: "受領額" };
   }
   return { ...plain, ...fieldsForUsage(usage, pricingModel, basis) };
 }
@@ -123,9 +140,23 @@ function PrintRunFields({ draft, setDraft, ratePpm, currency }: { draft: Draft; 
 }
 
 /** 自社製造・他社販売の「算定の形」。受領額×料率を選べる（為替の都合で個数建てにできない取引）。 */
-function BasisSelect({ draft, setDraft, usage = "oem" }: { draft: Draft; setDraft: (d: Draft) => void; usage?: string | null }) {
-  // 再許諾は受領額が既定、他社販売は個数建てが既定。
+function BasisSelect({ draft, setDraft, usage = "oem", print }: {
+  draft: Draft; setDraft: (d: Draft) => void; usage?: string | null;
+  /** 紙出版の条件（既定の形を算定の基礎から決める）。 */
+  print?: { priceBasis?: string | null } | null;
+}) {
+  // 再許諾は受領額が既定、他社販売は個数建てが既定。紙出版は条件の算定の基礎から。
   const sublicense = usage === "sublicense";
+  if (print) {
+    return (
+      <select className="inline-input" aria-label="算定の形" title="版元・再許諾先の報告のしかたに合わせて選ぶ" style={{ width: "auto", maxWidth: 320 }}
+              value={printEntryOf(print, draft.basis)}
+              onChange={(e) => setDraft({ ...draft, basis: e.target.value as "per_unit" | "lump", quantity: "", unit: "", gross: "", sample: "" })}>
+        <option value="per_unit">（部数 − 非加算部数）× 基準価格 × 料率</option>
+        <option value="lump">受領額 × 料率</option>
+      </select>
+    );
+  }
   return (
     <select className="inline-input" aria-label="算定の形" value={draft.basis ?? (sublicense ? "lump" : "per_unit")}
             onChange={(e) => setDraft({ ...draft, basis: e.target.value as "per_unit" | "lump",
@@ -268,7 +299,12 @@ export function RoundReport(
     // 再許諾：前回の報告が部数建てなら今回もそれで出す（既定は受領額）。
     const lastOem = usage === "oem" || usage === "sublicense" ? view.rounds.concat(view.history).flatMap((r) => r.parts).flatMap((p) => p.events)
       .filter((e) => e.conditionId === l.condition.id).slice(-1)[0] : null;
-    const basis: Draft["basis"] = usage === "sublicense"
+    // 紙出版：前回の報告の形で出す（無ければ条件の算定の基礎から）。
+    const lastPrint = isPubPrint(l.condition) ? view.rounds.concat(view.history).flatMap((r) => r.parts).flatMap((p) => p.events)
+      .filter((e) => e.conditionId === l.condition.id).slice(-1)[0] : null;
+    const basis: Draft["basis"] = isPubPrint(l.condition)
+      ? (lastPrint ? (printReportForm(l.condition.priceBasis, lastPrint) === "receipts" ? "lump" : "per_unit") : defaultPrintEntry(l.condition.priceBasis))
+      : usage === "sublicense"
       ? (lastOem && lastOem.unitAmount && !lastOem.grossAmount ? "per_unit" : "lump")
       : lastOem && lastOem.grossAmount && !lastOem.unitAmount ? "lump" : "per_unit";
     setDraft({ quantity: "", sample: "", unit: basis === "lump" ? "" : String(l.condition.unitAmount ?? lastUnit ?? ""), gross: "", taxIncluded: false,
@@ -283,7 +319,9 @@ export function RoundReport(
                gross: e.grossAmount === null ? "" : String(e.grossAmount), taxIncluded: Boolean(e.taxIncluded),
                on: e.occurredOn ?? "", note: e.note ?? "",
                stage: e.paymentStage === "advance" || e.paymentStage === "balance" ? e.paymentStage : "",
-               basis: e.grossAmount && !e.unitAmount ? "lump" : "per_unit",
+               basis: isPubPrint(l.condition)
+                 ? (printReportForm(l.condition.priceBasis, e) === "receipts" ? "lump" : "per_unit")
+                 : e.grossAmount && !e.unitAmount ? "lump" : "per_unit",
                languages: (e.languages ?? []).join("・"), regions: (e.regions ?? []).join("・") });
     // 計算書に載っていない報告は「入力の直し」。載った報告は理由を書かせる（監査に残る・訂正版を出す）。
     setCorrecting({ key: l.key, reason: e.documentId ? "" : "入力の直し" }); setEditing(l.key);
@@ -315,6 +353,8 @@ export function RoundReport(
         ...(f.gross ? { grossAmount: numOf(draft.gross) || null } : {}),
         ...(pr ? { grossAmount: pr.gross } : {}),
         ...(f.sample ? { sampleQuantity: numOf(draft.sample ?? "") || null } : {}),
+        // 紙出版を受領額建てに直したら、部数・基準価格・非加算部数は消す（残ると部数建てとして計算される）。
+        ...(isPubPrint(c) && !f.printRun ? { quantity: null, unitAmount: null, sampleQuantity: null } : {}),
         occurredOn: draft.on || null,
         languages: splitScope(draft.languages), regions: splitScope(draft.regions),
         ...(f.tax ? { taxIncluded: draft.taxIncluded } : {}),
@@ -488,6 +528,7 @@ export function RoundReport(
                       <td className="num">
                         <span className="stack" style={{ gap: 3, alignItems: "flex-end" }}>
                           {(usage === "oem" || usage === "sublicense") && <BasisSelect draft={draft} setDraft={setDraft} usage={usage} />}
+                          {!usage && isPubPrint(c) && <BasisSelect draft={draft} setDraft={setDraft} print={c} />}
                           {f.copies && <PrintRunFields draft={draft} setDraft={setDraft} ratePpm={c.ratePpm} currency={c.currency} />}
                           {f.unit && !f.copies && <input className="inline-input num" style={{ width: 110 }} value={draft.unit} placeholder={usage === "oem" ? "単価" : "基準価格"} aria-label="単価"
                                             onChange={(e) => setDraft({ ...draft, unit: e.target.value })} />}
@@ -528,7 +569,7 @@ export function RoundReport(
                       <td className="num">{l.event?.quantity !== null && l.event?.quantity !== undefined ? l.event.quantity.toLocaleString() : <span className="faint">—</span>}</td>
                       <td className="num">
                         {l.event
-                          ? <>{isPrintRun(c) && l.event.unitAmount && l.event.quantity ? (() => {
+                          ? <>{isPubPrint(c) && l.event.unitAmount && l.event.quantity && printReportForm(c.priceBasis, l.event) === "copies" ? (() => {
                                 const smp = l.event.sampleQuantity ?? 0;
                                 const { base } = printRunOf(l.event.quantity, smp, l.event.unitAmount);
                                 return <>
@@ -817,6 +858,7 @@ export function ReportAdd(
       ) : (
       <div className="row" style={{ gap: 8 }}>
         {(usage === "oem" || usage === "sublicense") && <BasisSelect draft={draft} setDraft={setDraft} usage={usage} />}
+        {!usage && !inHouse && isPubPrint(cond) && <BasisSelect draft={draft} setDraft={setDraft} print={cond} />}
         {usage && <StageFields draft={draft} setDraft={setDraft} />}
         {f.quantity && <input className="inline-input num" style={{ width: 90 }} placeholder={f.copies ? "部数" : "数量"} aria-label={f.copies ? "部数" : "数量"} value={draft.quantity} onChange={(e) => setDraft({ ...draft, quantity: e.target.value })} />}
         {f.copies && <PrintRunFields draft={draft} setDraft={setDraft} ratePpm={cond.ratePpm} currency={cond.currency} />}

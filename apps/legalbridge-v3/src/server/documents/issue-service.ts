@@ -32,6 +32,21 @@ import { materializeSecondaryUseRows, withSecondaryUseWorks } from "./secondary-
 import { applyRefNoMode, loadCounterpartyNos, refNoModeOf, type RefNoMode } from "./cite-no.js";
 import { ConditionWriteService } from "../conditions/write-service.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, type TaxRounding } from "../core/rounding.js";
+import { isPubTermsTemplate, prevTitlesOf, type TitleNumbering } from "./pub-terms.js";
+
+/**
+ * 出版の条件書の訂正版：訂正元の一覧の行（番号）を文脈に入れる（pub-terms.ts の numberTitles が番号を引き継ぐ）。
+ * 訂正元は焼き付いた titles（無ければ手入力の一覧の並び）。条件書でない・訂正版でないときは文脈のまま。
+ */
+export async function withPreviousTitles<T extends object>(db: Queryable, templateKey: string, supersedesId: number | null, context: T): Promise<T> {
+  if (!supersedesId || !isPubTermsTemplate(templateKey)) return context;
+  const r = (await db.query(
+    `SELECT rendered_values -> 'titles' AS titles, rendered_values -> 'pubNumbering' -> 'dropped' AS dropped,
+            manual_inputs -> 'pub_titles' AS rows FROM documents WHERE id = $1`, [supersedesId])).rows[0] as
+    { titles?: unknown; dropped?: unknown; rows?: unknown } | undefined;
+  const prev = r ? prevTitlesOf(r.titles, r.rows, r.dropped) : null;
+  return prev ? { ...context, previousTitles: prev } : context;
+}
 
 export interface DraftInput {
   templateKey: string;
@@ -78,6 +93,8 @@ export interface PreviewResult {
    * 直した行は manualInputs の同じ名前（items など）で返ってくる。
    */
   lines: Array<{ name: string; rows: Array<Record<string, unknown>> }>;
+  /** 出版の条件書：一覧の番号（訂正版は訂正元の番号を引き継ぐ）と欠番。画面の作品一覧が読む。 */
+  pubTitles?: TitleNumbering | null;
 }
 
 export interface IssuedDocument {
@@ -188,10 +205,15 @@ export class DocumentIssueService {
             WHERE target_type = 'document' AND target_id = $1 ORDER BY created_at DESC LIMIT 1`,
           [input.documentId])).rows[0] as any)?.request_id);
       }
-      const context = await withSecondaryUseWorks(this.database, template.templateKey, withInspectionLines(template.templateKey,
+      // 訂正版の下書き：訂正元は渡されたもの、無ければ下書きの supersedes_id。
+      const supersedesId = input.supersedesId ?? (input.documentId
+        ? int(((await this.database.query("SELECT supersedes_id FROM documents WHERE id = $1", [input.documentId])).rows[0] as any)?.supersedes_id)
+        : null);
+      const context = await withPreviousTitles(this.database, template.templateKey, supersedesId,
+        await withSecondaryUseWorks(this.database, template.templateKey, withInspectionLines(template.templateKey,
         // 発注台帳の「発注日」（manual._issuedOn）。プレビューの紙にも、その日付で出す。読めない・先の日付なら今日。
         await this.buildContext(this.database, input, await this.previewNumber(input, manual), previewIssuedOn(manual), ownerStaffId,
-                                chosenRefs(manual)), manual), manual);
+                                chosenRefs(manual)), manual), manual));
       // 明細・合計・消費税。本文はこれを差すだけなので、作らないと空欄で出る。
       // 先に一度束縛して、項目に入った値も計算ブロックに渡す（条件書は本文の
       // 見出しが項目の値そのものなので、手入力だけでは空欄になる）。
@@ -228,7 +250,8 @@ export class DocumentIssueService {
           ...templateWarnings(template.templateKey, context, manual)
         ],
         lines: Object.entries(seedLines(template.templateKey, context))
-          .map(([name, rows]) => ({ name, rows }))
+          .map(([name, rows]) => ({ name, rows })),
+        pubTitles: ((computed as { pubNumbering?: TitleNumbering }).pubNumbering) ?? null
       };
     } catch (error) { throw translate(error); }
   }
@@ -574,7 +597,7 @@ export class DocumentIssueService {
               nextNumber: async () => formatDocumentNumber("PUBT", year, await nextSequence(client, "PUBT", year))
             }, actor)
           : null;
-        const context = await withSecondaryUseWorks(client, template.templateKey, withInspectionLines(template.templateKey, await this.buildContext(client, {
+        const context = await withPreviousTitles(client, template.templateKey, int(row.supersedes_id), await withSecondaryUseWorks(client, template.templateKey, withInspectionLines(template.templateKey, await this.buildContext(client, {
           templateKey: template.templateKey,
           conditionIds,
           matterId: row.matter_id,
@@ -583,7 +606,7 @@ export class DocumentIssueService {
           eventIds,
           royalty: extra.royalty ?? null
         }, printedNo, issuedOn, int((settled.manual as Record<string, unknown>)?._ownerStaffId),
-           chosenRefs(settled.manual)), settled.manual as Record<string, unknown>), settled.manual as Record<string, unknown>);
+           chosenRefs(settled.manual)), settled.manual as Record<string, unknown>), settled.manual as Record<string, unknown>));
         const manual = settled.manual;
         // プレビューと同じ順で組む。先に一度束縛して、項目に入った値も
         // 計算ブロックへ渡す（条件書の見出しは項目の値そのもの）。

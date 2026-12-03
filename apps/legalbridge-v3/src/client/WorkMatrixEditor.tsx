@@ -2,7 +2,8 @@ import { Fragment, useEffect, useMemo, useState, type ReactElement } from "react
 import { api, ApiError, money } from "./api.js";
 import { useDebounced } from "./ListTools.js";
 import { SearchSelect, searchParties } from "./SearchSelect.js";
-import { CONDITION_USAGE_TYPES } from "../server/core/condition-usage.js";
+import { usePublishers } from "./PublisherSelect.js";
+import { CONDITION_USAGE_TYPES, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
 import type { MatrixApplyResult, MatrixCondition, MatrixSearchHit, MatrixWork } from "../server/works/matrix.js";
 import { roundToMillion, sharePpmFromEffective } from "../server/works/share-math.js";
 import { WorkDupMerge } from "./WorkDupMerge.js";
@@ -28,6 +29,12 @@ interface CondEdit {
   /** 定額・卸単価・MG・AG（最小通貨単位）。期間・独占性。IN・OUT とも同じ。 */
   flatAmount?: number; unitAmount?: number; mgAmount?: number | null; agAmount?: number | null;
   termStart?: string | null; termEnd?: string | null; exclusivity?: "exclusive" | "non_exclusive" | null;
+  /** 版元・再許諾先（対象の許諾先）。null は一律。名前は表に出すためだけ（送らない）。その場で直る。 */
+  targetPartyId?: number | null; targetPartyName?: string | null;
+  /** 自動更新・更新の単位（月。null は 1 年）。その場で直る。 */
+  autoRenew?: boolean; renewMonths?: number | null;
+  /** 版元からさらに再許諾している（241）と再許諾先（手入力）。出版（紙・電子）の作者の条件だけ。その場で直る。 */
+  publisherSublicense?: boolean; publisherSublicensee?: string | null;
 }
 type EconKey = "flatAmount" | "unitAmount" | "mgAmount" | "agAmount" | "termStart" | "termEnd" | "exclusivity";
 const ECON_KEYS: EconKey[] = ["flatAmount", "unitAmount", "mgAmount", "agAmount", "termStart", "termEnd", "exclusivity"];
@@ -85,7 +92,24 @@ export function addPayload(d: AddDraft) {
   };
 }
 type Cell = { kind: "work"; id: number; field: "copyrightNotice" | "thirdPartyRights" }
-  | { kind: "cond"; id: number; field: "name" | "ratePpm" | "shares" | "amount" | "mgag" | "term" | "excl" };
+  | { kind: "cond"; id: number; field: "name" | "ratePpm" | "shares" | "amount" | "mgag" | "term" | "excl" | "target" | "renew" | "via" };
+
+/** 出版（紙・電子）の作者の条件か（版元を選ぶ・独占性が必須・版元からの再許諾を持てる）。 */
+const isPubIn = (c: { direction: string; usageType?: string | null }) =>
+  c.direction === "in" && (c.usageType === "pub_print" || c.usageType === "pub_digital");
+/** 版元からの再許諾の欄の書き方。 */
+export const viaText = (on: boolean, to: string | null | undefined): string =>
+  on ? `版元から再許諾：${(to ?? "").trim() || "あり"}` : "版元から再許諾：なし";
+
+/** 更新の単位の呼び名（12 → 1年、18 → 1年6か月、6 → 6か月）。空は 1 年。 */
+export const renewUnitText = (months: number | null | undefined): string => {
+  const m = months && months > 0 ? months : 12;
+  const y = Math.floor(m / 12), r = m % 12;
+  return `${y ? `${y}年` : ""}${r ? `${r}か月` : ""}`;
+};
+/** 自動更新の欄の書き方。 */
+export const renewText = (on: boolean, months: number | null | undefined): string =>
+  on ? `自動更新：する（${renewUnitText(months)}ごと）` : "自動更新：しない";
 
 const USAGE_LABEL = Object.fromEntries(CONDITION_USAGE_TYPES.map((u) => [u.value, u.label])) as Record<string, string>;
 const BASIS_LABEL: Record<string, string> = { list: "定価・本体価格", supply: "卸価格", receipts: "受領額" };
@@ -174,6 +198,13 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
         const v = e[k];
         if (v !== undefined && v !== (base[k] ?? null)) (out as Record<string, unknown>)[k] = v;
       }
+      if (e.targetPartyId !== undefined && e.targetPartyId !== (base.targetPartyId ?? null)) {
+        out.targetPartyId = e.targetPartyId; out.targetPartyName = e.targetPartyName ?? null;
+      }
+      if (e.autoRenew !== undefined && e.autoRenew !== base.autoRenew) out.autoRenew = e.autoRenew;
+      if (e.renewMonths !== undefined && e.renewMonths !== (base.renewMonths ?? null)) out.renewMonths = e.renewMonths;
+      if (e.publisherSublicense !== undefined && e.publisherSublicense !== Boolean(base.publisherSublicense)) out.publisherSublicense = e.publisherSublicense;
+      if (e.publisherSublicensee !== undefined && (e.publisherSublicensee ?? null) !== (base.publisherSublicensee ?? null)) out.publisherSublicensee = e.publisherSublicensee;
       if (Object.keys(out).length) c.push({ id, edit: out });
     }
     const w: Array<{ id: number; edit: WorkEdit }> = [];
@@ -192,9 +223,12 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
     rate: changes.conditions.filter((x) => x.edit.ratePpm !== undefined).length,
     shares: changes.conditions.filter((x) => x.edit.shares !== undefined || x.edit.distribution !== undefined).length,
     other: changes.conditions.filter((x) => ECON_KEYS.some((k) => x.edit[k] !== undefined)).length,
+    // 版元・自動更新（金額に関わらないので、改訂・訂正の別を問わずその場で直る）。
+    meta: changes.conditions.filter((x) => x.edit.targetPartyId !== undefined || x.edit.autoRenew !== undefined || x.edit.renewMonths !== undefined
+      || x.edit.publisherSublicense !== undefined || x.edit.publisherSublicensee !== undefined).length,
     credit: changes.works.length
   };
-  const total = counts.name + counts.rate + counts.shares + counts.other + counts.credit + adds.length + removes.size;
+  const total = counts.name + counts.rate + counts.shares + counts.other + counts.meta + counts.credit + adds.length + removes.size;
   const newAdd = (workId: number): AddDraft => ({
     key: `n${Date.now()}${Math.random().toString(36).slice(2, 6)}`, workId, direction: "in", kind: "pub_print",
     counterpartyId: null, counterpartyName: null, targetPartyId: null, targetPartyName: null,
@@ -257,10 +291,23 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
       setError(`「${title}」に足す条件の${!lacking.counterpartyId ? "相手先" : lacking.targetPartyId === -1 ? "対象の許諾先" : "料率・金額"}を入れてください`);
       return;
     }
+    // 出版（紙・電子）の作者の条件は独占・非独占が要る（条件書の一覧に「—」で出てしまう）。サーバも止める。
+    const noExcl = [
+      ...changes.conditions.map((x) => ({ base: condById.get(x.id), edit: x.edit }))
+        .filter(({ base, edit }) => base && isPubIn(base) && !(edit.exclusivity !== undefined ? edit.exclusivity : base.exclusivity))
+        .map(({ base }) => `${workById.get(base!.workId)?.title ?? "作品"}｜${base!.conditionNo ?? base!.name}`),
+      ...adds.filter((a) => a.direction === "in" && (a.kind === "pub_print" || a.kind === "pub_digital") && !a.exclusivity)
+        .map((a) => `${workById.get(a.workId)?.title ?? "作品"}（足す条件）`)
+    ];
+    if (noExcl.length) {
+      window.alert(`出版の条件は独占・非独占を選んでください（条件書の一覧に「—」で出てしまいます）。\n\n${noExcl.slice(0, 10).join("\n")}${noExcl.length > 10 ? `\nほか ${noExcl.length - 10} 本` : ""}`);
+      setError(`独占・非独占が空の出版の条件があります（${noExcl.length} 本）。表の「独占」の欄で選んでください`);
+      return;
+    }
     setBusy(true); setError(null); setNotice(null);
     const body = {
       conditions: changes.conditions.map((x) => ({
-        id: x.id, ...x.edit,
+        id: x.id, ...x.edit, targetPartyName: undefined,
         ...(x.edit.shares ? { shares: x.edit.shares.map((s) => ({ partyId: s.partyId, sharePpm: s.sharePpm, note: s.note })) } : {})
       })),
       works: changes.works.map((x) => ({ id: x.id, ...x.edit })),
@@ -420,7 +467,35 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                               })}</td>
                               <td><span className={`tag ${c.direction === "in" ? "in" : "out"}`}>{c.direction === "in" ? "IN" : "OUT"}</span> {usageText(c, w.editions)}
                                 {c.counterpartyName && <div className="faint">{c.counterpartyName}</div>}
-                                {c.targetPartyName && <div className="faint" title="対象の許諾先（再許諾先・版元）。この相手の分だけに効く">→ {c.targetPartyName} 向け</div>}
+                                {c.direction === "in" && takesTargetParty(c.usageType) ? (() => {
+                                  const label = targetPartyLabel(c.usageType).replace("（対象の許諾先）", "");
+                                  const nowId = e.targetPartyId !== undefined ? e.targetPartyId : (c.targetPartyId ?? null);
+                                  const nowName = e.targetPartyId !== undefined ? (e.targetPartyName ?? null) : (c.targetPartyName ?? null);
+                                  const text = (name: string | null) => `${label}：${name ?? "一律"}`;
+                                  return <div>{shown({
+                                    open: isOpen({ kind: "cond", id: c.id, field: "target" }),
+                                    changed: e.targetPartyId !== undefined && e.targetPartyId !== (c.targetPartyId ?? null),
+                                    old: text(c.targetPartyName ?? null), now: text(nowName),
+                                    onOpen: () => setCell({ kind: "cond", id: c.id, field: "target" }),
+                                    onUndo: () => { undoCond(c.id, "targetPartyId"); undoCond(c.id, "targetPartyName"); },
+                                    editor: () => <TargetEditor cond={c} work={w} conds={conds} label={label} initialId={nowId} initialName={nowName}
+                                      onDone={(v, ids) => { if (v) for (const id of ids) setCond(id, { targetPartyId: v.id, targetPartyName: v.name }); setCell(null); }} />
+                                  })}</div>;
+                                })() : c.targetPartyName && <div className="faint" title="対象の許諾先（再許諾先・版元）。この相手の分だけに効く">→ {c.targetPartyName} 向け</div>}
+                                {isPubIn(c) && (() => {
+                                  const nowOn = e.publisherSublicense !== undefined ? e.publisherSublicense : Boolean(c.publisherSublicense);
+                                  const nowTo = e.publisherSublicensee !== undefined ? e.publisherSublicensee : (c.publisherSublicensee ?? null);
+                                  return <div>{shown({
+                                    open: isOpen({ kind: "cond", id: c.id, field: "via" }),
+                                    changed: (e.publisherSublicense !== undefined && e.publisherSublicense !== Boolean(c.publisherSublicense))
+                                      || (e.publisherSublicensee !== undefined && (e.publisherSublicensee ?? null) !== (c.publisherSublicensee ?? null)),
+                                    old: viaText(Boolean(c.publisherSublicense), c.publisherSublicensee), now: viaText(nowOn, nowTo),
+                                    onOpen: () => setCell({ kind: "cond", id: c.id, field: "via" }),
+                                    onUndo: () => { undoCond(c.id, "publisherSublicense"); undoCond(c.id, "publisherSublicensee"); },
+                                    editor: () => <ViaEditor cond={c} conds={conds} initialOn={nowOn} initialTo={nowTo}
+                                      onDone={(v, ids) => { if (v) for (const id of ids) setCond(id, v); setCell(null); }} />
+                                  })}</div>;
+                                })()}
                                 {c.direction === "in" && (() => {
                                   const from = inSources(c.usageType, w.editions, w.conditions, c.targetPartyName);
                                   return from.length ? <div className="faint mx-from">← {from.join("・")} から入る分</div> : null;
@@ -464,7 +539,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                                 open: isOpen({ kind: "cond", id: c.id, field: "term" }), mono: true,
                                 changed: (e.termStart !== undefined && e.termStart !== c.termStart) || (e.termEnd !== undefined && e.termEnd !== c.termEnd),
                                 old: `${c.termStart ?? "—"}〜${c.termEnd ?? "—"}`,
-                                now: `${(e.termStart !== undefined ? e.termStart : c.termStart) ?? "—"}〜${(e.termEnd !== undefined ? e.termEnd : c.termEnd) ?? "—"}${c.autoRenew ? "（自動更新）" : ""}`,
+                                now: `${(e.termStart !== undefined ? e.termStart : c.termStart) ?? "—"}〜${(e.termEnd !== undefined ? e.termEnd : c.termEnd) ?? "—"}`,
                                 onOpen: () => setCell({ kind: "cond", id: c.id, field: "term" }),
                                 onUndo: () => { undoCond(c.id, "termStart"); undoCond(c.id, "termEnd"); },
                                 editor: () => <FieldsEditor cond={c} conds={conds} title="期間"
@@ -472,7 +547,22 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                                            { key: "termEnd", label: "終了", type: "date", nullable: true,
                                              disabled: c.autoRenew ? "自動更新の条件は終了日を表では直せません（更新回数が 0 回に戻るため）。延ばすのは「契約期間を更新」で" : undefined }]} edit={e}
                                   onDone={(v, ids) => { if (v) for (const id of ids) setCond(id, v); setCell(null); }} />
-                              })}</td>
+                              })}
+                                <div>{shown({
+                                  open: isOpen({ kind: "cond", id: c.id, field: "renew" }),
+                                  changed: (e.autoRenew !== undefined && e.autoRenew !== c.autoRenew)
+                                    || (e.renewMonths !== undefined && e.renewMonths !== (c.renewMonths ?? null)),
+                                  old: renewText(c.autoRenew, c.renewMonths),
+                                  now: renewText(e.autoRenew !== undefined ? e.autoRenew : c.autoRenew, e.renewMonths !== undefined ? e.renewMonths : c.renewMonths),
+                                  onOpen: () => setCell({ kind: "cond", id: c.id, field: "renew" }),
+                                  onUndo: () => { undoCond(c.id, "autoRenew"); undoCond(c.id, "renewMonths"); },
+                                  editor: () => <RenewEditor cond={c} conds={conds}
+                                    hasEnd={Boolean(e.termEnd !== undefined ? e.termEnd : c.termEnd)}
+                                    initialOn={e.autoRenew !== undefined ? e.autoRenew : c.autoRenew}
+                                    initialMonths={e.renewMonths !== undefined ? e.renewMonths : (c.renewMonths ?? null)}
+                                    endOf={(id) => { const x = condEdits.get(id)?.termEnd; const b = condById.get(id); return Boolean(x !== undefined ? x : b?.termEnd); }}
+                                    onDone={(v, ids) => { if (v) for (const id of ids) setCond(id, v); setCell(null); }} />
+                                })}</div></td>
                               <td>{shown({
                                 open: isOpen({ kind: "cond", id: c.id, field: "excl" }),
                                 changed: e.exclusivity !== undefined && e.exclusivity !== c.exclusivity,
@@ -577,7 +667,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
       {works.length > 0 && (
         <div className="mx-bar">
           <b>変更 {total} か所</b>
-          <span className="faint">（料率 {counts.rate}・単価／定額／MG・AG／期間／独占 {counts.other}・取り分と分配 {counts.shares}・取引モデル名 {counts.name}・クレジット {counts.credit}・追加 {adds.length}・削除 {removes.size}）</span>
+          <span className="faint">（料率 {counts.rate}・単価／定額／MG・AG／期間／独占 {counts.other}・取り分と分配 {counts.shares}・版元／自動更新 {counts.meta}・取引モデル名 {counts.name}・クレジット {counts.credit}・追加 {adds.length}・削除 {removes.size}）</span>
           {touchesEconomics && (
             <label className="row" style={{ gap: 6 }}>条件の値の当て方
               <select value={mode} onChange={(e) => { setMode(e.target.value as "revise" | "correct"); setPreview(null); }} aria-label="当て方">
@@ -780,10 +870,12 @@ function AddRow({ draft: d, work, onChange, onCancel }: {
   draft: AddDraft; work: MatrixWork; onChange: (patch: Partial<AddDraft>) => void; onCancel: () => void;
 }) {
   const pub = d.kind.startsWith("pub_") || d.kind.startsWith("out_pub_");
-  // 対象の許諾先の候補：この作品の刊行物の版元と、許諾先との条件（OUT）の相手先。
+  const publishers = usePublishers();
+  // 対象の許諾先の候補：この作品の刊行物の版元と、許諾先との条件（OUT）の相手先。出版（紙・電子）は版元の候補も。
   const known = new Map<number, string>();
   for (const e of work.editions ?? []) if (e.publisherPartyId && e.publisherName) known.set(e.publisherPartyId, e.publisherName);
   for (const c of work.conditions) if (c.direction === "out" && c.counterpartyId && c.counterpartyName) known.set(c.counterpartyId, c.counterpartyName);
+  if (d.direction === "in" && (d.kind === "pub_print" || d.kind === "pub_digital")) for (const p of publishers) if (!known.has(p.id)) known.set(p.id, p.name);
   const knownList = [...known.entries()];
   return (
     <tr className="mx-new">
@@ -941,6 +1033,154 @@ function PubFlow({ work, onOpenCondition }: { work: MatrixWork; onOpenCondition?
  * 条件の値（卸単価・定額・MG・AG・期間・独占性）の入力欄。表示中の同じ取引モデル（同じ向き）の行にもまとめて入れられる。
  * money は画面の数（円はそのまま、ドルなどは小数 2 桁）で受け、最小通貨単位にして返す。
  */
+/** 入れる範囲（この条件だけ／表示中の同じ取引モデル／表示中の同じ向きの条件すべて）。 */
+type Spread = "one" | "same" | "all";
+function spreadIds(cond: MatrixCondition, conds: MatrixCondition[], spread: Spread, ok: (c: MatrixCondition) => boolean = () => true): number[] {
+  const others = conds.filter((c) => c.id !== cond.id && c.direction === cond.direction && ok(c)
+    && (spread === "all" || (spread === "same" && c.usageType === cond.usageType)));
+  return [cond.id, ...(spread === "one" ? [] : others.map((c) => c.id))];
+}
+function SpreadSelect({ cond, conds, spread, setSpread, ok }: {
+  cond: MatrixCondition; conds: MatrixCondition[]; spread: Spread; setSpread: (s: Spread) => void; ok?: (c: MatrixCondition) => boolean;
+}) {
+  const same = spreadIds(cond, conds, "same", ok).length - 1;
+  const all = spreadIds(cond, conds, "all", ok).length - 1;
+  if (!same && !all) return null;
+  const dirLabel = cond.direction === "in" ? "IN" : "OUT";
+  return (
+    <label className="row" style={{ gap: 6 }}><span style={{ minWidth: 120 }}>入れる範囲</span>
+      <select value={spread} onChange={(e) => setSpread(e.target.value as Spread)} aria-label="入れる範囲">
+        <option value="one">この条件だけ</option>
+        {same > 0 && <option value="same">表示中の同じ取引モデル（{dirLabel}・{USAGE_LABEL[cond.usageType ?? ""] ?? "—"}）{same} 本にも</option>}
+        {all > same && <option value="all">表示中の {dirLabel} の条件すべて {all} 本にも</option>}
+      </select></label>
+  );
+}
+
+/**
+ * 版元・再許諾先（対象の許諾先）を選ぶ。候補はその作品の刊行物の版元と、許諾先との条件の相手先。ほかの取引先も探せる。
+ * 金額に関わらないので、改訂・訂正を問わずその場で直る（規則どおりの条件名なら「（版元）」も付け替わる）。
+ */
+function TargetEditor({ cond, work, conds, label, initialId, initialName, onDone }: {
+  cond: MatrixCondition; work: MatrixWork; conds: MatrixCondition[]; label: string;
+  initialId: number | null; initialName: string | null;
+  onDone: (value: { id: number | null; name: string | null } | null, ids: number[]) => void;
+}) {
+  const publishers = usePublishers();
+  const known = new Map<number, string>();
+  for (const e of work.editions ?? []) if (e.publisherPartyId && e.publisherName) known.set(e.publisherPartyId, e.publisherName);
+  for (const c of work.conditions) if (c.direction === "out" && c.counterpartyId && c.counterpartyName) known.set(c.counterpartyId, c.counterpartyName);
+  // 出版（紙・電子）は版元の候補（出版の条件で版元に選ばれている取引先・刊行物の版元）も並べる。
+  if (isPubIn(cond)) for (const p of publishers) if (!known.has(p.id)) known.set(p.id, p.name);
+  if (cond.counterpartyId) known.delete(cond.counterpartyId);
+  const [pick, setPick] = useState<{ id: number | null; name: string | null }>({ id: initialId, name: initialName });
+  const [other, setOther] = useState(initialId !== null && !known.has(initialId));
+  const [spread, setSpread] = useState<Spread>("one");
+  // 同じ相手を入れられるのは、対象の許諾先を持てる IN の条件だけ。
+  const ok = (c: MatrixCondition) => c.direction === "in" && takesTargetParty(c.usageType);
+  const bad = other && pick.id === null ? "取引先を選んでください" : "";
+  const done = () => onDone(pick, spreadIds(cond, conds, spread, ok));
+  return (
+    <span className="mx-edit mx-pop">
+      <b>{label}</b>
+      <label className="row" style={{ gap: 6 }}><span style={{ minWidth: 120 }}>{label}</span>
+        <select value={other ? "other" : pick.id === null ? "" : String(pick.id)} aria-label={label}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v === "other") { setOther(true); setPick({ id: null, name: null }); }
+                  else { setOther(false); setPick(v ? { id: Number(v), name: known.get(Number(v)) ?? null } : { id: null, name: null }); }
+                }}>
+          <option value="">一律（相手を決めない）</option>
+          {[...known.entries()].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          <option value="other">ほかの取引先を探す…</option>
+        </select></label>
+      {other && (
+        <SearchSelect value={pick.id ? String(pick.id) : ""} valueLabel={pick.name} search={searchParties} placeholder="取引先を探す"
+                      onChange={(v, o) => setPick({ id: v ? Number(v) : null, name: o?.label ?? null })} />
+      )}
+      <SpreadSelect cond={cond} conds={conds} spread={spread} setSpread={setSpread} ok={ok} />
+      <span className="faint" style={{ maxWidth: 360 }}>その相手から入る分だけに効く条件になります。計算書・条件書に「（◯◯ 版）」と出ます。版を立てずにその場で直ります</span>
+      {bad && <span style={{ color: "var(--out)" }}>{bad}</span>}
+      <span><button className="btn btn-sm primary" disabled={Boolean(bad)} onClick={done}>入れる</button>
+        <button className="btn btn-sm" onClick={() => onDone(null, [])}>やめる</button></span>
+    </span>
+  );
+}
+
+/**
+ * 版元からさらに再許諾している（241）。チェックして再許諾先を手入力する。条件書の作品の行の備考に「版元から再許諾：◯◯」と出る。
+ * 金額に関わらないので、改訂・訂正を問わずその場で直る。出版（紙・電子）の作者の条件だけ。
+ */
+function ViaEditor({ cond, conds, initialOn, initialTo, onDone }: {
+  cond: MatrixCondition; conds: MatrixCondition[]; initialOn: boolean; initialTo: string | null;
+  onDone: (values: { publisherSublicense: boolean; publisherSublicensee: string | null } | null, ids: number[]) => void;
+}) {
+  const [on, setOn] = useState(initialOn);
+  const [to, setTo] = useState(initialTo ?? "");
+  const [spread, setSpread] = useState<Spread>("one");
+  const ok = (c: MatrixCondition) => isPubIn(c);
+  return (
+    <span className="mx-edit mx-pop">
+      <b>版元からの再許諾</b>
+      <label className="row" style={{ gap: 6 }}>
+        <input type="checkbox" checked={on} aria-label="版元からさらに再許諾している" onChange={(e) => setOn(e.target.checked)} />
+        版元からさらに再許諾している</label>
+      {on && (
+        <label className="row" style={{ gap: 6 }}><span style={{ minWidth: 120 }}>再許諾先</span>
+          <input type="text" value={to} style={{ width: 240 }} placeholder="○○出版、△△電子書店" aria-label="版元からの再許諾先"
+                 onChange={(e) => setTo(e.target.value)} /></label>
+      )}
+      <SpreadSelect cond={cond} conds={conds} spread={spread} setSpread={setSpread} ok={ok} />
+      <span className="faint" style={{ maxWidth: 360 }}>お金は版元から受け取ります。条件書の作品の行の備考に「版元から再許諾：◯◯」と出ます。翻訳版・グッズ等は別の条件明細（再許諾）で持ちます。版を立てずにその場で直ります</span>
+      <span><button className="btn btn-sm primary"
+                    onClick={() => onDone({ publisherSublicense: on, publisherSublicensee: on ? (to.trim() || null) : null }, spreadIds(cond, conds, spread, ok))}>入れる</button>
+        <button className="btn btn-sm" onClick={() => onDone(null, [])}>やめる</button></span>
+    </span>
+  );
+}
+
+/**
+ * 自動更新と更新の単位。終了日が来るたびに、単位の分だけ更新したことにする（終了日は当初の満了日のまま）。
+ * 金額に関わらないので、支払があってもその場で直る。終了日の無い条件には入れない。
+ */
+function RenewEditor({ cond, conds, hasEnd, initialOn, initialMonths, endOf, onDone }: {
+  cond: MatrixCondition; conds: MatrixCondition[]; hasEnd: boolean; initialOn: boolean; initialMonths: number | null;
+  /** その条件に終了日があるか（表で直した値を含む）。 */
+  endOf: (id: number) => boolean;
+  onDone: (values: { autoRenew: boolean; renewMonths: number | null } | null, ids: number[]) => void;
+}) {
+  const [on, setOn] = useState(initialOn);
+  const [months, setMonths] = useState(initialMonths === null ? "" : String(initialMonths));
+  const [spread, setSpread] = useState<Spread>("one");
+  const m = months.trim() === "" ? null : Number(months);
+  const ids = spreadIds(cond, conds, spread);
+  const noEnd = on ? ids.filter((id) => !endOf(id)) : [];
+  const bad = m !== null && !(Number.isInteger(m) && m >= 1 && m <= 120) ? "更新の単位は 1〜120（か月）で"
+    : on && !hasEnd ? "終了日の無い条件は自動更新にできません。先に期間の終了日を入れてください" : "";
+  const targets = ids.filter((id) => !noEnd.includes(id));
+  return (
+    <span className="mx-edit mx-pop">
+      <b>自動更新</b>
+      <label className="row" style={{ gap: 6 }}><span style={{ minWidth: 120 }}>自動更新</span>
+        <select value={on ? "1" : ""} onChange={(e) => setOn(e.target.value === "1")} aria-label="自動更新">
+          <option value="">しない</option><option value="1">する</option>
+        </select></label>
+      {on && (
+        <label className="row" style={{ gap: 6 }}><span style={{ minWidth: 120 }}>更新の単位（か月）</span>
+          <input type="text" inputMode="numeric" value={months} style={{ width: 80 }} placeholder="12" aria-label="更新の単位（か月）"
+                 onChange={(e) => setMonths(e.target.value)} />
+          <span className="faint">{m !== null && !bad ? `＝${renewUnitText(m)}ごと` : "空なら 1 年ごと"}</span></label>
+      )}
+      <SpreadSelect cond={cond} conds={conds} spread={spread} setSpread={setSpread} />
+      {noEnd.length > 0 && !bad && <span className="faint">終了日の無い条件 {noEnd.length} 本には入れません（先に期間の終了日を入れてください）</span>}
+      <span className="faint" style={{ maxWidth: 360 }}>終了日（当初の満了日）は変えません。条件書には「更新 n 回」と出ます。版を立てずにその場で直ります</span>
+      {bad && <span style={{ color: "var(--out)" }}>{bad}</span>}
+      <span><button className="btn btn-sm primary" disabled={Boolean(bad)} onClick={() => onDone({ autoRenew: on, renewMonths: on ? m : initialMonths }, targets)}>入れる</button>
+        <button className="btn btn-sm" onClick={() => onDone(null, [])}>やめる</button></span>
+    </span>
+  );
+}
+
 function FieldsEditor({ cond, conds, title, fields, edit, onDone }: {
   cond: MatrixCondition; conds: MatrixCondition[]; title: string;
   fields: Array<{ key: EconKey; label: string; type: "money" | "date" | "excl"; nullable?: boolean; disabled?: string }>;

@@ -9,6 +9,7 @@ import { DealsWorkspace, type DealHandoff } from "./DealsWorkspace.js";
 import { OutReports } from "./OutReports.js";
 import { ConditionRevisions } from "./ConditionRevisions.js";
 import { ConditionEdit } from "./ConditionEdit.js";
+import { takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
 import { ConditionMatters, ConditionScopes } from "./ConditionLinks.js";
 import { ConditionShares } from "./ConditionShares.js";
 import { Relations, type EntityKind } from "./Relations.js";
@@ -96,6 +97,8 @@ export function ConditionsWorkspace(
   const [creating, setCreating] = useState<"entry" | false>(false);
   const [keyword, setKeyword] = useState("");
   const [editing, setEditing] = useState(false);
+  /** 編集を開いたときに出しておく節（詳細の「版元を選ぶ」から開くときは「許諾の内容」）。 */
+  const [editSection, setEditSection] = useState<string | null>(null);
   /** イン条件（再許諾・他社販売）から許諾先（OUT）を作る欄。 */
   const [addingOut, setAddingOut] = useState(false);
   const [outAdded, setOutAdded] = useState<string | null>(null);
@@ -405,11 +408,11 @@ export function ConditionsWorkspace(
           {detail && (
             <>
               {editing && (
-                <ConditionEdit detail={detail}
-                  onOpenCondition={(id) => { setEditing(false); setResult(null); setSelected(id); }}
-                  onCancel={() => setEditing(false)}
+                <ConditionEdit detail={detail} openSection={editSection}
+                  onOpenCondition={(id) => { setEditing(false); setEditSection(null); setResult(null); setSelected(id); }}
+                  onCancel={() => { setEditing(false); setEditSection(null); }}
                   onDone={async (r) => {
-                    setEditing(false);
+                    setEditing(false); setEditSection(null);
                     setResult(r);
                     // 改訂されたら新版へ移る。旧版を見続けても直せない。
                     const next = r.revisedTo ?? detail.id;
@@ -454,6 +457,12 @@ export function ConditionsWorkspace(
                     detail.targetParty
                       ? <span className="tag pin" title="この許諾先の報告だけがこの料率で計算される">許諾先専用：{detail.targetParty.name}</span>
                       : <span className="tag" title="この作品の許諾先すべてに効く">一律（全許諾先）</span>
+                  )}
+                  {/* 出版（紙・電子）は版元、出版の再許諾は再許諾先。入っているときだけ見出しに出す（空は下の欄に「一律」）。 */}
+                  {detail.direction === "in" && detail.kind === "license" && detail.targetParty
+                    && detail.usageType !== "sublicense" && detail.usageType !== "oem" && takesTargetParty(detail.usageType) && (
+                    <span className="tag pin" title="この相手から入る分だけがこの料率で計算される">
+                      {detail.usageType === "pub_print" || detail.usageType === "pub_digital" ? "版元" : "再許諾先"}：{detail.targetParty.name}</span>
                   )}
                   <StatusTag kind="condition" value={detail.status} />
                   <SettlementTag settlement={detail.settlement} />
@@ -506,6 +515,44 @@ export function ConditionsWorkspace(
                   <dl className="dl">
                     <dt>相手先</dt><dd>{detail.counterparty?.name ?? "未設定"}</dd>
                     <dt>作品</dt><dd>{detail.work?.title ?? "—"}{detail.workPartName ? `／${detail.workPartName}` : ""}</dd>
+                    {/* 版元・再許諾先（対象の許諾先）。編集の「許諾の内容」にあって見つけにくいので、ここに出して直接開けるようにする。 */}
+                    {detail.direction === "in" && detail.kind === "license" && takesTargetParty(detail.usageType) && (() => {
+                      const pub = detail.usageType === "pub_print" || detail.usageType === "pub_digital";
+                      const label = targetPartyLabel(detail.usageType).replace("（対象の許諾先）", "");
+                      const canEdit = !editing && detail.status !== "void" && detail.status !== "superseded";
+                      return (<>
+                        <dt>{label}</dt>
+                        <dd>
+                          {detail.targetParty
+                            ? <b>{detail.targetParty.name}</b>
+                            : <span className="faint">一律（{pub ? "どの版元の分にも効く" : "相手を決めていない"}）</span>}
+                          {canEdit && (
+                            <button className="btn btn-sm" style={{ marginLeft: 8 }}
+                                    onClick={() => { setEditSection("⑥"); setEditing(true); }}>
+                              {detail.targetParty ? "変える" : `${label}を選ぶ`}
+                            </button>
+                          )}
+                          {pub && !detail.targetParty && (
+                            <div className="faint">版元（KADOKAWA・新紀元社など）ごとに料率が違うときだけ選びます。選ぶと、計算書の作品欄に「（版元 版）」と出ます</div>
+                          )}
+                        </dd>
+                        {pub && (<>
+                          <dt>版元からの再許諾</dt>
+                          <dd>{detail.publisherSublicense
+                            ? <b>{detail.publisherSublicensee?.trim() || "あり（再許諾先は未記入）"}</b>
+                            : <span className="faint">なし</span>}
+                            {canEdit && (
+                              <button className="btn btn-sm" style={{ marginLeft: 8 }}
+                                      onClick={() => { setEditSection("⑥"); setEditing(true); }}>直す</button>
+                            )}
+                          </dd>
+                          {!detail.exclusivity && (<>
+                            <dt>独占性</dt>
+                            <dd><span style={{ color: "var(--out)" }}>未設定（出版は独占・非独占が必須。直すときに選んでください）</span></dd>
+                          </>)}
+                        </>)}
+                      </>);
+                    })()}
                     <dt>期間</dt><dd className="code">{detail.termStart ?? "—"} → {detail.termHistory?.currentEnd ?? detail.termEnd ?? "期限なし"}
                       {detail.termHistory && detail.termHistory.currentEnd !== detail.termEnd && (
                         <span className="faint" style={{ marginLeft: 6 }}>（当初 {detail.termEnd ?? "期限なし"}）</span>

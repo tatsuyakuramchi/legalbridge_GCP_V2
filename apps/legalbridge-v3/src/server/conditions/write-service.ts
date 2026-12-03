@@ -21,6 +21,18 @@ import { IN_LIEU_REWARD_LABEL, firstEditionBasisText, firstEditionFee, withinSix
 import { partRoleOf, type PartRole } from "../core/part-role.js";
 import { DIGITAL_CYCLE_DEFAULTS, digitalPaymentTerms, readDigitalCycle, settlementCycleOf, type DigitalCycle, type PayDay } from "./pub-digital-cycle.js";
 
+/**
+ * 出版（紙・電子）の作者の条件（取得・利用許諾）は独占区分が要る（純粋関数）。条件書の一覧の紙・電子の欄に「—」で出てしまうため、
+ * 画面からの登録・編集・まとめて直すで、空のままでは保存しない（CSV の取込・台帳の内部の書き換えは止めない）。
+ * 翻訳版・グッズ等の再許諾（出版の再許諾）は別の条件明細で、一覧の欄には出ないので要らない。問題が無ければ null。
+ */
+export function pubExclusivityProblem(c: { direction?: unknown; kind?: unknown; usageType?: unknown; exclusivity?: unknown }): string | null {
+  const pub = ["pub_print", "pub_digital"].includes(String(c.usageType ?? ""));
+  if (!pub || c.direction !== "in" || c.kind !== "license") return null;
+  return c.exclusivity === "exclusive" || c.exclusivity === "non_exclusive" ? null
+    : "出版の条件は独占・非独占を選んでください（条件書の一覧に「—」で出てしまいます）";
+}
+
 /** 出版の条件（作品1点＝紙・電子）。createPublishingSet の入力。 */
 export interface PublishingTerms {
   /** 料率（%）。11 は 11%。 */
@@ -44,6 +56,14 @@ export interface PublishingTerms {
    * 条件書V5 の第4条の電子の式と、一覧の電子の欄がここから決まる。
    */
   priceBasis?: "list" | "receipts" | null;
+  /**
+   * 版元（対象の許諾先）。国内の版元ごとに作者の料率が違うとき、その版元の分だけに効く条件にする。
+   * 空なら一律（どの版元の分にも効く）。名前が条件名に入る（作品名｜紙出版（版元））。
+   */
+  targetPartyId?: number | null;
+  /** 版元からの再許諾の印と再許諾先（241）。 */
+  publisherSublicense?: boolean | null;
+  publisherSublicensee?: string | null;
 }
 /**
  * 翻訳版の再許諾（A-033）。乙が第三者に出させ、受領額から甲へ払う。
@@ -53,6 +73,8 @@ export interface PublishingTranslationTerms extends PublishingTerms {
   /** 再許諾ごとの別途合意。covered=不要（本条件書で許諾済み）/ required=要。 */
   consent?: "covered" | "required" | null;
   sublicensee?: string | null;
+  /** 再許諾先（取引先）。選べば対象の許諾先になり、名前が条件名に入る。 */
+  targetPartyId?: number | null;
   purpose?: string | null;
   /** 再許諾の種類（翻訳版／その他）。 */
   kind?: "translation" | "other" | null;
@@ -107,6 +129,9 @@ export interface LicenseSetRow {
   sublicensee?: string | null;
   /** 対象の許諾先（A-063）。この許諾先だけに効く料率のとき。空なら一律。 */
   targetPartyId?: number | null;
+  /** 版元からの再許諾の印と再許諾先（241）。出版（紙・電子）の行だけ。 */
+  publisherSublicense?: boolean | null;
+  publisherSublicensee?: string | null;
   /** 再許諾の目的。条件名に入る。 */
   purpose?: string | null;
   /** 再許諾の別途合意（A-033）。翻訳版の条文と一覧の印が出し分かれる。 */
@@ -529,6 +554,10 @@ export interface ConditionInput {
   purpose?: string | null;
   /** 対象の許諾先（A-063）。この許諾先だけに効く料率のとき。空なら一律。 */
   targetPartyId?: number | null;
+  /** 版元（対象の許諾先）がさらに第三者へ再許諾している（241）。出版（紙・電子）の作者の条件だけ。 */
+  publisherSublicense?: boolean | null;
+  /** 版元からの再許諾先（手入力。241）。 */
+  publisherSublicensee?: string | null;
 }
 
 export interface EconomicsPatch {
@@ -562,6 +591,9 @@ export interface EconomicsPatch {
   sublicenseConsent?: "covered" | "required" | null;
   /** 再許諾の種類（翻訳版／その他）。 */
   sublicenseKind?: "translation" | "other" | null;
+  /** 版元からの再許諾の印と再許諾先（241）。 */
+  publisherSublicense?: boolean | null;
+  publisherSublicensee?: string | null;
   /** 許諾料の扱い（A-048）。 */
   licenseFeeBasis?: LicenseFeeBasis | null;
   /** 自動更新（A-039）。期間そのものは termStart / termEnd。 */
@@ -619,6 +651,7 @@ export const ECONOMICS_COLUMNS: Record<keyof EconomicsPatch, string> = {
   priceBasis: "price_basis",
   usageType: "usage_type",
   targetPartyId: "target_party_id",
+  publisherSublicense: "publisher_sublicense", publisherSublicensee: "publisher_sublicensee",
   settlementMode: "settlement_mode", settlementCount: "settlement_count",
   settlementCycle: "settlement_cycle", settlementGraceDays: "settlement_grace_days",
   timeSettlement: "time_settlement", hoursIncluded: "hours_included",
@@ -645,8 +678,8 @@ export const COPY_COLUMNS = [
   "usage_type",
   // 計算書の出し方（A-059）。改訂しても時限式・イベント式は変わらない。
   "statement_timing",
-  // 対象の許諾先（A-063）。
-  "target_party_id",
+  // 対象の許諾先（A-063）。版元からの再許諾の印と再許諾先（241）。
+  "target_party_id", "publisher_sublicense", "publisher_sublicensee",
   // 決済の型（A-071）。回数を増やす・期間を延ばすのは改訂で行うので、版をまたいで引き継ぐ。
   "settlement_mode", "settlement_count", "settlement_cycle", "settlement_grace_days",
   // 準委任の時間精算（A-073）。
@@ -828,6 +861,7 @@ export class ConditionWriteService {
       scopes,
       usageType: row.usageType,
       targetPartyId: row.targetPartyId ?? null,
+      publisherSublicense: row.publisherSublicense ?? null, publisherSublicensee: row.publisherSublicensee ?? null,
       sublicenseConsent: row.sublicenseConsent ?? input.sublicenseConsentDefault ?? null,
       sublicenseKind: isSublicensingUsage(row.usageType) ? row.sublicenseKind ?? null : null,
       licenseFeeBasis: row.licenseFeeBasis ?? null,
@@ -848,19 +882,22 @@ export class ConditionWriteService {
           // 同じ作品・相手先の生きた条件の利用形態。列が空の古い条件は媒体の範囲から読む。
           // 再許諾は相手・目的ごとに別の条件なので、名前が同じときだけ重複とみなす。
           const existing = await client.query(
-            `SELECT c.condition_no, c.usage_type, c.name,
+            `SELECT c.condition_no, c.usage_type, c.name, c.target_party_id,
                     (SELECT array_agg(coalesce(s.code, s.label)) FROM condition_scopes s
                       WHERE s.condition_id = c.id AND s.scope_type = 'media') AS media
                FROM conditions c
               WHERE c.work_id = $1 AND c.counterparty_id = $2 AND c.direction = 'in'
                 AND c.status IN ('active', 'scheduled')`,
             [input.workId, input.counterpartyId]);
-          for (const row of existing.rows as Array<{ condition_no: string | null; usage_type: string | null; name?: string | null; media: string[] | null }>) {
+          for (const row of existing.rows as Array<{ condition_no: string | null; usage_type: string | null; name?: string | null; target_party_id?: number | string | null; media: string[] | null }>) {
             const held: string | null = row.usage_type
               ?? (() => { const m = pubMediaOf((row.media ?? [])[0]); return m ? usageOfPubMedia(m) : null; })();
             const clash = held
               ? rows.find((r, i) => r.usageType === held
-                  && (held !== "sublicense" || String(row.name ?? "").trim() === inputs[i].name))
+                  && (held !== "sublicense" || String(row.name ?? "").trim() === inputs[i].name)
+                  // 出版・出版の再許諾は、版元／再許諾先（対象の許諾先）が違えば別の条件。
+                  && (held === "sublicense" || held === "oem"
+                      || Number(row.target_party_id ?? 0) === Number(r.targetPartyId ?? 0)))
               : undefined;
             if (clash) {
               throw new DomainError("CONFLICT",
@@ -895,6 +932,8 @@ export class ConditionWriteService {
       // 決済の型：紙は刷部数の確定ごと＝イベント式（open）。
       // 空のままだと推測（timingOf）で同じ出し方になるが、条件の点検に「決済の型が空」で残り続ける。
       rows.push({ usageType: "pub_print", ratePct: input.print.ratePct, exclusivity: input.print.exclusivity ?? null,
+                  targetPartyId: input.print.targetPartyId ?? null,
+                  publisherSublicense: input.print.publisherSublicense ?? null, publisherSublicensee: input.print.publisherSublicensee ?? null,
                   paymentTerms: String(input.print.paymentTerms ?? "").trim() || terms || PUB_PRINT_PAYMENT_TERMS,
                   settlementMode: "open" as const });
     }
@@ -913,6 +952,8 @@ export class ConditionWriteService {
       // 文だけ年 4 回で周期が年 1 回のままだと、紙面と計算書の回が食い違う。
       const cycleOfTerms = spec?.cycle ?? readDigitalCycle(digitalTerms)?.cycle ?? "year";
       rows.push({ usageType: "pub_digital", ratePct: input.digital.ratePct, exclusivity: input.digital.exclusivity ?? null,
+                  targetPartyId: input.digital.targetPartyId ?? null,
+                  publisherSublicense: input.digital.publisherSublicense ?? null, publisherSublicensee: input.digital.publisherSublicensee ?? null,
                   paymentTerms: digitalTerms, priceBasis: input.digital.priceBasis ?? null,
                   // 電子は集計期間ごと＝時限式（term_bound）。集計のしかたが無ければ支払条件の文、それも無ければ年 1 回。
                   settlementMode: "term_bound" as const, settlementCycle: settlementCycleOf(cycleOfTerms) });
@@ -928,6 +969,7 @@ export class ConditionWriteService {
       if (!terms) continue;
       rows.push({ usageType: usage, ratePct: terms.ratePct, exclusivity: terms.exclusivity ?? null,
                   sublicensee: terms.sublicensee ?? null, purpose: terms.purpose ?? null,
+                  targetPartyId: terms.targetPartyId ?? null,
                   sublicenseConsent: terms.consent ?? null, sublicenseKind: terms.kind ?? null });
     }
     const { print: _p, digital: _d, sublicense: _s,
@@ -1526,6 +1568,11 @@ export class ConditionWriteService {
         // 再許諾の種類（翻訳版／その他）。選んだときだけ書く。
         if (input.sublicenseKind) {
           await client.query("UPDATE conditions SET sublicense_kind = $2 WHERE id = $1", [id, input.sublicenseKind]);
+        }
+        // 版元からの再許諾（241）。印を付けたときだけ書く（241 の前の DB で、印なしの登録を止めない）。
+        if (input.publisherSublicense) {
+          await client.query("UPDATE conditions SET publisher_sublicense = true, publisher_sublicensee = $2 WHERE id = $1",
+            [id, String(input.publisherSublicensee ?? "").trim() || null]);
         }
 
         // 許諾範囲。1件も入れなければ、その次元は無制限として扱われる。

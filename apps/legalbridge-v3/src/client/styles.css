@@ -1389,3 +1389,51 @@ tr.ledger-sec.band td{background:var(--accent)}
 .rq-check input { width: 16px; height: 16px; }
 .rq-foot { display: flex; gap: 12px; align-items: center; padding: 12px 14px; background: #FFFDF2; }
 @media (max-width: 900px) { .rq-row { grid-template-columns: 1fr; } }
+
+/* 作品・条件の登録（CreateForm layout="questions"）。許諾料の計算書と同じ質問の縦並び。 */
+.rq-form label.rq-row { cursor: default; }
+.rq-section { padding: 10px 14px 6px; border-bottom: 1px solid var(--line); background: #fff; }
+.rq-section b { font-size: 13.5px; }
+.rq-section small { display: block; color: var(--faint, #818C94); font-size: 11.5px; }
+.rq-ctl > input:not([type="checkbox"]), .rq-ctl > select, .rq-ctl > textarea, .rq-ctl > .search-select, .rq-ctl > .search-select input {
+  padding: 7px 10px; font-size: 14px; border-radius: 6px; min-width: 260px; max-width: 100%; }
+.rq-ctl.rq-wide > textarea { width: 100%; }
+.rq-ctl > input[type="checkbox"] { width: 18px; height: 18px; }
+.rq-ctl > input[type="number"] { min-width: 160px; }
+.rq-row.rq-miss .rq-q { box-shadow: inset 3px 0 0 var(--out, #8A4B12); }
+.create-form .rq-row { grid-template-columns: 330px 1fr; }
+.create-form .rq-q small + small { margin-top: 3px; }
+@media (max-width: 900px) { .create-form .rq-row { grid-template-columns: 1fr; } }
+
+/* 条件明細の修正（ConditionEdit）：選んだ節だけを、左に欄の名前・右に入力の縦並びで出す。 */
+.cedit-pick { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 8px; }
+.cedit-pick .rq-row { border-bottom: 0; }
+.cedit-adv { margin: 8px 0 12px; border: 1px dashed var(--line-strong, #BEC7BB); border-radius: 8px; padding: 6px 10px; }
+.cedit-adv > summary { cursor: pointer; font-weight: 600; color: var(--muted, #5F6B75); }
+.cedit-adv > summary small { font-weight: 400; color: var(--faint, #818C94); }
+.cedit .form-grid { display: block; }
+.cedit .form-grid .form-section { margin-top: 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px 8px 0 0; background: var(--sunken, #f6f7f4); }
+.cedit .form-grid .form-section:first-child { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--line); }
+.cedit .form-grid > .field, .cedit .form-grid > label.field {
+  display: grid; grid-template-columns: 240px 1fr; column-gap: 14px; row-gap: 3px; align-items: start;
+  padding: 9px 12px; border: 1px solid var(--line); border-top: 0; background: #fff; }
+.cedit .form-grid > .field > span:first-child { grid-column: 1; grid-row: 1 / span 3; font-weight: 600; padding-top: 6px; }
+.cedit .form-grid > .field > :not(span:first-child) { grid-column: 2; min-width: 0; }
+.cedit .form-grid > .field > input:not([type="checkbox"]), .cedit .form-grid > .field > select, .cedit .form-grid > .field > textarea {
+  padding: 7px 10px; font-size: 14px; border-radius: 6px; max-width: 460px; }
+.cedit .form-grid > .field.wide > textarea { max-width: none; width: 100%; }
+.cedit .form-grid > .field.edited { box-shadow: inset 3px 0 0 var(--accent, #24466E); }
+@media (max-width: 900px) { .cedit .form-grid > .field { grid-template-columns: 1fr; } .cedit .form-grid > .field > span:first-child { grid-row: auto; } .cedit .form-grid > .field > :not(span:first-child) { grid-column: 1; } }
+
+/* 出版の条件書の作品一覧（PubWorksPanel）。作品が数十になっても、探す欄は見える位置に、一覧は枠の中でスクロール。 */
+.pub-works{padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.pub-works-search{position:sticky;top:0;z-index:5;background:var(--surface);padding:4px 0}
+.pub-works-drop{position:absolute;left:0;right:0;top:calc(100% + 2px);background:var(--surface);border:1px solid var(--line-strong);
+  border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.14)}
+.pub-works-hits{max-height:320px;overflow:auto}
+.pub-works-hit{display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.pub-works-hit:last-child{border-bottom:0}
+.pub-works-hit.done{opacity:.6;cursor:default}
+.pub-works-drop-foot{padding:8px 10px;border-top:1px solid var(--line);background:var(--sunken);border-radius:0 0 8px 8px}
+.pub-works-list{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.pub-works-list thead th{position:sticky;top:0;background:var(--surface);z-index:1}

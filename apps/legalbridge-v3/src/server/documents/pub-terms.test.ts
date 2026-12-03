@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   PUB_TERMS_VARIABLES, PUB_TITLES_FIELD, distributionNoteOf, licensorShareMissing, licensorShareNote, isPubTermsTemplate, mediaOfCondition, mediaSharesText, payeeRateText, payeeShareText, percentText, sharesMismatch,
-  pubTermsPatch, pubTermsSuggestions, pubTermsWarnings, pubTitleSeeds, renewUnitOf, rowBlockerOf, sharesText, withPubRateDigits
+  pubTermsPatch, pubTermsSuggestions, pubTermsWarnings, pubTitleSeeds, renewUnitOf, rowBlockerOf, sharesText, withPubRateDigits,
+  numberTitles, prevTitlesOf
 } from "./pub-terms.js";
 import { pubMediaOf, pubMediaOfScopes } from "../core/pub-media.js";
 
@@ -157,8 +158,64 @@ test("本文の文脈：甲＝取引先、乙＝当社、通知先・源泉・�
     translationLabel: "再許諾", translationDerivative: false,
     // 許諾期間（A-039）。条件が期間を持つので、下に続く行が出る。
     term: "2026.10.1〜2032.3.31（更新なし）", hasTerm: true, hasNoteRow: true,
-    coAuthors: "", payeeShare: "", hasShares: false, shareNote: "", shareMissing: false
+    coAuthors: "", payeeShare: "", hasShares: false, shareNote: "", shareMissing: false,
+    // 版元・再許諾先（対象の許諾先）。この条件は相手を決めていない（一律）ので空。
+    publisher: "",
+    // 載っている条件明細（訂正版で番号を引き継ぐのに使う）。
+    conditionIds: [3]
   });
+});
+
+test("版元・再許諾先（対象の許諾先）：版元が違えば別の行で題名の下に「◯◯ 版」。再許諾先は行を増やさず備考に", () => {
+  const w = { title: "カルト・ナウ" };
+  const c = (id: number, usageType: string, ratePct: number, over: Record<string, any> = {}) =>
+    cond({ id, conditionNo: `CL-${id}`, workId: 30, work: w, usageType, ratePct,
+           name: `カルト・ナウ｜${usageType === "pub_digital" ? "電子出版" : "紙出版"}${over.targetPartyName ? `（${over.targetPartyName}）` : ""}`, ...over });
+  const ctx = { ...context, conditions: [
+    c(1, "pub_digital", 80),                                              // 一律の電子
+    c(2, "pub_print", 7.9, { targetPartyName: "株式会社新紀元社" }),       // 版元ごとの紙
+    c(3, "pub_print", 8, { targetPartyName: "株式会社KADOKAWA" }),
+    c(4, "pub_sub_print", 50, { targetPartyName: "株式会社KADOKAWA", sublicenseKind: "other" }),  // KADOKAWA の先の再許諾
+    c(5, "pub_sub_digital", 40, { targetPartyName: "Editions X", sublicenseKind: "translation" }) // 再許諾先つきの翻訳版
+  ] };
+  // 種：作品 × 版元で 1 行。再許諾は行を増やさない（同じ相手の版元の行、無ければ版元を決めていない行）。
+  const seeds = pubTitleSeeds(ctx);
+  assert.deepEqual(seeds.map((s) => [s.publisher, s.print_condition_id, s.digital_condition_id, s.trans_print_condition_id, s.trans_digital_condition_id]), [
+    ["", null, 1, null, 5],
+    ["株式会社新紀元社", 2, null, null, null],
+    ["株式会社KADOKAWA", 3, null, 4, null]
+  ]);
+  assert.deepEqual(seeds.map((s) => s.edition), ["", "", ""], "種の対象出版物名には入れない（紙に出すとき条件から引き直す）");
+  // 版元が違えば重複の警告にしない。
+  assert.deepEqual(pubTermsWarnings(ctx).filter((x) => /本あります/.test(x.message)), []);
+  const patch = pubTermsPatch(ctx, {}, { v5: true }) as any;
+  assert.deepEqual(patch.titles.map((t: any) => [t.title, t.edition, t.printRate, t.digitalRate]), [
+    ["カルト・ナウ", "", "—", "80%"],
+    ["カルト・ナウ", "株式会社新紀元社 版", "7.9%", "—"],
+    ["カルト・ナウ", "株式会社KADOKAWA 版", "8%", "—"]
+  ]);
+  assert.match(patch.titles[0].noteBrief, /翻訳版の再許諾（再許諾先：Editions X）：電子 40%/, "再許諾先は備考に");
+  assert.match(patch.titles[2].note, /再許諾（翻訳以外）：紙 50%/, "KADOKAWA 経由の再許諾は KADOKAWA の行の備考（同じ相手なので再許諾先は重ねない）");
+  assert.doesNotMatch(patch.titles[2].note, /再許諾先：株式会社KADOKAWA/);
+  // 再許諾だけの作品（自社で出す条件なし）：行は 1 つ、題名の下には出さず、備考に再許諾先。
+  const only = pubTermsPatch({ ...context, conditions: [c(5, "pub_sub_print", 50, { targetPartyName: "Editions X", sublicenseKind: "translation" })] }, {}, { v5: true }) as any;
+  assert.deepEqual(only.titles.map((t: any) => [t.edition, t.printRate, t.noteBrief]), [["", "翻訳版 50%", "翻訳版の再許諾のみ（再許諾先：Editions X）"]]);
+  // V5 でないひな形は、翻訳版の欄に添える。
+  const v3 = pubTermsPatch({ ...context, conditions: [c(1, "pub_digital", 80), c(5, "pub_sub_digital", 40, { targetPartyName: "Editions X" })] }) as any;
+  assert.equal(v3.titles[0].translation, "電子 40%（再許諾先：Editions X）");
+  // 同じ版元に紙が 2 本あれば、今までどおり重複の警告（版元の名前つき）。
+  const dup = { ...context, conditions: [c(2, "pub_print", 7.9, { targetPartyName: "株式会社新紀元社" }), c(6, "pub_print", 9, { targetPartyName: "株式会社新紀元社" })] };
+  assert.ok(pubTermsWarnings(dup).some((x) => /株式会社新紀元社 向けの紙の条件が2本あります/.test(x.message)));
+  // 行を直していても版元は条件が正。同じ名前がもう書いてあれば重ねない。古い行（版元を持たない）は題名の種が 1 つならそれから引き直す。
+  const one = { ...context, conditions: [c(3, "pub_print", 8, { targetPartyName: "株式会社KADOKAWA" })] };
+  const rows = pubTitleSeeds(one);
+  const typed = pubTermsPatch(one, { [PUB_TITLES_FIELD]: [{ ...rows[0], edition: "文庫版" }] }) as any;
+  assert.equal(typed.titles[0].edition, "文庫版・株式会社KADOKAWA 版");
+  const already = pubTermsPatch(one, { [PUB_TITLES_FIELD]: [{ ...rows[0], edition: "株式会社KADOKAWA 文庫" }] }) as any;
+  assert.equal(already.titles[0].edition, "株式会社KADOKAWA 文庫");
+  const stale = pubTermsPatch(one, { [PUB_TITLES_FIELD]: [{ ...rows[0], publisher: undefined, print_condition_id: 999 }] }) as any;
+  assert.equal(stale.titles[0].printRate, "8%", "控えた条件 id が無くても、題名の種から引き直す");
+  assert.equal(stale.titles[0].edition, "株式会社KADOKAWA 版");
 });
 
 test("行を直しても料率と独占区分は条件から引き直す。手で足した行は手の値", () => {
@@ -766,4 +823,95 @@ test("許諾者経由（221）：備考の分配は「〇〇分は許諾者か�
   assert.equal(licensorShareNote(undefined, noLicensor), "");
   assert.equal(licensorShareMissing(noLicensor), false);
   assert.equal(licensorShareNote(undefined, mixed), "電子 取り分 7.5%（全体 16%）", "許諾者自身の取り分（経由の分は足さない）");
+});
+
+test("一覧の番号：訂正版は訂正元の番号を固定して引き継ぎ、足した作品は次の番号から。消えた作品は欠番", () => {
+  const t = (title: string, publisher = "", conditionIds: number[] = []) => ({ title, publisher, conditionIds });
+  // 訂正元が無ければ並び順に 1 から。
+  assert.deepEqual(numberTitles([t("A"), t("B")], null).titles.map((x) => x.no), [1, 2]);
+  const prev = [{ no: 1, title: "A", publisher: "" }, { no: 2, title: "B", publisher: "株式会社KADOKAWA" }, { no: 3, title: "C", publisher: "" }];
+  // B を消し、D・E を足し、A の前に並べても、A は 1・C は 3 のまま。足した D・E は 4・5。番号の順に並ぶ。
+  const r = numberTitles([t("Ｄ"), t("Ａ"), t("C"), t("E")], prev);
+  assert.deepEqual(r.titles.map((x) => [x.no, x.title]), [[1, "Ａ"], [3, "C"], [4, "Ｄ"], [5, "E"]]);
+  assert.deepEqual(r.numbering.dropped, [{ no: 2, title: "B", publisher: "株式会社KADOKAWA" }]);
+  assert.deepEqual(r.numbering.titles.map((x) => [x.no, x.prevNo, x.isNew]), [[1, 1, false], [3, 3, false], [4, null, true], [5, null, true]]);
+  // 同じ題名で版元が 2 つ：版元の合う行が元の番号、もう一方は新しい番号。
+  const two = numberTitles([t("B", "株式会社新紀元社"), t("B", "株式会社KADOKAWA")], prev);
+  assert.deepEqual(two.titles.map((x) => [x.no, x.publisher]), [[2, "株式会社KADOKAWA"], [4, "株式会社新紀元社"]]);
+  // 題名を直した作品は、載っている条件明細で合わせる。
+  const renamed = numberTitles([t("A 改題", "", [11])], [{ no: 7, title: "A", conditionIds: [11, 12] }]);
+  assert.equal(renamed.titles[0]!.no, 7);
+  // 版元の分からない古い訂正元：題名で合わせる（今回の同じ題名の行のうち、版元の無い行に元の番号）。
+  const old = numberTitles([t("B", "株式会社KADOKAWA"), t("B")], [{ no: 5, title: "B" }]);
+  assert.deepEqual(old.titles.map((x) => [x.no, x.publisher]), [[5, ""], [6, "株式会社KADOKAWA"]]);
+  // 作品ごとに番号を持つ条件書（keepOrder）：番号は引き継ぐが、並びは行の順のまま（発売日順に並べ直した一覧が効く）。
+  const kept = numberTitles([t("Ｄ"), t("C"), t("Ａ"), t("E")], prev, { keepOrder: true });
+  assert.deepEqual(kept.titles.map((x) => [x.no, x.title]), [[4, "Ｄ"], [3, "C"], [1, "Ａ"], [5, "E"]]);
+});
+
+test("訂正元の一覧の読み方：焼き付いた titles、無ければ手入力の一覧の並び", () => {
+  assert.deepEqual(prevTitlesOf([{ no: 2, title: "A", edition: "", publisher: "X", conditionIds: [3] }, { no: null, title: "x" }], null),
+    [{ no: 2, title: "A", edition: "", publisher: "X", conditionIds: [3] }]);
+  assert.deepEqual(prevTitlesOf(null, [{ title: "A", condition_ids: [1] }, { item_name: "B" }, {}]),
+    [{ no: 1, title: "A", edition: "", conditionIds: [1] }, { no: 2, title: "B", edition: "" }]);
+  assert.equal(prevTitlesOf(null, null), null);
+  // 訂正元でもう欠番だった番号も持つ（使い回さない。外した作品を戻せば元の番号）。
+  assert.deepEqual(prevTitlesOf([{ no: 1, title: "A" }], null, [{ no: 4, title: "D", publisher: "X" }, { no: 1, title: "dup" }])!.map((p) => [p.no, p.title]),
+    [[1, "A"], [4, "D"]]);
+  const r = numberTitles([{ title: "A" }, { title: "E" }], prevTitlesOf([{ no: 1, title: "A" }], null, [{ no: 4, title: "D" }]));
+  assert.deepEqual(r.titles.map((t) => t.no), [1, 5], "欠番の 4 は使わず、次は 5");
+  assert.deepEqual(numberTitles([{ title: "D" }], [{ no: 4, title: "D" }]).titles.map((t) => t.no), [4], "外した作品を戻すと元の番号");
+});
+
+test("条件書の一覧：訂正版（previousTitles のある文脈）でも No. は行の並びのまま 1 から詰めて振る", () => {
+  const w = (id: number, title: string) => ({ id, title });
+  const c = (id: number, workId: number, title: string) =>
+    cond({ id, conditionNo: `CL-${id}`, workId, work: w(workId, title), usageType: "pub_print", ratePct: 10, name: `${title}｜紙出版` });
+  const ctx = { ...context, previousTitles: [{ no: 1, title: "甲の本", publisher: "" }, { no: 2, title: "乙の本", publisher: "" }],
+                conditions: [c(1, 51, "丙の本"), c(2, 52, "乙の本")] };
+  const patch = pubTermsPatch(ctx, {}, { v5: true }) as any;
+  assert.deepEqual(patch.titles.map((x: any) => x.no), [1, 2], "外した作品（甲の本）の番号を欠番にしない");
+  assert.deepEqual(patch.pubNumbering.dropped, []);
+  assert.equal(patch.titles.length, 2);
+});
+
+test("条件書の一覧：条件を削除・外した作品の行（訂正元から引き継いだ行）は出さない。手で足した行は出す", () => {
+  const c = (id: number, workId: number, title: string) =>
+    cond({ id, conditionNo: `CL-${id}`, workId, work: { id: workId, title }, usageType: "pub_print", ratePct: 10, name: `${title}｜紙出版` });
+  const ctx = { ...context, conditions: [c(2, 52, "乙の本"), c(3, 53, "丙の本")] };
+  const rows = [
+    { title: "甲の本", print_condition_id: 1, condition_ids: [1] },   // 条件を削除した作品
+    { title: "乙の本", print_condition_id: 2, condition_ids: [2] },
+    { title: "手で足した本", print_rate: "8%" },                      // 条件 id を持たない行
+    { title: "丙の本", print_condition_id: 3, condition_ids: [3] }
+  ];
+  const patch = pubTermsPatch(ctx, { [PUB_TITLES_FIELD]: rows }, { v5: true }) as any;
+  assert.deepEqual(patch.titles.map((x: any) => [x.no, x.title]), [[1, "乙の本"], [2, "手で足した本"], [3, "丙の本"]]);
+  // 条件を改訂して id が変わった行は、同じ題名の条件から引き直して残す。
+  const revised = pubTermsPatch({ ...ctx, conditions: [c(9, 52, "乙の本"), c(3, 53, "丙の本")] },
+    { [PUB_TITLES_FIELD]: rows.slice(1) }, { v5: true }) as any;
+  assert.deepEqual(revised.titles.map((x: any) => x.title), ["乙の本", "手で足した本", "丙の本"]);
+});
+
+test("条件書の一覧：同じ題名の別の作品（重複）は、その媒体の条件を持たない行に、もう一方の条件を拾わない", () => {
+  const c = (id: number, workId: number, usageType: string) =>
+    cond({ id, conditionNo: `CL-${id}`, workId, work: { id: workId, title: "同じ題名" }, usageType, ratePct: 10, name: "同じ題名｜x" });
+  const ctx = { ...context, conditions: [c(1, 60, "pub_digital"), c(2, 61, "pub_sub_digital")] };
+  const patch = pubTermsPatch(ctx, {}, { v5: true }) as any;
+  assert.deepEqual(patch.titles.map((t: any) => t.conditionIds), [[1], [2]]);
+  // 手入力の行（訂正版で引き継いだ行）でも同じ。
+  const rows = pubTitleSeeds(ctx);
+  const again = pubTermsPatch(ctx, { [PUB_TITLES_FIELD]: rows }, { v5: true }) as any;
+  assert.deepEqual(again.titles.map((t: any) => t.conditionIds), [[1], [2]]);
+});
+
+test("版元からの再許諾：作品の行の備考に「版元から再許諾：◯◯」（紙・電子で先が違えば媒体ごと）", async () => {
+  const { publisherSublicenseNote } = await import("./pub-terms.js");
+  const print = { usageType: "pub_print", publisherSublicense: true, publisherSublicensee: "○○出版" };
+  const digital = { usageType: "pub_digital", publisherSublicense: true, publisherSublicensee: "△△電子書店" };
+  assert.equal(publisherSublicenseNote([print, undefined]), "版元から再許諾：○○出版");
+  assert.equal(publisherSublicenseNote([print, { ...digital, publisherSublicensee: "○○出版" }]), "版元から再許諾：○○出版");
+  assert.equal(publisherSublicenseNote([{ ...print, publisherSublicensee: null }]), "版元から再許諾あり");
+  assert.equal(publisherSublicenseNote([print, digital]), "版元から再許諾：紙 ○○出版・電子 △△電子書店");
+  assert.equal(publisherSublicenseNote([{ ...print, publisherSublicense: false }, undefined]), "");
 });

@@ -374,8 +374,8 @@ test("条件書V5（出版）：電子の算定の基礎は条件明細ごと（
   // 混在：両方の式。一覧の電子の欄に基礎を添える。
   const mixed = render(withBasis(["receipts", "list"]));
   assert.match(mixed.art4, /「電子」欄に「受領額」とある作品は乙が再許諾先その他の配信事業者から受領した金額（税抜）× 料率.*?、「配信価格」とある作品は乙又は再許諾先による配信の配信価格（税抜）× ダウンロード数 × 料率.*?とする。「受領した金額」とは/);
-  assert.match(mixed.out, /42\.5%<span class="l2">（受領額）<\/span>／/);
-  assert.match(mixed.out, /42\.5%<span class="l2">（配信価格）<\/span>／/);
+  // 一覧の電子の欄には算定の基礎（受領額・配信価格）を添えない（2026-12。料率と独占区分だけ）。基礎は第4条と条件明細。
+  assert.ok(!mixed.out.includes("（受領額）") && !mixed.out.includes("（配信価格）"), "基礎が混ざっていても一覧に添えない");
   // 未設定は名指しで警告（V5 のみ）。
   const unset = withBasis([null, "receipts"]);
   const warn = pubTermsWarnings(unset, "pub_license_terms_v5").map((w) => w.message).join("\n");
