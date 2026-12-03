@@ -130,9 +130,34 @@ const DOC_PAY_JOINS = `
     ) al ON true
     LEFT JOIN payments y ON y.id = al.payment_id`;
 
+/**
+ * 回・実績が付いている版（own）から、その条件のいまの版（c）へ読み替える（2026-12-03）。
+ *
+ * 実績や文書のある条件明細を直すと「改訂」になり、新しい版ができて、もとの版は旧版（superseded）になる。
+ * 実績の付いた回は旧版に残り、まだの回だけが新しい版へ移る（conditions/write-service.ts の carrySchedules）。
+ * 生きている版の回しか出していなかったので、改訂したとたんに、済んだ回・過去の実績・検収書・支払が
+ * 取引管理と発注台帳の「検収・支払」から消えて見えた（データは旧版に残っている）。
+ * 旧版の回・実績は、同じ条件（系列）のいま生きている版のものとして出す。
+ */
+const CURRENT_VERSION_JOIN = (own: string) => `
+    JOIN LATERAL (
+      SELECT x.* FROM conditions x
+       WHERE (x.id = ${own}.id
+              OR (${own}.status = 'superseded' AND COALESCE(x.series_id, x.id) = COALESCE(${own}.series_id, ${own}.id)))
+         AND x.status IN ('active', 'scheduled')
+       ORDER BY (x.id = ${own}.id) DESC, (x.status = 'active') DESC, x.id DESC
+       LIMIT 1
+    ) c ON true`;
+
 /** 予定の回。 */
 const ROUND_SELECT = `
-  SELECT s.id AS schedule_id, s.seq, s.label, s.planned_amount,
+  SELECT s.id AS schedule_id,
+         -- 回の番号は版ごとに 1 から振り直される。改訂された条件（旧版にも回がある）は、版をまたいだ通し番号で出す
+         -- （旧版の 1〜10 回と新しい版の 1〜2 回が「1 / 12」で重ならないように）。
+         CASE WHEN bool_or(sc.id <> c.id) OVER (PARTITION BY c.id)
+              THEN row_number() OVER (PARTITION BY c.id ORDER BY s.due_on NULLS LAST, (sc.id = c.id), s.seq, s.id)::int
+              ELSE s.seq END AS seq,
+         s.label, s.planned_amount,
          s.due_on, s.pay_on, s.service_from, s.service_to,
          ${COND_COLUMNS},
          e.id AS event_id, e.occurred_on AS event_on, e.amount AS event_amount,
@@ -143,7 +168,8 @@ const ROUND_SELECT = `
          COALESCE(al.amount, 0) AS allocated_amount,
          EXISTS (SELECT 1 FROM royalty_round_skips k WHERE k.schedule_id = s.id) AS skipped
     FROM condition_schedules s
-    JOIN conditions c ON c.id = s.condition_id
+    JOIN conditions sc ON sc.id = s.condition_id
+    ${CURRENT_VERSION_JOIN("sc")}
     ${COND_JOINS}
     LEFT JOIN LATERAL (
       SELECT ev.id, ev.occurred_on, ev.amount, ev.document_id
@@ -168,7 +194,8 @@ const LOOSE_SELECT = `
          COALESCE(al.amount, 0) AS allocated_amount,
          false AS skipped
     FROM condition_events e
-    JOIN conditions c ON c.id = e.condition_id
+    JOIN conditions ec ON ec.id = e.condition_id
+    ${CURRENT_VERSION_JOIN("ec")}
     ${COND_JOINS}
     ${DOC_PAY_JOINS}
    WHERE e.schedule_id IS NULL AND e.status = 'active'`;
@@ -176,7 +203,9 @@ const LOOSE_SELECT = `
 /** 回の無い条件（次の回を出す・期限切れを出すため）。 */
 const COND_SELECT = `
   SELECT ${COND_COLUMNS},
-         (SELECT count(*) FROM condition_schedules s WHERE s.condition_id = c.id) AS planned_n
+         -- 回は条件の版をまたいで数える（改訂前の版に残った、実績の付いた回も、この条件の回）。
+         (SELECT count(*) FROM condition_schedules s JOIN conditions x ON x.id = s.condition_id
+           WHERE x.id = c.id OR (x.status = 'superseded' AND COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id))) AS planned_n
     FROM conditions c
     ${COND_JOINS}
    WHERE c.status IN ('active', 'scheduled')`;
@@ -192,7 +221,7 @@ export class DealsService {
       const active = " AND c.status IN ('active', 'scheduled')";
 
       const [rounds, loose, conds] = await Promise.all([
-        this.database.query(`${ROUND_SELECT} WHERE true${active}${narrow} ORDER BY s.due_on NULLS LAST, c.id, s.seq`, args),
+        this.database.query(`${ROUND_SELECT} WHERE true${active}${narrow} ORDER BY s.due_on NULLS LAST, c.id, (sc.id = c.id), s.seq`, args),
         this.database.query(`${LOOSE_SELECT}${active}${narrow} ORDER BY e.occurred_on DESC, e.id DESC`, args),
         this.database.query(`${COND_SELECT}${narrow} ORDER BY c.id`, args)
       ]);
