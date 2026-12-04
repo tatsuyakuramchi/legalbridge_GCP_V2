@@ -19,6 +19,10 @@
  */
 
 import { inLieuPaidNote } from "../conditions/royalty-in-lieu.js";
+import {
+  LUMP_PAY_ARTICLE_TEXT, hasLump, hasRoyalty, isLumpNote, lumpFeeArticleText, lumpRateText, lumpScheduleText, lumpTotal,
+  readPubFeeMode, yenText, type LumpInstallment, type PubFeeMode
+} from "./pub-lump.js";
 import type { TemplateVariable } from "./binding.js";
 import type { Warning } from "./preflight.js";
 import { type PubMedia, pubMediaOfScopes } from "../core/pub-media.js";
@@ -367,8 +371,11 @@ export function sublicenseeNoteOf(own: Array<Data | undefined>, sub: Array<Data 
 /** 行に載せられる条件か。載せられない理由を返す（null なら載せられる）。 */
 export function rowBlockerOf(condition: Data): string | null {
   const no = text(condition.conditionNo) || `#${condition.id}`;
-  if (text(condition.pricingModel) !== "revenue_rate" || number(condition.ratePct) == null) {
-    return `${no}：計算方式が料率ではありません（出版の許諾料は 定価×部数×料率 で固定です）`;
+  // 一括だけ（244）の条件は定額。それ以外は料率が要る。
+  const lumpOnly = readPubFeeMode(condition.pubFeeMode) === "lump";
+  if (lumpOnly ? text(condition.pricingModel) !== "fixed"
+      : (text(condition.pricingModel) !== "revenue_rate" || number(condition.ratePct) == null)) {
+    return `${no}：計算方式が料率ではありません（出版の許諾料は 定価×部数×料率。一括払いにするなら、条件の画面の「一括払い」で選んでください）`;
   }
   if (!mediaOfCondition(condition)) {
     return `${no}：利用形態（出版・紙／出版・電子）が入っていません。条件の編集で利用形態を選んでください`;
@@ -631,6 +638,37 @@ export function payeeRateText(payee: Data | null | undefined, condition: Data | 
   return `${ppmRatePct(Math.round((whole * ppm) / 100))}%（全体 ${percentText(whole)}）`;
 }
 
+/** 条件の一括の回（文脈で付けたもの。244）。付いていなければ、定額（一括だけ）・前払保証（前払い）を 1 回として読む。 */
+export function lumpInstallmentsOf(condition: Data | undefined): LumpInstallment[] {
+  if (!condition) return [];
+  const typed = list(condition.lumpInstallments) as LumpInstallment[];
+  if (typed.length) return typed;
+  const mode = readPubFeeMode(condition.pubFeeMode);
+  const fallback = mode === "lump" ? number(condition.flatAmount) : mode === "lump_advance" ? number(condition.agAmount) : null;
+  return fallback ? [{ seq: 1, amount: fallback, payRule: "after_release", payOn: null }] : [];
+}
+
+/**
+ * 一覧の「紙」「電子」欄（料率。一括払い（244）なら一括の額を添える）。受取人宛ては一括の額も取り分で（全体を括弧で）。
+ */
+export function feeCellText(payee: Data | null | undefined, condition: Data | undefined): string {
+  const rate = payeeRateText(payee, condition);
+  const mode = readPubFeeMode(condition?.pubFeeMode);
+  if (!condition || !hasLump(mode)) return rate;
+  const total = lumpTotal(lumpInstallmentsOf(condition));
+  const ppm = payeeShareOf(payee, condition);
+  const amount = ppm == null ? yenText(total) : `${yenText(Math.round((total * ppm) / 1_000_000))}（全体 ${yenText(total)}）`;
+  return lumpRateText(mode, rate, amount);
+}
+
+/** 紙・電子の条件の一括の回の備考（「紙の一括 300,000円（刊行日を含む月の翌月末日までに支払う）」）。 */
+export function lumpNotesOf(print: Data | undefined, digital: Data | undefined): string[] {
+  return ([[print, "print"], [digital, "digital"]] as const)
+    .filter(([c]) => c && hasLump(readPubFeeMode(c.pubFeeMode)))
+    .map(([c, media]) => lumpScheduleText(media, lumpInstallmentsOf(c)))
+    .filter(Boolean);
+}
+
 /** V5 の料率の桁（第3位まで）で fn を動かす。v5 でなければ従来の桁。 */
 export function withPubRateDigits<T>(v5: boolean, fn: () => T): T {
   const previous = rateDigits;
@@ -668,7 +706,9 @@ export function pubTitleSeeds(context: Data): Data[] {
                                              ratePct: paid.firstEditionRatePct, exemptCopies: paid.royaltyExemptFirstCopies }, rateDigits ?? undefined) : "";
     const exemptNote = exemptLaterNote(number(print?.royaltyExemptLaterPct));
     const receiptsNote = digital && String(digital.priceBasis) === "receipts" ? RECEIPTS_NOTE : "";
-    const notes = [...new Set([paidNote, exemptNote, receiptsNote, ...group.map((c) => text(c.notes))].filter(Boolean))].join("／");
+    // 一括払い（244）の回ごとの額と支払時期。
+    const lumpNotes = lumpNotesOf(print, digital);
+    const notes = [...new Set([paidNote, exemptNote, receiptsNote, ...lumpNotes, ...group.map((c) => text(c.notes))].filter(Boolean))].join("／");
     return {
       item_name: title,
       title,
@@ -685,9 +725,9 @@ export function pubTitleSeeds(context: Data): Data[] {
       // 共同著作の取り分（A-068）。条件明細の写し。条件から出た行は紙に出すとき引き直す。
       co_authors: print || digital ? mediaSharesText(print, digital) : sharesText(head),
       note: notes,
-      print_rate: print ? percentText(print.ratePct) : "—",
+      print_rate: print ? feeCellText(null, print) : "—",
       print_exclusivity: print ? exclusivityText(print) || "—" : "—",
-      digital_rate: digital ? percentText(digital.ratePct) : "—",
+      digital_rate: digital ? feeCellText(null, digital) : "—",
       digital_exclusivity: digital ? exclusivityText(digital) || "—" : "—",
       trans_print_rate: transPrint ? percentText(transPrint.ratePct) : "",
       trans_digital_rate: transDigital ? percentText(transDigital.ratePct) : "",
@@ -738,6 +778,11 @@ export function pubTermsWarnings(context: Data, templateKey: string = PUB_TERMS_
   for (const condition of conditions) {
     const blocker = rowBlockerOf(condition);
     if (blocker) out.push({ kind: "other", message: `一覧に載せられない条件明細 ${blocker}` });
+  }
+  // 一括払い（244）は、作品ごとに番号を振る形（A4 横）のひな形には条文がない。
+  if (isPubTermsMulti(templateKey) && conditions.some((c) => hasLump(readPubFeeMode(c.pubFeeMode)))) {
+    out.push({ kind: "other", message: "一括払いの条件があります。このひな形（作品ごとに番号を振る形）には一括払いの条文がありません。"
+      + "通常の出版等利用許諾条件書（V3・V5）で作ってください" });
   }
   const seen = new Map<string, number>();
   const rowKeys = rowKeysOf(conditions);
@@ -1077,9 +1122,14 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
   // 載っている媒体（自社の出版・配信）。無い媒体の支払の行は「—」にする（A-107）。
   // 再許諾（翻訳版）の条件は「翻訳版」の行で扱うので、ここでは数えない。数えると、再許諾だけを載せた紙
   // （許諾地域が海外だけ・対価は受領した再許諾料の折半、など）に、紙媒体出版・電子書籍配信の行が料率の空欄つきで出る。
-  const hasPrintMedia = conditions.some((c) => mediaOfCondition(c) === "print" && !isTranslationCondition(c));
-  const hasDigitalMedia = conditions.some((c) => mediaOfCondition(c) === "digital" && !isTranslationCondition(c));
-  const digitalConds = conditions.filter((c) => mediaOfCondition(c) === "digital" && !isTranslationCondition(c));
+  // 第５条の紙・電子の行は料率による許諾料の支払。一括だけ（244）の条件は数えない（一括は「一括払い」の行）。
+  const royaltyBased = (c: Data) => hasRoyalty(readPubFeeMode(c.pubFeeMode));
+  const hasPrintMedia = conditions.some((c) => mediaOfCondition(c) === "print" && !isTranslationCondition(c) && royaltyBased(c));
+  const hasDigitalMedia = conditions.some((c) => mediaOfCondition(c) === "digital" && !isTranslationCondition(c) && royaltyBased(c));
+  const digitalConds = conditions.filter((c) => mediaOfCondition(c) === "digital" && !isTranslationCondition(c) && royaltyBased(c));
+  // 一括払い（244）。第４条・第５条の「一括払い」の行。
+  const lumpModes: PubFeeMode[] = conditions.filter((c) => !isTranslationCondition(c) && !rowBlockerOf(c))
+    .map((c) => readPubFeeMode(c.pubFeeMode)).filter(hasLump);
   const byId = new Map(conditions.map((c) => [Number(c.id), c]));
   const seeds = pubTitleSeeds(context);
   const rows = list(manual[PUB_TITLES_FIELD]).length ? list(manual[PUB_TITLES_FIELD]) : seeds;
@@ -1201,7 +1251,7 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     const { note, noteBrief } = (() => {
       const typed = text(row.note).split("／").map((s) => s.trim()).filter(Boolean)
         .filter((s) => !s.startsWith("初版の出版に係る利用許諾料は") && !s.startsWith(EXEMPT_NOTE_HEAD) && s !== RECEIPTS_NOTE)
-        .filter((s) => !s.startsWith(DISTRIBUTION_NOTE_HEAD) && !s.startsWith(PUBLISHER_SUBLICENSE_HEAD))
+        .filter((s) => !s.startsWith(DISTRIBUTION_NOTE_HEAD) && !s.startsWith(PUBLISHER_SUBLICENSE_HEAD) && !(fromLedger && isLumpNote(s)))
         .filter((s) => !(showRowScope && (s.startsWith("許諾地域：") || s.startsWith("許諾言語："))))
         .filter((s) => !(options.v5 && (/^(再許諾|翻訳版の再許諾|再許諾（翻訳以外）)(（再許諾先：[^）]*）)?(：|のみ)/.test(s) || s === "再許諾先ごとに甲乙の別途合意を要する")));
       const paidCond = fromLedger ? [print, digital].find((c) => c && String(c.licenseFeeBasis) === "in_lieu") : null;
@@ -1213,7 +1263,9 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
       const receipts = !options.v5 && fromLedger && digital && String(digital.priceBasis) === "receipts" ? RECEIPTS_NOTE : "";
       // 版元からさらに再許諾している（241）。条件から引き直す（行の備考に書いた古い文は落とす）。
       const viaPublisher = fromLedger ? publisherSublicenseNote([print, digital]) : "";
-      const join = (sub: string) => [scopeNote, distributionNote, sub, viaPublisher, fresh, exempt, receipts, ...typed].filter(Boolean).join("／");
+      // 一括払い（244）の回ごとの額と支払時期。条件から引き直す。
+      const lump = fromLedger ? lumpNotesOf(print, digital) : [];
+      const join = (sub: string) => [scopeNote, distributionNote, sub, viaPublisher, fresh, exempt, receipts, ...lump, ...typed].filter(Boolean).join("／");
       return { note: join(subNote), noteBrief: join(subBrief) };
     })();
     // 作品の個別契約の番号。条件から出た行は条件の個別契約が正（決定のときに作品ごとに立てる）。
@@ -1255,11 +1307,11 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
         text(row.third_party), text(row.copyright), text((context.counterparty as Data | undefined)?.name)),
       // V5：その媒体に自社で出す条件が無く、再許諾の条件だけがあるときは、欄に「再許諾 50%／独占」と出す
       // （「—」のままだと、再許諾だけの作品の料率が紙のどこにも出ない）。
-      printRate: fromLedger ? (subOnly(print, transPrint) ? `${subColumnLabel(transPrint, transDigital)} ${payeeRateText(context.payee, transPrint)}` : payeeRateText(context.payee, print))
+      printRate: fromLedger ? (subOnly(print, transPrint) ? `${subColumnLabel(transPrint, transDigital)} ${payeeRateText(context.payee, transPrint)}` : feeCellText(context.payee, print))
         : (text(row.print_rate) || "—"),
       printExclusivity: fromLedger ? (exclusivityText(print ?? (subOnly(print, transPrint) ? transPrint : undefined)) || "—")
         : (text(row.print_exclusivity) || "—"),
-      digitalRate: fromLedger ? (subOnly(digital, transDigital) ? `${subColumnLabel(transPrint, transDigital)} ${payeeRateText(context.payee, transDigital)}` : payeeRateText(context.payee, digital))
+      digitalRate: fromLedger ? (subOnly(digital, transDigital) ? `${subColumnLabel(transPrint, transDigital)} ${payeeRateText(context.payee, transDigital)}` : feeCellText(context.payee, digital))
         : (text(row.digital_rate) || "—"),
       digitalExclusivity: fromLedger ? (exclusivityText(digital ?? (subOnly(digital, transDigital) ? transDigital : undefined)) || "—")
         : (text(row.digital_exclusivity) || "—"),
@@ -1284,7 +1336,8 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
       term: termLabel,
       hasTerm: Boolean(termLabel),
       // 作品の下に続ける行（許諾期間・翻訳版・共同著作・備考）を出すか。
-      hasNoteRow: Boolean(termLabel) || Boolean(transText) || Boolean(coAuthors) || text(row.note) !== "" || Boolean(scopeNote) || Boolean(subNote),
+      hasNoteRow: Boolean(termLabel) || Boolean(transText) || Boolean(coAuthors) || text(row.note) !== "" || Boolean(scopeNote) || Boolean(subNote)
+        || (fromLedger && lumpNotesOf(print, digital).length > 0),
       translationLabel, translationDerivative
     };
   });
@@ -1370,6 +1423,9 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     hasTranslation: translationShare != null || transTitles.length > 0,
     // 第５条の支払の行の枠。載っていない媒体は本文（188 以降のひな形）が行ごと「—」にする（A-111）。
     hasPrintMedia, hasDigitalMedia,
+    hasLumpFee: lumpModes.length > 0,
+    lumpFeeText: lumpFeeArticleText(lumpModes),
+    lumpPayText: lumpModes.length ? LUMP_PAY_ARTICLE_TEXT : "",
     // 第４条 電子：電子の条件が全部「入金額」基準なら 乙の受領額 × 料率。混ざれば本文は配信価格の式のまま、備考の行を指す（197 以降のひな形）。
     digitalReceiptBasis: hasDigitalMedia && digitalConds.length > 0 && digitalConds.every((c) => String(c.priceBasis) === "receipts"),
     digitalBasisMixed: digitalConds.some((c) => String(c.priceBasis) === "receipts") && !digitalConds.every((c) => String(c.priceBasis) === "receipts"),

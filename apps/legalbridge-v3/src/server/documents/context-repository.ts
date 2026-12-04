@@ -1,4 +1,5 @@
 import type { Queryable, Transactable } from "../core/db.js";
+import { readPubFeeMode } from "./pub-lump.js";
 import { dateStr, int, num, str } from "../core/db.js";
 import { partRoleOf } from "../core/part-role.js";
 import { DomainError, translate } from "../core/errors.js";
@@ -707,6 +708,10 @@ export class DocumentContextRepository {
               (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name,
               -- 版元からの再許諾（241）。列の無い DB でも落ちないように JSON で読む。
               (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
+              -- 出版の許諾料の払い方（244）。同じ系列でいちばん新しい版に入っている値。列の無い DB でも落ちない。
+              (SELECT to_jsonb(px) ->> 'pub_fee_mode' FROM conditions px
+                WHERE COALESCE(px.series_id, px.id) = COALESCE(c.series_id, c.id) AND to_jsonb(px) ->> 'pub_fee_mode' IS NOT NULL
+                ORDER BY (px.id = c.id) DESC, px.id DESC LIMIT 1) AS pub_fee_mode,
               -- 条件が載っている単体契約の番号（取り込んだ発注書を契約として登録したもの）。
               -- 検収書の行の発注番号が、発注書の文書も控えも無いときにこれを使う。
               (SELECT a.agreement_no FROM agreements a
@@ -811,6 +816,8 @@ export class DocumentContextRepository {
         /** 版元からさらに再許諾している（241）と、その再許諾先（手入力）。条件書の作品の行の備考に出る。 */
         publisherSublicense: row.publisher_sublicense === "true" || row.publisher_sublicense === true,
         publisherSublicensee: str(row.publisher_sublicensee),
+        /** 出版の許諾料の払い方（244）。一括の回は issue-service が付ける（lumpInstallments）。 */
+        pubFeeMode: readPubFeeMode(row.pub_fee_mode),
         sublicensable: row.sublicensable,
         /** 計算書の出し方（periodic=締めごと / event=製造ごと）。条件書の文に入る。 */
         statementTiming: str(row.statement_timing),

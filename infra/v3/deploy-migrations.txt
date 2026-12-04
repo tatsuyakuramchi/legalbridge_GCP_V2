@@ -10,3 +10,4 @@
 220_pub_license_terms_multi_r6.sql
 233_license_master_design.sql
 243_royalty_statement_detail_annex.sql
+245_pub_terms_lump_fee.sql
