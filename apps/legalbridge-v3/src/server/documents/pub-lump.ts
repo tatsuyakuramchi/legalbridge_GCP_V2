@@ -103,7 +103,7 @@ export function lumpFeeArticleText(modes: Iterable<PubFeeMode>): string {
 
 /** 第５条「一括払い」の行の文。 */
 export const LUMP_PAY_ARTICLE_TEXT =
-  "一括許諾料は、一覧の備考欄に記載する各回の金額を、各回の支払時期（紙は刊行日、電子は配信開始予定日を含む月の翌月末日、又は記載の期日）までに支払う。";
+  "一括許諾料は、一覧の備考欄に記載する各回の金額を、各回の支払時期（紙は刊行日を含む月の翌月末日、電子は配信開始予定日を含む月の翌月末日、又は備考欄に記載の期日）までに支払う。";
 
 /** 保存の前の確かめ（純粋関数。サーバと画面で同じ）。問題が無ければ null。 */
 export function lumpProblem(mode: PubFeeMode, installments: LumpInstallment[], hasRate: boolean): string | null {
