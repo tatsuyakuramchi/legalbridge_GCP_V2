@@ -94,6 +94,8 @@ import { RightsOverviewService } from "./works/rights-matrix-overview.js";
 import { fileSafe, RightsMatrixReportService } from "./works/rights-matrix-report.js";
 import { WorkStructureCheckService } from "./works/structure-check.js";
 import { EDITION_RELATIONS, WorkEditionService, type EditionRelation } from "./works/editions.js";
+import { ReleaseReportService } from "./royalty/release-reports.js";
+import { PubLumpService } from "./conditions/pub-lump-service.js";
 import { ConditionCheckService } from "./conditions/check-service.js";
 import { PAYMENT_STAGES, USAGE_TYPES } from "./royalty/usage-type.js";
 import { bundleLinesFor, bundleTotals } from "./royalty/bundle.js";
@@ -4235,6 +4237,43 @@ export function createRoutes(database: Transactable) {
   // 許諾先（OUT 条件）から見た報告。台帳で入れた実績は IN 条件に付くので、OUT の画面はここから引く。
   router.get("/conditions/:id/out-reports", asyncRoute(async (req, res) => {
     res.json(await royaltyLedger.outReports(Number(req.params.id)));
+  }));
+  // 許諾先（OUT 条件）からの発売前の報告（infra/v3/242）。利用許諾料計算書の詳細書類（別紙）に出る。
+  const releaseReports = new ReleaseReportService(database);
+  const releaseReportBody = z.object({
+    editionLabel: z.string().max(200).nullable().optional(),
+    brandName: z.string().max(200).nullable().optional(),
+    territory: z.string().max(500).nullable().optional(),
+    reportedOn: z.string().max(10).nullable().optional(),
+    note: z.string().max(2000).nullable().optional()
+  });
+  router.get("/conditions/:id/release-reports", asyncRoute(async (req, res) => {
+    res.json(await releaseReports.list(Number(req.params.id)));
+  }));
+  router.post("/conditions/:id/release-reports", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    res.status(201).json(await releaseReports.create(Number(req.params.id), releaseReportBody.parse(req.body ?? {}), actor(res)));
+  }));
+  router.put("/release-reports/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    res.json(await releaseReports.update(Number(req.params.id), releaseReportBody.parse(req.body ?? {}), actor(res)));
+  }));
+  router.delete("/release-reports/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    res.json(await releaseReports.remove(Number(req.params.id), actor(res)));
+  }));
+  // 出版（紙・電子）の作者の条件の一括払い（infra/v3/244）。払い方と一括の回。計算方式・定額・前払保証も合わせて書く。
+  const pubLump = new PubLumpService(database, conditionWrites);
+  router.get("/conditions/:id/pub-lump", asyncRoute(async (req, res) => {
+    res.json(await pubLump.get(Number(req.params.id)));
+  }));
+  router.put("/conditions/:id/pub-lump", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const body = z.object({
+      mode: z.enum(["royalty", "lump", "lump_advance", "lump_separate"]),
+      installments: z.array(z.object({
+        amount: z.coerce.number().positive(),
+        payRule: z.enum(["after_release", "on_date"]),
+        payOn: z.string().date().nullable().optional()
+      })).max(24).default([])
+    }).parse(req.body ?? {});
+    res.json(await pubLump.save(Number(req.params.id), body, actor(res)));
   }));
   // 報告を直す。決定した計算書に載った報告は admin だけ（直したあと、台帳から訂正版を出し直す）。
   // 載っていない報告は legal も直せる（前金・後金、税込・税抜の付け違いなど）。

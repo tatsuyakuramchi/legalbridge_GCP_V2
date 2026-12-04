@@ -1,4 +1,5 @@
 import type { Queryable, Transactable } from "../core/db.js";
+import { readPubFeeMode } from "../documents/pub-lump.js";
 import { dateStr, int, num, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import type {
@@ -164,6 +165,10 @@ export class ConditionRepository {
               c.target_party_id, tp.name AS target_party_name,
               -- 版元からの再許諾（241）。列の無い DB でも落ちないように JSON で読む。
               (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
+              -- 出版の許諾料の払い方（244）。同じ系列でいちばん新しい版に入っている値（改訂しても引き継ぐ）。列の無い DB でも落ちない。
+              (SELECT to_jsonb(px) ->> 'pub_fee_mode' FROM conditions px
+                WHERE COALESCE(px.series_id, px.id) = COALESCE(c.series_id, c.id) AND to_jsonb(px) ->> 'pub_fee_mode' IS NOT NULL
+                ORDER BY (px.id = c.id) DESC, px.id DESC LIMIT 1) AS pub_fee_mode,
               c.tax_category, c.payment_terms, c.contract_form, c.cycle, c.notes,
               c.settlement_mode, c.settlement_count, c.settlement_cycle, c.settlement_grace_days, c.report_due_days,
               c.time_settlement, c.hours_included, c.overage_unit_amount, c.shortfall_unit_amount,
@@ -205,6 +210,7 @@ export class ConditionRepository {
       targetParty: row.target_party_id ? { id: Number(row.target_party_id), name: String(row.target_party_name ?? "") } : null,
       publisherSublicense: row.publisher_sublicense === "true" || row.publisher_sublicense === true,
       publisherSublicensee: str(row.publisher_sublicensee),
+      pubFeeMode: readPubFeeMode(row.pub_fee_mode),
       licenseFeeBasis: (str(row.license_fee_basis) as LicenseFeeBasis | null) ?? "separate",
       rewardLabel: str(row.reward_label),
       royaltyExemptFirstCopies: int(row.royalty_exempt_first_copies),

@@ -108,6 +108,8 @@ export interface ConditionDetail extends ConditionSummary {
   publisherSublicense?: boolean;
   /** 版元からの再許諾先（手入力。241）。 */
   publisherSublicensee?: string | null;
+  /** 出版の許諾料の払い方（244）。royalty／lump／lump_advance／lump_separate。 */
+  pubFeeMode?: "royalty" | "lump" | "lump_advance" | "lump_separate";
   /**
    * 許諾料の扱い（A-048）。受注者帰属の成果物を使う許諾の対価。
    * separate=別途（率・額）／included=業務委託報酬に含む／free=無償。許諾条件だけが意味を持つ。

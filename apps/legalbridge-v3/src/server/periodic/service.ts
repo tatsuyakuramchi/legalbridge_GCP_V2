@@ -13,7 +13,7 @@ import { renderItemName } from "./item-name.js";
  *
  * 回・実績は条件の版をまたいで読む（改訂すると、実績の付いた回は旧版に残る）。条件の名前・契約形式はいまの版。
  * 月の締め（実績 → 文書 → 支払）は「まとめて締める」の道（/closing/run、相手先ごとに 1 通）をそのまま使う。
- * 紙の品目名の型と行の並びは、条件の系列ごとに periodic_line_settings に持つ（242）。
+ * 紙の品目名の型と行の並びは、条件の系列ごとに periodic_line_settings に持つ（247）。
  */
 
 export interface PeriodicCell {
@@ -184,7 +184,7 @@ export class PeriodicService {
         out.set(Number(row.id), renderItemName(str(row.item_template), {
           name: String(row.name ?? ""), from: dateOnly(row.service_from), to: dateOnly(row.service_to), dueOn: dateOnly(row.due_on) }));
       }
-    } catch { /* 表が無い環境（242 の前）でも締められるように、型なしで続ける */ }
+    } catch { /* 表が無い環境（247 の前）でも締められるように、型なしで続ける */ }
     return out;
   }
 }

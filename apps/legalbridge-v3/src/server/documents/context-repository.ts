@@ -1,4 +1,5 @@
 import type { Queryable, Transactable } from "../core/db.js";
+import { readPubFeeMode } from "./pub-lump.js";
 import { dateStr, int, num, str } from "../core/db.js";
 import { partRoleOf } from "../core/part-role.js";
 import { DomainError, translate } from "../core/errors.js";
@@ -553,7 +554,7 @@ export class DocumentContextRepository {
   }
 
   private async events(client: Queryable, ids: number[]) {
-    // 行の並び（242 の periodic_line_settings）は、表がまだ無い環境では使わない（文書が作れなくならないように）。
+    // 行の並び（247 の periodic_line_settings）は、表がまだ無い環境では使わない（文書が作れなくならないように）。
     const sorted = await hasPeriodicSettings(client);
     const r = await client.query(
       `SELECT e.id, e.condition_id, e.schedule_id, e.event_type, e.occurred_on, e.period, e.quantity,
@@ -589,7 +590,7 @@ export class DocumentContextRepository {
          LEFT JOIN works      ow ON ow.id = oc.work_id
          LEFT JOIN works      w  ON w.id = c.work_id
          LEFT JOIN works      ew ON ew.id = e.work_id
-         -- 定期払い（月次）で条件に持たせた行の並び（242）。同じ日の実績は、この順で紙に並べる。
+         -- 定期払い（月次）で条件に持たせた行の並び（247）。同じ日の実績は、この順で紙に並べる。
          LEFT JOIN LATERAL (
            ${sorted ? `SELECT pls.sort_order FROM periodic_line_settings pls WHERE pls.series_id = COALESCE(c.series_id, c.id)`
                     : "SELECT NULL::int AS sort_order"}
@@ -714,6 +715,10 @@ export class DocumentContextRepository {
               (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name,
               -- 版元からの再許諾（241）。列の無い DB でも落ちないように JSON で読む。
               (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
+              -- 出版の許諾料の払い方（244）。同じ系列でいちばん新しい版に入っている値。列の無い DB でも落ちない。
+              (SELECT to_jsonb(px) ->> 'pub_fee_mode' FROM conditions px
+                WHERE COALESCE(px.series_id, px.id) = COALESCE(c.series_id, c.id) AND to_jsonb(px) ->> 'pub_fee_mode' IS NOT NULL
+                ORDER BY (px.id = c.id) DESC, px.id DESC LIMIT 1) AS pub_fee_mode,
               -- 条件が載っている単体契約の番号（取り込んだ発注書を契約として登録したもの）。
               -- 検収書の行の発注番号が、発注書の文書も控えも無いときにこれを使う。
               (SELECT a.agreement_no FROM agreements a
@@ -818,6 +823,8 @@ export class DocumentContextRepository {
         /** 版元からさらに再許諾している（241）と、その再許諾先（手入力）。条件書の作品の行の備考に出る。 */
         publisherSublicense: row.publisher_sublicense === "true" || row.publisher_sublicense === true,
         publisherSublicensee: str(row.publisher_sublicensee),
+        /** 出版の許諾料の払い方（244）。一括の回は issue-service が付ける（lumpInstallments）。 */
+        pubFeeMode: readPubFeeMode(row.pub_fee_mode),
         sublicensable: row.sublicensable,
         /** 計算書の出し方（periodic=締めごと / event=製造ごと）。条件書の文に入る。 */
         statementTiming: str(row.statement_timing),
@@ -1207,7 +1214,7 @@ export class DocumentContextRepository {
   }
 }
 
-/** 定期払いの行の設定の表（242）があるか。環境ごとに 1 回だけ調べる。 */
+/** 定期払いの行の設定の表（247）があるか。環境ごとに 1 回だけ調べる。 */
 let periodicSettingsKnown: boolean | null = null;
 async function hasPeriodicSettings(client: Queryable): Promise<boolean> {
   if (periodicSettingsKnown !== null) return periodicSettingsKnown;
