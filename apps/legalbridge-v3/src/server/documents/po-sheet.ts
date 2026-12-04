@@ -72,6 +72,7 @@ export interface PoSheet {
   mail_rule: string;
   /** 差し替えの文（既存の発注書から起こした台帳の第 1 版だけ。無ければ空）。 */
   supersedes_text: string;
+  compact: boolean;
   /** 外部ディレクターへの発注なら、業務の範囲と固定の文言。そうでなければ null。 */
   director: { scope: string; terms: string[] } | null;
   has_open: boolean;
@@ -366,6 +367,8 @@ export interface PoSheetOptions {
   director?: { scope: string } | null;
   /** 差し替え元の発注書（既存の発注書から起こした台帳の第 1 版）。1 ページ目の頭に「これに代わる」旨を書く。 */
   supersedes?: { documentNo: string | null; issuedOn: string | null } | null;
+  /** 1 ページ目を詰めて組む（中身が多くて収まらないとき。orders/service.ts が立てる）。 */
+  compact?: boolean;
 }
 
 /**
@@ -543,6 +546,7 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
     open_summary: openSummary,
     overall,
     director: opts.director ? { scope: str(opts.director.scope), terms: DIRECTOR_TERMS } : null,
+    compact: Boolean(opts.compact),
     supersedes_text: opts.supersedes && str(opts.supersedes.documentNo)
       ? `本発注書は、${opts.supersedes.issuedOn ? `${dateJa(opts.supersedes.issuedOn)}付け` : ""}発注書（発注番号 ${str(opts.supersedes.documentNo)}）の内容を改めて明示し、これに代わるものです。`
       : "",
