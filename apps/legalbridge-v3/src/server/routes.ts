@@ -181,6 +181,7 @@ import { RingiService, type RingiTarget } from "./ringi/service.js";
 import { RptService } from "./rpt/service.js";
 import { RequesterUploadService } from "./intake/upload-service.js";
 import { SnippetService } from "./snippets/service.js";
+import { PeriodicService } from "./periodic/service.js";
 import { StoreEventService } from "./store-events/service.js";
 
 const asyncRoute =
@@ -3342,11 +3343,26 @@ export function createRoutes(database: Transactable) {
     // 締める前に直した実績の額（回の id → 額・理由）。
     overrides: z.record(z.string(), z.object({
       amount: z.coerce.number().positive().nullable().optional(),
-      note: z.string().max(500).nullable().optional()
+      note: z.string().max(500).nullable().optional(),
+      // 紙の「品目・成果物」に出す名前（定期払い（月次）の画面で直したもの）。
+      deliverable: z.string().max(300).nullable().optional()
     })).optional(),
     // 作る文書の担当者（計算書の「担当」・検収書の検収者）。省けば案件の担当。
     ownerStaffId: z.coerce.number().int().positive().nullable().optional()
   });
+  // 定期払い（月次）：相手先 × 条件 × 月 のマス目。紙の品目名の型と行の並びを条件の系列に持たせる。
+  const periodic = new PeriodicService(database);
+  router.get("/periodic/board", asyncRoute(async (req, res) => {
+    const q = z.object({ partyId: z.coerce.number().int().positive().optional(), q: z.string().trim().max(100).optional() }).parse(req.query);
+    res.json(await periodic.board({ partyId: q.partyId ?? null, q: q.q ?? null }));
+  }));
+  router.put("/periodic/settings/:conditionId", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({
+      itemTemplate: z.string().trim().max(300).nullable().optional(),
+      sortOrder: z.coerce.number().int().min(0).max(9999).nullable().optional()
+    }).parse(req.body ?? {});
+    res.json(await periodic.saveSetting(Number(req.params.conditionId), b, actor(res)));
+  }));
   router.post("/closing/preview",
     requireRole("admin", "legal"),
     asyncRoute(async (req, res) => {

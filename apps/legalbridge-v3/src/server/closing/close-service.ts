@@ -7,6 +7,7 @@ import { DocumentIssueService } from "../documents/issue-service.js";
 import { PaymentService } from "../payments/service.js";
 import { ClosingService, type PeriodRow } from "./service.js";
 import { documentFor, needsReport, notYet } from "./state.js";
+import { PeriodicService } from "../periodic/service.js";
 import { loadDistribution, loadShares } from "../royalty/shares.js";
 import type { StatementIssuer } from "../royalty/statement-issue.js";
 import { roundPeriodLabel } from "../royalty/annual-closes.js";
@@ -101,7 +102,8 @@ export interface CloseSkip { scheduleId: number; conditionName: string; seq: num
 export type CloseBundle = "condition" | "party";
 
 /** 締める前に直す実績の額。予定どおりでない回だけ渡す。 */
-export interface CloseOverride { amount?: number | null; note?: string | null }
+/** deliverable：紙の「品目・成果物」に出す名前（定期払い（月次）の画面で直したもの。2026-12-04）。 */
+export interface CloseOverride { amount?: number | null; note?: string | null; deliverable?: string | null }
 export type CloseOverrides = Record<number, CloseOverride>;
 
 export interface CloseOptions {
@@ -202,8 +204,9 @@ export function readOverrides(raw: CloseOverrides | undefined): CloseOverrides {
       throw new DomainError("VALIDATION", "実績の金額は1以上で入れてください");
     }
     const note = typeof value.note === "string" && value.note.trim() ? value.note.trim() : null;
-    if (amount === null && !note) continue;
-    out[id] = { amount, note };
+    const deliverable = typeof value.deliverable === "string" && value.deliverable.trim() ? value.deliverable.trim() : null;
+    if (amount === null && !note && !deliverable) continue;
+    out[id] = { amount, note, ...(deliverable ? { deliverable } : {}) };
   }
   return out;
 }
@@ -550,6 +553,8 @@ export class ClosingCloseService {
       paymentId: row.paymentId, paymentNo: row.paymentNo, reached: "event", error: null
     });
     const out = new Map<number, CloseOutcome>(rows.map((r) => [r.scheduleId!, base(r)]));
+    // 紙の品目名：画面で直した名前 → 条件に持たせた型（periodic_line_settings）から組んだ名前 → 無し（条件の名前）。
+    const named = await new PeriodicService(this.database).itemNamesFor(rows.map((r) => r.scheduleId!));
 
     // ① 実績。予定どおりの額で記録する。画面で額を直した回はその額と理由で
     //    記録する（理由は検収書の変更履歴に出る）。
@@ -559,8 +564,9 @@ export class ClosingCloseService {
       const fix = overrides[row.scheduleId!];
       try {
         // 画面の「理由」は差分の記録（検収書の変更履歴の理由）。備考ではない。
+        const deliverable = fix?.deliverable ?? named.get(row.scheduleId!) ?? null;
         const made = await this.schedules.record(row.conditionId, row.scheduleId!,
-          fix ? { amount: fix.amount ?? null, varianceNote: fix.note ?? null } : {}, actor);
+          { ...(fix ? { amount: fix.amount ?? null, varianceNote: fix.note ?? null } : {}), ...(deliverable ? { deliverable } : {}) }, actor);
         o.eventId = made.eventId;
       } catch (error) {
         o.error = error instanceof Error ? error.message : String(error);

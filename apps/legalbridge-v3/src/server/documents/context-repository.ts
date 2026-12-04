@@ -554,6 +554,8 @@ export class DocumentContextRepository {
   }
 
   private async events(client: Queryable, ids: number[]) {
+    // 行の並び（247 の periodic_line_settings）は、表がまだ無い環境では使わない（文書が作れなくならないように）。
+    const sorted = await hasPeriodicSettings(client);
     const r = await client.query(
       `SELECT e.id, e.condition_id, e.schedule_id, e.event_type, e.occurred_on, e.period, e.quantity,
               e.gross_amount, e.deductions, e.amount, e.note,
@@ -588,8 +590,13 @@ export class DocumentContextRepository {
          LEFT JOIN works      ow ON ow.id = oc.work_id
          LEFT JOIN works      w  ON w.id = c.work_id
          LEFT JOIN works      ew ON ew.id = e.work_id
+         -- 定期払い（月次）で条件に持たせた行の並び（247）。同じ日の実績は、この順で紙に並べる。
+         LEFT JOIN LATERAL (
+           ${sorted ? `SELECT pls.sort_order FROM periodic_line_settings pls WHERE pls.series_id = COALESCE(c.series_id, c.id)`
+                    : "SELECT NULL::int AS sort_order"}
+         ) pls ON true
         WHERE e.id = ANY($1::bigint[]) AND e.status = 'active'
-        ORDER BY e.occurred_on, e.id`, [ids]);
+        ORDER BY e.occurred_on, pls.sort_order NULLS LAST, e.id`, [ids]);
     return (r.rows as Array<Record<string, any>>).map((row) => {
       const currency = String(row.currency ?? "JPY");
       return {
@@ -1205,4 +1212,16 @@ export class DocumentContextRepository {
       if (bucket) bucket.push(String(row.label));
     }
   }
+}
+
+/** 定期払いの行の設定の表（247）があるか。環境ごとに 1 回だけ調べる。 */
+let periodicSettingsKnown: boolean | null = null;
+async function hasPeriodicSettings(client: Queryable): Promise<boolean> {
+  if (periodicSettingsKnown !== null) return periodicSettingsKnown;
+  try {
+    const r = await client.query("SELECT to_regclass('periodic_line_settings') IS NOT NULL AS ok", []);
+    const ok = (r.rows[0] as { ok?: boolean } | undefined)?.ok === true;
+    if (ok) periodicSettingsKnown = true;   // 無いときは覚えない（あとで流せば次から使う）
+    return ok;
+  } catch { return false; }
 }

@@ -58,6 +58,7 @@
 \ir 241_condition_publisher_sublicense.sql
 \ir 242_out_release_reports.sql
 \ir 244_pub_lump_fee.sql
+\ir 247_periodic_line_settings.sql
 \ir 237_condition_period_unit.sql
 \ir 238_condition_period_unit_label.sql
 \ir 224_statement_fee_credit.sql

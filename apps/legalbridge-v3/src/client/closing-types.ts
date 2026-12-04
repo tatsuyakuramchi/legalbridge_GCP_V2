@@ -96,7 +96,7 @@ export interface RoyaltyGap {
 export type CloseBundle = "condition" | "party";
 
 /** 締める前に直す実績の額（回の id → 額・理由）。 */
-export type CloseOverrides = Record<number, { amount?: number | null; note?: string | null }>;
+export type CloseOverrides = Record<number, { amount?: number | null; note?: string | null; deliverable?: string | null }>;
 
 export interface ClosePreview {
   targets: Array<{
