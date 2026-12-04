@@ -10,8 +10,12 @@ import { OwnerStaffPicker } from "./OwnerStaffPicker.js";
  * 押す前に何が起きるかを全部出す。枚数・使うことになる番号・合計・支払期日の
  * 根拠まで。押したあとに「思っていたのと違う」が起きないようにする。
  */
-export function ClosingRun({ scheduleIds, onRan, onResult, onDone, onCancel, onOpenDocument }: {
+export function ClosingRun({ scheduleIds, onRan, onResult, onDone, onCancel, onOpenDocument, names, defaultBundle }: {
   scheduleIds: number[];
+  /** 紙の「品目・成果物」に出す名前（回の id → 名前）。定期払い（月次）の画面で直したもの。 */
+  names?: Record<number, string>;
+  /** 最初のまとめ方（定期払い（月次）は相手先ごとに 1 枚）。 */
+  defaultBundle?: CloseBundle;
   /** 結果から決済文書を開いて送る（③ 送る）。 */
   onOpenDocument?: (id: number) => void;
   /** 締め終わった直後。下に出したままの表を引き直す合図。 */
@@ -27,13 +31,23 @@ export function ClosingRun({ scheduleIds, onRan, onResult, onDone, onCancel, onO
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // まとめ方。最初は条件ごとで引き、同じ相手先に条件が2つ以上あれば相手先ごとに切り替える。
-  const [bundle, setBundle] = useState<CloseBundle | null>(null);
+  const [bundle, setBundle] = useState<CloseBundle | null>(defaultBundle ?? null);
   // 締める前に直した額。入れた欄を離れたときに試算へ反映する。
   const [overrides, setOverrides] = useState<CloseOverrides>({});
   const [applied, setApplied] = useState<CloseOverrides>({});
   // 作る文書の担当者（計算書の「担当」・検収書の検収者）。選ばなければ案件の担当。
   const [ownerStaffId, setOwnerStaffId] = useState<number | null>(null);
-  const body = () => ({ scheduleIds, bundle: bundle ?? "condition", overrides: applied, ownerStaffId });
+  // 品目名は額の直しと同じ口（overrides）で渡す（回ごと）。
+  const withNames = (o: CloseOverrides): CloseOverrides => {
+    if (!names) return o;
+    const out: CloseOverrides = { ...o };
+    for (const [id, name] of Object.entries(names)) {
+      if (!name.trim()) continue;
+      out[Number(id)] = { ...(out[Number(id)] ?? {}), deliverable: name.trim() };
+    }
+    return out;
+  };
+  const body = () => ({ scheduleIds, bundle: bundle ?? "condition", overrides: withNames(applied), ownerStaffId });
 
   // 開いた時点で引く。ここでもう一度「まとめて締める」を出すと、押した人には
   // 同じ帯が2枚並んで見えて、1回目が効かなかったように読める。

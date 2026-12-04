@@ -7,6 +7,7 @@ import { PaidOnDialog } from "./PaidOnDialog.js";
 import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { ClosingRun } from "./ClosingRun.js";
 import { EventEntryForm, type ReportImport } from "./EventEntryForm.js";
+import { PeriodicWorkspace } from "./PeriodicWorkspace.js";
 import type { DealAction, DealRow, DealsList, DealsView } from "../server/deals/service.js";
 
 /**
@@ -72,6 +73,11 @@ export function DealsWorkspace(
   }
 ) {
   const readOnly = useReadOnly();
+  /** 取引管理の画面の切り替え：回の一覧（これまで）／定期払い（月次）。埋め込み（scope あり）では回の一覧だけ。 */
+  const [screen, setScreen] = useState<"rounds" | "periodic">(() => {
+    try { return !scope && localStorage.getItem("deals.screen") === "periodic" ? "periodic" : "rounds"; } catch { return "rounds"; }
+  });
+  const switchScreen = (v: "rounds" | "periodic") => { setScreen(v); try { localStorage.setItem("deals.screen", v); } catch { /* 無視 */ } };
   // 条件 1 本を見るときは全部の回（進み具合の履歴として読む）。
   const [view, setView] = useState<DealsView>(scope?.conditionId || scope?.orderId ? "all" : "due");
   const [partyId, setPartyId] = useState<number | null>(scope?.partyId ?? null);
@@ -216,11 +222,18 @@ export function DealsWorkspace(
   return (
     <section className="stack">
       {!scope && (
-        <div className="row" style={{ gap: 10, alignItems: "baseline" }}>
+        <div className="row" style={{ gap: 10, alignItems: "baseline", flexWrap: "wrap" }}>
           <h1 style={{ margin: 0 }}>取引管理</h1>
           <span className="faint">条件明細の決まり（決済の型）に沿って、予定 → 実績 → 決済文書 → 支払 を進める</span>
+          <span style={{ flex: 1 }} />
+          <div className="row" style={{ gap: 4 }}>
+            <button className={`btn btn-sm${screen === "rounds" ? " primary" : ""}`} onClick={() => switchScreen("rounds")}>回の一覧</button>
+            <button className={`btn btn-sm${screen === "periodic" ? " primary" : ""}`} onClick={() => switchScreen("periodic")}>定期払い（月次）</button>
+          </div>
         </div>
       )}
+      {!scope && screen === "periodic" && <PeriodicWorkspace onOpenDocument={onOpenDocument} onOpenCondition={onOpenCondition} />}
+      {(scope || screen === "rounds") && <>
 
       {s && (
         <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
@@ -513,6 +526,7 @@ export function DealsWorkspace(
           <div className="faint">予定 → 実績 → 決済文書（検収書・計算書）→ 支払。業務委託もライセンスも同じ 4 段で、「次にすること」は段に応じて 1 つだけ出ます。決済文書を作る段だけ作業テーブルに移り、決定すると戻ります。</div>
         </div>
       </div>}
+      </>}
     </section>
   );
 }
