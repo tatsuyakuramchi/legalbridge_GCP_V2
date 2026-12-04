@@ -94,6 +94,7 @@ import { RightsOverviewService } from "./works/rights-matrix-overview.js";
 import { fileSafe, RightsMatrixReportService } from "./works/rights-matrix-report.js";
 import { WorkStructureCheckService } from "./works/structure-check.js";
 import { EDITION_RELATIONS, WorkEditionService, type EditionRelation } from "./works/editions.js";
+import { PubLedgerService } from "./royalty/pub-ledger.js";
 import { ReleaseReportService } from "./royalty/release-reports.js";
 import { PubLumpService } from "./conditions/pub-lump-service.js";
 import { hasLump, lumpProblem, readPubFeeMode } from "./documents/pub-lump.js";
@@ -6110,6 +6111,52 @@ export function createRoutes(database: Transactable) {
       }, actor(res));
       res.status(201).json({ document: out.document, statements: out.statements, totals: out.totals, lines: out.lines });
     }));
+
+  // 出版の台帳（作品 › 出版の台帳。royalty/pub-ledger.ts・docs/royalty-ledger.md §12）。画面を移らずに 実績 → 計算書 → 支払。
+  const pubLedger = new PubLedgerService(database, {
+    events: conditionEvents, issuer: statementIssuer, payments, editions: new WorkEditionService(database)
+  });
+  router.get("/works/:id/pub-ledger", asyncRoute(async (req, res) => {
+    res.json(await pubLedger.forWork(Number(req.params.id)));
+  }));
+  router.post("/pub-ledger/lump", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({
+      conditionId: z.coerce.number().int().positive(), seq: z.coerce.number().int().positive(),
+      occurredOn: z.string().date().nullable().optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await pubLedger.recordLump(input, actor(res)));
+  }));
+  router.post("/pub-ledger/release", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({ conditionId: z.coerce.number().int().positive(), on: z.string().date() }).parse(req.body ?? {});
+    res.json(await pubLedger.setRelease(input, actor(res)));
+  }));
+  router.post("/pub-ledger/statements", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({
+      entries: z.array(z.object({
+        conditionId: z.coerce.number().int().positive(),
+        eventIds: z.array(z.coerce.number().int().positive()).min(1).max(MAX_DOC_EVENTS)
+      })).min(1).max(50),
+      payOn: z.string().date().nullable().optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await pubLedger.draftStatement({ entries: input.entries, payOn: input.payOn ?? null }, actor(res)));
+  }));
+  // 引き出しの紙。下書きは、決定のときと同じ値（焼き付けた行・支払期日）でその場で描く（renderIssued は決定後の値だけ描く）。
+  router.get("/pub-ledger/statements/:id/html", asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    const d = await documents.find(id);
+    if (!d) throw new DomainError("NOT_FOUND", `文書 ${id} が見つかりません`);
+    if (d.status !== "draft") { res.type("html").send((await issues.renderIssued(id)).html); return; }
+    const manual = (d.manualInputs ?? {}) as Record<string, unknown>;
+    const eventIds = Array.isArray(manual._eventIds) ? (manual._eventIds as unknown[]).map(Number).filter(Number.isFinite) : [];
+    const r = await issues.preview({
+      templateKey: d.templateKey ?? "royalty_statement", conditionIds: d.conditions.map((c) => c.id), manualInputs: manual,
+      eventIds, documentId: id, agreementId: d.agreementId ?? null
+    });
+    res.type("html").send(r.html);
+  }));
+  router.post("/pub-ledger/statements/:id/decide", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    res.json(await pubLedger.decideStatement(Number(req.params.id), actor(res)));
+  }));
 
   /**
    * 文書を作る（1本化した入口）。

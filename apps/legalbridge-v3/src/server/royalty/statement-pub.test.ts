@@ -267,3 +267,26 @@ test("出版の計算書に版元：作品欄に「（○○ 版）」。版元�
     { tax: 15, withholding: 0, netTransfer: 165 }) as any;
   assert.equal(none.pubWorks[0].title, "ミリタリー事典", "版元が分からなければ今までどおり");
 });
+
+test("前払いの差し引き：対価の額が行の合計より小さいときだけ、許諾料・差し引き・対価の額の 3 行にする", () => {
+  const report = [line({ eventId: 24, period: "2027年1〜3月", salesJpy: 600000, paymentJpy: 90000 })];
+  const p = publishingStatementPatch(report, { tax: 4000, withholding: 0, netTransfer: null, netExTax: 40000 });
+  assert.equal(p.pubHasAdvance, true);
+  assert.equal(p.pubTotalFeeStr, "90,000");
+  assert.equal(p.pubAdvanceStr, "50,000");
+  assert.equal(p.pubNetFeeStr, "40,000");
+  assert.equal(p.pubTotalIncTaxStr, "44,000");
+  assert.equal(p.pubNetTransferStr, "44,000");
+  const plain = publishingStatementPatch(report, { tax: 9000, withholding: 0, netTransfer: null });
+  assert.equal(plain.pubHasAdvance, false);
+});
+
+test("一括の回の行：本文の計算方法（定価×部数×料率など）は料率で出した行のある媒体だけ。一括だけの束は出版専用の束にしない", () => {
+  const lump = line({ eventId: 21, media: "紙", methodLabel: "一括（定額）", ratePct: 100, salesJpy: 100000, paymentJpy: 100000,
+                      period: "一括許諾料（紙・1回目）" });
+  const p = publishingStatementPatch([lump, LINES[0]!], { tax: 0, withholding: 0, netTransfer: null });
+  assert.equal(p.pubHasPrint, false);
+  assert.equal(p.pubHasDigital, true);
+  assert.equal(isPublishingBundle([lump]), false);
+  assert.equal(isPublishingBundle([lump, LINES[0]!]), true);
+});

@@ -1,5 +1,5 @@
 import { DomainError } from "../core/errors.js";
-import { usageBundleLines, type BundleLine } from "../documents/royalty-patch.js";
+import { LUMP_METHOD_LABEL, usageBundleLines, type BundleLine } from "../documents/royalty-patch.js";
 import { SHARE_TOTAL_PPM, viaText } from "./shares.js";
 import { toMajor, toMinor } from "./economics.js";
 import { unitPriceLabel } from "./usage-type.js";
@@ -100,19 +100,22 @@ const publisherOfEventNote = (note: string | null | undefined): string | null =>
 export function eventBundleLines(preview: CalculationPreview): BundleLine[] {
   const c = preview.condition;
   const currency = c.currency;
+  // 出版の一括払いの回（248）。料率の条件でも、回の金額をそのまま払う（算定基礎額 × 100%）。
+  const lump = Boolean(preview.reported?.lumpFee);
   return preview.events.map((e) => ({
     conditionId: c.id,
     eventId: e.eventId,
     contractTitle: c.agreementTitle ?? "",
     contractNumber: c.agreementNo ?? c.conditionNo ?? "",
     conditionName: e.productName ?? c.name,
-    methodLabel: methodLabelOf(preview),
+    methodLabel: lump ? LUMP_METHOD_LABEL : methodLabelOf(preview),
     salesJpy: toMajor(e.basis, currency),
     // 一括の利用料（定額）は料率を掛けない。算定基礎額 × 100% ＝ 支払額 として出す（0% と出さない）。
-    ratePct: c.pricingModel === "fixed" ? 100 : e.ratePct ?? c.ratePct,
+    ratePct: lump || c.pricingModel === "fixed" ? 100 : e.ratePct ?? c.ratePct,
     paymentJpy: toMajor(e.amount ?? 0, currency),
     ...shareOf(preview),
-    basisNote: [e.period ? `対象期間 ${e.period}` : "", storeOfNote(e.note), e.basisNote ?? ""].filter(Boolean).join("・"),
+    // 一括の回は期間を持たない（期間の欄に回の名前が入っている）ので「対象期間」を付けない。
+    basisNote: [e.period && e.period !== e.basisNote ? `対象期間 ${e.period}` : "", storeOfNote(e.note), e.basisNote ?? ""].filter(Boolean).join("・"),
     occurredOn: e.occurredOn ?? null,
     quantity: Number(e.quantity ?? 0) > 0
       ? Math.max(0, Number(e.quantity ?? 0) - Number(e.sampleQuantity ?? 0)) : null,

@@ -363,6 +363,10 @@ export function bundleStatementPatch(
  * V3 は条件ごとに試算した結果（＝データベースに入る金額）をそのまま印字する。
  * 同じ計算から出さないと、書類の金額と計算書の金額が合わない。
  */
+/** 出版の一括払いの回（248）の行の方式名。行が一括の回かどうかもこれで見分ける。 */
+export const LUMP_METHOD_LABEL = "一括（定額）";
+export const isLumpLine = (l: { methodLabel?: string | null }): boolean => l.methodLabel === LUMP_METHOD_LABEL;
+
 export interface BundleLine {
   conditionId: number | null;
   /** どの実績から出た行か。フォームで直した見出しを突き合わせるのに使う。 */
@@ -861,7 +865,7 @@ function periodOfLines(lines: BundleLine[]): string {
 }
 
 export function publishingStatementPatch(
-  lines: BundleLine[], totals: { tax: number; withholding: number; netTransfer: number | null },
+  lines: BundleLine[], totals: { tax: number; withholding: number; netTransfer: number | null; netExTax?: number | null },
   /** 計算書 1 枚の対象期間（まとめて締めるの回の期間）。無ければ行から導く。 */
   periodLabel?: string | null
 ): Data {
@@ -928,10 +932,15 @@ export function publishingStatementPatch(
 
   const fee = sum(pub, (l) => l.paymentJpy);
   const media = [...new Set(pub.map((l) => l.media))];
+  // 本文の計算方法・内訳の説明（定価 × 部数 × 料率など）は、料率で出した行のある媒体だけ。一括の回（248）の行は回の金額そのまま。
+  const rated = [...new Set(pub.filter((l) => !isLumpLine(l)).map((l) => l.media))];
   const masters = [...new Set(pub.map((l) => String(l.masterNumber ?? "").trim()).filter(Boolean))];
   const terms = numbersOf(pub);
   const withholding = Math.max(0, Math.round(totals.withholding || 0));
-  const incTax = fee + totals.tax;
+  // 前払い（一括を前払いにする条件の前払保証）を差し引いた対価の額。行の許諾料の合計より小さいときだけ差し引きの行を出す。
+  const net = totals.netExTax === null || totals.netExTax === undefined ? fee : Math.round(totals.netExTax);
+  const advanceCut = Math.max(0, fee - net);
+  const incTax = (advanceCut > 0 ? net : fee) + totals.tax;
   const netTransfer = totals.netTransfer === null ? incTax - withholding : Math.round(totals.netTransfer);
   return {
     pubStatement: true,
@@ -941,13 +950,16 @@ export function publishingStatementPatch(
     pubWorkCount: works.length,
     pubPeriodLabel: String(periodLabel ?? "").trim() || periodOfLines(pub),
     pubMediaLabel: media.length > 1 ? "紙媒体出版・電子書籍配信" : media[0] === "紙" ? "紙媒体出版" : "電子書籍配信",
-    pubHasDigital: media.includes("電子"),
-    pubHasPrint: media.includes("紙"),
+    pubHasDigital: rated.includes("電子"),
+    pubHasPrint: rated.includes("紙"),
     pubMasterNo: masters.join("・"),
     pubTermsNo: terms.length > 3 ? `${terms[0]} ほか ${terms.length - 1} 件（作品ごとは下表）` : terms.join("・"),
     pubTotalQuantityStr: fmtYen(sum(pub, qty)),
     pubTotalSalesStr: fmtYen(sum(pub, (l) => l.salesJpy)),
     pubTotalFeeStr: fmtYen(fee),
+    pubHasAdvance: advanceCut > 0,
+    pubAdvanceStr: fmtYen(advanceCut),
+    pubNetFeeStr: fmtYen(advanceCut > 0 ? net : fee),
     pubTaxStr: fmtYen(totals.tax),
     pubTotalIncTaxStr: fmtYen(incTax),
     pubHasWithholding: withholding > 0,
@@ -997,7 +1009,9 @@ export function royaltyStatementPatch(
           : Math.round(num(total)),
         withholding: num(manual.rs_bundle_withholding),
         netTransfer: manual.rs_bundle_net_transfer === undefined || manual.rs_bundle_net_transfer === null
-          ? null : num(manual.rs_bundle_net_transfer)
+          ? null : num(manual.rs_bundle_net_transfer),
+        netExTax: manual.rs_bundle_net_ex_tax === undefined || manual.rs_bundle_net_ex_tax === null
+          ? null : num(manual.rs_bundle_net_ex_tax)
       }, manual.rs_period_label === undefined || manual.rs_period_label === null ? null : String(manual.rs_period_label)),
       ...receiptHeader(context, computedLines, manual),
       // 取引モデル（利用形態）で、そのモデルに要らない欄を空にする。

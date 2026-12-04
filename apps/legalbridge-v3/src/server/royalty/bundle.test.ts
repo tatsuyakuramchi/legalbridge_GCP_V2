@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DomainError } from "../core/errors.js";
-import { basisAmountOf, basisNoteOf, bundleLineFrom, bundleTotals, methodLabelOf } from "./bundle.js";
+import { basisAmountOf, basisNoteOf, bundleLineFrom, bundleTotals, eventBundleLines, methodLabelOf } from "./bundle.js";
+import { isLumpLine, LUMP_METHOD_LABEL } from "../documents/royalty-patch.js";
 import type { CalculationPreview } from "./statement-service.js";
 
 /** 試算の結果。必要な欄だけ埋める。 */
@@ -166,4 +167,21 @@ test("束ねの行：出版（紙・電子）の条件は、条件 1 本にま�
   // 出版でない条件・実績の無い試算には足さない（ふつうの計算書の行は変わらない）。
   assert.equal(bundleLineFrom(preview({ events: [{ eventId: 3, conditionUsageType: "in_house" }] })).media, undefined);
   assert.equal(bundleLineFrom(preview()).media, undefined);
+});
+
+test("一括の回の行：計算は「一括（定額）」、率は 100%、期間と同じ見出しなら「対象期間」を付けない", () => {
+  const label = "一括許諾料（紙・1回目）";
+  const lines = eventBundleLines(preview({
+    condition: { pricingModel: "revenue_rate", ratePct: 10 },
+    reported: { grossOverrideMinor: 100000, lumpFee: true },
+    events: [{ eventId: 21, basis: 100000, amount: 100000, period: label, basisNote: label,
+               conditionUsageType: "pub_print", workTitle: "本" }]
+  }));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0]!.methodLabel, LUMP_METHOD_LABEL);
+  assert.equal(isLumpLine(lines[0]!), true);
+  assert.equal(lines[0]!.ratePct, 100);
+  assert.equal(lines[0]!.paymentJpy, 100000);
+  assert.equal(lines[0]!.basisNote, label);
+  assert.equal(lines[0]!.media, "紙");
 });

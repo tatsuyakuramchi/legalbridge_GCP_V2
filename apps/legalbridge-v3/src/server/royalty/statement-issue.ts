@@ -1,6 +1,6 @@
 import type { Queryable } from "../core/db.js";
 import { DomainError } from "../core/errors.js";
-import { applyLineLabels, stageNotesOf, type BundleLine } from "../documents/royalty-patch.js";
+import { applyLineLabels, isLumpLine, stageNotesOf, type BundleLine } from "../documents/royalty-patch.js";
 import type { DocumentIssueService } from "../documents/issue-service.js";
 import { bundleLinesFor, bundleTotals, type BundleTotals } from "./bundle.js";
 import { inContractRef, withInContract } from "./in-contract.js";
@@ -50,9 +50,13 @@ export interface StatementIssuerDeps {
   issues: Pick<DocumentIssueService, "createDraft" | "issue" | "void">;
 }
 
-/** 出版の条件（紙・電子）だけの束か。条件の利用形態は行の media で分かる。 */
+/**
+ * 出版の条件（紙・電子）だけの束か。条件の利用形態は行の media で分かる。
+ * 一括払いの回（248）だけの束は出版専用のひな形にしない（本文の計算方法が「定価 × 部数 × 料率」なので、
+ * 一括の金額だけの紙には合わない）。従来の計算書で「一括許諾料（紙・1回目）」の行として出す。
+ */
 export function isPublishingBundle(lines: BundleLine[]): boolean {
-  return lines.length > 0 && lines.every((l) => l.media === "紙" || l.media === "電子");
+  return lines.length > 0 && lines.every((l) => l.media === "紙" || l.media === "電子") && !lines.every(isLumpLine);
 }
 
 export class StatementIssuer {
@@ -108,10 +112,15 @@ export class StatementIssuer {
    */
   async templateFor(requested: string | null | undefined, lines: BundleLine[]): Promise<string> {
     const key = String(requested ?? "").trim() || STATEMENT_KEY;
-    if (key !== STATEMENT_KEY || !isPublishingBundle(lines)) return key;
-    const r = await this.database.query(
-      "SELECT 1 FROM document_templates WHERE template_key = $1 AND is_active", [PUB_STATEMENT_KEY]);
-    return r.rows[0] ? PUB_STATEMENT_KEY : key;
+    const active = async (k: string) => Boolean((await this.database.query(
+      "SELECT 1 FROM document_templates WHERE template_key = $1 AND is_active", [k])).rows[0]);
+    if (key !== STATEMENT_KEY) return key;
+    if (!isPublishingBundle(lines)) {
+      // 一括の回だけの出版の束で、従来の計算書のひな形が無い DB（出版専用だけの環境）は出版専用で出す。
+      const pubOnly = lines.length > 0 && lines.every((l) => (l.media === "紙" || l.media === "電子") && isLumpLine(l));
+      return pubOnly && !(await active(STATEMENT_KEY)) && await active(PUB_STATEMENT_KEY) ? PUB_STATEMENT_KEY : key;
+    }
+    return await active(PUB_STATEMENT_KEY) ? PUB_STATEMENT_KEY : key;
   }
 
   /**
@@ -160,6 +169,8 @@ export class StatementIssuer {
         ...(eventIds.length ? { _eventIds: eventIds } : {}),
         rs_bundle_lines: lines,
         rs_bundle_tax: totals.tax,
+        // 前払い（前払保証）を差し引いたあとの対価の額（税抜）。出版の計算書は行の合計との差を「前払いの差し引き」として刷る。
+        rs_bundle_net_ex_tax: totals.netExTax,
         // 出版の計算書は源泉と差引振込額まで刷る（適格請求書の仕入明細書として）。
         rs_bundle_withholding: totals.withholdingTax,
         rs_bundle_net_transfer: totals.netTransfer,
@@ -173,6 +184,27 @@ export class StatementIssuer {
     }, actor);
 
     return { draft, supersedes, previews, totals, lines, templateKey, eventIds };
+  }
+
+  /**
+   * draft で作った下書きを、そのまま決定する（出版の台帳の引き出し：下書きの紙を見てから「決める」）。
+   * 決定 → 計算書を結ぶ（金額は確定時にもう一度計算する）。結べなければ文書を無効にする。
+   * entries は下書きを作ったときと同じもの（呼び手が下書きに控えておく）。
+   */
+  async issueDraft(draftId: number, entries: StatementEntry[], actor: string, issuedOn: string | null = null): Promise<{
+    document: Awaited<ReturnType<DocumentIssueService["issue"]>>;
+    statements: Awaited<ReturnType<RoyaltyStatementService["finalizeAll"]>>;
+  }> {
+    const eventIds = entries.flatMap((e) => e.eventIds ?? []);
+    const document = await this.deps.issues.issue(draftId, actor, { eventIds, issuedOn });
+    let statements;
+    try {
+      statements = await this.deps.royalty.finalizeAll(entries.map((e) => ({ ...e, documentId: document.id })), actor);
+    } catch (error) {
+      await this.deps.issues.void(document.id, "計算書を結べなかったため無効", actor).catch(() => undefined);
+      throw error;
+    }
+    return { document, statements };
   }
 
   async issue(input: IssueStatementInput, actor: string): Promise<{

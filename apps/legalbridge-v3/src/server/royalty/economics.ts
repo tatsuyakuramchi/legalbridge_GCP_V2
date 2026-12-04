@@ -51,6 +51,11 @@ export interface ReportedResult {
    * 総額を渡すときに入れる。報告売上（salesInput）はそのまま紙の「報告売上」に出る。
    */
   grossOverrideMinor?: number | null;
+  /**
+   * 出版の一括払いの回（248）。総額（grossOverrideMinor）を定額としてそのまま払い、
+   * 料率・最低保証・前払いの差し引きを掛けない（条件の計算方式が料率でも）。
+   */
+  lumpFee?: boolean | null;
   /** 数量ベース：製造数・販売数と、うち無償分。 */
   quantity?: number | null;
   sampleQuantity?: number | null;
@@ -76,6 +81,10 @@ export function buildFeeTerms(condition: ConditionEconomics, reported: ReportedR
   // 行ごとに料率を掛け終わっているときは 100 が渡る。条件の料率で掛け直さない。
   const rate = reported.ratePctOverride === null || reported.ratePctOverride === undefined
     ? ppmToPct(condition.ratePpm) : Number(reported.ratePctOverride);
+
+  if (reported.lumpFee) {
+    return { type: "fixed", unit_price: toMajor(reported.grossOverrideMinor ?? 0, currency), quantity: 1 };
+  }
 
   switch (condition.pricingModel) {
     case "fixed":
@@ -148,6 +157,8 @@ export function buildAdjustments(
   agConsumedBeforeMinor: number
 ): Adjustments {
   const currency = condition.currency;
+  // 一括の回は回の金額をそのまま払う。最低保証・前払いの差し引きは、報告（ロイヤリティ）の計算書でだけ効かせる。
+  if (reported.lumpFee) return { mg_amount: 0, ag_amount: 0, ag_consumed_before: 0 };
   return {
     acceptance_ratio: reported.acceptanceRatio ?? undefined,
     sample_quantity: reported.sampleQuantity ?? undefined,
