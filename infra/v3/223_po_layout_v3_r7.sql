@@ -100,6 +100,14 @@ DECLARE
   table.r7-p1 { width: 100%; height: 262mm; border-collapse: collapse; page-break-inside: avoid; break-inside: avoid-page; }
   table.r7-p1 > tbody > tr > td, table.r7-p1 > tr > td { border: 0; padding: 0; }
   td.r7-top { vertical-align: top; }
+  /* 詰めた 1 ページ目（2026-12-04）。中身が多くて 1 ページ目に収まらないときだけ、アプリが po7.compact を立てる
+     （orders/service.ts）。上の段の行間・セルの上下の余白・段落の間だけを詰める。字の大きさと署名欄（下の段）は変えない
+     （クラウドサインの入力枠の位置が動かないように）。 */
+  table.r7-p1.r7-tight td.r7-top { line-height: 1.3; }
+  table.r7-p1.r7-tight td.r7-top table th, table.r7-p1.r7-tight td.r7-top table td { padding-top: 2px !important; padding-bottom: 2px !important; }
+  table.r7-p1.r7-tight td.r7-top p, table.r7-p1.r7-tight td.r7-top div { margin-top: 1px !important; margin-bottom: 1px !important; }
+  table.r7-p1.r7-tight td.r7-top p.section-mark { margin: 5px 0 2px !important; padding-bottom: 1px; }
+  table.r7-p1.r7-tight td.r7-top table { margin-top: 2px !important; margin-bottom: 2px !important; }
   td.r7-bottom { vertical-align: bottom; height: 1px; }
 
   table.r7-head { width: 100%; border-collapse: collapse; border-bottom: 2px solid #222; margin-bottom: 8px; }
@@ -239,7 +247,7 @@ $q$;
 {{/with}}
 {{/inline}}
 
-<table class="r7-p1" cellspacing="0" cellpadding="0">
+<table class="r7-p1{{#if po7.compact}} r7-tight{{/if}}" cellspacing="0" cellpadding="0">
 <tr><td class="r7-top">
 
 <!-- ===== ヘッダ ===== -->

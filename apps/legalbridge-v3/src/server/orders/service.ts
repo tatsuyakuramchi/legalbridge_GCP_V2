@@ -174,6 +174,26 @@ export class OrdersService {
   }
 
   /** 1 ページ目の高さ。測れなければ null（発行は止めない）。 */
+  /**
+   * 紙のプレビューと 1 ページ目の収まり。収まらなければ、1 ページ目を詰めて（_compact）組み直す（2026-12-04）。
+   * 詰めて収まれば、draft の手入力に _compact を残す（発行する本文も詰めたものになる）。
+   */
+  private async fittedPreview(draft: DraftInput) {
+    let preview = await this.documents.preview(draft);
+    let fit = await this.fitOf(preview.html);
+    if (fit?.overflow) {
+      const tight: DraftInput = { ...draft, manualInputs: { ...(draft.manualInputs ?? {}), _compact: true } };
+      const p2 = await this.documents.preview(tight);
+      const f2 = await this.fitOf(p2.html);
+      if (f2 && !f2.overflow) {
+        draft.manualInputs = tight.manualInputs;
+        preview = p2;
+      }
+      fit = f2 ?? fit;
+    }
+    return { preview, fit };
+  }
+
   private async fitOf(html: string | null | undefined): Promise<PageFit | null> {
     if (!html) return null;
     try { return await this.pageFit.firstPage(html); } catch { return null; }
@@ -1286,9 +1306,9 @@ export class OrdersService {
     try {
       const { order, fields, lines, cls, draft, nextRevisionNo, paper } = await this.compose(id);
       const blockers = blockersOf(order.style, lines, fields);
-      const preview = order.lines.length ? await this.documents.preview(draft) : null;
-      // 1 ページ目が収まらなければ止める（署名欄が押し出され、クラウドサインの入力枠の位置がずれる）。
-      const pageFit = await this.fitOf(preview?.html);
+      // 1 ページ目が収まらなければ、詰めて組み直す（行間・余白だけ。字の大きさと署名欄は変えない）。
+      // それでも収まらなければ止める（署名欄が押し出され、クラウドサインの入力枠の位置がずれる）。
+      const { preview, fit: pageFit } = order.lines.length ? await this.fittedPreview(draft) : { preview: null, fit: null };
       if (pageFit?.overflow) blockers.push({ conditionId: null, key: "page1", label: "1ページ目", message: pageFitMessage(pageFit) });
       const missing = (preview?.binding.missing ?? []).map((m: unknown) =>
         typeof m === "string" ? m : String((m as { label?: string; name?: string }).label ?? (m as { name?: string }).name ?? ""));
@@ -1337,8 +1357,8 @@ export class OrdersService {
     const blockers = blockersOf(order.style, lines, fields);
     const reason = gateReason(cls.kind, blockers, [], change);
     if (reason) throw new DomainError("VALIDATION", reason);
-    // 1 ページ目が収まるか（発行する本文そのもので測る）。
-    const fit = await this.fitOf((await this.documents.preview(draft)).html);
+    // 1 ページ目が収まるか（発行する本文そのもので測る）。収まらなければ詰めて組み直し、詰めた本文で発行する。
+    const { fit } = await this.fittedPreview(draft);
     if (fit?.overflow) throw new DomainError("VALIDATION", `発行できません：${pageFitMessage(fit)}`);
     const revisionKind = paper ? paper.kind : "initial";
     const created = await this.documents.createDraft(draft, actor);
