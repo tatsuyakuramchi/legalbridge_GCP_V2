@@ -340,7 +340,10 @@ export function ConditionEdit(
     // 画面は % で受け、保存は ppm（百万分率）。12.5% → 125000
     const pct = v.ratePct.trim();
     const ppm = pct === "" ? null : Math.round(Number(pct) * 10000);
-    if (ppm !== (detail.ratePpm ?? null) && (ppm === null || Number.isFinite(ppm))) {
+    // 一括だけにするときは料率を送らない（料率の欄は隠れている。計算方式は払い方の保存で定額に変わる。
+    // 空にして送ると、料率の条件のまま料率が空になり保存できない＝conditions_check3）。
+    const lumpOnly = Boolean(lumpMedia) && lump.mode === "lump" && savedMode !== "lump";
+    if (!lumpOnly && ppm !== (detail.ratePpm ?? null) && (ppm === null || Number.isFinite(ppm))) {
       patch.ratePpm = ppm;
     }
     if (v.taxCategory !== detail.taxCategory) patch.taxCategory = v.taxCategory;
@@ -467,7 +470,9 @@ export function ConditionEdit(
    */
   async function save() {
     // 電子（出版）は算定の基礎を必ず選ぶ。料率が基礎に対して珍しければ確かめる（受領額の契約を配信価格で登録する取り違えを防ぐ）。
-    if (kindNow === "license" && detail.direction === "in" && v.usageType === "pub_digital" && v.licenseFeeBasis !== "in_lieu") {
+    // 一括だけ（料率を使わない）なら算定の基礎は要らない。
+    if (kindNow === "license" && detail.direction === "in" && v.usageType === "pub_digital" && v.licenseFeeBasis !== "in_lieu"
+        && !(lumpMedia && lump.mode === "lump")) {
       const check = digitalBasisCheck(v.priceBasis, v.ratePct);
       if (check.error) { setError(check.error); return; }
       if (check.confirm && !window.confirm(check.confirm)) return;
@@ -911,7 +916,8 @@ export function ConditionEdit(
             {field("quantity", "個数", { type: "number",
               placeholder: "1", hint: "小数も入る（0.5人月など）。単価×個数が定額に入る" })}
           </>)}
-          {(pm === "revenue_rate" || (flatByLump && hasRoyalty(lump.mode))) &&
+          {/* 一括だけにするときは料率を使わないので出さない（空にして送ると、料率の条件のまま料率が空になり保存できない）。 */}
+          {((pm === "revenue_rate" && !(lumpMedia && lump.mode === "lump")) || (flatByLump && hasRoyalty(lump.mode))) &&
             field("ratePct", "料率（%）", { type: "number", hint: `小数で入れる。いまの値 ${rate(detail.ratePpm)}` })}
           {pm !== "revenue_rate" && flatByLump &&
             fixed("定額", money(detail.flatAmount, detail.currency),
