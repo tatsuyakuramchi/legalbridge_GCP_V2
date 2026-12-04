@@ -813,12 +813,25 @@ export function stageNotesOf(events: Array<{ paymentStage?: string | null; note?
 // ---------------------------------------------------------------------------
 
 /** 「2026年3月分」→ 202603。並べ替えと期間の端に使う。読めなければ発生日の年月。 */
-function monthKey(line: BundleLine): number {
-  const m = String(line.period ?? "").match(/(\d{4})年(\d{1,2})月/);
-  if (m) return Number(m[1]) * 100 + Number(m[2]);
+/**
+ * 行の期間（年×100＋月の初めと終わり）。「2025年4月分」は 1 か月、「2027年1〜3月」「2025年11月〜2026年1月」は幅で読む
+ * （予定明細の四半期・半期の見出し）。期間の文字で読めなければ発生日の月。
+ */
+export function monthSpanOf(line: Pick<BundleLine, "period" | "occurredOn">): [number, number] {
+  const text = String(line.period ?? "").normalize("NFKC");
+  const r = text.match(/(\d{4})年(\d{1,2})月?分?\s*[〜~～\-–—]\s*(?:(\d{4})年)?(\d{1,2})月/);
+  if (r) {
+    const from = Number(r[1]) * 100 + Number(r[2]);
+    const to = Number(r[3] ?? r[1]) * 100 + Number(r[4]);
+    if (to >= from) return [from, to];
+  }
+  const m = text.match(/(\d{4})年(\d{1,2})月/);
+  if (m) { const k = Number(m[1]) * 100 + Number(m[2]); return [k, k]; }
   const d = String(line.occurredOn ?? "").match(/^(\d{4})-(\d{2})/);
-  return d ? Number(d[1]) * 100 + Number(d[2]) : 0;
+  const k = d ? Number(d[1]) * 100 + Number(d[2]) : 0;
+  return [k, k];
 }
+const monthKey = (line: BundleLine): number => monthSpanOf(line)[0];
 const monthLabelOf = (key: number) => key ? `${Math.floor(key / 100)}年${key % 100}月分` : "";
 function spanLabel(keys: number[]): string {
   const ks = keys.filter(Boolean).sort((a, b) => a - b);
@@ -861,7 +874,7 @@ export function shareNoteOf(lines: BundleLine[]): string {
 function periodOfLines(lines: BundleLine[]): string {
   const rounds = new Set(lines.map((l) => l.statementPeriod ?? ""));
   const [only] = [...rounds];
-  return rounds.size === 1 && only ? only : spanLabel(lines.map(monthKey));
+  return rounds.size === 1 && only ? only : spanLabel(lines.flatMap(monthSpanOf));
 }
 
 export function publishingStatementPatch(
