@@ -8,6 +8,7 @@ import { ConditionSchedules } from "./ConditionSchedules.js";
 import { DealsWorkspace, type DealHandoff } from "./DealsWorkspace.js";
 import { OutReports } from "./OutReports.js";
 import { ReleaseReports } from "./ReleaseReports.js";
+import { PubLumpPanel } from "./PubLumpPanel.js";
 import { ConditionRevisions } from "./ConditionRevisions.js";
 import { ConditionEdit } from "./ConditionEdit.js";
 import { takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
@@ -712,6 +713,12 @@ export function ConditionsWorkspace(
                             onOpenCondition={(id) => { setResult(null); setSelected(id); }}
                             onOpenWork={onOpen ? (id) => onOpen("work", id) : undefined}
                             onOpenDocument={onOpenDocument} />
+              )}
+
+              {/* 出版（紙・電子）の作者の条件の一括払い（244）。出版等利用許諾条件書に出る。 */}
+              {detail.direction === "in" && (detail.usageType === "pub_print" || detail.usageType === "pub_digital") && (
+                <PubLumpPanel conditionId={detail.id} editable={!readOnly}
+                  onSaved={() => { void api.get<DetailResponse>(`/conditions/${detail.id}`).then(setDetail).catch(() => undefined); }} />
               )}
 
               {/* 許諾先からの発売前の報告（242）。利用許諾料計算書の詳細書類（別紙）に出る。 */}

@@ -335,7 +335,8 @@ export function PubTitlesTable({ rows, seed, pending, onClose, onApply, onLedger
                     {usedLedger.map((lc) => {
                       const id = idOf(r[lc.key]);
                       const c = id ? condById.get(id) : undefined;
-                      if (!c) return <td key={lc.key} className="pt-ro">{s(r[lc.text]) || "—"}</td>;
+                      // 条件が無い欄・一括だけ（定額。244）の欄は、紙に出る文字のまま（料率はここでは直さない）。
+                      if (!c || c.pricingModel !== "revenue_rate") return <td key={lc.key} className="pt-ro">{s(r[lc.text]) || "—"}</td>;
                       const e = condEdits.get(c.id) ?? {};
                       const open = editing !== null && "ledger" in editing && editing.k === k && editing.ledger === lc.key;
                       const changed = e.ratePpm !== undefined && e.ratePpm !== c.ratePpm;
@@ -345,6 +346,7 @@ export function PubTitlesTable({ rows, seed, pending, onClose, onApply, onLedger
                             ? <RateEditor cond={c} initial={e.ratePpm ?? c.ratePpm} conds={conds}
                                 onDone={(ppm, ids) => { if (ppm !== null) for (const x of ids) setCond(x, { ratePpm: ppm }); setEditing(null); }} />
                             : <>{changed && <span className="mx-old">{pct(c.ratePpm)}</span>}{pct(e.ratePpm ?? c.ratePpm)}
+                                {s(r[lc.text]).includes("一括") && <span className="faint" title={s(r[lc.text])}>・一括あり</span>}
                                 {lc.excl && s(r[lc.excl]) && s(r[lc.excl]) !== "—" && <span className="faint">・{s(r[lc.excl])}</span>}</>}
                         </td>
                       );

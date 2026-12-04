@@ -95,6 +95,7 @@ import { fileSafe, RightsMatrixReportService } from "./works/rights-matrix-repor
 import { WorkStructureCheckService } from "./works/structure-check.js";
 import { EDITION_RELATIONS, WorkEditionService, type EditionRelation } from "./works/editions.js";
 import { ReleaseReportService } from "./royalty/release-reports.js";
+import { PubLumpService } from "./conditions/pub-lump-service.js";
 import { ConditionCheckService } from "./conditions/check-service.js";
 import { PAYMENT_STAGES, USAGE_TYPES } from "./royalty/usage-type.js";
 import { bundleLinesFor, bundleTotals } from "./royalty/bundle.js";
@@ -4241,6 +4242,22 @@ export function createRoutes(database: Transactable) {
   }));
   router.delete("/release-reports/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     res.json(await releaseReports.remove(Number(req.params.id), actor(res)));
+  }));
+  // 出版（紙・電子）の作者の条件の一括払い（infra/v3/244）。払い方と一括の回。計算方式・定額・前払保証も合わせて書く。
+  const pubLump = new PubLumpService(database, conditionWrites);
+  router.get("/conditions/:id/pub-lump", asyncRoute(async (req, res) => {
+    res.json(await pubLump.get(Number(req.params.id)));
+  }));
+  router.put("/conditions/:id/pub-lump", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const body = z.object({
+      mode: z.enum(["royalty", "lump", "lump_advance", "lump_separate"]),
+      installments: z.array(z.object({
+        amount: z.coerce.number().positive(),
+        payRule: z.enum(["after_release", "on_date"]),
+        payOn: z.string().date().nullable().optional()
+      })).max(24).default([])
+    }).parse(req.body ?? {});
+    res.json(await pubLump.save(Number(req.params.id), body, actor(res)));
   }));
   // 報告を直す。決定した計算書に載った報告は admin だけ（直したあと、台帳から訂正版を出し直す）。
   // 載っていない報告は legal も直せる（前金・後金、税込・税抜の付け違いなど）。
