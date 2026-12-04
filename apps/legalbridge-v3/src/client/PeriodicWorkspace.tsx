@@ -95,11 +95,13 @@ export function PeriodicWorkspace({ onOpenDocument, onOpenCondition, onOpenOrder
     party: p.party,
     rows: p.lines.flatMap((l) => l.cells.filter((c) => c.month === month && !c.skipped && !c.documentId).map((c) => ({ line: l, cell: c })))
   })).filter((g) => g.rows.length > 0), [board, month]);
-  // 月を変えたら、時間精算でない回を既定で選び、品目名は型から組んだもので埋める。
+  /** 締め日（役務提供期間の終わり。無ければ予定日）がまだ来ていない回。まとめて締めるでは外される。 */
+  const notYet = (c: Cell) => Boolean(board && (c.serviceTo ?? c.dueOn ?? "") > board.today);
+  // 月を変えたら、締め日の来た・時間精算でない回を既定で選び、品目名は型から組んだもので埋める。
   useEffect(() => {
     const ids = new Set<number>(); const n: Record<number, string> = {};
     for (const g of monthGroups) for (const { line, cell } of g.rows) {
-      if (!line.timeSettlement) ids.add(cell.scheduleId);
+      if (!line.timeSettlement && !notYet(cell)) ids.add(cell.scheduleId);
       n[cell.scheduleId] = cell.itemName;
     }
     setPicked(ids); setNames(n);
@@ -239,7 +241,8 @@ export function PeriodicWorkspace({ onOpenDocument, onOpenCondition, onOpenOrder
                         </td>
                         <td className="faint" style={{ fontSize: 12 }}>{line.conditionNo}<br />{line.documentLabel}</td>
                         <td className="num">{money(cell.eventAmount ?? cell.plannedAmount ?? 0, line.currency)}</td>
-                        <td><span className="tag" style={STAGE[stageOf(cell)].style}>{STAGE[stageOf(cell)].label}</span></td>
+                        <td><span className="tag" style={STAGE[stageOf(cell)].style}>{STAGE[stageOf(cell)].label}</span>
+                          {notYet(cell) && <div className="faint" style={{ fontSize: 11 }}>締め日（{cell.serviceTo ?? cell.dueOn}）前</div>}</td>
                       </tr>
                     ))}
                   </tbody>
