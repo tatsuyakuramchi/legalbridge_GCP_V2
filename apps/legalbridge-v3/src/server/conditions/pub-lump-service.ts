@@ -84,6 +84,18 @@ function clean(input: Array<Partial<LumpInstallment>>): LumpInstallment[] {
 export class PubLumpService {
   constructor(private readonly database: Queryable & Transactable, private readonly writes: ConditionWriteService) {}
 
+  /** 244 が当たっているか（払い方の列と一括の回の表があるか）。 */
+  async ready(): Promise<boolean> {
+    try {
+      await this.database.query("SELECT pub_fee_mode FROM conditions LIMIT 0");
+      await this.database.query("SELECT 1 FROM pub_lump_installments LIMIT 0");
+      return true;
+    } catch (error) {
+      if (isMissing(error)) return false;
+      throw translate(error);
+    }
+  }
+
   async get(conditionId: number): Promise<PubLumpState> {
     const c = await this.head(this.database, conditionId);
     try {

@@ -19,6 +19,8 @@ import { SETTLEMENT_GRACE_DAYS_DEFAULT } from "../server/conditions/settlement-m
 import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, isSublicensingUsage, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
 import { PublisherSelect } from "./PublisherSelect.js";
 import { conditionNameFor } from "../server/conditions/naming.js";
+import { hasRoyalty, type LumpInstallment } from "../server/documents/pub-lump.js";
+import { EMPTY_LUMP, LumpFeeFields, lumpDraftKey, lumpDraftOf, lumpDraftPayload, lumpDraftProblem, lumpDraftSummary, type LumpDraft } from "./LumpFeeFields.js";
 
 /**
  * 条件の編集。
@@ -154,6 +156,22 @@ export function ConditionEdit(
   const [busy, setBusy] = useState(false);
   // 適用開始日。未来を入れると「予約された改訂」になり、いまの版は生きたまま残る。
   const [effectiveFrom, setEffectiveFrom] = useState("");
+  /**
+   * 払い方（一括払い。244）。出版（紙・電子）の作者の条件だけ。ほかの欄と一緒に保存する
+   * （PATCH のあとに PUT /conditions/:id/pub-lump。改訂になったら新しい版に）。
+   */
+  const lumpMedia = detail.direction === "in" && (detail.usageType === "pub_print" || detail.usageType === "pub_digital")
+    ? (detail.usageType === "pub_print" ? "print" : "digital") : null;
+  const [lumpSaved, setLumpSaved] = useState<{ available: boolean; draft: LumpDraft } | null>(null);
+  const [lump, setLump] = useState<LumpDraft>(EMPTY_LUMP);
+  useEffect(() => {
+    if (!lumpMedia) return;
+    api.get<{ available: boolean; mode: string; installments: LumpInstallment[] }>(`/conditions/${detail.id}/pub-lump`)
+      .then((s) => { const d = lumpDraftOf(s.mode, s.installments); setLumpSaved({ available: s.available, draft: d }); setLump(d); })
+      .catch(() => undefined);
+  }, [detail.id]);
+  const lumpChanged = Boolean(lumpSaved?.available) && lumpDraftKey(lump) !== lumpDraftKey(lumpSaved!.draft);
+  const savedMode = lumpSaved?.draft.mode ?? "royalty";
   /**
    * 直接編集。実績や文書があっても改訂（新版の作成）にせず、その場で書き換える。
    * 台帳の整理（移行データの直し）のための口。支払が立っている条件では使えない
@@ -335,7 +353,12 @@ export function ConditionEdit(
   const patch = buildPatch();
   const counterpartyChanged = v.counterpartyId !== "" && Number(v.counterpartyId) !== (detail.counterparty?.id ?? null);
   const scopesChanged = v.regions !== joinScopes(detail, "region") || v.languages !== joinScopes(detail, "language");
-  const changedCount = Object.keys(patch).length + (counterpartyChanged ? 1 : 0) + (scopesChanged ? 1 : 0);
+  const changedCount = Object.keys(patch).length + (counterpartyChanged ? 1 : 0) + (scopesChanged ? 1 : 0) + (lumpChanged ? 1 : 0);
+  /** 料率の欄の値（%）。払い方の確かめと要約に使う。 */
+  const rateNow = v.ratePct.trim() === "" || !Number.isFinite(Number(v.ratePct)) ? null : Number(v.ratePct);
+  /** 一括だけ（定額＝一括の合計）・前払い（前払保証＝一括の合計）の間は、その欄を手で直させない（回の合計とずれる）。 */
+  const flatByLump = Boolean(lumpMedia) && (savedMode === "lump" || lump.mode === "lump");
+  const agByLump = Boolean(lumpMedia) && (savedMode === "lump_advance" || lump.mode === "lump_advance");
 
   /**
    * 節（① 〜 ⑦）の開け閉め。よく直す ② 期間・③ 金額は開いておき、ほかは見出しだけにする
@@ -404,6 +427,9 @@ export function ConditionEdit(
                  was: shownValue(k, initial.current[vk] ?? ""), now: shownValue(k, v[vk] ?? "") };
       }),
     ...(counterpartyChanged ? [{ key: "counterparty", label: "相手先", was: detail.counterparty?.name ?? "（空）", now: "（選んだ相手先）" }] : []),
+    ...(lumpChanged ? [{ key: "pubLump", label: "払い方（一括払い）",
+      was: lumpDraftSummary(lumpSaved!.draft, detail.ratePpm == null ? null : detail.ratePpm / 10000, detail.currency),
+      now: lumpDraftSummary(lump, rateNow, detail.currency) }] : []),
     ...(scopesChanged ? [{ key: "scopes", label: "地域・言語",
       was: [joinScopes(detail, "region"), joinScopes(detail, "language")].filter(Boolean).join("／") || "（空）",
       now: [v.regions, v.languages].filter(Boolean).join("／") || "（空）" }] : [])
@@ -452,6 +478,13 @@ export function ConditionEdit(
       setOpenSecs((s) => new Set([...s, "⑥"]));
       return;
     }
+    // 払い方（一括払い）の入れ漏れ。
+    if (lumpChanged) {
+      const p = lumpDraftProblem(lump, rateNow)
+        ?? (savedMode === "lump" && hasRoyalty(lump.mode) && !(rateNow != null && rateNow > 0)
+          ? "ロイヤリティにするときは、料率を入れてください" : null);
+      if (p) { setError(p); setOpenSecs((s) => new Set([...s, "③"])); return; }
+    }
     setBusy(true); setError(null); setBlocked(null);
     try {
       if (counterpartyChanged) {
@@ -478,6 +511,18 @@ export function ConditionEdit(
             ...(counterpartyChanged ? [{ target: "conditions（相手先）", rows: 1 }] : []),
             ...(scopesChanged ? [{ target: "condition_scopes", rows: 1 }] : [])
           ], resolvesThrough: [] };
+      // 払い方（一括払い）。改訂になったら新しい版に付ける（払い方・回は条件の系列で読む）。
+      if (lumpChanged) {
+        try {
+          await api.put(`/conditions/${result.revisedTo ?? detail.id}/pub-lump`, lumpDraftPayload(lump));
+          result.changed = [...result.changed, { target: "払い方（一括払い）", rows: 1 }];
+        } catch (e) {
+          const others = Object.keys(patch).length || counterpartyChanged || scopesChanged;
+          setError(`${others ? "ほかの項目は保存しましたが、" : ""}払い方（一括払い）を保存できませんでした：${(e as ApiError).message}`);
+          setBlocked(blockingPaymentsOf(e));
+          setBusy(false); return;
+        }
+      }
       // 委託料を保存したあと、同じ作品 × 受注者の利用許諾条件（紙・電子）を作る（無いものだけ）。
       if (licWanted) {
         try {
@@ -561,7 +606,7 @@ export function ConditionEdit(
   const SECS: Array<[string, string, string]> = ([
     ["①", "名前・相手先・作品", "条件名・種類・相手先・作品・契約"],
     ["②", kindNow === "license" ? "許諾の期間" : "期間・納期", "開始・終了・自動更新"],
-    ["③", "料率・金額", "通貨・計算方式・料率・単価・MG/AG・税区分"],
+    ["③", "料率・金額", lumpMedia ? "通貨・計算方式・料率・払い方（一括払い）・MG/AG・税区分" : "通貨・計算方式・料率・単価・MG/AG・税区分"],
     ["④", "支払", "支払条件・回数・周期・報告期限"],
     ["⑤", "成果物・発注書", "仕様・契約形式・帰属先・報酬名"],
     ["⑥", "許諾の内容", "利用形態・独占性・クレジット表記・地域と言語"],
@@ -860,15 +905,18 @@ export function ConditionEdit(
             * 検収書を作るたびに人が明細へ打ち直すことになり、経理提出用の
             * 単価の列も空のままだった。条件が持てば、紙にも帳票にも流れる。
             */}
-          {pm !== "revenue_rate" && (<>
+          {pm !== "revenue_rate" && !flatByLump && (<>
             {field("unitAmount", "単価（最小通貨単位）", { type: "number",
               hint: `${minorUnitHint(detail.currency)}　いまの値 ${money(detail.unitAmount, detail.currency)}` })}
             {field("quantity", "個数", { type: "number",
               placeholder: "1", hint: "小数も入る（0.5人月など）。単価×個数が定額に入る" })}
           </>)}
-          {pm === "revenue_rate" &&
+          {(pm === "revenue_rate" || (flatByLump && hasRoyalty(lump.mode))) &&
             field("ratePct", "料率（%）", { type: "number", hint: `小数で入れる。いまの値 ${rate(detail.ratePpm)}` })}
-          {pm !== "revenue_rate" &&
+          {pm !== "revenue_rate" && flatByLump &&
+            fixed("定額", money(detail.flatAmount, detail.currency),
+              lump.mode === "lump" ? "一括払いの合計で決まります（下の「払い方」で回の金額を直す）" : "一括払いから外すと空になります")}
+          {pm !== "revenue_rate" && !flatByLump &&
             // 定期課金はこの欄が「1回あたり」。登録の画面と呼び方を揃える。
             field("flatAmount",
               pm === "subscription"
@@ -882,11 +930,22 @@ export function ConditionEdit(
           {(detail.direction === "out" || kindNow === "license") && (<>
             {field("mgAmount", "MG 最低保証", { type: "number",
               hint: "毎期独立の下限。消化しないので残高を持たない" })}
-            {field("agAmount", "AG 前払保証", { type: "number",
+            {agByLump
+              ? fixed("AG 前払保証", money(detail.agAmount, detail.currency),
+                  lump.mode === "lump_advance" ? "一括払い（前払い）の合計で決まります（下の「払い方」で回の金額を直す）" : "前払いから外すと空になります")
+              : field("agAmount", "AG 前払保証", { type: "number",
               hint: detail.balance
                 ? `消化済み ${money(detail.balance.agConsumed, detail.currency)}／残 ${money(detail.balance.agRemaining, detail.currency)}`
                 : "累積で充当する。消化しきるまで実額が出ない" })}
           </>)}
+          {lumpMedia && lumpSaved?.available && (
+            <div className={`field wide${lumpChanged ? " edited" : ""}`} id="f-pubLump">
+              <span>払い方（{lumpMedia === "print" ? "紙" : "電子"}）</span>
+              <LumpFeeFields name={`edit-${detail.id}`} media={lumpMedia} currency={detail.currency} rate={rateNow}
+                             value={lump} onChange={setLump} />
+              <small className="faint">ロイヤリティ／一括／一括＋ロイヤリティ。保存すると計算方式・定額・前払保証も合わせて書き換わり、出版等利用許諾条件書の一覧・備考・第４条・第５条に出ます</small>
+            </div>
+          )}
           <label className="field">
             <span>税区分</span>
             <select value={v.taxCategory} onChange={(e) => set("taxCategory", e.target.value)}>

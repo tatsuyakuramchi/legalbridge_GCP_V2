@@ -96,6 +96,7 @@ import { WorkStructureCheckService } from "./works/structure-check.js";
 import { EDITION_RELATIONS, WorkEditionService, type EditionRelation } from "./works/editions.js";
 import { ReleaseReportService } from "./royalty/release-reports.js";
 import { PubLumpService } from "./conditions/pub-lump-service.js";
+import { hasLump, lumpProblem, readPubFeeMode } from "./documents/pub-lump.js";
 import { ConditionCheckService } from "./conditions/check-service.js";
 import { PAYMENT_STAGES, USAGE_TYPES } from "./royalty/usage-type.js";
 import { bundleLinesFor, bundleTotals } from "./royalty/bundle.js";
@@ -2814,6 +2815,11 @@ export function createRoutes(database: Transactable) {
    * 出版の条件を作品1点ぶん（紙・電子）まとめて登録する。
    * 出版条件書の一覧は、ここで作った2本を1行に畳んで出す。
    */
+  const lumpInstallmentSchema = z.object({
+    amount: z.coerce.number().positive(),
+    payRule: z.enum(["after_release", "on_date"]),
+    payOn: z.string().date().nullable().optional()
+  });
   const publishingTermsSchema = z.object({
     ratePct: z.coerce.number().min(0).max(100),
     exclusivity: z.enum(["exclusive", "non_exclusive"]).nullable().optional(),
@@ -2828,7 +2834,10 @@ export function createRoutes(database: Transactable) {
     targetPartyId: z.coerce.number().int().positive().nullable().optional(),
     // 版元からさらに再許諾している（チェック）と、その再許諾先（手入力）。241
     publisherSublicense: z.boolean().nullable().optional(),
-    publisherSublicensee: z.string().trim().max(200).nullable().optional()
+    publisherSublicensee: z.string().trim().max(200).nullable().optional(),
+    // 払い方と一括の回（244）。一括だけなら料率は 0 でよい。登録のあと PubLumpService で保存する。
+    feeMode: z.enum(["royalty", "lump", "lump_advance", "lump_separate"]).nullable().optional(),
+    lumpInstallments: z.array(lumpInstallmentSchema).max(24).nullable().optional()
   }).nullable().optional();
   const publishingTranslationSchema = z.object({
     ratePct: z.coerce.number().min(0).max(100),
@@ -2871,6 +2880,7 @@ export function createRoutes(database: Transactable) {
     translationPrint: publishingTranslationSchema,
     translationDigital: publishingTranslationSchema
   });
+  const pubLumpForSet = new PubLumpService(database, conditionWrites);
   router.post("/conditions/publishing-set", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const input = publishingSetSchema.parse(req.body ?? {});
@@ -2880,9 +2890,29 @@ export function createRoutes(database: Transactable) {
           throw new DomainError("VALIDATION", `${label}：出版の条件は独占・非独占を選んでください（条件書の一覧に「—」で出てしまいます）`);
         }
       }
-      res.status(201).json(await conditionWrites.createPublishingSet(
+      // 払い方（一括払い。244）。条件を作る前に確かめる（作ってから断ると、作った条件だけが残る）。
+      const lumps = ([["print", "紙", input.print], ["digital", "電子", input.digital]] as const)
+        .filter(([, , t]) => t && hasLump(readPubFeeMode(t.feeMode)))
+        .map(([key, label, t]) => ({
+          key, label, mode: readPubFeeMode(t!.feeMode),
+          installments: (t!.lumpInstallments ?? []).map((r, i) => ({ seq: i + 1, amount: r.amount, payRule: r.payRule, payOn: r.payOn ?? null }))
+        }));
+      for (const l of lumps) {
+        const t = input[l.key]!;
+        const problem = lumpProblem(l.mode, l.installments, t.ratePct > 0);
+        if (problem) throw new DomainError("VALIDATION", `${l.label}：${problem}`);
+      }
+      if (lumps.length && !(await pubLumpForSet.ready())) {
+        throw new DomainError("CONFLICT", "一括払いの表がまだありません（infra/v3/244 を当ててください）");
+      }
+      const created = await conditionWrites.createPublishingSet(
         { ...input, scopes: input.scopes?.map((s) => ({ ...s, code: s.code ?? null })) },
-        actor(res)));
+        actor(res));
+      for (const l of lumps) {
+        const id = created[l.key]?.id;
+        if (id) await pubLumpForSet.save(id, { mode: l.mode, installments: l.installments }, actor(res));
+      }
+      res.status(201).json(created);
     }));
 
   /**

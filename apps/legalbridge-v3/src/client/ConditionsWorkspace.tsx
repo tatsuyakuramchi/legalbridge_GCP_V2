@@ -715,10 +715,9 @@ export function ConditionsWorkspace(
                             onOpenDocument={onOpenDocument} />
               )}
 
-              {/* 出版（紙・電子）の作者の条件の一括払い（244）。出版等利用許諾条件書に出る。 */}
+              {/* 出版（紙・電子）の作者の条件の払い方（一括払い。244）の表示。直すのは「直す」の ③。 */}
               {detail.direction === "in" && (detail.usageType === "pub_print" || detail.usageType === "pub_digital") && (
-                <PubLumpPanel conditionId={detail.id} editable={!readOnly}
-                  onSaved={() => { void api.get<DetailResponse>(`/conditions/${detail.id}`).then(setDetail).catch(() => undefined); }} />
+                <PubLumpPanel conditionId={detail.id} reloadKey={detail} />
               )}
 
               {/* 許諾先からの発売前の報告（242）。利用許諾料計算書の詳細書類（別紙）に出る。 */}
