@@ -1,4 +1,6 @@
 import { voidSuccessors } from "./void-successors.js";
+import { isRoyaltyStatementKey } from "./settlement-docs.js";
+import { withStatementDetail } from "./statement-detail.js";
 import type { Queryable, Transactable } from "../core/db.js";
 import { dateStr, int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
@@ -222,6 +224,8 @@ function v5SignatureField(v: TemplateVariable): TemplateVariable {
 
 function variablesFor(templateKey: string, declared: TemplateVariable[]): TemplateVariable[] {
   if (TAX_ROUNDING_TEMPLATES.has(templateKey)) return withTaxRounding(declared);
+  // 利用許諾料計算書：詳細書類（別紙）を付けるかの欄（既定は付けない）。
+  if (isRoyaltyStatementKey(templateKey)) return withStatementDetail(declared);
   if (declared.length) return declared;
   if (templateKey === LICENSE_TERMS_V5_KEY) return LICENSE_TERMS_VARIABLES.map(v5SignatureField);
   if (isLicenseTermsTemplate(templateKey)) return LICENSE_TERMS_VARIABLES;

@@ -33,6 +33,7 @@ import { applyRefNoMode, loadCounterpartyNos, refNoModeOf, type RefNoMode } from
 import { ConditionWriteService } from "../conditions/write-service.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, type TaxRounding } from "../core/rounding.js";
 import { isPubTermsTemplate, prevTitlesOf, type TitleNumbering } from "./pub-terms.js";
+import { loadReleaseDetails } from "../royalty/release-reports.js";
 
 /**
  * 出版の条件書の訂正版：訂正元の一覧の行（番号）を文脈に入れる（pub-terms.ts の numberTitles が番号を引き継ぐ）。
@@ -1322,6 +1323,16 @@ export class DocumentIssueService {
       const ref = await inContractRef(client, input.conditionIds[0],
         { masterAgreementId: input.agreementId ?? null, termsNo: refs.termsNo ?? null });
       (context as unknown as Record<string, unknown>).contractRefText = ref.number || null;
+    }
+    // 計算書の詳細書類（別紙）：実績が指す許諾先（OUT 条件）と、その発売前の報告（242）。
+    // OUT 条件の計算書（許諾先宛て）なら、その条件そのもの。出すかどうかは文書の欄「詳細書類」で決める（royalty-patch）。
+    if (isStatementTemplate(input.templateKey)) {
+      const ctx = context as unknown as { events?: Array<{ outCondition?: { id?: number } | null }>; conditions?: Array<{ id: number; direction?: string }> };
+      const outIds = [
+        ...(ctx.events ?? []).map((e) => Number(e.outCondition?.id)),
+        ...(ctx.conditions ?? []).filter((c) => c.direction === "out").map((c) => Number(c.id))
+      ].filter((n) => Number.isFinite(n) && n > 0);
+      (context as unknown as Record<string, unknown>).releaseDetails = await loadReleaseDetails(client, outIds);
     }
     // 番号の出し方（当社／相手方／両方。A-072）。組み上がった文脈の引用番号を 1 か所で置き換える。
     const mode = refNoModeOf(refs.refNoMode);

@@ -17,6 +17,7 @@ import {
   num, purchaseOrderTotals, rows, taxRatePercentFor, yen, type Row, pickRow } from "./legacy-totals.js";
 import { foldPeriodicLines } from "./periodic-fold.js";
 import { editionPatch, royaltyStatementPatch } from "./royalty-patch.js";
+import { statementDetailOn, statementDetailPatch } from "./statement-detail.js";
 import { isLicenseMasterV5Template, licenseMasterV5Patch } from "./license-master-v5.js";
 import {
   badTermMonths, isLicenseMasterTemplate, licenseMasterTermOf, termMonthsOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
@@ -846,7 +847,8 @@ export function buildTemplateContext(
   }
   if (isStatementTemplate(templateKey)) {
     const patch = royaltyStatementPatch(context, manual, Number(common.taxRate));
-    const values = patch ? { ...common, ...patch } : common;
+    // 詳細書類（別紙。現地の出版社・発売予定・印税率）。欄が「付ける」のときだけ出る。
+    const values = { ...(patch ? { ...common, ...patch } : common), ...statementDetailPatch(context as Record<string, unknown>, manual) };
     // 「版」（第●版）を製品名の横に出す。本文は版を印字しないので値の側で付ける。
     return { ...values, ...editionPatch(values, manual.edition ?? common.edition) };
   }
@@ -1663,6 +1665,17 @@ export function suggestionsFor(
  * ここで足す。発行は止めない。
  */
 export function templateWarnings(templateKey: string, context: Ctx, manual: Record<string, unknown> = {}): Warning[] {
+  const base = templateWarningsBase(templateKey, context, manual);
+  // 計算書の詳細書類を「付ける」にしたのに、実績に許諾先（OUT 条件）が無い：別紙は出ない。
+  if (isStatementTemplate(templateKey) && statementDetailOn(manual)
+      && !(Array.isArray(context.releaseDetails) && context.releaseDetails.length)) {
+    return [...base, { kind: "other", message: "詳細書類を「付ける」にしていますが、この計算書の実績に許諾先（OUT 条件）がありません。"
+      + "別紙は出ません。実績で許諾したアウト条件を選ぶか、詳細書類を「付けない」にしてください" }];
+  }
+  return base;
+}
+
+function templateWarningsBase(templateKey: string, context: Ctx, manual: Record<string, unknown> = {}): Warning[] {
   if (isLicenseMasterTemplate(templateKey)) {
     const filled = Object.fromEntries(Object.entries(manual).filter(([, v]) => String(v ?? "").trim() !== ""));
     const values = { ...licenseMasterTermSuggestions(context, filled), ...filled };
