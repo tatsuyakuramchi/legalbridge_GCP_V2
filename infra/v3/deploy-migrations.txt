@@ -11,3 +11,4 @@
 233_license_master_design.sql
 243_royalty_statement_detail_annex.sql
 245_pub_terms_lump_fee.sql
+246_pub_terms_lump_fee_crlf.sql
