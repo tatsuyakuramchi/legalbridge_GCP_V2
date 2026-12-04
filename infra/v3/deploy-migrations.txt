@@ -9,3 +9,4 @@
 # それまでのひな形（206〜219 など）は中身ごと入っている。ここはそれ以降に足す分から書く。
 220_pub_license_terms_multi_r6.sql
 233_license_master_design.sql
+243_royalty_statement_detail_annex.sql
