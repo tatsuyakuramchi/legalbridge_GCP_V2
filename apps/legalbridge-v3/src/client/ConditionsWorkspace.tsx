@@ -716,7 +716,7 @@ export function ConditionsWorkspace(
 
               {/* 許諾先からの発売前の報告（242）。利用許諾料計算書の詳細書類（別紙）に出る。 */}
               {detail.direction === "out" && detail.kind === "license" && (
-                <ReleaseReports conditionId={detail.id} currency={detail.currency ?? null} editable={!readOnly} />
+                <ReleaseReports conditionId={detail.id} editable={!readOnly} />
               )}
 
               {/* この条件の回。予定 → 実績 → 決済文書 → 支払 を取引管理と同じ表で進める。 */}

@@ -206,6 +206,20 @@ export const STATEMENT_LABEL_COLUMNS: Column[] = [
   { name: "contractNumber", label: "契約番号", helpText: "空ならイン側の「基本契約番号 / 個別条件書番号」が入る" }
 ];
 
+/**
+ * 計算書の詳細書類（別紙）の明細。行は別紙の 1 行（許諾先の OUT 条件 × 発売前の報告の版）。
+ * 出版社・ブランド・地域・印税率は条件から入るので、ここで入れるのは 3 項目だけ（documents/statement-detail.ts）。
+ */
+export const STATEMENT_DETAIL_COLUMNS: Column[] = [
+  { name: "firstPrintQty", label: "初回製造予定数（部）", type: "number", helpText: "空なら別紙に「未報告」" },
+  { name: "retailPrice", label: "現地での販売価格", type: "number", helpText: "税抜の定価。空なら「未報告」" },
+  { name: "priceCurrency", label: "通貨", suggestions: ["USD", "EUR", "KRW", "CNY", "TWD", "THB", "JPY"],
+    helpText: "既定は許諾先の条件の通貨" },
+  { name: "releaseOn", label: "発売予定日", type: "date", helpText: "空なら「未報告」" }
+];
+
+const detailSubtitle = (row: Row): string => show(row.subtitle);
+
 export const EXPENSE_COLUMNS: Column[] = [
   { name: "expense_name", label: "経費名" },
   { name: "spent_date", label: "利用日", type: "date" },
@@ -379,6 +393,9 @@ export const LINE_SECTIONS: Record<string, {
                + "定期支払は同じ額の回を1行にまとめる（変更のあった回は分かれる）" },
   other_fees: { title: "その他手数料", columns: FEE_COLUMNS, intl: INTL_FEE_COLUMNS, hint: "無ければ空のまま" },
   expenses: { title: "経費", columns: EXPENSE_COLUMNS, intl: INTL_EXPENSE_COLUMNS, hint: "税込で入れる。無ければ空のまま" },
+  rs_detail_rows: { title: "詳細書類の明細（別紙）", columns: STATEMENT_DETAIL_COLUMNS, subtitle: detailSubtitle,
+           hint: "許諾先（OUT 条件）ごと・発売前の報告の版ごとに 1 行。初回製造予定数・現地での販売価格・発売予定日をここで入れる。"
+               + "出版社・ブランド名・販売対象地域・印税率は条件から入る。別紙に出さない行は「この行を外す」" },
   rs_line_labels: { title: "計算書の行の見出し", columns: STATEMENT_LABEL_COLUMNS,
            hint: "選んだ実績が1行ずつ。金額と料率は計算から出すので直せない。"
                + "紙に出る文字だけを整える（相手に見せる呼び方が違うとき）" }

@@ -25,6 +25,7 @@ import { Working } from "./Working.js";
 import { BLANK_INPUT_KEY, blankedNames } from "../server/documents/binding.js";
 import { PUB_TERMS_TEMPLATE_HINT } from "../server/documents/pub-terms.js";
 import { SUT_USES_FIELD, secondaryUseFieldShown } from "../server/documents/secondary-use.js";
+import { STATEMENT_DETAIL_LINES, statementDetailOn } from "../server/documents/statement-detail.js";
 import type { DocumentRefs } from "../server/agreements/party-map.js";
 import { REF_NO_MODES, refNoModeOf } from "../server/documents/cite-no.js";
 
@@ -1319,7 +1320,10 @@ export function DocumentsWorkspace(
     : null;
   const formFields = withLiveValues(spec?.fields ?? [], rendered?.fields)
     .filter((f) => sutRows === null || secondaryUseFieldShown(f.name, sutRows));
-  const lineEditors = !isLicenseTerms && (spec?.lines ?? []).map((l) => (
+  // 詳細書類の明細は「詳細書類」を「付ける」にしたときだけ出す。
+  const lineEditors = !isLicenseTerms && (spec?.lines ?? [])
+    .filter((l) => l.name !== STATEMENT_DETAIL_LINES || statementDetailOn(manual))
+    .map((l) => (
     <LineItemsEditor key={l.name} name={l.name} seed={l.rows}
       ledger={l.name === "pub_titles" ? { pending: ledgerPending, set: (p) => { setLedgerPending(p); setTouched(true); } } : undefined}
       rows={lines[l.name] ?? null} intl={templateKey === "intl_purchase_order"}

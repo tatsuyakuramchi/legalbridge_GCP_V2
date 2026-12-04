@@ -17,7 +17,7 @@ import {
   num, purchaseOrderTotals, rows, taxRatePercentFor, yen, type Row, pickRow } from "./legacy-totals.js";
 import { foldPeriodicLines } from "./periodic-fold.js";
 import { editionPatch, royaltyStatementPatch } from "./royalty-patch.js";
-import { statementDetailOn, statementDetailPatch } from "./statement-detail.js";
+import { STATEMENT_DETAIL_LINES, detailSeedRows, statementDetailOn, statementDetailPatch } from "./statement-detail.js";
 import { isLicenseMasterV5Template, licenseMasterV5Patch } from "./license-master-v5.js";
 import {
   badTermMonths, isLicenseMasterTemplate, licenseMasterTermOf, termMonthsOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
@@ -118,7 +118,8 @@ export function lineFieldsFor(templateKey: string): string[] {
   // 計算書は金額を計算から出すので明細を人が打つことはない。ただし紙に出る
   // 文字（製品名・対象契約）は直せないと困る。作品名やアウト条件の名前が
   // そのまま出るので、相手に見せる呼び方と食い違うことがある。
-  if (isStatementTemplate(templateKey)) return ["rs_line_labels"];
+  // 詳細書類の明細（初回製造予定数・販売価格・発売予定日）。画面は「詳細書類」を「付ける」にしたときだけ出す。
+  if (isStatementTemplate(templateKey)) return ["rs_line_labels", STATEMENT_DETAIL_LINES];
   return [];
 }
 
@@ -138,6 +139,7 @@ export function seedLines(templateKey: string, context: Ctx): Record<string, Row
     out[name] = name === "items" ? itemsOf()
       : name === "delivery_line_items" ? deliveryLinesFrom(context)
       : name === "rs_line_labels" ? statementLabelRows(context)
+      : name === STATEMENT_DETAIL_LINES ? detailSeedRows(context)
       // 手数料・経費は繋がっている fee / expense の条件から。決定のときに行から
       // 作った条件が、作り直しでも同じ行として戻る。
       : name === "other_fees" ? feeLinesFrom((context.conditions ?? []) as Ctx[])

@@ -4227,10 +4227,6 @@ export function createRoutes(database: Transactable) {
     editionLabel: z.string().max(200).nullable().optional(),
     brandName: z.string().max(200).nullable().optional(),
     territory: z.string().max(500).nullable().optional(),
-    firstPrintQty: z.coerce.number().int().min(0).nullable().optional(),
-    retailPrice: z.coerce.number().min(0).nullable().optional(),
-    priceCurrency: z.string().max(10).nullable().optional(),
-    releaseOn: z.string().max(10).nullable().optional(),
     reportedOn: z.string().max(10).nullable().optional(),
     note: z.string().max(2000).nullable().optional()
   });
