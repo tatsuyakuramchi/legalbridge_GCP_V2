@@ -70,7 +70,7 @@ export function LumpFeeFields(
           </label>
         ))}
       </div>
-      {value.mode === "lump" && <small className="faint">計算方式が「定額」（一括の合計）になります。料率による許諾料は発生しません（料率は空でよい）</small>}
+      {value.mode === "lump" && <small className="faint">計算方式が「定額」（一括の合計）になります。料率による許諾料は発生しません</small>}
       {value.mode === "lump_advance" && <small className="faint">一括の合計を前払保証として持ちます。計算書でロイヤリティから差し引き、超えた分だけを払います</small>}
       {value.mode === "lump_separate" && <small className="faint">一括とは別に、料率によるロイヤリティも払います</small>}
 
