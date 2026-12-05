@@ -289,3 +289,13 @@ test("台帳の明細は業務委託の条件だけ：利用許諾条件は足�
   await new OrdersService(m.db, {} as never).forMatter(40).catch(() => undefined);
   assert.match(m.db.find("FROM matter_links ml")!.text, /c\.kind = 'service'/);
 });
+
+test("発注台帳の紙の特約：自動の特約（初版の利用許諾料）と台帳の特約を分けて、自動の分だけを返す", async () => {
+  const { autoSpecialTermsOf } = await import("./service.js");
+  const { IN_LIEU_TERMS_HEADING } = await import("../conditions/royalty-in-lieu.js");
+  const auto = `${IN_LIEU_TERMS_HEADING}\n1. 本件の制作報酬は…`;
+  assert.equal(autoSpecialTermsOf(`${auto}\n\n台帳の特約`, "台帳の特約"), auto);
+  assert.equal(autoSpecialTermsOf(auto, undefined), auto);
+  assert.equal(autoSpecialTermsOf("台帳の特約", "台帳の特約"), "", "自動の特約が無ければ空");
+  assert.equal(autoSpecialTermsOf(undefined, undefined), "");
+});
