@@ -185,3 +185,13 @@ test("一括の回の行：計算は「一括（定額）」、率は 100%、期
   assert.equal(lines[0]!.basisNote, label);
   assert.equal(lines[0]!.media, "紙");
 });
+
+test("出版で計算方式が定額の条件の行は一括（定額）。出版でない定額は「定額」のまま", () => {
+  const ev = { eventId: 40, basis: 200000, amount: 200000, period: "2026年12月分", conditionUsageType: "pub_digital", workTitle: "本" };
+  const pub = eventBundleLines(preview({ condition: { pricingModel: "fixed", ratePct: 0 }, reported: {}, events: [ev] }));
+  assert.equal(pub[0]!.methodLabel, LUMP_METHOD_LABEL);
+  assert.equal(pub[0]!.ratePct, 100);
+  const game = eventBundleLines(preview({ condition: { pricingModel: "fixed", ratePct: 0 }, reported: {},
+                                          events: [{ ...ev, conditionUsageType: "sublicense" }] }));
+  assert.equal(game[0]!.methodLabel, "定額");
+});

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { FakeDatabase } from "../core/fake-db.js";
-import { monthSpanOf, publishingStatementPatch, royaltyStatementPatch, type BundleLine } from "../documents/royalty-patch.js";
+import { isLumpLine, monthSpanOf, publishingStatementPatch, royaltyStatementPatch, type BundleLine } from "../documents/royalty-patch.js";
 import { renderDocumentHtml } from "../documents/render.js";
 import { isPublishingBundle, PUB_STATEMENT_KEY, StatementIssuer } from "./statement-issue.js";
 import { businessUnitOf, resolveLegacyVariable } from "../documents/legacy-variables.js";
@@ -281,13 +281,15 @@ test("前払いの差し引き：対価の額が行の合計より小さいと�
   assert.equal(plain.pubHasAdvance, false);
 });
 
-test("一括の回の行：本文の計算方法（定価×部数×料率など）は料率で出した行のある媒体だけ。一括だけの束は出版専用の束にしない", () => {
+test("一括の回の行：本文の計算方法（定価×部数×料率など）は料率で出した行のある媒体だけ。一括だけの束も出版専用の束", () => {
   const lump = line({ eventId: 21, media: "紙", methodLabel: "一括（定額）", ratePct: 100, salesJpy: 100000, paymentJpy: 100000,
                       period: "一括許諾料（紙・1回目）" });
   const p = publishingStatementPatch([lump, LINES[0]!], { tax: 0, withholding: 0, netTransfer: null });
   assert.equal(p.pubHasPrint, false);
   assert.equal(p.pubHasDigital, true);
-  assert.equal(isPublishingBundle([lump]), false);
+  assert.equal(isPublishingBundle([lump]), true);
+  assert.equal(p.pubHasLump, true);
+  assert.equal(p.pubHasRated, true);
   assert.equal(isPublishingBundle([lump, LINES[0]!]), true);
 });
 
@@ -304,4 +306,32 @@ test("集計期間：予定明細の「2027年1〜3月」は 1〜3 月の幅で�
   const two = publishingStatementPatch([q, line({ eventId: 25, period: "2027年4月分", salesJpy: 1000, paymentJpy: 150 })],
                                        { tax: 0, withholding: 0, netTransfer: null });
   assert.equal(two.pubPeriodLabel, "2027年1月分〜2027年4月分");
+});
+
+test("出版の定額の行（ARC-ROY-2026-1072）：一括として、料率・数量・報告売上を出さず、計算方法は一括だけ", () => {
+  const fixed = line({ eventId: 30, media: "電子", methodLabel: "定額", ratePct: 100, salesJpy: 200000, paymentJpy: 200000,
+                       quantity: 0, occurredOn: "2026-12-05", period: "婚活｜電子出版（新紀元社） 2026-11" });
+  assert.equal(isLumpLine(fixed), true);
+  assert.equal(isLumpLine({ methodLabel: "定額", media: null }), false, "出版でない定額は一括にしない");
+  const p = publishingStatementPatch([fixed], { tax: 20000, withholding: 0, netTransfer: null });
+  const w = (p.pubWorks as Array<Record<string, unknown>>)[0]!;
+  assert.deepEqual([w.period, w.quantityStr, w.salesStr, w.rate, w.feeStr], ["一括払い", "—", "—", "一括", "200,000"]);
+  const row = ((p.pubAnnex as Array<Record<string, any>>)[0]!.rows as Array<Record<string, unknown>>)[0]!;
+  assert.deepEqual([row.period, row.quantityStr, row.salesStr, row.rate], ["一括払い", "", "—", "一括"]);
+  assert.equal(p.pubHasLump, true);
+  assert.equal(p.pubHasRated, false);
+  assert.equal(p.pubHasDigital, false);
+  assert.equal(p.pubTotalSalesStr, "—");
+  assert.equal(p.pubPeriodLabel, "2026年12月分");
+  assert.equal(p.pubTotalIncTaxStr, "220,000");
+  assert.equal(isPublishingBundle([fixed]), true);
+});
+
+test("一括と料率の行が並ぶと、数量・売上の合計は料率の行だけ", () => {
+  const lump = line({ eventId: 31, methodLabel: "一括（定額）", ratePct: 100, salesJpy: 50000, paymentJpy: 50000, period: "一括許諾料（電子・1回目）" });
+  const p = publishingStatementPatch([lump, LINES[0]!], { tax: 0, withholding: 0, netTransfer: null });
+  const w = (p.pubWorks as Array<Record<string, unknown>>)[0]!;
+  assert.deepEqual([w.quantityStr, w.salesStr, w.rate, w.period], ["7", "13,860", "一括・15%", "2025年4月分"]);
+  const rows = ((p.pubAnnex as Array<Record<string, any>>)[0]!.rows as Array<Record<string, unknown>>);
+  assert.ok(rows.some((r) => r.period === "一括許諾料（電子・1回目）" && r.rate === "一括"));
 });
