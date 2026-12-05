@@ -64,6 +64,19 @@ export interface LicenseDeliverable {
   deliveryDue: string;
 }
 
+/**
+ * 受注者帰属の許諾の欄の、利用形態の既定（2026-12-05）。
+ * 作品が出版物なら出版：有効な刊行物が電子だけなら「出版（電子）」、それ以外（紙がある・刊行物が無い）は「出版（紙）」。
+ * 出版物でない・作品が分からないときは、これまでどおり「自社製造・自社販売」。
+ */
+export function defaultLicenseUsage(
+  work: { category: string; editionMedia?: { print: number; digital: number } | null } | null | undefined
+): string {
+  if (!work || work.category !== "publishing") return "in_house";
+  const m = work.editionMedia;
+  return m && m.digital > 0 && m.print === 0 ? "pub_digital" : "pub_print";
+}
+
 let rateKey = 1;
 export const newRate = (usageType: string, ratePct: string): InLieuRate =>
   ({ key: rateKey++, usageType, ratePct, exclusivity: "" });

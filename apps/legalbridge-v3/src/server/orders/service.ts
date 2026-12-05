@@ -603,9 +603,10 @@ export class OrdersService {
       "SELECT order_no FROM orders WHERE supersedes_document_id = $1 AND state <> 'void' LIMIT 1", [documentId]);
     if (already.rows[0]) throw new DomainError("CONFLICT", `この発注書からは台帳 ${(already.rows[0] as Row).order_no} を起こしています`);
     const c = await this.database.query(
-      `SELECT dc.condition_id, c.counterparty_id, c.status FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
+      `SELECT dc.condition_id, c.counterparty_id, c.status, c.kind FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
         WHERE dc.document_id = $1 ORDER BY dc.line_no NULLS LAST, dc.condition_id`, [documentId]);
-    const lines = (c.rows as Row[]).filter((x) => String(x.status) !== "void");
+    // 利用許諾条件（受注者帰属の品目に付くもの）は明細にしない。発注書の「利用許諾条件」の表に作品 × 受注者で出る。
+    const lines = (c.rows as Row[]).filter((x) => String(x.status) !== "void" && String(x.kind) === "service");
     if (!lines.length) throw new DomainError("VALIDATION", "この発注書には生きている条件が載っていません");
     const parties = [...new Set(lines.map((x) => int(x.counterparty_id)).filter((x): x is number => x !== null))];
     const inputs = (doc.manual_inputs ?? {}) as Record<string, unknown>;
@@ -655,7 +656,9 @@ export class OrdersService {
                        WHERE l.condition_id = c.id AND o.state <> 'void') AS used
          FROM matter_links ml
          JOIN conditions c ON ml.target_type = 'condition' AND c.id::text = ml.target_ref
-        WHERE ml.matter_id = $1 AND c.status NOT IN ('void', 'superseded') ORDER BY c.id`, [matterId]);
+        WHERE ml.matter_id = $1 AND c.status NOT IN ('void', 'superseded')
+          -- 台帳の明細は業務委託の条件だけ。受注者帰属で一緒に作る利用許諾条件は、明細ではなく「利用許諾条件」の表に出る。
+          AND c.kind = 'service' ORDER BY c.id`, [matterId]);
     return {
       orders: (r.rows as Row[]).map((x) => ({ id: Number(x.id), orderNo: String(x.order_no), title: String(x.title ?? ""),
         state: String(x.state), counterparty: (x.party as string | null) ?? null, lines: Number(x.lines ?? 0),
@@ -707,11 +710,12 @@ export class OrdersService {
     const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) throw new DomainError("VALIDATION", "条件を選んでください");
     const r = await this.database.query(
-      `SELECT c.id, c.name, c.status, c.counterparty_id, p.name AS party_name
+      `SELECT c.id, c.name, c.status, c.kind, c.counterparty_id, p.name AS party_name
          FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id
         WHERE c.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], c.id)`, [ids]);
-    const rows = (r.rows as Row[]).filter((x) => String(x.status) !== "void");
-    if (!rows.length) throw new DomainError("VALIDATION", "生きている条件がありません");
+    // 明細は業務委託の条件だけ（利用許諾条件は「利用許諾条件」の表に出る。明細に入れると ¥0 の品目になっていた）。
+    const rows = (r.rows as Row[]).filter((x) => String(x.status) !== "void" && String(x.kind) === "service");
+    if (!rows.length) throw new DomainError("VALIDATION", "生きている業務委託の条件がありません");
     const matter = matterId ? (await this.database.query("SELECT title FROM matters WHERE id = $1", [matterId])).rows[0] as Row | undefined : undefined;
     const groups = new Map<string, Row[]>();
     for (const x of rows) {
@@ -905,12 +909,18 @@ export class OrdersService {
     const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) return [];
     const found = await client.query(
-      "SELECT id, status FROM conditions WHERE id = ANY($1::bigint[])", [ids]);
+      "SELECT id, status, kind, condition_no FROM conditions WHERE id = ANY($1::bigint[])", [ids]);
     const byId = new Map(found.rows.map((r) => [Number((r as Row).id), String((r as Row).status ?? "")]));
     const missing = ids.filter((i) => !byId.has(i));
     if (missing.length) throw new DomainError("NOT_FOUND", `条件が見つかりません（${missing.join("、")}）`);
     const dead = ids.filter((i) => byId.get(i) === "void");
     if (dead.length) throw new DomainError("VALIDATION", `無効の条件は明細にできません（${dead.join("、")}）`);
+    // 明細は業務委託の条件だけ。利用許諾条件は、受注者帰属の品目の「利用許諾条件」の表に作品 × 受注者で出る。
+    const other = (found.rows as Row[]).filter((r) => String(r.kind) !== "service");
+    if (other.length) {
+      throw new DomainError("VALIDATION", `業務委託でない条件は明細にできません（${other.map((r) => str(r.condition_no) ?? String(r.id)).join("、")}）。`
+        + "利用許諾条件は、権利を受注者に留保する品目の「利用許諾条件」の表に出ます");
+    }
     await client.query(
       `INSERT INTO order_lines (order_id, condition_id, line_no, added_by)
        SELECT $1, x.id, (SELECT COALESCE(max(line_no), 0) FROM order_lines WHERE order_id = $1) + x.ord, $3

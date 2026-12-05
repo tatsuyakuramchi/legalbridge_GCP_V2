@@ -112,7 +112,7 @@ test("通知先の追加は行の並びで入れる", async () => {
 });
 
 test("明細を足すと、台帳の案件に条件を繋ぐ（案件の工程表に出るように）。案件を付けたときも繋ぐ", async () => {
-  const { db, s } = svc((t) => head()(t) ?? (t.includes("SELECT id, status FROM conditions") ? [{ id: 7, status: "active" }] : undefined));
+  const { db, s } = svc((t) => head()(t) ?? (t.includes("SELECT id, status, kind, condition_no FROM conditions") ? [{ id: 7, status: "active", kind: "service" }] : undefined));
   await s.addLines(1, [7], "legal@example.test");
   const link = db.find("INSERT INTO matter_links")!;
   assert.match(link.text, /o\.matter_id IS NOT NULL/, "案件の無い台帳では繋がない");
@@ -208,12 +208,12 @@ test("台帳から元の作業へ：案件（開いているタスクの数）�
 test("過去の発注を整理して取り込む：条件から台帳を作り、もとの発注書は番号だけ引用する（文書があれば id と日付も）", async () => {
   const mk = (doc: Record<string, unknown> | null) => new FakeDatabase((t) => {
     if (t.includes("FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id") && t.includes("array_position")) {
-      return [{ id: 7, name: "背景美術", status: "active", counterparty_id: 4, party_name: "みなと工房" }];
+      return [{ id: 7, name: "背景美術", status: "active", kind: "service", counterparty_id: 4, party_name: "みなと工房" }];
     }
     if (t.includes("FROM documents WHERE upper(document_no) = upper($1)")) return doc ? [doc] : [];
     if (t.includes("INSERT INTO document_sequences")) return [{ current_value: 100 }];
     if (t.includes("INSERT INTO orders")) return [{ id: 30, order_no: "ARC-PO-2026-0100" }];
-    if (t.includes("FROM conditions WHERE id = ANY")) return [{ id: 7, status: "active" }];
+    if (t.includes("FROM conditions WHERE id = ANY")) return [{ id: 7, status: "active", kind: "service" }];
     return undefined;
   });
   const paper = mk(null);
@@ -262,4 +262,30 @@ test("過去の発注を整理して取り込む：既存の発注書を探す�
   assert.deepEqual(q.params, ["%0091%"]);
   assert.match(q.text, /d\.status <> 'void'/);
   assert.match(q.text, /t\.template_key IS NULL AND d\.manual_inputs ->> 'documentKind' = '発注書'/);
+});
+
+test("台帳の明細は業務委託の条件だけ：利用許諾条件は足せない・条件や発注書や案件から作るときは除く", async () => {
+  // 足す：利用許諾条件を名指しで足すと断る（発注書の「利用許諾条件」の表に出るもので、明細では ¥0 の品目になる）。
+  const add = svc((t) => head()(t) ?? (t.includes("SELECT id, status, kind, condition_no FROM conditions")
+    ? [{ id: 7, status: "active", kind: "service", condition_no: "CL-1" }, { id: 8, status: "active", kind: "license", condition_no: "CL-2" }] : undefined));
+  await assert.rejects(add.s.addLines(1, [7, 8], "a"), /業務委託でない条件は明細にできません（CL-2）/);
+  assert.equal(add.db.find("INSERT INTO order_lines"), undefined);
+  // 条件から作る：利用許諾条件は除いて、業務委託の条件だけで 1 冊。
+  const made = new FakeDatabase((t) => {
+    if (t.includes("FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id") && t.includes("array_position")) {
+      return [{ id: 7, name: "背景美術", status: "active", kind: "service", counterparty_id: 4, party_name: "みなと工房" },
+              { id: 8, name: "作品｜電子出版", status: "active", kind: "license", counterparty_id: 4, party_name: "みなと工房" }];
+    }
+    if (t.includes("INSERT INTO document_sequences")) return [{ current_value: 100 }];
+    if (t.includes("INSERT INTO orders")) return [{ id: 30, order_no: "ARC-PO-2026-0100" }];
+    if (t.includes("FROM conditions WHERE id = ANY")) return [{ id: 7, status: "active", kind: "service" }];
+    return undefined;
+  });
+  const out = await new OrdersService(made, {} as never).createFromConditions([7, 8], 40, "a");
+  assert.deepEqual(out.map((o) => o.conditionIds), [[7]]);
+  assert.deepEqual(made.find("INSERT INTO order_lines")!.params[1], [7]);
+  // 案件から：台帳を作るときに使う条件は業務委託だけ。
+  const m = svc((t) => head()(t));
+  await new OrdersService(m.db, {} as never).forMatter(40).catch(() => undefined);
+  assert.match(m.db.find("FROM matter_links ml")!.text, /c\.kind = 'service'/);
 });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inLieuCheck, licensePayload, newLicenseDraft } from "./license-draft.js";
+import { inLieuCheck, licensePayload, newLicenseDraft, defaultLicenseUsage } from "./license-draft.js";
 
 const one = (amount: number, deliveryDue = "2026-11-30") => [{ label: "原稿制作", name: "原稿制作", amount, deliveryDue }];
 
@@ -33,4 +33,17 @@ test("A-120：送る形 — 別途は料率、初版利用許諾料は算定の�
   assert.deepEqual(lieu.rates.map((r: { usageType: string }) => r.usageType), ["pub_print", "pub_digital"]);
   assert.equal(lieu.payOn, "2027-01-15");
   assert.equal(lieu.agreementId, undefined, "空なら送らない（業務委託の基本契約と同じ）");
+});
+
+test("許諾の欄の利用形態の既定：出版物でない・作品が分からないときは自社製造・自社販売", () => {
+  assert.equal(defaultLicenseUsage(null), "in_house");
+  assert.equal(defaultLicenseUsage({ category: "game", editionMedia: { print: 0, digital: 3 } }), "in_house");
+  assert.equal(defaultLicenseUsage({ category: "other" }), "in_house");
+});
+
+test("許諾の欄の利用形態の既定：出版物なら紙（刊行物が無い・紙がある）、刊行物が電子だけなら電子", () => {
+  assert.equal(defaultLicenseUsage({ category: "publishing", editionMedia: { print: 0, digital: 0 } }), "pub_print");
+  assert.equal(defaultLicenseUsage({ category: "publishing", editionMedia: { print: 1, digital: 2 } }), "pub_print");
+  assert.equal(defaultLicenseUsage({ category: "publishing" }), "pub_print");
+  assert.equal(defaultLicenseUsage({ category: "publishing", editionMedia: { print: 0, digital: 1 } }), "pub_digital");
 });
