@@ -234,6 +234,19 @@ function qtyOf(row: Row): string {
   return `${q}${str(row.unit) ? ` ${str(row.unit)}` : ""}`;
 }
 
+/**
+ * 受注者帰属の品目の「権利の帰属」に添える、利用許諾の対価の扱い（2026-12-05）。
+ * 業務委託料と利用許諾の対価が一体（報酬に含む）なら、そのことを品目の側にも書く。
+ * 値は利用許諾条件の「許諾料の扱い」から引く（人が備考に書かない）。指す条件が全部同じ扱いのときだけ添える。
+ */
+export function licenseFeeNote(linked: Array<{ fee_basis?: string }>): string {
+  const bases = [...new Set(linked.map((l) => str(l.fee_basis)))];
+  if (linked.length === 0 || bases.length !== 1) return "";
+  if (bases[0] === "included") return "。報酬に利用許諾の対価を含む";
+  if (bases[0] === "free") return "。利用許諾は無償";
+  return "";
+}
+
 /** 利用許諾条件の番号（L-1 …）。この品目を対象に持つ条件。無ければ、受注者帰属の品目は全部の条件を指す。 */
 function licenseRefOf(row: Row, licenses: Array<{ no: string; coverIds: number[] }>): string {
   const id = Number(row.condition_id);
@@ -332,6 +345,8 @@ export interface PoSheetLicenseInput {
   usage_type?: string;
   /** 条件の支払条件の文（あればそれで支払を書く）。 */
   payment_terms?: string;
+  /** 許諾料の扱い（separate / included / free / in_lieu）。 */
+  fee_basis?: string;
 }
 
 export interface PoSheetOptions {
@@ -404,7 +419,7 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
       switch (key) {
         case "form": return contractFormLabel(row);
         case "rights": return isContractorOwned(row)
-          ? `受注者に留保（利用許諾型。条件は${ref}）` : "発注者に移転（譲渡型。対価は報酬に含む）";
+          ? `受注者に留保（利用許諾型。条件は${ref}${licenseFeeNote(linked.map((l) => l.src))}）` : "発注者に移転（譲渡型。対価は報酬に含む）";
         case "price": return price.text;
         case "qty": return qtyOf(row);
         case "term": {

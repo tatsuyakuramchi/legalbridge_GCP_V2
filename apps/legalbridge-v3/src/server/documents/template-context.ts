@@ -1170,6 +1170,8 @@ export interface LicenseTermRow {
   credit: string;
   /** この利用許諾料が対象とする明細の条件 id（covers の元）。r7 の明細が利用許諾条件の番号を指すのに使う。 */
   cover_ids?: number[];
+  /** 許諾料の扱い（separate / included / free / in_lieu）。r7 の明細の「権利の帰属」に「報酬に利用許諾の対価を含む」を添える。 */
+  fee_basis?: string;
 }
 
 const compactDate = (value: unknown): string => {
@@ -1324,7 +1326,7 @@ export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: R
       : "";
     return { usage, fee, guarantee, term, scope, condition_no: String(t.conditionNo ?? ""),
              covers: coversText(t), note, contract, credit: String(t.creditNotice ?? "").trim(),
-             ...coverIdsOf(t) };
+             ...coverIdsOf(t), fee_basis: basis };
   });
 }
 

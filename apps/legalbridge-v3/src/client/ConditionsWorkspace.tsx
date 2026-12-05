@@ -22,6 +22,7 @@ import { conditionAmountLabel, dealModelLabel, isLicenseCondition } from "./Cond
 import { ConditionEntryForm } from "./ConditionEntryForm.js";
 import { templateKeyFor } from "./FlowBar.js";
 import { OutConditionForm } from "./OutConditionForm.js";
+import { ConditionCompanions } from "./ConditionCompanions.js";
 import type { ConditionDetail, ConditionSummary, EnvelopeCheck, RightsEnvelope } from "../server/core/model.js";
 import { api, ApiError, money, rate } from "./api.js";
 import { CreateForm, int, text } from "./CreateForm.js";
@@ -450,6 +451,11 @@ export function ConditionsWorkspace(
                 </div>
               )}
 
+              {/* 業務委託 ↔ 付随する利用許諾条件（受注者帰属）。別々の条件明細でも一体の取り決めだと分かるように。 */}
+              {!editing && (
+                <ConditionCompanions condition={detail}
+                  onOpen={(id) => { setEditing(false); setEditSection(null); setResult(null); setSelected(id); }} />
+              )}
               <div className="panel">
                 <div className="panel-hd">
                   <h2 className="code">{detail.conditionNo ?? `#${detail.id}`}</h2>
