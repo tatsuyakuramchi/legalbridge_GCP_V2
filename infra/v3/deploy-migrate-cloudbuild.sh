@@ -4,7 +4,7 @@
 #   ビルドのサービスアカウントに要る権限：roles/cloudsql.client、管理者パスワードのシークレットの roles/secretmanager.secretAccessor
 set -euo pipefail
 if [ "${MIGRATE:-off}" != "on" ]; then
-  echo "DB の移行は止めています（_MIGRATE=${MIGRATE:-off}）。トリガーの代入変数 _MIGRATE=on で動く"
+  echo "DB の移行は止めています（_MIGRATE=${MIGRATE:-off}）。cloudbuild.yaml の既定は on。トリガーの代入変数で off にしている"
   exit 0
 fi
 : "${INSTANCE:?}" "${PGDATABASE:?}" "${PGUSER:?}" "${ADMIN_SECRET:?}"

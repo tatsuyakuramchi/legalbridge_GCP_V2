@@ -53,8 +53,12 @@ gcloud secrets add-iam-policy-binding legalbridge-v3-admin-db-password --member=
 
 ### 3. トリガーで動かす
 
-Cloud Build → トリガー → `legalbridge-v3-deploy` → 編集 → 代入変数に **`_MIGRATE` = `on`** を足して保存。
-（既定は `off`。off の間は migrate の段は何もせずに通る）
+`infra/v3/cloudbuild.yaml` の既定が **`_MIGRATE: "on"`** なので、トリガー側では何もしなくてよい（2026-12-05 から）。
+止めたいときだけ、トリガーの代入変数に `_MIGRATE` = `off` を足す（off の間は migrate の段は何もせずに通る）。
+
+トリガー `legalbridge-v3-deploy` は **global** にある（`--region` を付けると NOT_FOUND）。
+`gcloud builds triggers update github … --update-substitutions` は INVALID_ARGUMENT で通らなかったので、
+代入変数を変えるときは画面（リージョンを global にして開く）から。
 
 ### 4. 試す
 
