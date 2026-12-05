@@ -17,6 +17,24 @@ export type LicFee = "lump" | "lump_royalty" | "royalty";
 export const LIC_FEE_LABEL: Record<LicFee, string> = {
   lump: "一括", lump_royalty: "一括＋ロイヤリティ", royalty: "ロイヤリティ"
 };
+/**
+ * 利用許諾条件の計算方法の呼び名（台帳・条件明細の画面に出す）。別途は値の持ち方から 一括／一括＋ロイヤリティ／
+ * ロイヤリティ を見分ける（一括＋ロイヤリティは料率と定額の両方を持つ）。
+ */
+export function licenseFeeKindLabel(c: { licenseFeeBasis: string | null; ratePct: number | null; flatAmount: number | null }): string | null {
+  switch (c.licenseFeeBasis) {
+    case "included": return "業務委託料に含む（実質無償）";
+    case "free": return "無償";
+    case "in_lieu": return "初版の利用許諾料を報酬として払う";
+    case "separate": {
+      const rate = c.ratePct != null && c.ratePct > 0;
+      const lump = c.flatAmount != null && c.flatAmount > 0;
+      return rate && lump ? `一括＋ロイヤリティ（${c.ratePct}%＋一括）` : lump ? "一括" : rate ? `ロイヤリティ（${c.ratePct}%）` : "別途";
+    }
+    default: return null;
+  }
+}
+
 export const feeHasLump = (f: LicFee) => f === "lump" || f === "lump_royalty";
 export const feeHasRoyalty = (f: LicFee) => f === "royalty" || f === "lump_royalty";
 export type Exclusivity = "" | "exclusive" | "non_exclusive";

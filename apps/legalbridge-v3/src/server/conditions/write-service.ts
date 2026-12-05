@@ -1153,24 +1153,7 @@ export class ConditionWriteService {
       }
       const usageType: ConditionUsageType = license.usageType ?? "in_house";
       const basis: LicenseFeeBasis = license.mode;
-      // 別途の計算方法（2026-12-05）：一括＝定額だけ、ロイヤリティ＝料率だけ、一括＋ロイヤリティ＝両方（別建て。両方払う）。
-      // 両方あるときは計算方式を料率にし、一括の額は定額の列に持つ（料率の計算は定額を読まない）。
-      const ratePct = basis === "separate" ? license.ratePct ?? null : null;
-      const flat = basis === "separate" ? license.flatAmount ?? null : null;
-      if (basis === "separate" && ratePct == null && flat == null) {
-        throw new DomainError("VALIDATION", "許諾料を別途にするなら、一括の額か料率（または両方）を入れてください");
-      }
-      if (basis === "separate" && ratePct != null && !(ratePct > 0 && ratePct <= 100)) {
-        throw new DomainError("VALIDATION", "ロイヤリティの料率は 0 より大きく 100 以下にしてください");
-      }
-      if (basis === "separate" && flat != null && !(flat > 0)) {
-        throw new DomainError("VALIDATION", "一括の許諾料は 0 より大きくしてください");
-      }
-      const feeNote = basis === "separate"
-        ? (ratePct != null && flat != null
-          ? `一括＋ロイヤリティ（一括 金${flat.toLocaleString("ja-JP")}円とは別に、料率 ${ratePct}% のロイヤリティを支払う）`
-          : flat != null ? `一括（金${flat.toLocaleString("ja-JP")}円）` : `ロイヤリティ（料率 ${ratePct}%）`)
-        : basis === "included" ? "業務委託料に含む（実質無償）" : "無償";
+      const { ratePct, flat, feeNote } = licenseFeeOf({ mode: basis, ratePct: license.ratePct, flatAmount: license.flatAmount });
       // 初版の算定の基礎（A-077）はコアのパート（無ければ先頭）の先頭の利用形態 1 本だけが持つ。
       // 既存のパートの役割は取引の中で読むので、ここでは「新しく作るコア」だけを優先して決める。
       const headTarget = targets.find((t) => t.newPartRole === "core") ?? targets[0] ?? null;
@@ -1287,17 +1270,7 @@ export class ConditionWriteService {
             ? { id: Number(found.id), conditionNo: found.condition_no, existed: true }
             : { ...(await this.createWithin(client, licenseInput, actor)), existed: false };
           out.licenseConditions.push(made);
-          // 出版（紙・電子）の一括は、出版の一括払いの形（244）でも持つ：出版の台帳に「一括 1回目」が出て、
-          // 条件書の料率の欄が「10%＋一括 …円」になる。表が無い DB（244 前）では定額の列だけ。
-          if (!found && licenseInput.flatAmount != null && licenseInput.licenseFeeBasis === "separate"
-              && (licenseInput.usageType === "pub_print" || licenseInput.usageType === "pub_digital")
-              && await hasPubLumpTables(client)) {
-            const mode = licenseInput.ratePpm != null ? "lump_separate" : "lump";
-            await client.query("UPDATE conditions SET pub_fee_mode = $2 WHERE id = $1", [made.id, mode]);
-            await client.query(
-              `INSERT INTO pub_lump_installments (condition_id, seq, amount, pay_rule, pay_on, created_by)
-               VALUES ($1, 1, $2, 'after_release', NULL, $3)`, [made.id, licenseInput.flatAmount, actor]);
-          }
+          if (!found) await attachPubLump(client, made.id, licenseInput, actor);
           // 4) 利用許諾料で払う発注（A-077）：利用許諾条件 × 対価を兼ねる委託料の行（同じパートの行）。
           //    発注書の「■ 利用許諾条件」が対象の行番号を出し、台帳からも「この印税は何の対価か」が追える。
           if (inLieu) {
@@ -1359,6 +1332,83 @@ export class ConditionWriteService {
       }
     }
     return result;
+  }
+
+  /**
+   * すでにある委託料の条件（受注者帰属）から、利用許諾条件（IN）を 1 本立てる（2026-12-05。発注台帳の明細の
+   * 「＋ 利用許諾条件を作る」）。計算方法は 4 択：一括・一括＋ロイヤリティ・ロイヤリティ（mode=separate）と
+   * 業務委託料に含む（included）。初版の利用許諾料を報酬として払う形は createInLieuLicenses（条件の編集画面）。
+   *
+   * 重複のガード：同じ 作品 × パート × 受注者 × 利用形態 の生きた条件（active／scheduled／draft）があれば作らず、
+   * それを existed=true で返す。名前は「作品名｜（パート｜）取引モデル」。案件は委託料の条件と同じ。
+   */
+  async createServiceLicense(serviceConditionId: number, license: ServiceLicenseInput, actor: string)
+    : Promise<{ id: number; conditionNo: string | null; existed: boolean }> {
+    if (license.mode !== "separate" && license.mode !== "included") {
+      throw new DomainError("VALIDATION", "計算方法は 一括・一括＋ロイヤリティ・ロイヤリティ・業務委託料に含む から選んでください");
+    }
+    const basis: LicenseFeeBasis = license.mode;
+    const { ratePct, flat, feeNote } = licenseFeeOf(license);
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const found = await client.query(
+          `SELECT c.id, c.kind, c.direction, c.status, c.name, c.work_id, c.work_part_id, c.counterparty_id, c.agreement_id,
+                  c.currency, c.deliverable_ownership, c.term_start, w.title AS work_title, wp.name AS part_name,
+                  (SELECT ml.matter_id FROM matter_links ml WHERE ml.target_type = 'condition' AND ml.target_ref = c.id::text
+                    ORDER BY ml.id LIMIT 1) AS matter_id
+             FROM conditions c LEFT JOIN works w ON w.id = c.work_id LEFT JOIN work_parts wp ON wp.id = c.work_part_id
+            WHERE c.id = $1 FOR UPDATE OF c`, [serviceConditionId]);
+        const c = found.rows[0] as Record<string, any> | undefined;
+        if (!c) throw new DomainError("NOT_FOUND", `条件 ${serviceConditionId} が見つかりません`);
+        if (String(c.kind) !== "service" || String(c.direction) !== "in") {
+          throw new DomainError("VALIDATION", "利用許諾条件を立てられるのは、取得側（IN）の業務委託の条件だけです");
+        }
+        if (String(c.status) === "void") throw new DomainError("CONFLICT", "無効にした条件からは作れません");
+        if (String(c.deliverable_ownership ?? "") !== "contractor") {
+          throw new DomainError("VALIDATION", "条件明細の権利の帰属が「受注者」ではありません。先に「条件明細を直す」で受注者にしてください");
+        }
+        if (!c.work_id) throw new DomainError("VALIDATION", "作品が付いていません。先に「条件明細を直す」で作品を付けてください");
+        if (!c.counterparty_id) throw new DomainError("VALIDATION", "相手先（受注者）がありません");
+        const workId = Number(c.work_id), partId = c.work_part_id ? Number(c.work_part_id) : null;
+        const counterpartyId = Number(c.counterparty_id);
+        const usageType: ConditionUsageType = license.usageType ?? "in_house";
+        const existing = await client.query(
+          `SELECT id, condition_no FROM conditions
+            WHERE work_id = $1 AND counterparty_id = $2 AND direction = 'in' AND kind = 'license'
+              AND usage_type = $3 AND work_part_id IS NOT DISTINCT FROM $4
+              AND status IN ('active', 'scheduled', 'draft') LIMIT 1`,
+          [workId, counterpartyId, usageType, partId]);
+        const hit = existing.rows[0] as { id: number; condition_no: string | null } | undefined;
+        if (hit) return { id: Number(hit.id), conditionNo: hit.condition_no, existed: true };
+        const workTitle = String(c.work_title ?? "");
+        const one: ConditionInput = {
+          matterId: c.matter_id ? Number(c.matter_id) : null,
+          name: conditionNameFor({ workTitle, usageType, partName: c.part_name ? String(c.part_name) : null }) ?? `${workTitle}｜利用許諾`,
+          direction: "in", kind: "license", counterpartyId,
+          agreementId: license.agreementId === undefined ? (c.agreement_id ? Number(c.agreement_id) : null) : license.agreementId,
+          workId, workPartId: partId, usageType, licenseFeeBasis: basis,
+          creditNotice: license.creditNotice ?? null, creditFromWork: license.creditFromWork ?? false,
+          paymentTerms: String(license.paymentTerms ?? "").trim() || null,
+          sublicensable: license.sublicense ? license.sublicense !== "no" : null,
+          sublicenseConsent: license.sublicense === "covered" ? "covered" : license.sublicense === "consent" ? "required" : null,
+          pricingModel: ratePct != null ? "revenue_rate" : flat != null ? "fixed" : "none",
+          ratePpm: ratePct != null ? Math.round(ratePct * 10000) : null,
+          flatAmount: flat, currency: String(c.currency ?? "JPY"),
+          termStart: license.termStart ?? dateStr(c.term_start) ?? null, termEnd: license.termEnd ?? null,
+          exclusivity: license.exclusivity ?? "non_exclusive",
+          scopes: license.scopes?.length ? license.scopes : undefined,
+          notes: `業務委託（${String(c.name ?? "")}）の成果物の利用許諾。許諾料の扱い：${feeNote}`
+        };
+        validateConditionInput(one);
+        const made = await this.createWithin(client, one, actor);
+        await attachPubLump(client, made.id, one, actor);
+        await recordAudit(client, {
+          actor, action: "condition.service_license", targetType: "condition", targetId: serviceConditionId,
+          detail: { licenseConditionId: made.id, conditionNo: made.conditionNo, mode: license.mode, usageType, ratePct, flatAmount: flat }
+        });
+        return { ...made, existed: false };
+      });
+    } catch (error) { throw translate(error); }
   }
 
   /** 条件1本の INSERT。トランザクションは呼ぶ側が持つ（セット登録・文書の決定から使う）。 */
@@ -2557,6 +2607,48 @@ export class ConditionWriteService {
       { target: "この条件から派生した条件", rows: Number(row.children ?? 0) }
     ].filter((entry) => entry.rows > 0);
   }
+}
+
+/**
+ * 受注者帰属の利用許諾の計算方法（2026-12-05）：一括＝定額だけ、ロイヤリティ＝料率だけ、一括＋ロイヤリティ＝両方
+ * （別建て。両方払う）、業務委託料に含む（included）。両方あるときは計算方式を料率にし、一括の額は定額の列に持つ
+ * （料率の計算は定額を読まない）。値を確かめ、条件の備考に書く「許諾料の扱い」の文も返す。
+ */
+export function licenseFeeOf(license: { mode: string; ratePct?: number | null; flatAmount?: number | null }):
+  { ratePct: number | null; flat: number | null; feeNote: string } {
+  const separate = license.mode === "separate";
+  const ratePct = separate ? license.ratePct ?? null : null;
+  const flat = separate ? license.flatAmount ?? null : null;
+  if (separate && ratePct == null && flat == null) {
+    throw new DomainError("VALIDATION", "許諾料を別途にするなら、一括の額か料率（または両方）を入れてください");
+  }
+  if (separate && ratePct != null && !(ratePct > 0 && ratePct <= 100)) {
+    throw new DomainError("VALIDATION", "ロイヤリティの料率は 0 より大きく 100 以下にしてください");
+  }
+  if (separate && flat != null && !(flat > 0)) {
+    throw new DomainError("VALIDATION", "一括の許諾料は 0 より大きくしてください");
+  }
+  const feeNote = separate
+    ? (ratePct != null && flat != null
+      ? `一括＋ロイヤリティ（一括 金${flat.toLocaleString("ja-JP")}円とは別に、料率 ${ratePct}% のロイヤリティを支払う）`
+      : flat != null ? `一括（金${flat.toLocaleString("ja-JP")}円）` : `ロイヤリティ（料率 ${ratePct}%）`)
+    : license.mode === "included" ? "業務委託料に含む（実質無償）" : "無償";
+  return { ratePct, flat, feeNote };
+}
+
+/**
+ * 出版（紙・電子）の一括は、出版の一括払いの形（244）でも持つ：出版の台帳に「一括 1回目」が出て、
+ * 条件書の料率の欄が「10%＋一括 …円」になる。表が無い DB（244 前）では定額の列だけ。
+ */
+async function attachPubLump(client: Queryable, conditionId: number, input: ConditionInput, actor: string): Promise<void> {
+  if (input.flatAmount == null || input.licenseFeeBasis !== "separate"
+      || (input.usageType !== "pub_print" && input.usageType !== "pub_digital")) return;
+  if (!await hasPubLumpTables(client)) return;
+  const mode = input.ratePpm != null ? "lump_separate" : "lump";
+  await client.query("UPDATE conditions SET pub_fee_mode = $2 WHERE id = $1", [conditionId, mode]);
+  await client.query(
+    `INSERT INTO pub_lump_installments (condition_id, seq, amount, pay_rule, pay_on, created_by)
+     VALUES ($1, 1, $2, 'after_release', NULL, $3)`, [conditionId, input.flatAmount, actor]);
 }
 
 /** 出版の一括払いの列と表（infra/v3/244）があるか。トランザクションを壊さないよう、カタログで確かめる。 */

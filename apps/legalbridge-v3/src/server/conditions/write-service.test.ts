@@ -772,3 +772,48 @@ test("出版（紙・電子）の作者の条件は独占・非独占が要る�
   assert.equal(pubExclusivityProblem({ ...pub, direction: "out", exclusivity: null }), null);
   assert.equal(pubExclusivityProblem({ ...pub, kind: "service", exclusivity: null }), null);
 });
+
+test("発注台帳から：既存の受注者帰属の委託料に利用許諾条件を 1 本立てる（4 択・重複は作らない）", async () => {
+  const service = { id: 7, kind: "service", direction: "in", status: "active", name: "リプレイ原稿", work_id: 5, work_part_id: null,
+                    counterparty_id: 3, agreement_id: 40, currency: "JPY", deliverable_ownership: "contractor", term_start: "2026-11-01",
+                    work_title: "Role&Roll 242", part_name: null, matter_id: 9 };
+  let existing: Array<Record<string, unknown>> = [];
+  const db: FakeDatabase = new FakeDatabase((t) => {
+    if (t.includes("FOR UPDATE OF c")) return [service];
+    if (t.includes("SELECT id FROM matters WHERE id")) return [{ id: 9 }];
+    if (t.includes("FROM parties WHERE id = $1")) return [{ id: 3, name: "山田" }];
+    if (t.includes("FROM works WHERE id")) return [{ id: 5 }];
+    if (t.includes("usage_type = $3 AND work_part_id IS NOT DISTINCT FROM $4")) return existing;
+    if (t.includes("current_value")) return [{ current_value: 1 }];
+    if (t.includes("INSERT INTO conditions")) return [{ id: 50, condition_no: "CL-50" }];
+    if (t.includes("to_regclass('pub_lump_installments')")) return [{ t: true, c: true }];
+    return [];
+  });
+  const svc = new ConditionWriteService(db);
+  const r = await svc.createServiceLicense(7, { mode: "included", usageType: "pub_digital" }, "a");
+  assert.deepEqual(r, { id: 50, conditionNo: "CL-50", existed: false });
+  const p = db.all("INSERT INTO conditions")[0].params;
+  assert.equal(p[3], "license"); assert.equal(p[4], "Role&Roll 242｜電子出版", "名前は作品名｜取引モデル");
+  assert.equal(p[34], "included"); assert.equal(p[15], "none");
+  assert.ok(p.some((v: unknown) => String(v).includes("業務委託（リプレイ原稿）の成果物の利用許諾。許諾料の扱い：業務委託料に含む（実質無償）")));
+  assert.ok(db.all("INSERT INTO audit_events").some((q) => q.params.includes("condition.service_license")), "監査を残す");
+  assert.equal(db.all("pub_lump_installments").length, 0, "含むなら一括の回は無い");
+
+  // 一括＋ロイヤリティ（出版）は一括払いの回も立てる。
+  await svc.createServiceLicense(7, { mode: "separate", usageType: "pub_print", ratePct: 10, flatAmount: 100000 }, "a");
+  assert.deepEqual(db.all("INSERT INTO pub_lump_installments").map((q) => q.params), [[50, 100000, "a"]]);
+
+  // 同じ 作品 × 受注者 × 利用形態 が生きていれば作らない。
+  existing = [{ id: 44, condition_no: "CL-44" }];
+  const before = db.all("INSERT INTO conditions").length;
+  assert.deepEqual(await svc.createServiceLicense(7, { mode: "included", usageType: "pub_digital" }, "a"), { id: 44, conditionNo: "CL-44", existed: true });
+  assert.equal(db.all("INSERT INTO conditions").length, before);
+
+  // 選べない計算方法・受注者帰属でない・無効は断る。
+  await assert.rejects(() => svc.createServiceLicense(7, { mode: "free" }, "a"), /4 択|から選んで/);
+  await assert.rejects(() => svc.createServiceLicense(7, { mode: "separate" }, "a"), /一括の額か料率/);
+  Object.assign(service, { deliverable_ownership: "orderer" });
+  await assert.rejects(() => svc.createServiceLicense(7, { mode: "included" }, "a"), /受注者」ではありません/);
+  Object.assign(service, { deliverable_ownership: "contractor", status: "void" });
+  await assert.rejects(() => svc.createServiceLicense(7, { mode: "included" }, "a"), /無効にした条件/);
+});
