@@ -1595,6 +1595,38 @@ export function createRoutes(database: Transactable) {
     res.json({ conditions: out.map((c) => ({ ...c, counterpartyId: ownerOf.get(c.id) ?? null })) });
   }));
 
+  /**
+   * 業務委託の条件と、付随する利用許諾条件（2026-12-05）。受注者帰属の委託料には、同じ作品 × 受注者の利用許諾条件（IN）が付く
+   * （発注書の「利用許諾条件」の表と同じ引き方。初版の利用許諾料を兼ねる対応 condition_fee_covers も）。
+   * 委託料の画面では付随する利用許諾条件を、利用許諾条件の画面では対象の委託料を並べる。
+   */
+  router.get("/conditions/:id/companions", asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const r = await database.query(
+      `WITH me AS (SELECT id, kind, direction, work_id, counterparty_id, deliverable_ownership FROM conditions WHERE id = $1)
+       SELECT c.id, c.condition_no, c.name, c.kind, c.status, c.usage_type, c.license_fee_basis, c.deliverable_ownership,
+              EXISTS (SELECT 1 FROM condition_fee_covers f
+                       WHERE (f.license_condition_id = c.id AND f.service_condition_id = me.id)
+                          OR (f.service_condition_id = c.id AND f.license_condition_id = me.id)) AS covers
+         FROM conditions c, me
+        WHERE c.id <> me.id AND c.status IN ('active', 'draft', 'scheduled')
+          AND (
+            -- 委託料（受注者帰属）→ 同じ作品 × 受注者の利用許諾条件（IN）
+            (me.kind = 'service' AND c.kind = 'license' AND c.direction = 'in'
+             AND ((me.deliverable_ownership = 'contractor' AND c.work_id = me.work_id AND c.counterparty_id = me.counterparty_id)
+                  OR EXISTS (SELECT 1 FROM condition_fee_covers f WHERE f.license_condition_id = c.id AND f.service_condition_id = me.id)))
+            -- 利用許諾条件（IN）→ 同じ作品 × 受注者の受注者帰属の委託料
+            OR (me.kind = 'license' AND me.direction = 'in' AND c.kind = 'service'
+             AND ((c.deliverable_ownership = 'contractor' AND c.work_id = me.work_id AND c.counterparty_id = me.counterparty_id)
+                  OR EXISTS (SELECT 1 FROM condition_fee_covers f WHERE f.service_condition_id = c.id AND f.license_condition_id = me.id))))
+        ORDER BY c.condition_no NULLS LAST, c.id
+        LIMIT 50`, [id]);
+    res.json({ companions: (r.rows as Array<Record<string, any>>).map((x) => ({
+      id: Number(x.id), conditionNo: x.condition_no ?? null, name: String(x.name ?? ""), kind: String(x.kind), status: String(x.status),
+      usageType: x.usage_type ?? null, licenseFeeBasis: x.license_fee_basis ?? null, covers: x.covers === true
+    })) });
+  }));
+
   router.get("/conditions/:id", asyncRoute(async (req, res) => {
     const detail = await conditions.find(Number(req.params.id));
     if (!detail) return res.status(404).json({ error: "条件が見つかりません" });

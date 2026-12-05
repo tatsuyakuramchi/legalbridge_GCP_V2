@@ -337,3 +337,17 @@ test("見出しの番号は文字で入れる（Word に貼っても残る）：
   const old = '<body><p class="section-mark">発注の内容</p></body>';
   assert.equal(bakeSectionNumbers(old), old, "目印の無い古い版（CSS で振る）はそのまま");
 });
+
+test("受注者帰属の品目の権利の帰属：利用許諾料が報酬に含む・無償なら、そのことを品目の側にも添える（条件の値から）", () => {
+  const row = { item_name: "原稿", payment_terms: "請負", calc_method: "UNIT", condition_id: 7,
+    deliverable_ownership: "受注者", amount_ex_tax: 308000, unit_price: 14000, quantity: 22, delivery_date: "2026-11-18" };
+  const lic = (fee_basis: string) => ({ usage: "出版（電子）（非独占）", fee: "利用許諾料は業務委託報酬に含む", guarantee: "—", scope: "日本 ／ 日本語",
+    term: "期間の定めなし", fee_basis });
+  const rights = (licenses: ReturnType<typeof lic>[]) => field(buildPoSheet([row], { payDay: "末日", licenses }), 0, "権利の帰属")?.value;
+  assert.equal(rights([lic("included")]), "受注者に留保（利用許諾型。条件は利用許諾条件 L-1。報酬に利用許諾の対価を含む）");
+  assert.equal(rights([lic("free")]), "受注者に留保（利用許諾型。条件は利用許諾条件 L-1。利用許諾は無償）");
+  assert.equal(rights([lic("separate")]), "受注者に留保（利用許諾型。条件は利用許諾条件 L-1）");
+  // 指す条件の扱いが割れていれば添えない（どれの話か読めないため）
+  assert.equal(rights([lic("included"), lic("separate")]), "受注者に留保（利用許諾型。条件は利用許諾条件 L-1・L-2）");
+  assert.equal(rights([lic("included"), lic("included")]), "受注者に留保（利用許諾型。条件は利用許諾条件 L-1・L-2。報酬に利用許諾の対価を含む）");
+});
