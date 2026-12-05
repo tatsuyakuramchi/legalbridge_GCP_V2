@@ -43,7 +43,7 @@ export async function createCompanionDocument(
 }
 
 export function LicenseTermsSection(
-  { draft, onChange, deliverables, workId, agreements, baseAgreementId, servicePeriod, title, onFillProvisional, workNote, periodicChosen }: {
+  { draft, onChange, deliverables, workId, agreements, baseAgreementId, servicePeriod, title, onFillProvisional, workNote, periodicChosen, allowInLieu = true }: {
     draft: LicenseDraft;
     onChange: (patch: Partial<LicenseDraft>) => void;
     /** 受注者帰属の委託料の行。 */
@@ -64,6 +64,8 @@ export function LicenseTermsSection(
     workNote?: ReactNode;
     /** 支払方法が定期払い（初版利用許諾料は定期払いにできない）。 */
     periodicChosen?: boolean;
+    /** 出版の特約（初版の利用許諾料を報酬として払う）を選べるか。既存の委託料から作るとき（発注台帳）は選べない。 */
+    allowInLieu?: boolean;
   }
 ) {
   const d = draft;
@@ -142,12 +144,12 @@ export function LicenseTermsSection(
             業務委託料に含む（実質無償）
           </button>
         </div>
-        <div className="row" style={{ flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+        {allowInLieu && <div className="row" style={{ flexWrap: "wrap", alignItems: "center", gap: 6 }}>
           <span className="faint" style={{ fontSize: "0.85em" }}>出版の特約：</span>
           <button type="button" className="chip" aria-pressed={d.mode === "in_lieu"} onClick={() => onChange({ mode: "in_lieu" })}>
             初版の利用許諾料を報酬として払う（仮計算 → 納品後に確定）
           </button>
-        </div>
+        </div>}
         {(d.mode === "free" || d.mode === "none") && (
           <small className="bad">「{d.mode === "free" ? "無償" : "条件を立てない"}」は選べなくなりました。上の 4 つから選び直してください</small>
         )}

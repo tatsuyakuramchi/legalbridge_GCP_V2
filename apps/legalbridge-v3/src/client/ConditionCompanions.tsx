@@ -13,7 +13,7 @@ import { LICENSE_FEE_BASIS_LABEL, type LicenseFeeBasis } from "../server/core/mo
  */
 interface Companion {
   id: number; conditionNo: string | null; name: string; kind: string; status: string;
-  usageType: string | null; licenseFeeBasis: string | null; covers: boolean;
+  usageType: string | null; licenseFeeBasis: string | null; covers: boolean; feeLabel?: string | null;
 }
 
 export function ConditionCompanions({ condition, onOpen }: {
@@ -57,7 +57,7 @@ export function ConditionCompanions({ condition, onOpen }: {
             <span>{c.name}</span>
             {c.kind === "license" && c.usageType && <span className="tag">{conditionUsageLabel(c.usageType)}</span>}
             {c.kind === "license" && basis && LICENSE_FEE_BASIS_LABEL[basis] && (
-              <span className={`tag${basis === "included" || basis === "free" ? " ok" : ""}`}>許諾料：{LICENSE_FEE_BASIS_LABEL[basis]}</span>
+              <span className={`tag${basis === "included" || basis === "free" ? " ok" : ""}`}>許諾料：{c.feeLabel ?? LICENSE_FEE_BASIS_LABEL[basis]}</span>
             )}
             {c.covers && <span className="tag" title="対価を兼ねる対応（condition_fee_covers）">対価を兼ねる</span>}
             {c.status !== "active" && <StatusTag kind="condition" value={c.status} />}

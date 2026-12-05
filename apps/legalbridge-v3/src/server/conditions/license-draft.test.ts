@@ -72,3 +72,12 @@ test("許諾料の計算方法（4 択）：足りない値と、選べなくな
   assert.equal(licenseFeeMissing(newLicenseDraft("free")).length, 1);
   assert.equal(licenseFeeMissing(newLicenseDraft("none")).length, 1);
 });
+
+test("利用許諾条件の計算方法の呼び名：別途は値の持ち方で 一括／一括＋ロイヤリティ／ロイヤリティ", async () => {
+  const { licenseFeeKindLabel } = await import("./license-draft.js");
+  assert.equal(licenseFeeKindLabel({ licenseFeeBasis: "separate", ratePct: 10, flatAmount: 100000 }), "一括＋ロイヤリティ（10%＋一括）");
+  assert.equal(licenseFeeKindLabel({ licenseFeeBasis: "separate", ratePct: null, flatAmount: 100000 }), "一括");
+  assert.equal(licenseFeeKindLabel({ licenseFeeBasis: "separate", ratePct: 8, flatAmount: null }), "ロイヤリティ（8%）");
+  assert.equal(licenseFeeKindLabel({ licenseFeeBasis: "included", ratePct: null, flatAmount: null }), "業務委託料に含む（実質無償）");
+  assert.equal(licenseFeeKindLabel({ licenseFeeBasis: null, ratePct: null, flatAmount: null }), null);
+});

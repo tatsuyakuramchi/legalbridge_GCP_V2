@@ -1,3 +1,4 @@
+import { licenseFeeKindLabel } from "./conditions/license-draft.js";
 import express, { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { dateStr, int, inTransaction, str, type Transactable } from "./core/db.js";
@@ -1605,6 +1606,7 @@ export function createRoutes(database: Transactable) {
     const r = await database.query(
       `WITH me AS (SELECT id, kind, direction, work_id, counterparty_id, deliverable_ownership FROM conditions WHERE id = $1)
        SELECT c.id, c.condition_no, c.name, c.kind, c.status, c.usage_type, c.license_fee_basis, c.deliverable_ownership,
+              c.rate_ppm, c.flat_amount,
               EXISTS (SELECT 1 FROM condition_fee_covers f
                        WHERE (f.license_condition_id = c.id AND f.service_condition_id = me.id)
                           OR (f.service_condition_id = c.id AND f.license_condition_id = me.id)) AS covers
@@ -1623,7 +1625,12 @@ export function createRoutes(database: Transactable) {
         LIMIT 50`, [id]);
     res.json({ companions: (r.rows as Array<Record<string, any>>).map((x) => ({
       id: Number(x.id), conditionNo: x.condition_no ?? null, name: String(x.name ?? ""), kind: String(x.kind), status: String(x.status),
-      usageType: x.usage_type ?? null, licenseFeeBasis: x.license_fee_basis ?? null, covers: x.covers === true
+      usageType: x.usage_type ?? null, licenseFeeBasis: x.license_fee_basis ?? null, covers: x.covers === true,
+      // 計算方法の呼び名（一括・一括＋ロイヤリティ・ロイヤリティ・業務委託料に含む）。利用許諾条件だけ。
+      feeLabel: String(x.kind) === "license" ? licenseFeeKindLabel({
+        licenseFeeBasis: x.license_fee_basis ?? null,
+        ratePct: x.rate_ppm == null ? null : Number(x.rate_ppm) / 10000,
+        flatAmount: x.flat_amount == null ? null : Number(x.flat_amount) }) : null
     })) });
   }));
 
@@ -3082,6 +3089,35 @@ export function createRoutes(database: Transactable) {
         license: input.license
           ? { ...input.license, scopes: input.license.scopes?.map((s) => ({ ...s, code: s.code ?? null })) }
           : null
+      }, actor(res)));
+    }));
+
+  // すでにある業務委託の条件（受注者帰属）から、利用許諾条件を 1 本立てる（発注台帳の明細の「＋ 利用許諾条件を作る」）。
+  // 計算方法は 4 択（一括・一括＋ロイヤリティ・ロイヤリティ＝separate、業務委託料に含む＝included）。
+  // 同じ 作品 × パート × 受注者 × 利用形態 の生きた条件があれば作らない（existed=true で返す）。
+  router.post("/conditions/:id/service-license", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const input = z.object({
+        mode: z.enum(["separate", "included"]),
+        agreementId: z.coerce.number().int().positive().nullable().optional(),
+        usageType: z.enum(
+          CONDITION_USAGE_TYPES.map((t) => t.value) as [ConditionUsageType, ...ConditionUsageType[]]).nullable().optional(),
+        ratePct: z.coerce.number().min(0).max(100).nullable().optional(),
+        flatAmount: z.coerce.number().int().min(0).nullable().optional(),
+        termStart: z.string().date().nullable().optional(),
+        termEnd: z.string().date().nullable().optional(),
+        scopes: z.array(z.object({
+          scopeType: z.enum(["region", "language"]), label: z.string().trim().min(1).max(100),
+          code: z.string().trim().max(20).nullable().optional()
+        })).max(100).optional(),
+        exclusivity: z.enum(["exclusive", "non_exclusive"]).nullable().optional(),
+        paymentTerms: z.string().trim().max(300).nullable().optional(),
+        creditNotice: z.string().trim().max(600).nullable().optional(),
+        creditFromWork: z.boolean().nullable().optional(),
+        sublicense: z.enum(["no", "consent", "covered"]).nullable().optional()
+      }).parse(req.body ?? {});
+      res.status(201).json(await conditionWrites.createServiceLicense(Number(req.params.id), {
+        ...input, scopes: input.scopes?.map((s) => ({ ...s, code: s.code ?? null }))
       }, actor(res)));
     }));
 

@@ -1,6 +1,7 @@
 import { OrderReorg } from "./OrderReorg.js";
 import { SnippetPicker } from "./SnippetPicker.js";
 import { ServiceLinesForm } from "./ServiceLinesForm.js";
+import { OrderLineLicense } from "./OrderLineLicense.js";
 import { StoreJudgeOrders } from "./StoreJudgeOrders.js";
 import { ResizeHandle, useResizableWidth } from "./ResizeHandle.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -878,7 +879,8 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
                 return (
                   <tr key={line.conditionId}>
                     <td>{i + 1}</td>
-                    <td><b>{line.name}</b><div className="faint code" style={{ fontSize: 11 }}>{line.conditionNo}</div></td>
+                    <td><b>{line.name}</b><div className="faint code" style={{ fontSize: 11 }}>{line.conditionNo}</div>
+                      <OrderLineLicense conditionId={line.conditionId} locked={locked} onChanged={onReload} /></td>
                     {cols.map((def) => {
                       const f = fieldOf(order, line.conditionId, def.key);
                       const p = pending.get(cellKey(line.conditionId, def.key));
