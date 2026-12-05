@@ -904,6 +904,21 @@ export function ConditionEdit(
             : fixed("計算方式", PRICING_LABEL[detail.pricingModel] ?? detail.pricingModel,
                 "計算方式は変えられません。変えると過去の計算根拠が変わるので、新しい条件を作ってください（直接編集なら変えられます）")}
 
+          {/* 出版（紙・電子）の作者の条件の計算方法（244 の払い方）。計算方式のすぐ下に置く（探しにくかった）。 */}
+          {lumpMedia && lumpSaved?.available && (
+            <div className={`field wide${lumpChanged ? " edited" : ""}`} id="f-pubLump">
+              <span>計算方法（{lumpMedia === "print" ? "紙" : "電子"}の払い方）</span>
+              <LumpFeeFields name={`edit-${detail.id}`} media={lumpMedia} currency={detail.currency} rate={rateNow}
+                             value={lump} onChange={setLump} />
+              {detail.pricingModel === "fixed" && savedMode === "royalty" && lump.mode === "royalty" && (
+                <div className="note warn">
+                  計算方式は「定額」なのに、払い方が「ロイヤリティ」のままです。定額の許諾料なら「一括」を選んで回の金額・支払日を入れてください（計算書・条件書に一括として出ます）
+                </div>
+              )}
+              <small className="faint">ロイヤリティ（料率）／一括（定額）／一括を前払い／一括＋ロイヤリティ。保存すると計算方式・定額・前払保証も合わせて書き換わり、計算書の計算方法と、出版等利用許諾条件書の一覧・備考・第４条・第５条に出ます</small>
+            </div>
+          )}
+
           {/*
             * 単価・個数は計算方式によらず出す。これまで単価は「単価×数量」の
             * 条件にしか出ておらず、個数はどこにも無かった。そのため発注書や
@@ -944,14 +959,6 @@ export function ConditionEdit(
                 ? `消化済み ${money(detail.balance.agConsumed, detail.currency)}／残 ${money(detail.balance.agRemaining, detail.currency)}`
                 : "累積で充当する。消化しきるまで実額が出ない" })}
           </>)}
-          {lumpMedia && lumpSaved?.available && (
-            <div className={`field wide${lumpChanged ? " edited" : ""}`} id="f-pubLump">
-              <span>払い方（{lumpMedia === "print" ? "紙" : "電子"}）</span>
-              <LumpFeeFields name={`edit-${detail.id}`} media={lumpMedia} currency={detail.currency} rate={rateNow}
-                             value={lump} onChange={setLump} />
-              <small className="faint">ロイヤリティ／一括／一括＋ロイヤリティ。保存すると計算方式・定額・前払保証も合わせて書き換わり、出版等利用許諾条件書の一覧・備考・第４条・第５条に出ます</small>
-            </div>
-          )}
           <label className="field">
             <span>税区分</span>
             <select value={v.taxCategory} onChange={(e) => set("taxCategory", e.target.value)}>

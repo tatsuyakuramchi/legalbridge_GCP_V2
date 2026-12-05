@@ -1,6 +1,6 @@
 import type { Queryable } from "../core/db.js";
 import { DomainError } from "../core/errors.js";
-import { applyLineLabels, isLumpLine, stageNotesOf, type BundleLine } from "../documents/royalty-patch.js";
+import { applyLineLabels, stageNotesOf, type BundleLine } from "../documents/royalty-patch.js";
 import type { DocumentIssueService } from "../documents/issue-service.js";
 import { bundleLinesFor, bundleTotals, type BundleTotals } from "./bundle.js";
 import { inContractRef, withInContract } from "./in-contract.js";
@@ -56,7 +56,7 @@ export interface StatementIssuerDeps {
  * 一括の金額だけの紙には合わない）。従来の計算書で「一括許諾料（紙・1回目）」の行として出す。
  */
 export function isPublishingBundle(lines: BundleLine[]): boolean {
-  return lines.length > 0 && lines.every((l) => l.media === "紙" || l.media === "電子") && !lines.every(isLumpLine);
+  return lines.length > 0 && lines.every((l) => l.media === "紙" || l.media === "電子");
 }
 
 export class StatementIssuer {
@@ -115,11 +115,8 @@ export class StatementIssuer {
     const active = async (k: string) => Boolean((await this.database.query(
       "SELECT 1 FROM document_templates WHERE template_key = $1 AND is_active", [k])).rows[0]);
     if (key !== STATEMENT_KEY) return key;
-    if (!isPublishingBundle(lines)) {
-      // 一括の回だけの出版の束で、従来の計算書のひな形が無い DB（出版専用だけの環境）は出版専用で出す。
-      const pubOnly = lines.length > 0 && lines.every((l) => (l.media === "紙" || l.media === "電子") && isLumpLine(l));
-      return pubOnly && !(await active(STATEMENT_KEY)) && await active(PUB_STATEMENT_KEY) ? PUB_STATEMENT_KEY : key;
-    }
+    // 一括（定額）だけの出版の束も出版専用で出す（本文の計算方法は「一括」。250 のひな形）。
+    if (!isPublishingBundle(lines)) return key;
     return await active(PUB_STATEMENT_KEY) ? PUB_STATEMENT_KEY : key;
   }
 

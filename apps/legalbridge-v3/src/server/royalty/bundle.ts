@@ -101,7 +101,9 @@ export function eventBundleLines(preview: CalculationPreview): BundleLine[] {
   const c = preview.condition;
   const currency = c.currency;
   // 出版の一括払いの回（248）。料率の条件でも、回の金額をそのまま払う（算定基礎額 × 100%）。
-  const lump = Boolean(preview.reported?.lumpFee);
+  // 出版（紙・電子）で計算方式が「定額」の条件も一括（244 の「一括」は計算方式を定額にする）。
+  const lump = Boolean(preview.reported?.lumpFee)
+    || (c.pricingModel === "fixed" && preview.events.some((e) => mediaLabel(e.conditionUsageType) !== null));
   return preview.events.map((e) => ({
     conditionId: c.id,
     eventId: e.eventId,

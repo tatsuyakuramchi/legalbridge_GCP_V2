@@ -260,10 +260,11 @@ DB：`infra/v3/192_event_source_payment.sql`（戻しは `_rollback`）。「入
 - **数字を入れる（報告）**：行の中の小さな入力。電子は報告額、紙は 部数 × 本体価格（受領額ベースの条件は受領額）。料率を掛けた目安をその場で出す。
 - **元に戻す**：操作のあと下に出る知らせの「元に戻す」で、直前に立てた実績を取り消す（実績の取り消しと同じ）。最後に触った行には黄色の印。
 - **計算書**：「実績あり」の行を選んで「選んだ行で計算書を作る」。同じ作者に限る。同じ条件の一括の回と報告は 1 枚にしない（画面とサーバの両方で止める）。引き出しに下書きの紙と合計を出し、支払予定日（既定は選んだ行のいちばん遅い支払日）を直して作り直せる。「決めて支払を立てる」で計算書を決定し、支払（予定）を立てる。「やめる」「閉じる」は下書きを無効にする。
-- **一括の回の計算**：料率を掛けず、前払い（AG）・最低保証も差し引かず、回の金額をそのまま払う（`reported.lumpFee`。行の計算は「一括（定額）」・率 100%）。一括の回だけの計算書は従来の利用許諾料計算書（`royalty_statement`）で出す。
+- **出版の定額の条件**：出版（紙・電子）で計算方式が「定額」の条件（244 の「一括」）は、台帳を通さずに入れた実績でも一括の行にする（行の計算「一括（定額）」。焼き付け済みの「定額」の行も一括として読む）。紙は数量・報告売上を「—」、料率を「一括」、計算方法を「一括：契約で定めた一括の許諾料（定額）をそのまま計上…」にする（250。`pubHasLump`・`pubHasRated`）。一括だけの計算書も出版の計算書（`royalty_statement_pub`）で出す。条件明細の画面は、払い方を「計算方法」として計算方式のすぐ下に出し、定額なのに払い方がロイヤリティの条件には注意を出す。
+- **一括の回の計算**：料率を掛けず、前払い（AG）・最低保証も差し引かず、回の金額をそのまま払う（`reported.lumpFee`。行の計算は「一括（定額）」・率 100%）。
 - **集計期間**：予定明細の見出し「2027年1〜3月」のような幅は、1〜3 月として読む（`monthSpanOf`）。報告日の月（3 月分）にしない。
 - **前払いの差し引き**：一括を前払いにする条件（`lump_advance`）の報告の計算書は、前払いを差し引いた額を払う。出版の計算書の紙は、差し引きがあるときだけ「許諾料（税抜）／前払い（一括許諾料）の差し引き／対価の額」の 3 行にする（249。`pubHasAdvance`・`pubAdvanceStr`・`pubNetFeeStr`）。
 
 API：`GET /works/:id/pub-ledger`、`POST /pub-ledger/lump`・`/pub-ledger/release`・`/pub-ledger/statements`、`GET /pub-ledger/statements/:id/html`（下書きの紙）、`POST /pub-ledger/statements/:id/decide`。
 
-DB：`infra/v3/248_event_lump_seq.sql`（`catchup_schema.sql` にも入る）、`infra/v3/249_royalty_statement_pub_advance.sql`（デプロイの migrate で当たる）。
+DB：`infra/v3/248_event_lump_seq.sql`（`catchup_schema.sql` にも入る）、`infra/v3/249_royalty_statement_pub_advance.sql`・`infra/v3/250_royalty_statement_pub_lump.sql`（デプロイの migrate で当たる）。
