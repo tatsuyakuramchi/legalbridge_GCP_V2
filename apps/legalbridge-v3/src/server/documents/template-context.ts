@@ -1273,6 +1273,10 @@ export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: R
         : "";
       // 初版分は制作報酬に充当し、上回った差額を初版の計算書で払う（2 版目以降はこの料率のとおり）。
       fee = en ? `${t.ratePct} % (first printing credited against the production fee${basisTag})` : `${t.ratePct} %（初版は制作報酬に充当${basisTag}）`;
+    } else if (t.ratePct !== null && t.ratePct !== undefined && String(t.pricingModel) === "revenue_rate"
+               && basis === "separate" && t.flatAmount !== null && t.flatAmount !== undefined && Number(t.flatAmount) > 0) {
+      // 一括＋ロイヤリティ（別建て。両方払う）。料率の条件に一括の額を定額の列で持たせてある。
+      fee = en ? `${t.ratePct} % + lump sum ${moneyOf(t.flatAmount, currency, "en")}` : `${t.ratePct} %＋一括 ${moneyOf(t.flatAmount, currency)}`;
     } else if (t.ratePct !== null && t.ratePct !== undefined && String(t.pricingModel) === "revenue_rate") {
       fee = `${t.ratePct} %`;
     } else if (String(t.pricingModel) === "unit_rate" && t.unitAmount !== null && t.unitAmount !== undefined) {

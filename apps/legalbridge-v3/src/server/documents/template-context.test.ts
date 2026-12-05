@@ -758,6 +758,11 @@ test("発注書：利用許諾条件は許諾料の扱いで料率・額の欄�
   assert.equal(rows[2].term, "期間の定めなし");
   assert.equal(rows[2].scope, "全世界 ／ 全言語");
   assert.equal(rows[0].fee, "無償");
+  // 一括＋ロイヤリティ（別建て）：料率の条件に一括の額を定額の列で持つ。
+  const both = buildTemplateContext("purchase_order", ctx({ events: [], licenseTerms: [
+    { usageType: "pub_print", pricingModel: "revenue_rate", ratePct: 8, flatAmount: 300000, currency: "JPY",
+      licenseFeeBasis: "separate", conditionNo: "CL-4" }] }), { items: [] }).license_terms as Array<Record<string, string>>;
+  assert.match(both[0].fee, /^8 %＋一括 ¥ ?300,000$/);
   assert.equal(rows[0].guarantee, "—", "含む・無償のときは MG/AG を出さない");
   assert.equal(rows[0].term, "2026/10/01 〜 （定めなし）");
   assert.equal(c.license_terms_missing, false);

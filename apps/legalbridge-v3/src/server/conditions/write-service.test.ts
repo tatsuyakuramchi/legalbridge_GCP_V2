@@ -393,6 +393,7 @@ test("業務委託の明細：1 行＝条件 1 本。行の納期・契約形式
   assert.equal(expense[21], "exempt", "実費は非課税");
   assert.equal(license[3], "license"); assert.equal(license[4], "J-TAG｜自社製造・自社販売");
   assert.equal(license[34], "included", "許諾料は委託報酬に含む");
+  assert.ok(license.some((v: unknown) => String(v).includes("許諾料の扱い：業務委託料に含む（実質無償）")), "備考に書く");
   assert.equal(license[15], "none", "含むなら計算なし");
   assert.equal(r.licenseConditions.length, 1); assert.equal(r.licenseConditions[0].existed, false);
 });
@@ -432,7 +433,50 @@ test("業務委託の明細：委託料の行が複数なら品目名が要る�
   await assert.rejects(() => svc.createServiceSet({ title: "x", counterpartyId: 3, deliverableOwnership: "contractor",
     rows: [{ kind: "service", flatAmount: 1 }], license: { mode: "included" } }, "a"), /作品が要ります/);
   await assert.rejects(() => svc.createServiceSet({ title: "x", counterpartyId: 3, workId: 5, deliverableOwnership: "contractor",
-    rows: [{ kind: "service", flatAmount: 1 }], license: { mode: "separate" } }, "a"), /料率か定額/);
+    rows: [{ kind: "service", flatAmount: 1 }], license: { mode: "separate" } }, "a"), /一括の額か料率/);
+});
+
+test("業務委託の許諾の計算方法：一括＋ロイヤリティは料率の条件に一括の額を持ち、出版なら一括払いの回も立てる", async () => {
+  const db: FakeDatabase = new FakeDatabase((t) => {
+    if (t.includes("FROM parties WHERE id = $1")) return [{ id: 3, name: "山田" }];
+    if (t.includes("SELECT title FROM works")) return [{ title: "Role&Roll 242" }];
+    if (t.includes("FROM works WHERE id")) return [{ id: 5 }];
+    if (t.includes("current_value")) return [{ current_value: 1 }];
+    if (t.includes("INSERT INTO conditions")) return [{ id: 10 + db.all("INSERT INTO conditions").length, condition_no: "CL-x" }];
+    if (t.includes("to_regclass('pub_lump_installments')")) return [{ t: true, c: true }];
+    return [];
+  });
+  const base = { title: "リプレイ原稿", counterpartyId: 3, workId: 5, deliverableOwnership: "contractor" as const,
+                 rows: [{ kind: "service" as const, name: "原稿", flatAmount: 200000 }] };
+  await new ConditionWriteService(db).createServiceSet({
+    ...base, license: { mode: "separate", usageType: "pub_print", ratePct: 8, flatAmount: 300000 } }, "a");
+  const license = db.all("INSERT INTO conditions").map((q) => q.params)[1];
+  assert.equal(license[15], "revenue_rate", "両方あるときは計算方式を料率に");
+  assert.ok(license.includes(80000), "料率 8% は ppm で");
+  assert.ok(license.includes(300000), "一括の額は定額の列に");
+  assert.ok(license.some((v: unknown) => String(v).includes("一括＋ロイヤリティ（一括 金300,000円とは別に、料率 8% のロイヤリティを支払う）")), "備考");
+  assert.deepEqual(db.all("SET pub_fee_mode").map((q) => q.params), [[12, "lump_separate"]]);
+  assert.deepEqual(db.all("INSERT INTO pub_lump_installments").map((q) => q.params), [[12, 300000, "a"]]);
+
+  const lumpOnly = new FakeDatabase((t) => {
+    if (t.includes("FROM parties WHERE id = $1")) return [{ id: 3, name: "山田" }];
+    if (t.includes("SELECT title FROM works")) return [{ title: "ゲーム" }];
+    if (t.includes("FROM works WHERE id")) return [{ id: 5 }];
+    if (t.includes("current_value")) return [{ current_value: 1 }];
+    if (t.includes("INSERT INTO conditions")) return [{ id: 20, condition_no: "CL-y" }];
+    if (t.includes("to_regclass('pub_lump_installments')")) return [{ t: true, c: true }];
+    return [];
+  });
+  await new ConditionWriteService(lumpOnly).createServiceSet({
+    ...base, license: { mode: "separate", usageType: "in_house", flatAmount: 50000 } }, "a");
+  const lic2 = lumpOnly.all("INSERT INTO conditions").map((q) => q.params)[1];
+  assert.equal(lic2[15], "fixed", "一括だけなら定額");
+  assert.ok(lic2.some((v: unknown) => String(v).includes("許諾料の扱い：一括（金50,000円）")));
+  assert.equal(lumpOnly.all("pub_lump_installments").length, 0, "出版でなければ一括払いの回は立てない");
+
+  const svc = new ConditionWriteService(new FakeDatabase(() => []));
+  await assert.rejects(() => svc.createServiceSet({ ...base, license: { mode: "separate", ratePct: 0 } }, "a"), /0 より大きく 100 以下/);
+  await assert.rejects(() => svc.createServiceSet({ ...base, license: { mode: "separate", flatAmount: 0 } }, "a"), /一括の許諾料は 0 より大きく/);
 });
 
 test("定期払いの予定明細：from〜to を every か月ごとに 1 回、期の末日が発生日", () => {

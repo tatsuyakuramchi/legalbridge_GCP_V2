@@ -4,12 +4,13 @@ import { RightsScopePicker } from "./RightsScopePicker.js";
 import { CONDITION_USAGE_TYPES, type ConditionUsageType } from "../server/core/condition-usage.js";
 import { USAGE_NAME_LABEL } from "../server/conditions/naming.js";
 import { firstEditionBasisText, inLieuSpecialTerms } from "../server/conditions/royalty-in-lieu.js";
-import { defaultLicenseUsage, firstEditionOf, inLieuCheck, licensePeriodMissing, newRate, type Exclusivity, type InLieuRate, type LicenseDeliverable, type LicenseDraft }
+import { defaultLicenseUsage, feeHasLump, feeHasRoyalty, firstEditionOf, inLieuCheck, licenseFeeMissing, licensePeriodMissing, newRate,
+         type Exclusivity, type InLieuRate, type LicenseDeliverable, type LicenseDraft, type LicFee }
   from "../server/conditions/license-draft.js";
 
-export { firstEditionOf, inLieuCheck, licensePayload, licensePeriodMissing, newLicenseDraft, newRate }
+export { firstEditionOf, inLieuCheck, licenseFeeMissing, licensePayload, licensePeriodMissing, newLicenseDraft, newRate }
   from "../server/conditions/license-draft.js";
-export type { Exclusivity, InLieuRate, LicenseDeliverable, LicenseDraft, LicMode } from "../server/conditions/license-draft.js";
+export type { Exclusivity, InLieuRate, LicenseDeliverable, LicenseDraft, LicFee, LicMode } from "../server/conditions/license-draft.js";
 
 /**
  * 受注者帰属の成果物の利用許諾の欄（A-120）。
@@ -128,11 +129,30 @@ export function LicenseTermsSection(
     <div className="note stack" style={{ gap: 8 }}>
       <b>利用許諾の条件（成果物の権利は受注者に残る）</b>
       <span className="faint">受注者に権利が残る成果物は、当社は許諾を受けて使います。許諾の条件を作品 × 受託者の利用許諾条件（IN）として立て、発注書の「■ 利用許諾条件」に差し込みます。</span>
-      <div className="row" style={{ flexWrap: "wrap" }}>
-        {([["separate", "別途（許諾料を払う）"], ["included", "委託報酬に含む（推奨）"], ["free", "無償"],
-           ["in_lieu", "初版の利用許諾料を報酬として払う（仮計算 → 納品後に確定）"], ["none", "条件を立てない（例外）"]] as const).map(([v, label]) => (
-          <button key={v} type="button" className="chip" aria-pressed={d.mode === v} onClick={() => onChange({ mode: v })}>{label}</button>
-        ))}
+      {/* 計算方法は 4 択（2026-12-05）：一括・一括＋ロイヤリティ・ロイヤリティ・業務委託料に含む（実質無償）。
+          「無償」「条件を立てない」は選べない（受注者帰属なら必ず利用許諾条件を立てる）。 */}
+      <div className="stack" style={{ gap: 4 }}>
+        <b style={{ fontSize: "0.9em" }}>利用許諾料の計算方法</b>
+        <div className="row" style={{ flexWrap: "wrap" }}>
+          {(([["lump", "一括"], ["lump_royalty", "一括＋ロイヤリティ"], ["royalty", "ロイヤリティ"]]) as Array<[LicFee, string]>).map(([f, label]) => (
+            <button key={f} type="button" className="chip" aria-pressed={d.mode === "separate" && d.fee === f}
+                    onClick={() => onChange({ mode: "separate", fee: f })}>{label}</button>
+          ))}
+          <button type="button" className="chip" aria-pressed={d.mode === "included"} onClick={() => onChange({ mode: "included" })}>
+            業務委託料に含む（実質無償）
+          </button>
+        </div>
+        <div className="row" style={{ flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+          <span className="faint" style={{ fontSize: "0.85em" }}>出版の特約：</span>
+          <button type="button" className="chip" aria-pressed={d.mode === "in_lieu"} onClick={() => onChange({ mode: "in_lieu" })}>
+            初版の利用許諾料を報酬として払う（仮計算 → 納品後に確定）
+          </button>
+        </div>
+        {(d.mode === "free" || d.mode === "none") && (
+          <small className="bad">「{d.mode === "free" ? "無償" : "条件を立てない"}」は選べなくなりました。上の 4 つから選び直してください</small>
+        )}
+        {d.mode === "included" && <small className="faint">許諾料は業務委託料に含めます（追加の許諾料なし）。利用許諾条件の備考に「許諾料の扱い：業務委託料に含む（実質無償）」と入り、発注書の権利の帰属に「報酬に利用許諾の対価を含む」と添えます</small>}
+        {d.mode === "separate" && d.fee === "lump_royalty" && <small className="faint">一括の許諾料とは別に、料率によるロイヤリティも払います（一括はロイヤリティの前払いではありません）</small>}
       </div>
       {/* 許諾期間（A-121）。納期（いつ納めるか）・役務提供期間（いつ働くか）とは別の、当社が成果物を使える期間。 */}
       {d.mode !== "none" && (
@@ -316,8 +336,8 @@ export function LicenseTermsSection(
             <div className="form-section field wide">
               <b>{d.mode === "separate" ? "許諾条件（許諾料と範囲）" : "許諾の範囲"}</b>
               <small>{d.mode === "separate"
-                ? "委託報酬とは別に払う許諾料（料率か定額）と、利用形態・独占性・地域・言語"
-                : "許諾料は委託報酬に含む（または無償）。どう使えるか（利用形態・独占性・地域・言語）だけ決めます"}</small>
+                ? `委託報酬とは別に払う許諾料（${d.fee === "lump" ? "一括の額" : d.fee === "royalty" ? "料率" : "一括の額と料率"}）と、利用形態・独占性・地域・言語`
+                : "許諾料は業務委託料に含む（実質無償）。どう使えるか（利用形態・独占性・地域・言語）だけ決めます"}</small>
             </div>)}
           {d.mode !== "in_lieu" && (
             <label className="field"><span>利用形態</span>
@@ -326,10 +346,13 @@ export function LicenseTermsSection(
               </select>
               {usageNote && <small className="faint">{usageNote}</small>}
               <small className="faint">条件名は「作品名｜{USAGE_NAME_LABEL[d.usage as ConditionUsageType] ?? CONDITION_USAGE_TYPES.find((u) => u.value === d.usage)?.label ?? ""}」で付きます</small></label>)}
-          {d.mode === "separate" && (<>
-            <label className="field"><span>料率（%）</span><input value={d.rate} placeholder="8" onChange={(e) => onChange({ rate: e.target.value })} /></label>
-            <label className="field"><span>または 定額（税抜）</span><input value={d.flat} placeholder="料率が空のとき" onChange={(e) => onChange({ flat: e.target.value })} /></label>
-          </>)}
+          {d.mode === "separate" && feeHasLump(d.fee) && (
+            <label className="field"><span>一括の許諾料（税抜・円） <em className="req">必須</em></span>
+              <input inputMode="numeric" value={d.flat} placeholder="300000" onChange={(e) => onChange({ flat: e.target.value })} /></label>)}
+          {d.mode === "separate" && feeHasRoyalty(d.fee) && (
+            <label className="field"><span>ロイヤリティの料率（%） <em className="req">必須</em></span>
+              <input inputMode="decimal" value={d.rate} placeholder="8" onChange={(e) => onChange({ rate: e.target.value })} /></label>)}
+          {licenseFeeMissing(d).length > 0 && <small className="bad field wide">あと：{licenseFeeMissing(d).join("・")}</small>}
           {d.mode !== "in_lieu" && (
             <label className="field"><span>独占／非独占</span>
               <select value={d.exclusivity} onChange={(e) => onChange({ exclusivity: e.target.value as Exclusivity })}>
@@ -342,7 +365,6 @@ export function LicenseTermsSection(
           {workNote}
         </div>
       )}
-      {d.mode === "none" && <span className="faint">発注書に許諾条項が出ず、台帳からも権利が見えません。</span>}
     </div>
   );
 }

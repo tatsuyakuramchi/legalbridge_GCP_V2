@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inLieuCheck, licensePayload, newLicenseDraft, defaultLicenseUsage } from "./license-draft.js";
+import { inLieuCheck, licenseFeeMissing, licensePayload, newLicenseDraft, defaultLicenseUsage } from "./license-draft.js";
 
 const one = (amount: number, deliveryDue = "2026-11-30") => [{ label: "原稿制作", name: "原稿制作", amount, deliveryDue }];
 
@@ -21,7 +21,7 @@ test("A-120：支払期日が納期から 60 日を超えると、その制作�
 });
 
 test("A-120：送る形 — 別途は料率、初版利用許諾料は算定の基礎と料率の行、許諾開始は空なら業務の開始日", () => {
-  const sep = licensePayload({ ...newLicenseDraft("separate"), rate: "8", exclusivity: "exclusive" }, { workId: "12", termStart: "2026-10-01" });
+  const sep = licensePayload({ ...newLicenseDraft("separate"), fee: "royalty", rate: "8", exclusivity: "exclusive" }, { workId: "12", termStart: "2026-10-01" });
   assert.equal(sep.ratePct, 8);
   assert.equal(sep.workId, 12);
   assert.equal(sep.exclusivity, "exclusive");
@@ -46,4 +46,29 @@ test("許諾の欄の利用形態の既定：出版物なら紙（刊行物が�
   assert.equal(defaultLicenseUsage({ category: "publishing", editionMedia: { print: 1, digital: 2 } }), "pub_print");
   assert.equal(defaultLicenseUsage({ category: "publishing" }), "pub_print");
   assert.equal(defaultLicenseUsage({ category: "publishing", editionMedia: { print: 0, digital: 1 } }), "pub_digital");
+});
+
+test("許諾料の計算方法（4 択）：一括は額だけ、ロイヤリティは料率だけ、一括＋ロイヤリティは両方を送る", () => {
+  const d = { ...newLicenseDraft("separate"), rate: "8", flat: "300,000" };
+  const opts = { workId: "12", termStart: "" };
+  const lump = licensePayload({ ...d, fee: "lump" }, opts);
+  assert.equal(lump.flatAmount, 300000); assert.equal(lump.ratePct, null);
+  const royalty = licensePayload({ ...d, fee: "royalty" }, opts);
+  assert.equal(royalty.flatAmount, null); assert.equal(royalty.ratePct, 8);
+  const both = licensePayload({ ...d, fee: "lump_royalty" }, opts);
+  assert.equal(both.flatAmount, 300000); assert.equal(both.ratePct, 8);
+  const included = licensePayload({ ...d, mode: "included" }, opts);
+  assert.equal(included.flatAmount, null); assert.equal(included.ratePct, null);
+});
+
+test("許諾料の計算方法（4 択）：足りない値と、選べなくなった無償・条件を立てない", () => {
+  const d = { ...newLicenseDraft("separate"), rate: "", flat: "" };
+  assert.deepEqual(licenseFeeMissing({ ...d, fee: "lump" }), ["利用許諾の一括の額"]);
+  assert.equal(licenseFeeMissing({ ...d, fee: "royalty" }).length, 1);
+  assert.equal(licenseFeeMissing({ ...d, fee: "lump_royalty" }).length, 2);
+  assert.deepEqual(licenseFeeMissing({ ...d, fee: "lump_royalty", rate: "8", flat: "1000" }), []);
+  assert.deepEqual(licenseFeeMissing({ ...d, fee: "royalty", rate: "120" }).length, 1, "100% を超える料率");
+  assert.deepEqual(licenseFeeMissing(newLicenseDraft("included")), []);
+  assert.equal(licenseFeeMissing(newLicenseDraft("free")).length, 1);
+  assert.equal(licenseFeeMissing(newLicenseDraft("none")).length, 1);
 });
