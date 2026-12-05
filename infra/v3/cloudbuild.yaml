@@ -63,9 +63,11 @@ substitutions:
   _BACKLOG_ISSUE_TYPE_ID: ""
   _BACKLOG_PROJECT_ID: ""
   # デプロイの前に DB を今のコードにそろえる（infra/v3/deploy-migrate.sh）。on で動く。
-  # 動かす前に：表の持ち主（postgres）のパスワードを Secret Manager に入れ、ビルドのサービスアカウントに
+  # 要るもの：表の持ち主（postgres）のパスワードを Secret Manager に入れ、ビルドのサービスアカウントに
   # roles/cloudsql.client とそのシークレットの roles/secretmanager.secretAccessor を付ける（docs/v3-deploy-migrate.md）。
-  _MIGRATE: "off"
+  # 2026-12-05 に本番で用意が済んだので既定を on にした（トリガーの代入変数は gcloud から足せなかったため）。
+  # 止めたいときはトリガーの代入変数に _MIGRATE=off を足す。
+  _MIGRATE: "on"
   _DB_ADMIN_USER: postgres
   _DB_ADMIN_PASSWORD_SECRET: legalbridge-v3-admin-db-password
   _SQL_PROXY_VERSION: v2.14.1

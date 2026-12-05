@@ -442,6 +442,11 @@ Cloud Shell には週50時間の上限があり、デプロイのたびに使っ
 | 構成 | Cloud Build 構成ファイル `infra/v3/cloudbuild.yaml` |
 | サービス アカウント | `legalbridge-v3-build@legalbridge-488506.iam.gserviceaccount.com` |
 
+> **2026-12-05 追記。** 本番のトリガーは `legalbridge-v3-build@…` ではなく、Compute の既定のアカウント
+> `988056987352-compute@developer.gserviceaccount.com` で動いている（`legalbridge-v3-build@…` は作られていない）。
+> 権限を足すときは `gcloud builds list --region=asia-northeast1 --limit=1 --format='value(serviceAccount)'` で
+> 実際のアカウントを確かめてから付ける（docs/v3-deploy-migrate.md）。
+
 代入変数は `_GIT_SHA=$SHORT_SHA` と、外部連携の設定をそのまま入れる。
 
 **ビルド用サービスアカウントに要る権限。** ここを間違えると落ちる。
