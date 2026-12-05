@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api.js";
 import { RightsScopePicker } from "./RightsScopePicker.js";
-import { CONDITION_USAGE_TYPES } from "../server/core/condition-usage.js";
+import { CONDITION_USAGE_TYPES, type ConditionUsageType } from "../server/core/condition-usage.js";
+import { USAGE_NAME_LABEL } from "../server/conditions/naming.js";
 import { firstEditionBasisText, inLieuSpecialTerms } from "../server/conditions/royalty-in-lieu.js";
-import { firstEditionOf, inLieuCheck, licensePeriodMissing, newRate, type Exclusivity, type InLieuRate, type LicenseDeliverable, type LicenseDraft }
+import { defaultLicenseUsage, firstEditionOf, inLieuCheck, licensePeriodMissing, newRate, type Exclusivity, type InLieuRate, type LicenseDeliverable, type LicenseDraft }
   from "../server/conditions/license-draft.js";
 
 export { firstEditionOf, inLieuCheck, licensePayload, licensePeriodMissing, newLicenseDraft, newRate }
@@ -77,6 +78,29 @@ export function LicenseTermsSection(
     return () => { alive = false; };
   }, [workId]);
   const creditText = d.creditFromWork ? (workCredit ?? d.creditNotice.trim()) : d.creditNotice.trim();
+
+  // 利用形態の既定は作品から決める（2026-12-05）。出版物なら出版（紙／電子）。人が選び直したら、もう触らない。
+  const usageTouched = useRef(false);
+  const latest = useRef({ usage: d.usage, onChange });
+  latest.current = { usage: d.usage, onChange };
+  const [usageNote, setUsageNote] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const apply = (usage: string, note: string | null) => {
+      if (!alive || usageTouched.current) return;
+      setUsageNote(note);
+      if (latest.current.usage !== usage) latest.current.onChange({ usage });
+    };
+    if (!workId) { apply("in_house", null); return () => { alive = false; }; }
+    api.get<{ title: string; category: string; editionMedia?: { print: number; digital: number } }>(`/works/${workId}`)
+      .then((w) => {
+        const usage = defaultLicenseUsage(w);
+        apply(usage, usage === "in_house" ? null
+          : `作品「${w.title}」が出版物なので、${usage === "pub_digital" ? "出版（電子）（刊行物が電子だけ）" : "出版（紙）"}を既定にしました。電子なら選び直してください`);
+      })
+      .catch(() => apply("in_house", null));
+    return () => { alive = false; };
+  }, [workId]);
 
   const check = inLieuCheck(d, deliverables);
   const { firstEdition, provisional, rowsTotal, feOk } = check;
@@ -297,9 +321,11 @@ export function LicenseTermsSection(
             </div>)}
           {d.mode !== "in_lieu" && (
             <label className="field"><span>利用形態</span>
-              <select value={d.usage} onChange={(e) => onChange({ usage: e.target.value })}>
+              <select value={d.usage} onChange={(e) => { usageTouched.current = true; setUsageNote(null); onChange({ usage: e.target.value }); }}>
                 {CONDITION_USAGE_TYPES.map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
-              </select></label>)}
+              </select>
+              {usageNote && <small className="faint">{usageNote}</small>}
+              <small className="faint">条件名は「作品名｜{USAGE_NAME_LABEL[d.usage as ConditionUsageType] ?? CONDITION_USAGE_TYPES.find((u) => u.value === d.usage)?.label ?? ""}」で付きます</small></label>)}
           {d.mode === "separate" && (<>
             <label className="field"><span>料率（%）</span><input value={d.rate} placeholder="8" onChange={(e) => onChange({ rate: e.target.value })} /></label>
             <label className="field"><span>または 定額（税抜）</span><input value={d.flat} placeholder="料率が空のとき" onChange={(e) => onChange({ flat: e.target.value })} /></label>

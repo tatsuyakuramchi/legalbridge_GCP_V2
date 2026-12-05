@@ -4,6 +4,7 @@ import { dateStr, int, str } from "../core/db.js";
 import { translate } from "../core/errors.js";
 import type { RightsEnvelope, ScopeType } from "../core/model.js";
 import { renewalOf } from "../conditions/renewal.js";
+import { categoryOf } from "./rights-matrix-overview.js";
 
 /**
  * 取引先で作品を引く条件（作品台帳の検索キー）。作品に付いた生きた条件の相手先（作者・許諾先）、
@@ -157,7 +158,7 @@ export class WorkRepository {
           WHERE w.id = $1`, [workId]);
       const w = r.rows[0] as Record<string, any> | undefined;
       if (!w) return null;
-      const [sources, children, parts] = await Promise.all([
+      const [sources, children, parts, usage] = await Promise.all([
         this.database.query(
           // 同じ親子が関係の種類違いで2行あるので DISTINCT。画面に同じ原作が2つ並んでいた。
           `SELECT DISTINCT p.id, p.work_code, p.title, p.kind FROM work_lineage l
@@ -167,8 +168,17 @@ export class WorkRepository {
           `SELECT DISTINCT c.id, c.work_code, c.title, c.kind FROM work_lineage l
              JOIN works c ON c.id = l.child_work_id WHERE l.parent_work_id = $1 ORDER BY c.title`,
           [workId]),
-        this.parts(workId)
+        this.parts(workId),
+        // 作品の種類（出版／ゲーム）と刊行物の媒体。業務委託の許諾の欄で、利用形態の既定を決める（2026-12-05）。
+        this.database.query(
+          `SELECT (SELECT array_agg(DISTINCT c.usage_type) FROM conditions c
+                    WHERE c.work_id = $1 AND c.status <> 'void' AND c.usage_type IS NOT NULL) AS usages,
+                  (SELECT count(*) FILTER (WHERE e.media = 'digital') FROM work_editions e
+                    WHERE e.work_id = $1 AND e.status = 'active')::int AS digital,
+                  (SELECT count(*) FILTER (WHERE e.media IS DISTINCT FROM 'digital') FROM work_editions e
+                    WHERE e.work_id = $1 AND e.status = 'active')::int AS print`, [workId])
       ]);
+      const u = (usage.rows[0] ?? {}) as Record<string, any>;
       const ref = (row: Record<string, any>) => ({
         id: Number(row.id), workCode: str(row.work_code), title: String(row.title), kind: String(row.kind)
       });
@@ -183,7 +193,11 @@ export class WorkRepository {
           : { id: Number(w.merged_into_id), workCode: str(w.merged_into_code), title: String(w.merged_into_title ?? "") },
         sources: (sources.rows as Array<Record<string, any>>).map(ref),
         children: (children.rows as Array<Record<string, any>>).map(ref),
-        parts
+        parts,
+        /** 出版／ゲーム／その他（作品画面・権利の一覧と同じ決め方）。 */
+        category: categoryOf(str(w.business_line), Array.isArray(u.usages) ? (u.usages as Array<string | null>) : []),
+        /** 有効な刊行物の媒体ごとの数（空の媒体は紙）。 */
+        editionMedia: { print: Number(u.print ?? 0), digital: Number(u.digital ?? 0) }
       };
     } catch (error) { throw translate(error); }
   }
