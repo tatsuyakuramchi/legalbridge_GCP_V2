@@ -278,6 +278,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
               ))}
             </div>
             {tab === "content" && <ContentTab order={order} locked={locked} busy={busy} setField={setField}
+              autoSpecialTerms={outlook?.autoSpecialTerms ?? ""}
               setFields={(fields) => run(() => api.post(`/orders/${id}/fields/batch`, { fields }))}
               onSetLegacy={(documentNo, issuedOn) => run(() => api.put(`/orders/${id}/legacy-document`, { documentNo, issuedOn }),
                 documentNo ? "旧文書を結びました" : "旧文書を外しました")}
@@ -452,8 +453,10 @@ interface PartyContact { id: number; roles: string[]; name: string | null; email
 const CONTACT_ROLE: Record<string, string> = { primary: "主担当", signer: "署名者", billing: "請求先" };
 const contactName = (c: PartyContact) => [c.department, c.name].filter(Boolean).join("　") || c.email || `#${c.id}`;
 
-function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetLegacy }: {
+function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetLegacy, autoSpecialTerms }: {
   order: OrderDetail; locked: boolean; busy: boolean; setField: SetField;
+  /** 発注書に自動で入る特約（初版の利用許諾料の発注）。台帳の「本件業務の特約」はこの後に続く。 */
+  autoSpecialTerms?: string;
   /** 旧文書（引き継ぐ過去の文書）を付ける・外す。 */
   onSetLegacy: (documentNo: string | null, issuedOn: string | null) => Promise<void>;
   setFields: (fields: Array<Record<string, unknown>>) => Promise<void>;
@@ -514,7 +517,8 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
         : <TextEditor multiline={def.input === "longtext"} value={String(valueOf(def.key) ?? "")} suggestions={def.suggestions}
             snippets={def.input === "longtext" ? (def.key === "DIRECTOR_SCOPE" ? "work_item" : "special_terms") : undefined}
             placeholder={def.fallback ? `空なら：${def.fallback}` : ""} disabled={locked || busy}
-            onSave={(v) => setField({ conditionId: null, key: def.key, state: "set", value: v })} />}</td>
+            onSave={(v) => setField({ conditionId: null, key: def.key, state: "set", value: v })} />}
+        {def.key === "SPECIAL_TERMS" && <SpecialTermsNote auto={autoSpecialTerms ?? ""} />}</td>
     </tr>
   );
   return (
@@ -691,6 +695,28 @@ function DateEditor({ value, onSave, disabled, note }: {
       <input type="date" value={text} disabled={disabled} onChange={(e) => setText(e.target.value)} />
       {dirty && !disabled && <button className="btn btn-sm" onClick={() => void onSave(text)}>保存</button>}
       {note && <span className="faint" style={{ fontSize: 12 }}>{note}</span>}
+    </div>
+  );
+}
+
+/**
+ * 「本件業務の特約」の欄の下の注記（2026-12-05）。発注書では、この欄の文は 2 ページ目の「本件業務の特約」に出る。
+ * 初版の利用許諾料の発注なら、自動の特約が先に入り、この欄の文はその後に続く（上書きしない）。
+ */
+function SpecialTermsNote({ auto }: { auto: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="stack" style={{ gap: 4, marginTop: 4 }}>
+      <small className="faint">発注書の 2 ページ目「本件業務の特約」に出ます（空なら枠ごと出ません）。</small>
+      {auto && (
+        <>
+          <small className="faint">
+            この発注には、初版の利用許諾料の特約が自動で先に入ります。この欄に書いた文は、その後に続けて載せます（自動の特約は消えません）。
+            <button type="button" className="linky" onClick={() => setOpen((v) => !v)}>{open ? "閉じる" : "自動で入る特約を見る"}</button>
+          </small>
+          {open && <textarea rows={10} readOnly value={auto} aria-label="自動で入る特約" />}
+        </>
+      )}
     </div>
   );
 }

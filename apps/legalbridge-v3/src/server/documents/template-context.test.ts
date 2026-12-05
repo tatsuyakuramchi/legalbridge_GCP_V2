@@ -1113,6 +1113,13 @@ test("発注書：保証利用許諾料に代える（A-075）。利用許諾条
   // 人が欄に書いていればそちら。in_lieu が無ければ特約は立てない。
   assert.equal((suggestionsFor("purchase_order", context, { SPECIAL_TERMS: "自前" }) as Record<string, unknown>).SPECIAL_TERMS, undefined);
   assert.equal("SPECIAL_TERMS" in suggestionsFor("purchase_order", { conditions, licenseTerms: [] }), false);
+  // 発注台帳から出す紙：台帳の「本件業務の特約」（_orderSpecialTerms）は自動の特約の後ろに続く（消さない）。
+  const both = (suggestionsFor("purchase_order", context, { _orderSpecialTerms: "台帳の特約：納品は分割で可" }) as Record<string, string>).SPECIAL_TERMS;
+  assert.ok(both.startsWith(s.SPECIAL_TERMS), "自動の特約が先");
+  assert.ok(both.endsWith("\n\n台帳の特約：納品は分割で可"), "台帳の特約が後");
+  // 自動の特約が無い発注なら、台帳の特約だけ。
+  assert.equal((suggestionsFor("purchase_order", { conditions, licenseTerms: [] }, { _orderSpecialTerms: "台帳の特約" }) as Record<string, string>).SPECIAL_TERMS,
+               "台帳の特約");
 });
 
 test("A-085：手入力 _inLieuCovers で、初版…支払済みの利用許諾条件の対象を選び直す（載っていない条件は落とす）", async () => {

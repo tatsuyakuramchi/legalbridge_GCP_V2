@@ -1,3 +1,4 @@
+import { isAutoInLieuTerms } from "../conditions/royalty-in-lieu.js";
 import { type Queryable, type Transactable, inTransaction, int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
@@ -146,6 +147,8 @@ export interface OrderOutlook {
   /** 明細の行（台帳を重ねたもの）。画面の「明細」タブが紙と同じ値を出すのに使う。 */
   lines: Array<Record<string, unknown>>;
   html: string | null;
+  /** 紙に自動で入る特約（初版の利用許諾料の発注）。台帳の「本件業務の特約」はこの後に続く。無ければ空。 */
+  autoSpecialTerms: string;
   /** 1 ページ目の高さ（r7。署名欄が下端に収まるか）。測れなければ null。 */
   pageFit: PageFit | null;
   nextRevisionNo: number;
@@ -617,10 +620,14 @@ export class OrdersService {
       conditionIds: lines.map((x) => Number(x.condition_id))
     }, actor);
     // 手入力のうち、台帳の発注全体の事項と同じ名前の文字だけを引き継ぐ（未定にできる事項も値として）。
-    const carried = ORDER_FIELDS.filter((f) => f.input !== "contacts" && typeof inputs[f.key] === "string" && str(inputs[f.key]))
+    // 台帳から出した紙は、台帳の特約を _orderSpecialTerms に持つ（自動の特約は引き継がない：条件から組み直る）。
+    const source: Record<string, unknown> = { ...inputs,
+      ...(!str(inputs.SPECIAL_TERMS) && str(inputs._orderSpecialTerms) ? { SPECIAL_TERMS: inputs._orderSpecialTerms } : {}) };
+    if (isAutoInLieuTerms(source.SPECIAL_TERMS)) delete source.SPECIAL_TERMS;
+    const carried = ORDER_FIELDS.filter((f) => f.input !== "contacts" && typeof source[f.key] === "string" && str(source[f.key]))
       .map((f) => f.key);
     if (carried.length) {
-      await this.setFields(created.id, carried.map((key) => ({ conditionId: null, key, state: "set" as const, value: str(inputs[key]) })),
+      await this.setFields(created.id, carried.map((key) => ({ conditionId: null, key, state: "set" as const, value: str(source[key]) })),
         null, actor);
     }
     await this.database.query("UPDATE orders SET supersedes_document_id = $2 WHERE id = $1", [created.id, documentId]);
@@ -1231,13 +1238,19 @@ export class OrdersService {
     // _orderLedger：明細を条件そのもので組む（受領で立てた予定の回から組まない。documents/issue-service.ts の chosenRefs）。
     // 発注者の担当者（社員）は _ownerStaffId で渡す（文書の担当者の選び方と同じ。STAFF_* に出る）。
     const ledgerInputs = { ...orderInputs(fields), ...(order.contactStaff ? { _ownerStaffId: order.contactStaff.id } : {}) };
+    // 台帳の「本件業務の特約」は SPECIAL_TERMS ではなく _orderSpecialTerms で渡す（2026-12-05）。手入力の SPECIAL_TERMS は
+    // 自動の特約（初版の利用許諾料の発注）を丸ごと置き換えるので、台帳に書くと自動の特約が紙から消えていた。
+    // 文書の文脈（template-context.ts の orderSpecialTerms）が 自動 → 台帳 の順に並べる。写し（比べる値）は台帳の値のまま。
+    const { SPECIAL_TERMS: ledgerSpecialTerms, ...paperInputs } = ledgerInputs as Record<string, unknown>;
     // 写しには担当者の名前も残す（補充の書面で 変更前 → 変更後 を名前で出す）。
     const staffLabel = order.contactStaff ? [order.contactStaff.department, order.contactStaff.name].filter(Boolean).join("　") : "";
     // 発注全体の未定の欄は紙の「発注の内容」と未定の一覧に出す（documents/po-sheet.ts の orderOpen）。
     const orderOpen = orderOpenOf(fields);
     const alertSettings = await this.database.query("SELECT value FROM settings WHERE key = $1", [ORDER_ALERT_KEY]);
     const mailCc = readOrderAlertSettings((alertSettings.rows[0] as Row | undefined)?.value).mailCc;
-    const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs,
+    const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...paperInputs,
+                                              ...(typeof ledgerSpecialTerms === "string" && ledgerSpecialTerms.trim()
+                                                ? { _orderSpecialTerms: ledgerSpecialTerms } : {}),
                                               ...(mailCc ? { _orderMailCc: mailCc } : {}),
                                               ...(orderOpen.length ? { _orderOpen: orderOpen } : {}),
                                               // 外部ディレクターへの発注（紙の題と業務の範囲の節）。
@@ -1330,6 +1343,7 @@ export class OrdersService {
         canIssue: reason === null, reason, lines,
         needsChangeInput: cls.kind === "change" || cls.kind === "split", changeCategories: CHANGE_CATEGORIES, paper,
         html: preview?.html ?? null,
+        autoSpecialTerms: autoSpecialTermsOf(preview?.binding.values?.SPECIAL_TERMS, draft.manualInputs?._orderSpecialTerms),
         pageFit,
         nextRevisionNo, nextDocumentNo: revisionDocumentNo(order.orderNo, nextRevisionNo)
       };
@@ -1556,4 +1570,15 @@ export interface ReorgCondition {
   order: { id: number; orderNo: string } | null;
   /** 結び付いている発注書の番号（引用の候補）。 */
   orderDocuments: string[];
+}
+
+/**
+ * 紙の特約のうち自動で入った分（初版の利用許諾料の発注の特約）。紙の特約は 自動 → 台帳の特約 の順に並ぶので、
+ * 自動の見出しで始まるときだけ、後ろの台帳の分を外して返す。無ければ空。
+ */
+export function autoSpecialTermsOf(paper: unknown, ledger: unknown): string {
+  const text = String(paper ?? "");
+  if (!isAutoInLieuTerms(text)) return "";
+  const tail = String(ledger ?? "").trim();
+  return (tail && text.trimEnd().endsWith(tail) ? text.trimEnd().slice(0, text.trimEnd().length - tail.length) : text).trim();
 }

@@ -1371,6 +1371,14 @@ export function withManualCovers(context: Ctx, manual: Record<string, unknown>):
   return { ...context, licenseTerms: terms };
 }
 
+/**
+ * 発注書の特約（発注台帳から出す紙）。自動で組む特約（初版の利用許諾料の発注）を先に、台帳の「本件業務の特約」を後に
+ * 並べる。どちらか片方ならそれだけ。両方空なら空（紙に特約の枠を出さない）。
+ */
+export function orderSpecialTerms(auto: string, ledger: unknown): string {
+  return [String(auto ?? "").trim(), String(ledger ?? "").trim()].filter(Boolean).join("\n\n");
+}
+
 export function inLieuSpecialTermsFor(context: Ctx): string {
   const terms = ((context.licenseTerms ?? []) as Ctx[]).filter((t) => String(t.licenseFeeBasis) === "in_lieu");
   if (!terms.length) return "";
@@ -1648,8 +1656,10 @@ export function suggestionsFor(
     const signDefaults = PURCHASE_ORDER_KEYS.has(templateKey)
       ? { SHOW_SIGN_SECTION: true, SHOW_ORDER_SIGN_SECTION: false } : {};
     // 利用許諾料で払う発注（A-075）の特約。台帳から組んだ文を既定にする。人が欄に書いていればそちら。
+    // 発注台帳から出す紙（2026-12-05）：台帳の「本件業務の特約」は _orderSpecialTerms で来る。自動の特約の後ろに続けて
+    // 両方を載せる（台帳に書くと自動の特約が消えていた）。
     const specialTerms = PURCHASE_ORDER_KEYS.has(templateKey) && !String(bound.SPECIAL_TERMS ?? "").trim()
-      ? inLieuSpecialTermsFor(withManualCovers(context, bound)) : "";
+      ? orderSpecialTerms(inLieuSpecialTermsFor(withManualCovers(context, bound)), bound._orderSpecialTerms) : "";
     const inLieuDefaults = specialTerms ? { SPECIAL_TERMS: specialTerms } : {};
     const condition = singleCondition(context) ?? context.condition;
     if (!condition) return { ...signDefaults, ...inLieuDefaults };
