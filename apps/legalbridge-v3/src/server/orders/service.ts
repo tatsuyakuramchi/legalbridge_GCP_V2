@@ -1,3 +1,4 @@
+import { seriesOptionsFor } from "../conditions/series-options.js";
 import { type Queryable, type Transactable, inTransaction, int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
@@ -565,8 +566,10 @@ export class OrdersService {
         ORDER BY p.name NULLS LAST, c.closed_at NULLS FIRST, c.condition_no NULLS LAST, c.id
         LIMIT 500`, [filter.partyId ?? null, filter.matterId ?? null, filter.documentId ?? null, filter.agreementId ?? null,
                       filter.orderId ?? null]);
+    const options = await seriesOptionsFor(this.database, (r.rows as Row[]).map((x) => Number(x.id)));
     return (r.rows as Row[]).map((x) => ({
       id: Number(x.id), conditionNo: str(x.condition_no), name: String(x.name ?? ""), status: String(x.status ?? ""),
+      initialOffset: options.get(Number(x.id))?.revenueInitialOffset ?? true,
       closed: Boolean(x.closed_at),
       counterparty: x.party_id ? { id: Number(x.party_id), name: String(x.party_name ?? "") } : null,
       contractForm: str(x.contract_form), pricingModel: String(x.pricing_model ?? "none"),
@@ -1539,6 +1542,8 @@ export interface ReorgCondition {
   /** 生きている実績・取り消していない支払の数。あれば、値を直すと過去の書類と数字が合わなくなる。 */
   /** 定期払いの予定の回の数（条件の版をまたいで）。 */
   rounds: number;
+  /** レベニューシェアで、初回の算定からイニシャルを差し引くか（系列の選択。248）。 */
+  initialOffset: boolean;
   /** 改訂前の版の数。あれば、回は版に分かれているので、ここでは回数を組み直せない。 */
   olderVersions: number;
   events: number; payments: number;

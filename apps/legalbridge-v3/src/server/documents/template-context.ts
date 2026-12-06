@@ -669,6 +669,8 @@ export function orderLinesFrom(context: Ctx): Row[] {
       reward_label: rewardLabelOf(c),
       // 料率（発注書の対価の計算に「料率 5%」と出す。po-sheet.ts）。
       ...(c.ratePct === null || c.ratePct === undefined ? {} : { rate_pct: c.ratePct }),
+      // レベニューシェアで初回にイニシャルを差し引かない約束（系列の選択。248）。発注書の支払期日の文言が変わる。
+      ...(c.revenueInitialOffset === false ? { initial_offset: false } : {}),
       ...orderCalcExtras(c, c.termStart ?? null, c.termEnd ?? null, null)
     }));
 }

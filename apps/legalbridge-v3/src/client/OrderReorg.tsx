@@ -25,13 +25,15 @@ interface Row {
   deliveryDue: string | null; termStart: string | null; termEnd: string | null;
   deliverableOwnership: string | null; spec: string | null; periodUnitLabel: string | null;
   rounds: number; olderVersions?: number; events: number; payments: number;
+  /** レベニューシェアで、初回の算定からイニシャルを差し引くか。 */
+  initialOffset?: boolean;
   order: { id: number; orderNo: string } | null;
   orderDocuments: string[];
 }
 /** 表で直す値（文字のまま持ち、保存のときに数・日付にする）。 */
 type Draft = Record<EditKey, string>;
 type EditKey = "name" | "contractForm" | "pricingModel" | "unitAmount" | "quantity" | "unitLabel" | "flatAmount" | "ratePct"
-  | "deliveryDue" | "termStart" | "termEnd" | "deliverableOwnership" | "spec" | "periodUnitLabel" | "periodCount";
+  | "deliveryDue" | "termStart" | "termEnd" | "deliverableOwnership" | "spec" | "periodUnitLabel" | "periodCount" | "initialOffset";
 
 const PRICING: Array<[string, string]> = [["unit_rate", "固定（単価 × 数量）"], ["fixed", "固定（定額）"], ["subscription", "定期払い"], ["revenue_rate", "ロイヤリティ"]];
 const draftOf = (r: Row): Draft => ({
@@ -41,7 +43,8 @@ const draftOf = (r: Row): Draft => ({
   ratePct: r.ratePct === null ? "" : String(r.ratePct),
   deliveryDue: r.deliveryDue ?? "", termStart: r.termStart ?? "", termEnd: r.termEnd ?? "",
   deliverableOwnership: r.deliverableOwnership ?? "", spec: r.spec ?? "", periodUnitLabel: r.periodUnitLabel ?? "",
-  periodCount: r.rounds ? String(r.rounds) : ""
+  periodCount: r.rounds ? String(r.rounds) : "",
+  initialOffset: r.initialOffset === false ? "no" : "yes"
 });
 /** 既存の発注書・業務委託の単体契約（GET /orders/reorg/sources）。 */
 interface Source {
@@ -58,6 +61,7 @@ function patchOf(base: Draft, cur: Draft): Record<string, unknown> {
     if (cur[k] === base[k]) continue;
     const v = cur[k].trim();
     if (k === "periodCount") { if (v !== "" && numOf(v)) out[k] = numOf(v); }
+    else if (k === "initialOffset") out[k] = v !== "no";
     else if (k === "pricingModel" || k === "name") out[k] = v;
     else if (NUM.includes(k)) out[k] = v === "" ? null : numOf(v);
     else out[k] = v === "" ? null : v;
@@ -292,7 +296,14 @@ export function OrderReorg({ onCreated, onClose, orderId, onSaved }: {
                         <td>{pm === "unit_rate" ? cell(r, "quantity", { right: true, width: 60 }) : <span className="faint">—</span>}</td>
                         <td>{cell(r, "unitLabel", { width: 56, placeholder: "点" })}</td>
                         <td>{pm !== "unit_rate" ? cell(r, "flatAmount", { right: true, placeholder: pm === "revenue_rate" ? "イニシャル" : pm === "subscription" ? "1回あたり" : "" }) : <span className="faint">—</span>}</td>
-                        <td>{pm === "revenue_rate" ? cell(r, "ratePct", { right: true, width: 56 }) : <span className="faint">—</span>}</td>
+                        <td>{pm === "revenue_rate" ? <>
+                          {cell(r, "ratePct", { right: true, width: 56 })}
+                          <select value={d.initialOffset} style={{ display: "block", marginTop: 2, fontSize: 11 }}
+                                  title="初回の算定からイニシャル（定額）を差し引くか。過去の発注書で固定額と業績連動を別々に払う約束なら「差し引かない」"
+                                  onChange={(e) => set(r.id, "initialOffset", e.target.value)}>
+                            <option value="yes">初回にイニシャルを差し引く</option>
+                            <option value="no">差し引かない（別々に払う）</option>
+                          </select></> : <span className="faint">—</span>}</td>
                         <td>{cell(r, "deliveryDue", { type: "date", width: 130 })}</td>
                         <td>{cell(r, "termStart", { type: "date", width: 130 })}</td>
                         <td>{cell(r, "termEnd", { type: "date", width: 130 })}</td>
