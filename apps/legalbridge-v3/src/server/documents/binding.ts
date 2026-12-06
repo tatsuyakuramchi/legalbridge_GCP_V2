@@ -206,8 +206,17 @@ export function withImpliedVariables(templateKey: string, variables: TemplateVar
                    helpText: "自動は実績に立っている支払の期日（無ければ納品日からの既定）。別の日にするならここで上書き" });
   }
   const names = new Set(variables.map((v) => v.name));
-  return [...variables, ...implied.filter((v) => !names.has(v.name))];
+  // 発注書の受注者の担当者は、ひな形の宣言（from・dbField・既定）があっても手入力（台帳の値）だけにする。
+  // 本番のひな形が記録から引く宣言を持っていると、受注者欄の「担当:」に当社の担当者が出ていた（2026-12-06、
+  // ハーベストバレー宛ての発注書）。記録から引く欄は手入力より記録が勝つので、台帳に書いても直らなかった。
+  const declared = templateKey === "purchase_order"
+    ? variables.map((v) => (PO_VENDOR_CONTACT.has(v.name)
+      ? { ...v, from: undefined, dbField: undefined, default: undefined, noGuess: true } : v))
+    : variables;
+  return [...declared, ...implied.filter((v) => !names.has(v.name))];
 }
+
+const PO_VENDOR_CONTACT = new Set(["VENDOR_CONTACT_NAME", "VENDOR_EMAIL", "VENDOR_CONTACT_PHONE"]);
 
 export function bindVariables(
   variables: TemplateVariable[],

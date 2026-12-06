@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bindVariables, blankedNames, coerceBoolean, parseVariables, pick, assertComplete } from "./binding.js";
+import { bindVariables, blankedNames, coerceBoolean, parseVariables, pick, assertComplete, withImpliedVariables } from "./binding.js";
 import { DomainError } from "../core/errors.js";
 
 const context = {
@@ -388,4 +388,21 @@ test("供給元のある欄：上書きを認めた欄だけ、手入力を紙�
   assert.equal(result.fields.find((x) => x.name === "WORK2")!.canOverride, false);
   // 記録と同じ値を入れただけなら、上書きではない。
   assert.deepEqual(bindVariables(vars, context, { WORK: "星降る夜のミュゼ" }).overridden, []);
+});
+
+test("発注書の受注者の担当者は、ひな形が記録から引く宣言を持っていても手入力（台帳の値）だけ", () => {
+  const declared = parseVariables([
+    { name: "VENDOR_CONTACT_NAME", label: "担当者", from: "staff.name" },
+    { name: "VENDOR_EMAIL", label: "担当者メール", dbField: "staff.email" }
+  ]);
+  const context = { staff: { name: "松岡 潤", email: "jun@example.test" }, condition: { counterparty: { name: "受注社", kind: "corporate" } } };
+  const vars = withImpliedVariables("purchase_order", declared);
+  const empty = bindVariables(vars, context, {}, { templateKey: "purchase_order" });
+  assert.ok(!empty.values.VENDOR_CONTACT_NAME);
+  assert.ok(!empty.values.VENDOR_EMAIL);
+  const typed = bindVariables(vars, context, { VENDOR_CONTACT_NAME: "山田 花子" }, { templateKey: "purchase_order" });
+  assert.equal(typed.values.VENDOR_CONTACT_NAME, "山田 花子");
+  // 他のひな形の宣言はそのまま。
+  const other = bindVariables(withImpliedVariables("service_master", declared), context, {}, { templateKey: "service_master" });
+  assert.equal(other.values.VENDOR_CONTACT_NAME, "松岡 潤");
 });
