@@ -402,6 +402,10 @@ test("発注書の受注者の担当者は、ひな形が記録から引く宣�
   assert.ok(!empty.values.VENDOR_EMAIL);
   const typed = bindVariables(vars, context, { VENDOR_CONTACT_NAME: "山田 花子" }, { templateKey: "purchase_order" });
   assert.equal(typed.values.VENDOR_CONTACT_NAME, "山田 花子");
+  // 本番のひな形（purchase_order v36）は宣言が名前と見出し「担当者名」だけ。見出しが当社の担当者の名前に当たっていた。
+  const prod = withImpliedVariables("purchase_order", parseVariables([{ name: "VENDOR_CONTACT_NAME", label: "担当者名" }]));
+  const staffCtx = { ...context, staff: { name: "松岡 潤" }, owner: { name: "松岡 潤" }, contactStaff: { name: "松岡 潤" } };
+  assert.ok(!bindVariables(prod, staffCtx, {}, { templateKey: "purchase_order" }).values.VENDOR_CONTACT_NAME);
   // 他のひな形の宣言はそのまま。
   const other = bindVariables(withImpliedVariables("service_master", declared), context, {}, { templateKey: "service_master" });
   assert.equal(other.values.VENDOR_CONTACT_NAME, "松岡 潤");
