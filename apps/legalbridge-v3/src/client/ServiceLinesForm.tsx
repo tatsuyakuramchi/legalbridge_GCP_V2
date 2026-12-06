@@ -36,6 +36,8 @@ interface Line {
    * 取適法があるので、業績連動だけにはしない（2026-12-01 の決定）。イニシャルは納入日から 60 日以内に払う。
    */
   ratePct: string;
+  /** レベニューシェアで、初回の算定からイニシャルを差し引くか（"no" で差し引かない）。 */
+  initialOffset?: "yes" | "no";
   deliveryDue: string; contractForm: string; ownership: string; tax: string;
   /** 行の作品。"" は上と同じ、"none" は作品なし、ほかは作品 id。 */
   workId: string;
@@ -312,7 +314,7 @@ export function ServiceLinesForm(
           // 発注書では期ごとの回が 1 行にまとまる。それ以外の委託料は単価×数量。
           // 料率を入れた委託料の行はロイヤリティ型（レベニューシェア）。金額は実績の売上（または 基準価格 × 個数）× 料率。
           pricingModel: l.kind === "service" ? (isRoyalty(l) ? "revenue_rate" : payMode === "periodic" ? "subscription" : "unit_rate") : "fixed",
-          ...(isRoyalty(l) ? { ratePct: num(l.ratePct) } : {}),
+          ...(isRoyalty(l) ? { ratePct: num(l.ratePct), ...(l.initialOffset === "no" ? { initialOffset: false } : {}) } : {}),
           unitAmount: l.kind === "service" && !isRoyalty(l) ? Math.round(num(l.unitPrice)) : null,
           quantity: l.kind === "service" && !isRoyalty(l) ? num(l.quantity || "1") : null,
           // レベニューシェアの行は、単価 × 数量 がイニシャル（固定額）。
@@ -464,7 +466,16 @@ export function ServiceLinesForm(
                     <td style={{ width: 110 }}>{cell(l, "unitPrice", { style: { textAlign: "right" }, placeholder: l.kind === "expense" ? "税込上限" : "金額" })}</td>
                   </>)}
                   <td className="num" style={{ textAlign: "right", fontVariantNumeric: "tabular-nums" }}>{yen(amountOf(l))}{isRoyalty(l) && <div className="faint" style={{ fontSize: 11 }}>イニシャル ＋ 売上 × 料率</div>}</td>
-                  <td style={{ width: 80 }}>{l.kind === "service" ? cell(l, "ratePct", { style: { textAlign: "right" }, placeholder: "—" }) : <span className="faint">—</span>}</td>
+                  <td style={{ width: 80 }}>{l.kind === "service" ? <>
+                    {cell(l, "ratePct", { style: { textAlign: "right" }, placeholder: "—" })}
+                    {isRoyalty(l) && (
+                      <select value={l.initialOffset ?? "yes"} style={{ display: "block", marginTop: 2, fontSize: 11, maxWidth: 150 }}
+                              title="初回の算定からイニシャル（単価 × 数量）を差し引くか。過去の発注書で固定額と業績連動を別々に払う約束なら「差し引かない」"
+                              onChange={(e) => setLines((xs) => xs.map((x) => (x.key === l.key ? { ...x, initialOffset: e.target.value as "yes" | "no" } : x)))}>
+                        <option value="yes">初回にイニシャルを差し引く</option>
+                        <option value="no">差し引かない（別々に払う）</option>
+                      </select>
+                    )}</> : <span className="faint">—</span>}</td>
                   <td style={{ minWidth: 170 }}>
                     {l.pickingWork ? (
                       <SearchSelect value="" search={searchWorks} placeholder="作品名・コードで探す" autoFocus

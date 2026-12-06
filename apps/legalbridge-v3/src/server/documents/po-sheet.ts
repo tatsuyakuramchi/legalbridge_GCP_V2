@@ -157,6 +157,10 @@ export const IN_LIEU_PAYMENT_RULE = "受領日（合意した納期に発注者�
 export const REVENUE_SHARE_PAYMENT_RULE = "イニシャル（固定額）は、納入日から60日以内の日、または別に定めた支払期日の、いずれか早い日までに支払う。"
   + "業績連動の報酬は算定日ごとに算定し、初回の算定では算定した報酬の額からイニシャルを差し引いた残額を、2回目以降は算定日に算定した報酬の額を支払う";
 
+/** イニシャルを差し引かない約束の条件（系列の選択。251）の支払期日の定め。 */
+export const REVENUE_SHARE_PAYMENT_RULE_NO_OFFSET = "イニシャル（固定額）は、納入日から60日以内の日、または別に定めた支払期日の、いずれか早い日までに支払う。"
+  + "業績連動の報酬は算定日ごとに算定し、算定日に算定した報酬の額を支払う（イニシャルは差し引かない）";
+
 const MARK_LABEL: Record<SheetMark, string> = { conf: "確定", ext: "延長", chg: "変更" };
 
 export type PriceType = "unit" | "periodic" | "royalty";
@@ -294,7 +298,8 @@ function priceOf(row: Row, licenseRef: string, hasUpfront: boolean): {
     if (amount > 0) {
       // イニシャル（固定額）＋ 業績連動。支払期日の定めをこの品目の行に書く（REVENUE_SHARE_PAYMENT_RULE）。
       return { tag: PRICE_TAG.royalty, text: `イニシャル（固定額） ${yen(amount)} ＋ ${label}（${calc}）`,
-               amount: `${yen(amount)} ＋ ${label}`, pay: REVENUE_SHARE_PAYMENT_RULE, block: "" };
+               amount: `${yen(amount)} ＋ ${label}`,
+               pay: row.initial_offset === false ? REVENUE_SHARE_PAYMENT_RULE_NO_OFFSET : REVENUE_SHARE_PAYMENT_RULE, block: "" };
     }
     // 業績連動だけ（固定額なし）は発行を止める。取適法があるので、納入日から 60 日以内に払うイニシャルを必ず立てる。
     return { tag: PRICE_TAG.royalty, text: `${label}（${calc}）`, amount: `${label}による`, pay: "",

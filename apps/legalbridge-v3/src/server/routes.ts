@@ -185,6 +185,7 @@ import { RptService } from "./rpt/service.js";
 import { RequesterUploadService } from "./intake/upload-service.js";
 import { SnippetService } from "./snippets/service.js";
 import { PeriodicService } from "./periodic/service.js";
+import { setRevenueInitialOffset } from "./conditions/series-options.js";
 import { StoreEventService } from "./store-events/service.js";
 
 const asyncRoute =
@@ -553,10 +554,13 @@ export function createRoutes(database: Transactable) {
       deliverableOwnership: z.enum(["orderer", "contractor"]).nullable().optional(),
       spec: z.string().trim().max(4000).nullable().optional(),
       periodUnitLabel: z.string().trim().max(20).nullable().optional(),
+      // レベニューシェアで、初回の算定からイニシャルを差し引くか（系列の選択。251）。
+      initialOffset: z.boolean().optional(),
       // 定期払いの、契約期間内の回数。期間（開始〜終了）をこの回数に分けて、予定の回を組み直す。
       periodCount: z.coerce.number().int().min(1).max(120).optional()
     }).parse(req.body ?? {});
-    const { ratePct, periodUnitLabel, periodCount, ...rest } = b;
+    const { ratePct, periodUnitLabel, periodCount, initialOffset, ...rest } = b;
+    if (initialOffset !== undefined) await setRevenueInitialOffset(database, id, initialOffset, actor(res));
     const patch = { ...rest, ...(ratePct === undefined ? {} : { ratePpm: ratePct === null ? null : Math.round(ratePct * 10000) }) };
     if (Object.keys(patch).length) {
       await conditionWrites.updateEconomics(id, patch, actor(res), null, { inPlace: true, allowPaid: true });
@@ -3010,6 +3014,8 @@ export function createRoutes(database: Transactable) {
       pricingModel: z.enum(["fixed", "unit_rate", "subscription", "revenue_rate"]).optional(),
       // ロイヤリティ型（レベニューシェア）の料率（%）。金額は実績の売上に料率を掛けて出る。
       ratePct: z.coerce.number().gt(0).max(100).nullable().optional(),
+      // レベニューシェアで、初回の算定からイニシャルを差し引くか（既定は差し引く）。過去の発注書の取り込みで false にする。
+      initialOffset: z.boolean().optional(),
       flatAmount: z.coerce.number().int().min(0).nullable().optional(),
       unitAmount: z.coerce.number().int().min(0).nullable().optional(),
       quantity: z.coerce.number().nullable().optional(),
@@ -3084,12 +3090,18 @@ export function createRoutes(database: Transactable) {
   router.post("/conditions/service-set", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const input = serviceSetSchema.parse(req.body ?? {});
-      res.status(201).json(await conditionWrites.createServiceSet({
+      const made = await conditionWrites.createServiceSet({
         ...input,
         license: input.license
           ? { ...input.license, scopes: input.license.scopes?.map((s) => ({ ...s, code: s.code ?? null })) }
           : null
-      }, actor(res)));
+      }, actor(res));
+      // 行ごとの「イニシャルを差し引かない」（系列の選択。251）。行と作った条件は同じ並び。
+      for (const [i, row] of input.rows.entries()) {
+        const c = made.conditions[i];
+        if (row.initialOffset === false && c) await setRevenueInitialOffset(database, c.id, false, actor(res));
+      }
+      res.status(201).json(made);
     }));
 
   // すでにある業務委託の条件（受注者帰属）から、利用許諾条件を 1 本立てる（発注台帳の明細の「＋ 利用許諾条件を作る」）。
