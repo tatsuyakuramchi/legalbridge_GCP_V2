@@ -750,7 +750,7 @@ test("発注書：利用許諾条件は許諾料の扱いで料率・額の欄�
   assert.equal(rows.length, 3);
   assert.deepEqual(rows[1], { usage: "出版（紙）（独占）", fee: "8 %", guarantee: "MG ¥ 100,000",
                               term: "2026/10/01 〜 2029/09/30", scope: "日本 ／ 日本語", condition_no: "CL-1",
-                              covers: "", note: "", contract: "", credit: "", fee_basis: "separate" });
+                              covers: "", note: "", contract: "", credit: "", fee_basis: "separate", fee_kind: "royalty" });
   assert.equal(rows[2].fee, "利用許諾料は業務委託報酬に含む");
   assert.equal(rows[2].fee_basis, "included", "発注書の品目の権利の帰属に「報酬に利用許諾の対価を含む」を添える材料");
   assert.equal(rows[0].fee_basis, "free");
@@ -763,6 +763,7 @@ test("発注書：利用許諾条件は許諾料の扱いで料率・額の欄�
     { usageType: "pub_print", pricingModel: "revenue_rate", ratePct: 8, flatAmount: 300000, currency: "JPY",
       licenseFeeBasis: "separate", conditionNo: "CL-4" }] }), { items: [] }).license_terms as Array<Record<string, string>>;
   assert.match(both[0].fee, /^8 %＋一括 ¥ ?300,000$/);
+  assert.equal(both[0].fee_kind, "lump_royalty");
   assert.equal(rows[0].guarantee, "—", "含む・無償のときは MG/AG を出さない");
   assert.equal(rows[0].term, "2026/10/01 〜 （定めなし）");
   assert.equal(c.license_terms_missing, false);
