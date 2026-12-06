@@ -42,6 +42,11 @@ export interface Field {
   question?: string | ((values: Record<string, string>) => string);
   /** 部品を差し替える（版元の選択など）。null を返したら type どおりの部品。 */
   render?: (values: Record<string, string>, set: (name: string, value: string) => void) => ReactNode | null;
+  /**
+   * 欄を label で包まない（ラジオ・表・ボタンを並べた部品）。label で包むと、欄のどこを押しても
+   * 中の最初の入力（ラジオなど）が選ばれてしまう。
+   */
+  block?: boolean;
 }
 
 /**
@@ -215,14 +220,15 @@ export function CreateForm(props: CreateFormProps) {
           ) : (() => {
             const { q, sub } = questionOf(f, values);
             const blank = req(f) && !String(values[f.name] ?? "").trim();
+            const Row = f.block ? "div" : "label";
             return (
-              <label key={f.name} className={`rq-row${blank ? " rq-miss" : ""}`}>
+              <Row key={f.name} className={`rq-row${blank ? " rq-miss" : ""}`}>
                 <div className="rq-q"><span className="rq-n rq-n-blank" />
                   <span>{q}{req(f) && <em className="req"> 必須</em>}
                     {sub && <small>{sub}</small>}
                     {hintOf(f) && <small>{hintOf(f)}</small>}</span></div>
-                <div className={`rq-a rq-ctl${f.type === "textarea" ? " rq-wide" : ""}`}>{control(f)}</div>
-              </label>
+                <div className={`rq-a rq-ctl${f.type === "textarea" || f.block ? " rq-wide" : ""}`}>{control(f)}</div>
+              </Row>
             );
           })())}
         </div>
@@ -238,7 +244,8 @@ export function CreateForm(props: CreateFormProps) {
               )}
             </div>
           ) : (
-            <label key={f.name} className={f.type === "textarea" ? "field wide" : "field"}>
+            (() => { const Row = f.block ? "div" : "label"; return (
+            <Row key={f.name} className={f.type === "textarea" || f.block ? "field wide" : "field"}>
               <span>
                 {typeof f.label === "function" ? f.label(values) : f.label}
                 {req(f) && <em className="req"> 必須</em>}
@@ -249,7 +256,7 @@ export function CreateForm(props: CreateFormProps) {
                   {typeof f.hint === "function" ? f.hint(values) : f.hint}
                 </small>
               )}
-            </label>
+            </Row>); })()
           ))}
         </div>
 

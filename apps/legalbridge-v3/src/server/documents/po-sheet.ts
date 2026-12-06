@@ -157,7 +157,7 @@ export const IN_LIEU_PAYMENT_RULE = "受領日（合意した納期に発注者�
 export const REVENUE_SHARE_PAYMENT_RULE = "イニシャル（固定額）は、納入日から60日以内の日、または別に定めた支払期日の、いずれか早い日までに支払う。"
   + "業績連動の報酬は算定日ごとに算定し、初回の算定では算定した報酬の額からイニシャルを差し引いた残額を、2回目以降は算定日に算定した報酬の額を支払う";
 
-/** イニシャルを差し引かない約束の条件（系列の選択。248）の支払期日の定め。 */
+/** イニシャルを差し引かない約束の条件（系列の選択。251）の支払期日の定め。 */
 export const REVENUE_SHARE_PAYMENT_RULE_NO_OFFSET = "イニシャル（固定額）は、納入日から60日以内の日、または別に定めた支払期日の、いずれか早い日までに支払う。"
   + "業績連動の報酬は算定日ごとに算定し、算定日に算定した報酬の額を支払う（イニシャルは差し引かない）";
 
@@ -236,6 +236,19 @@ function qtyOf(row: Row): string {
   const q = str(row.quantity ?? row.qty);
   if (!q) return "";
   return `${q}${str(row.unit) ? ` ${str(row.unit)}` : ""}`;
+}
+
+/**
+ * 受注者帰属の品目の「権利の帰属」に添える、利用許諾の対価の扱い（2026-12-05）。
+ * 業務委託料と利用許諾の対価が一体（報酬に含む）なら、そのことを品目の側にも書く。
+ * 値は利用許諾条件の「許諾料の扱い」から引く（人が備考に書かない）。指す条件が全部同じ扱いのときだけ添える。
+ */
+export function licenseFeeNote(linked: Array<{ fee_basis?: string }>): string {
+  const bases = [...new Set(linked.map((l) => str(l.fee_basis)))];
+  if (linked.length === 0 || bases.length !== 1) return "";
+  if (bases[0] === "included") return "。報酬に利用許諾の対価を含む";
+  if (bases[0] === "free") return "。利用許諾は無償";
+  return "";
 }
 
 /** 利用許諾条件の番号（L-1 …）。この品目を対象に持つ条件。無ければ、受注者帰属の品目は全部の条件を指す。 */
@@ -337,6 +350,10 @@ export interface PoSheetLicenseInput {
   usage_type?: string;
   /** 条件の支払条件の文（あればそれで支払を書く）。 */
   payment_terms?: string;
+  /** 許諾料の扱い（separate / included / free / in_lieu）。 */
+  fee_basis?: string;
+  /** 別途のときの計算方法（lump＝一括、lump_royalty＝一括＋ロイヤリティ、royalty＝ロイヤリティ）。 */
+  fee_kind?: string;
 }
 
 export interface PoSheetOptions {
@@ -409,7 +426,7 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
       switch (key) {
         case "form": return contractFormLabel(row);
         case "rights": return isContractorOwned(row)
-          ? `受注者に留保（利用許諾型。条件は${ref}）` : "発注者に移転（譲渡型。対価は報酬に含む）";
+          ? `受注者に留保（利用許諾型。条件は${ref}${licenseFeeNote(linked.map((l) => l.src))}）` : "発注者に移転（譲渡型。対価は報酬に含む）";
         case "price": return price.text;
         case "qty": return qtyOf(row);
         case "term": {
@@ -535,7 +552,9 @@ export function buildPoSheet(allItems: Row[], opts: PoSheetOptions): PoSheet {
     guarantee: str(l.src.guarantee) || "—",
     note: str(l.src.note),
     credit: str(l.src.credit),
-    ...licenseCalc(l.src, payDay)
+    ...licenseCalc(l.src, payDay, built
+      .filter((b) => licenseRefOf(b.row, licenseIn).replace(/^利用許諾条件 /, "").split("・").includes(l.no))
+      .map((b) => `No.${str(b.row.line_no) || b.i + 1}`))
   }));
 
   const kind = str(opts.kind);
@@ -600,13 +619,28 @@ function eventWhat(usageType: string): string {
  *   時限式　　：周期（四半期など）で締めて計算書を発行する。
  * 契機が分からない行は時限式（四半期ごと）として書く（計算書の台帳の既定と同じ）。
  */
-export function licenseCalc(src: PoSheetLicenseInput, payDay: string): { trigger_label: string; calc: string } {
-  const pay = str(src.payment_terms) || `発行した月の翌月${payDay}に支払う`;
-  if (str(src.trigger) === "event") {
-    return { trigger_label: "イベント式", calc: `${eventWhat(str(src.usage_type))}ごとに計算書を発行し、${pay}` };
+export function licenseCalc(src: PoSheetLicenseInput, payDay: string, coverNos: string[] = []): { trigger_label: string; calc: string } {
+  // 許諾料の扱いで書き分ける（2026-12-06）。業務委託報酬に含む・無償の条件に「計算書を発行し…支払う」と書くと、
+  // 報酬と一緒に払う取り決めと食い違う。一括は受領を起点に 1 回で払い、計算書は発行しない。
+  const basis = str(src.fee_basis);
+  const kind = str(src.fee_kind);
+  if (basis === "included") {
+    return { trigger_label: "報酬に含む",
+             calc: `利用許諾料は${coverNos.length ? ` ${coverNos.join("・")} の` : ""}業務委託報酬に含めて支払う（別途の利用許諾料の計算書の発行・支払はない）` };
   }
-  const cycle = CYCLE_LABEL[str(src.cycle)] ?? CYCLE_LABEL.quarter;
-  return { trigger_label: "時限式", calc: `${cycle}に締めて計算書を発行し、${pay}` };
+  if (basis === "free") return { trigger_label: "無償", calc: "利用許諾料は無償とする（利用許諾料の計算書の発行・支払はない）" };
+  const lumpPay = `一括の利用許諾料は、成果物を受領した日の属する月の翌月${payDay}に支払う`;
+  if (basis === "separate" && kind === "lump") {
+    return { trigger_label: "一括", calc: str(src.payment_terms) ? `一括の利用許諾料は、${str(src.payment_terms)}` : `${lumpPay}（利用許諾料の計算書は発行しない）` };
+  }
+  const pay = str(src.payment_terms) || `発行した月の翌月${payDay}に支払う`;
+  const royalty = str(src.trigger) === "event"
+    ? { trigger_label: "イベント式", calc: `${eventWhat(str(src.usage_type))}ごとに計算書を発行し、${pay}` }
+    : { trigger_label: "時限式", calc: `${CYCLE_LABEL[str(src.cycle)] ?? CYCLE_LABEL.quarter}に締めて計算書を発行し、${pay}` };
+  if (basis === "separate" && kind === "lump_royalty") {
+    return { trigger_label: `一括＋${royalty.trigger_label}`, calc: `${lumpPay}。ロイヤリティは、${royalty.calc}` };
+  }
+  return royalty;
 }
 
 /**

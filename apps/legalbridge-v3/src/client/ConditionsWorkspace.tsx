@@ -22,6 +22,7 @@ import { conditionAmountLabel, dealModelLabel, isLicenseCondition } from "./Cond
 import { ConditionEntryForm } from "./ConditionEntryForm.js";
 import { templateKeyFor } from "./FlowBar.js";
 import { OutConditionForm } from "./OutConditionForm.js";
+import { ConditionCompanions } from "./ConditionCompanions.js";
 import type { ConditionDetail, ConditionSummary, EnvelopeCheck, RightsEnvelope } from "../server/core/model.js";
 import { api, ApiError, money, rate } from "./api.js";
 import { CreateForm, int, text } from "./CreateForm.js";
@@ -450,6 +451,11 @@ export function ConditionsWorkspace(
                 </div>
               )}
 
+              {/* 業務委託 ↔ 付随する利用許諾条件（受注者帰属）。別々の条件明細でも一体の取り決めだと分かるように。 */}
+              {!editing && (
+                <ConditionCompanions condition={detail}
+                  onOpen={(id) => { setEditing(false); setEditSection(null); setResult(null); setSelected(id); }} />
+              )}
               <div className="panel">
                 <div className="panel-hd">
                   <h2 className="code">{detail.conditionNo ?? `#${detail.id}`}</h2>
@@ -715,10 +721,9 @@ export function ConditionsWorkspace(
                             onOpenDocument={onOpenDocument} />
               )}
 
-              {/* 出版（紙・電子）の作者の条件の一括払い（244）。出版等利用許諾条件書に出る。 */}
+              {/* 出版（紙・電子）の作者の条件の払い方（一括払い。244）の表示。直すのは「直す」の ③。 */}
               {detail.direction === "in" && (detail.usageType === "pub_print" || detail.usageType === "pub_digital") && (
-                <PubLumpPanel conditionId={detail.id} editable={!readOnly}
-                  onSaved={() => { void api.get<DetailResponse>(`/conditions/${detail.id}`).then(setDetail).catch(() => undefined); }} />
+                <PubLumpPanel conditionId={detail.id} reloadKey={detail} />
               )}
 
               {/* 許諾先からの発売前の報告（242）。利用許諾料計算書の詳細書類（別紙）に出る。 */}

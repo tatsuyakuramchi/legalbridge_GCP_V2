@@ -1,0 +1,456 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, ApiError } from "./api.js";
+import { DocPeek } from "./DocPeek.js";
+import { useReadOnly } from "./read-only.js";
+
+/**
+ * 作品 › 出版の台帳（server/royalty/pub-ledger.ts・docs/royalty-ledger.md §12）。
+ *
+ * 出版（紙・電子）の作者の条件ごとに、払うもの（一括の回・報告）を 1 行ずつ並べる。行は 予定 → 実績あり → 計算書 → 支払済み。
+ * 画面を移らない：実績は行の中で入れ（一括の回は「実績にする」1 回）、計算書は右の引き出しで下書きを見てから決め、支払まで立てる。
+ * 操作のあとに下に出る「元に戻す」で直前の実績を取り消せる。最後に触った行には印を付ける。
+ */
+
+type State = "planned" | "date_wait" | "waiting" | "recorded" | "issued" | "paid";
+export interface LedgerRow {
+  key: string; kind: "lump" | "report" | "waiting"; conditionId: number; label: string; sub: string | null; seq: number | null;
+  amount: number | null; reportAmount: number | null; payOn: string | null; payBasis: string | null; state: State;
+  occurredOn: string | null; eventId: number | null; scheduleId: number | null;
+  documentId: number | null; documentNo: string | null; paymentId: number | null; paymentNo: string | null;
+}
+export interface LedgerGroup {
+  conditionId: number; conditionNo: string | null; media: "print" | "digital"; mediaLabel: string;
+  partyId: number; partyName: string; individual: boolean; mode: "royalty" | "lump" | "lump_advance" | "lump_separate";
+  modeLabel: string; summary: string; ratePct: number | null; currency: string; priceBasis: string | null;
+  installments: Array<{ seq: number; amount: number }>; advance: number | null; publisherName: string | null;
+  release: { on: string | null; label: string; editionId: number | null }; rows: LedgerRow[];
+}
+interface Ledger { work: { id: number; title: string }; ready: boolean; groups: LedgerGroup[] }
+interface Line { conditionName?: string; basisNote?: string; salesJpy: number; ratePct: number; paymentJpy: number; media?: string; period?: string | null }
+interface Totals { netExTax: number; tax: number; totalIncTax: number; withholdingTax: number; netTransfer: number }
+interface Draft { documentId: number; totals: Totals; lines: Line[]; payOn: string | null; keys: string[]; partyName: string }
+interface Toast { text: string; undo?: () => Promise<void> }
+
+export const STATE_LABEL: Record<State, string> = {
+  planned: "予定", date_wait: "日付待ち", waiting: "報告待ち", recorded: "実績あり", issued: "計算書", paid: "支払済み"
+};
+const STATE_TAG: Record<State, string> = {
+  planned: "", date_wait: "warn", waiting: "warn", recorded: "accent", issued: "pin", paid: "ok"
+};
+const yen = (n: number | null | undefined) => n === null || n === undefined ? "—" : `${Math.round(n).toLocaleString("ja-JP")}円`;
+const numOf = (s: string): number | null => {
+  const t = String(s ?? "").normalize("NFKC").replace(/[,，¥円部\s]/g, "");
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+};
+
+/** 計算書にできる行か（実績があって、まだ計算書に載っていない）。 */
+export const selectable = (r: Pick<LedgerRow, "state">) => r.state === "recorded";
+
+/**
+ * 選んだ行で計算書を作れるか。作れなければ理由。同じ条件で一括の回と報告は混ぜない（サーバも止める）。
+ * 支払日が違う行は作れるが、紙の支払予定日はいちばん遅い日になる（注意だけ）。
+ */
+export function selectionProblem(picked: Array<{ row: Pick<LedgerRow, "kind" | "conditionId">; group: Pick<LedgerGroup, "partyId"> }>): string | null {
+  if (!picked.length) return null;
+  if (new Set(picked.map((p) => p.group.partyId)).size > 1) return "作者の違う行は 1 枚の計算書にできません。作者ごとに選んでください";
+  const byCondition = new Map<number, Set<string>>();
+  for (const p of picked) {
+    const s = byCondition.get(p.row.conditionId) ?? new Set<string>();
+    s.add(p.row.kind === "lump" ? "lump" : "report");
+    byCondition.set(p.row.conditionId, s);
+  }
+  if ([...byCondition.values()].some((s) => s.size > 1)) {
+    return "同じ条件の一括の回と報告は、別々の計算書にしてください（前払いの差し引きは報告の計算書で効きます）";
+  }
+  return null;
+}
+
+/** 紙に出す支払予定日の初め（選んだ行の支払日のいちばん遅い日）。 */
+export const payOnOf = (rows: Array<Pick<LedgerRow, "payOn">>): string | null =>
+  rows.map((r) => r.payOn).filter((d): d is string => Boolean(d)).sort().slice(-1)[0] ?? null;
+
+/** 報告の目安（報告額 × 料率。円未満切り捨て）。 */
+export const royaltyOf = (base: number | null, ratePct: number | null): number | null =>
+  base === null || !ratePct ? null : Math.floor((base * ratePct) / 100);
+
+/** 報告の入力（行の中）。 */
+interface ReportDraft { label: string; on: string; gross: string; copies: string; price: string }
+
+export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenCondition?: (id: number) => void }) {
+  const readOnly = useReadOnly();
+  const [data, setData] = useState<Ledger | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [last, setLast] = useState<Set<string>>(new Set());
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [release, setRelease] = useState<{ conditionId: number; on: string } | null>(null);
+  const [report, setReport] = useState<{ key: string; group: LedgerGroup; row: LedgerRow | null; draft: ReportDraft } | null>(null);
+  const [drawer, setDrawer] = useState<Draft | null>(null);
+  const [drawerError, setDrawerError] = useState<string | null>(null);
+  const [drawerPayOn, setDrawerPayOn] = useState("");
+  const toastTimer = useRef<number | null>(null);
+
+  const load = () => api.get<Ledger>(`/works/${workId}/pub-ledger`).then((d) => { setData(d); setError(null); })
+    .catch((e: ApiError) => setError(e.message));
+  useEffect(() => { setData(null); setPicked(new Set()); setLast(new Set()); setDrawer(null); load(); }, [workId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const say = (t: Toast) => {
+    setToast(t);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 9000);
+  };
+  const run = async (f: () => Promise<void>) => {
+    setBusy(true); setError(null);
+    try { await f(); } catch (e) { setError((e as ApiError).message); } finally { setBusy(false); }
+  };
+
+  const all = useMemo(() => (data?.groups ?? []).flatMap((g) => g.rows.map((row) => ({ row, group: g }))), [data]);
+  const chosen = all.filter((x) => picked.has(x.row.key));
+  const problem = selectionProblem(chosen);
+  const payDates = [...new Set(chosen.map((x) => x.row.payOn ?? ""))];
+
+  const voidEvent = async (row: LedgerRow, reason: string) => {
+    await api.post(`/conditions/${row.conditionId}/events/${row.eventId}/void`, { reason });
+  };
+
+  const recordLump = (g: LedgerGroup, r: LedgerRow) => run(async () => {
+    const made = await api.post<{ eventId: number }>("/pub-ledger/lump", { conditionId: g.conditionId, seq: r.seq });
+    await load();
+    setLast(new Set([r.key]));
+    say({
+      text: `${r.label} を実績にしました（${yen(r.amount)}）`,
+      undo: async () => {
+        await api.post(`/conditions/${g.conditionId}/events/${made.eventId}/void`, { reason: "出版の台帳で元に戻す" });
+        await load();
+        say({ text: `${r.label} を予定に戻しました` });
+      }
+    });
+  });
+
+  const undoRecord = (r: LedgerRow) => run(async () => {
+    await voidEvent(r, "出版の台帳で取り消し");
+    setPicked((p) => { const n = new Set(p); n.delete(r.key); return n; });
+    await load();
+    setLast(new Set([r.key]));
+    say({ text: `${r.label} の実績を取り消しました` });
+  });
+
+  const saveRelease = () => release && run(async () => {
+    await api.post("/pub-ledger/release", release);
+    const g = data?.groups.find((x) => x.conditionId === release.conditionId);
+    setRelease(null);
+    await load();
+    say({ text: `${g?.release.label ?? "刊行日"}を ${release.on} にしました（作品の刊行物に入れました）` });
+  });
+
+  const openReport = (g: LedgerGroup, row: LedgerRow | null) => {
+    setReport({
+      key: row?.key ?? `new:${g.conditionId}`, group: g, row,
+      draft: { label: row ? row.label.replace(/ の報告$/, "") : "", on: row?.occurredOn ?? new Date().toISOString().slice(0, 10),
+               gross: "", copies: "", price: "" }
+    });
+  };
+  const reportBase = (g: LedgerGroup, d: ReportDraft): number | null => {
+    if (g.media === "print" && g.priceBasis !== "receipts" && (d.copies || d.price)) {
+      const c = numOf(d.copies); const p = numOf(d.price);
+      return c === null || p === null ? null : c * p;
+    }
+    return numOf(d.gross);
+  };
+  const saveReport = () => report && run(async () => {
+    const { group: g, row, draft: d } = report;
+    const base = reportBase(g, d);
+    if (!base || base <= 0) throw new ApiError(400, "報告の数字を入れてください");
+    const byCopies = g.media === "print" && g.priceBasis !== "receipts" && Boolean(d.copies || d.price);
+    const made = await api.post<{ id: number }>(`/conditions/${g.conditionId}/events`, {
+      eventType: g.media === "print" ? "manufacturing" : "sales",
+      occurredOn: d.on, scheduleId: row?.scheduleId ?? null,
+      period: d.label.trim() || null,
+      quantity: byCopies ? numOf(d.copies) : null,
+      unitAmount: byCopies ? numOf(d.price) : null,
+      grossAmount: base, amount: base,
+      note: "出版の台帳で入れた報告"
+    });
+    setReport(null);
+    await load();
+    setLast(new Set([row?.key ?? `ev:${made.id}`, `ev:${made.id}`]));
+    say({
+      text: `報告を入れました（報告額 ${yen(base)}${g.ratePct ? `・許諾料の目安 ${yen(royaltyOf(base, g.ratePct))}` : ""}）`,
+      undo: async () => {
+        await api.post(`/conditions/${g.conditionId}/events/${made.id}/void`, { reason: "出版の台帳で元に戻す" });
+        await load();
+        say({ text: "報告を取り消しました" });
+      }
+    });
+  });
+
+  const makeDraft = (payOn: string | null, keys: string[]) => run(async () => {
+    setDrawerError(null); setToast(null);
+    const rows = all.filter((x) => keys.includes(x.row.key));
+    const entries = [...new Set(rows.map((x) => x.row.conditionId))].map((conditionId) => ({
+      conditionId, eventIds: rows.filter((x) => x.row.conditionId === conditionId).map((x) => x.row.eventId!).filter(Boolean)
+    }));
+    const made = await api.post<{ documentId: number; totals: Totals; lines: Line[]; payOn: string | null }>(
+      "/pub-ledger/statements", { entries, payOn });
+    setDrawer({ ...made, keys, partyName: rows[0]?.group.partyName ?? "" });
+    setDrawerPayOn(made.payOn ?? "");
+  });
+  const discardDraft = async (d: Draft) => {
+    await api.post(`/documents/${d.documentId}/void`, { reason: "出版の台帳で作るのをやめた" }).catch(() => undefined);
+  };
+  const closeDrawer = () => run(async () => {
+    if (drawer) await discardDraft(drawer);
+    setDrawer(null);
+  });
+  const redoDraft = () => drawer && run(async () => {
+    await discardDraft(drawer);
+    const keys = drawer.keys;
+    setDrawer(null);
+    await makeDraft(drawerPayOn || null, keys);
+  });
+  const decide = () => drawer && run(async () => {
+    setDrawerError(null);
+    const r = await api.post<{ documentNo: string | null; payment: { paymentNo: string | null } | null; paymentError: string | null }>(
+      `/pub-ledger/statements/${drawer.documentId}/decide`, {});
+    const keys = drawer.keys;
+    setDrawer(null);
+    setPicked(new Set());
+    await load();
+    setLast(new Set(keys));
+    say({ text: r.paymentError ?? `計算書 ${r.documentNo ?? ""} を決めて、支払 ${r.payment?.paymentNo ?? ""}（予定）を立てました` });
+  });
+
+  if (error && !data) return <div className="panel"><div className="panel-bd"><div className="alert">{error}</div></div></div>;
+  if (!data) return <div className="panel"><div className="panel-bd faint">読み込み中…</div></div>;
+  if (!data.groups.length) {
+    return <div className="panel"><div className="panel-bd faint">この作品には出版（紙・電子）の作者の条件がありません。条件を登録すると、一括の回・報告がここに並びます。</div></div>;
+  }
+
+  const authors = [...new Map(data.groups.map((g) => [g.partyId, g])).values()];
+  const canWrite = !readOnly;
+
+  const lineSum = drawer ? drawer.lines.reduce((a, l) => a + Number(l.paymentJpy ?? 0), 0) : 0;
+  const advanceCut = drawer ? Math.max(0, lineSum - drawer.totals.netExTax) : 0;
+
+  return (
+    <div className="pl-wrap">
+      <div className="pl-legend">
+        {authors.map((a) => (
+          <span key={a.partyId} className="pl-chip">作者：{a.partyName}{a.individual ? "（個人）" : ""}</span>
+        ))}
+        <span className="faint">流れ：</span>
+        <span className="tag">予定</span><span className="faint">→</span>
+        <span className="tag accent">実績あり</span><span className="faint">→</span>
+        <span className="tag pin">計算書</span><span className="faint">→</span>
+        <span className="tag ok">支払済み</span>
+        <span className="faint" style={{ marginLeft: "auto" }}>同じ作者・同じ支払日の行は 1 枚の計算書にまとめられます</span>
+      </div>
+      {!data.ready && <div className="note warn">一括の回を実績にするには infra/v3/248_event_lump_seq.sql を流してください（デプロイで自動で当たります）</div>}
+      {error && <div className="alert">{error}</div>}
+
+      <div className="tablewrap">
+        <table className="pl-table">
+          <thead><tr><th style={{ width: 28 }} /><th>回</th><th className="num">金額</th><th>支払日</th><th>状態</th><th>計算書・支払</th><th /></tr></thead>
+          {data.groups.map((g) => (
+            <tbody key={g.conditionId}>
+              <tr className="pl-group">
+                <td colSpan={7}>
+                  <b>{g.mediaLabel}</b>
+                  <span style={{ marginLeft: 10 }}>{g.publisherName ? `${g.publisherName}・` : ""}{g.release.label} {g.release.on ?? "未定"}</span>
+                  {canWrite && (release?.conditionId === g.conditionId ? (
+                    <span className="pl-inline">
+                      <input type="date" aria-label={`${g.mediaLabel}の${g.release.label}`} value={release.on}
+                             onChange={(e) => setRelease({ conditionId: g.conditionId, on: e.target.value })} />
+                      <button className="btn btn-sm primary" disabled={busy || !release.on} onClick={saveRelease}>入れる</button>
+                      <button className="linky" onClick={() => setRelease(null)}>やめる</button>
+                    </span>
+                  ) : (
+                    <button className="linky" style={{ marginLeft: 8 }} onClick={() => setRelease({ conditionId: g.conditionId, on: g.release.on ?? "" })}>
+                      {g.release.on ? "直す" : `${g.release.label}を入れる`}
+                    </button>
+                  ))}
+                  <span className="faint" style={{ marginLeft: 12 }}>
+                    {g.partyName}・作者の条件 {onOpenCondition
+                      ? <button className="linky code" onClick={() => onOpenCondition(g.conditionId)}>{g.conditionNo ?? `#${g.conditionId}`}</button>
+                      : <span className="code">{g.conditionNo ?? `#${g.conditionId}`}</span>}：{g.summary}
+                    {g.installments.length > 1 ? `（${g.installments.length} 回）` : ""}
+                  </span>
+                </td>
+              </tr>
+              {g.rows.map((r) => (
+                <PubRow key={r.key} g={g} r={r} canWrite={canWrite} busy={busy}
+                        picked={picked.has(r.key)} last={last.has(r.key)}
+                        onPick={(on) => setPicked((p) => { const n = new Set(p); if (on) n.add(r.key); else n.delete(r.key); return n; })}
+                        onRecord={() => recordLump(g, r)} onUndo={() => undoRecord(r)}
+                        onRelease={() => setRelease({ conditionId: g.conditionId, on: "" })}
+                        onReport={() => openReport(g, r)}
+                        reportOpen={report?.key === r.key}
+                        reportForm={report?.key === r.key
+                          ? <ReportForm g={g} d={report.draft} busy={busy} base={reportBase(g, report.draft)}
+                                        onChange={(d) => setReport({ ...report, draft: d })} onSave={saveReport} onCancel={() => setReport(null)} />
+                          : null} />
+              ))}
+              {g.mode !== "lump" && canWrite && (
+                report?.key === `new:${g.conditionId}` ? (
+                  <tr><td /><td colSpan={6}>
+                    <ReportForm g={g} d={report.draft} busy={busy} base={reportBase(g, report.draft)} fresh
+                                onChange={(d) => setReport({ ...report, draft: d })} onSave={saveReport} onCancel={() => setReport(null)} />
+                  </td></tr>
+                ) : (
+                  <tr className="pl-add"><td /><td colSpan={6}>
+                    <button className="linky" onClick={() => openReport(g, null)}>
+                      ＋ {g.media === "print" ? "刷の報告を入れる" : "報告を入れる"}
+                    </button>
+                    {!g.rows.some((r) => r.kind === "waiting") && g.media === "digital" && (
+                      <span className="faint" style={{ marginLeft: 8 }}>締め（予定明細）が無いので、報告が来たらここから入れます</span>
+                    )}
+                  </td></tr>
+                )
+              )}
+            </tbody>
+          ))}
+        </table>
+      </div>
+
+      {canWrite && (
+        <div className="pl-actions">
+          <button className="btn primary" disabled={busy || !chosen.length || Boolean(problem)}
+                  onClick={() => makeDraft(payOnOf(chosen.map((x) => x.row)), chosen.map((x) => x.row.key))}>
+            選んだ行で計算書を作る
+          </button>
+          <span className="faint">
+            {chosen.length ? `${chosen.length} 行・支払日 ${payDates.filter(Boolean).join("・") || "未定"}` : "実績のある行にチェックを入れてください"}
+          </span>
+          {problem && <span className="note warn">{problem}</span>}
+          {!problem && payDates.length > 1 && <span className="note warn">支払日の違う行が混ざっています。紙の支払予定日はいちばん遅い日になります</span>}
+        </div>
+      )}
+
+      {drawer && (
+        <div className="pl-drawer" role="dialog" aria-label="利用許諾料計算書">
+          <div className="pl-drawer-hd">
+            <b>利用許諾料計算書</b><span className="tag pin">下書き</span>
+            <span className="faint">{drawer.partyName}</span>
+            <button className="linky" style={{ marginLeft: "auto" }} disabled={busy} onClick={closeDrawer}>閉じる ×</button>
+          </div>
+          <div className="pl-drawer-bd">
+            <table className="pl-sum">
+              <tbody>
+                {drawer.lines.map((l, i) => (
+                  <tr key={i}><td>{l.media ?? ""}</td><td>{l.basisNote || l.conditionName}</td><td className="num">{yen(l.paymentJpy)}</td></tr>
+                ))}
+                {advanceCut > 0 && <tr><td /><td>前払いの差し引き</td><td className="num">−{yen(advanceCut)}</td></tr>}
+                <tr className="b"><td /><td>小計（税抜）</td><td className="num">{yen(drawer.totals.netExTax)}</td></tr>
+                <tr><td /><td>消費税</td><td className="num">{yen(drawer.totals.tax)}</td></tr>
+                <tr className="b"><td /><td>合計</td><td className="num">{yen(drawer.totals.totalIncTax)}</td></tr>
+                {drawer.totals.withholdingTax > 0 && <tr><td /><td>源泉徴収税</td><td className="num">−{yen(drawer.totals.withholdingTax)}</td></tr>}
+                <tr className="b"><td /><td>差引支払額</td><td className="num">{yen(drawer.totals.netTransfer)}</td></tr>
+              </tbody>
+            </table>
+            <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+              <label className="row" style={{ gap: 6 }}>支払予定日
+                <input type="date" value={drawerPayOn} onChange={(e) => setDrawerPayOn(e.target.value)} /></label>
+              {drawerPayOn !== (drawer.payOn ?? "") && (
+                <button className="btn btn-sm" disabled={busy} onClick={redoDraft}>この日で作り直す</button>
+              )}
+            </div>
+            <iframe title="利用許諾料計算書（下書き）" className="pl-paper" src={`/api/v3/pub-ledger/statements/${drawer.documentId}/html`} />
+            {drawerError && <div className="alert">{drawerError}</div>}
+          </div>
+          <div className="pl-drawer-ft">
+            <button className="btn primary" disabled={busy || drawerPayOn !== (drawer.payOn ?? "")} onClick={decide}>決めて支払を立てる</button>
+            <button className="btn" disabled={busy} onClick={closeDrawer}>やめる</button>
+            <span className="faint">決めると計算書番号が付き、支払（予定）が立ちます。台帳はこのまま</span>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="pl-toast" role="status">
+          <span>{toast.text}</span>
+          {toast.undo && <button className="linky" disabled={busy} onClick={() => { const u = toast.undo!; setToast(null); void run(u); }}>元に戻す</button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PubRow({ g, r, canWrite, busy, picked, last, onPick, onRecord, onUndo, onRelease, onReport, reportOpen, reportForm }: {
+  g: LedgerGroup; r: LedgerRow; canWrite: boolean; busy: boolean; picked: boolean; last: boolean;
+  onPick: (on: boolean) => void; onRecord: () => void; onUndo: () => void; onRelease: () => void; onReport: () => void;
+  reportOpen: boolean; reportForm: ReactNode;
+}) {
+  return (
+    <>
+      <tr className={last ? "pl-last" : undefined}>
+        <td>{canWrite && selectable(r) && (
+          <input type="checkbox" aria-label={`${r.label}を選ぶ`} checked={picked} onChange={(e) => onPick(e.target.checked)} />
+        )}</td>
+        <td>
+          <div>{r.label}</div>
+          {r.sub && <div className="faint small">{r.sub}</div>}
+        </td>
+        <td className="num">{r.kind === "report" && r.amount !== null
+          ? <><div>{yen(r.amount)}</div><div className="faint small">報告額 {yen(r.reportAmount)}</div></>
+          : yen(r.amount)}</td>
+        <td>
+          <div>{r.payOn ?? (r.state === "date_wait" ? `${g.release.label}待ち` : "—")}</div>
+          {r.payBasis && <div className="faint small">{r.payBasis}</div>}
+        </td>
+        <td><span className={`tag ${STATE_TAG[r.state]}`}>{STATE_LABEL[r.state]}</span></td>
+        <td>
+          {r.documentId
+            ? <span className="row" style={{ gap: 6 }}><span className="code">{r.documentNo}</span><DocPeek id={r.documentId} documentNo={r.documentNo} /></span>
+            : <span className="faint">—</span>}
+          {r.paymentNo && <div className="small"><span className="code">{r.paymentNo}</span> {r.state === "paid" ? "支払済み" : "予定"}</div>}
+        </td>
+        <td className="pl-act">{canWrite && (
+          r.kind === "lump" && r.state === "planned" ? <button className="btn btn-sm primary" disabled={busy} onClick={onRecord}>実績にする</button>
+          : r.kind === "lump" && r.state === "date_wait" ? <span className="stack" style={{ gap: 2 }}>
+              <button className="btn btn-sm" disabled title={`${g.release.label}が決まると支払日が出ます`}>実績にする</button>
+              <button className="linky small" onClick={onRelease}>{g.release.label}を入れる</button></span>
+          : r.state === "waiting" ? <button className="btn btn-sm" disabled={busy || reportOpen} onClick={onReport}>数字を入れる</button>
+          : r.state === "recorded" ? <button className="linky" disabled={busy} onClick={onUndo}>取り消す</button>
+          : null
+        )}</td>
+      </tr>
+      {reportOpen && reportForm && <tr className="pl-last"><td /><td colSpan={6}>{reportForm}</td></tr>}
+    </>
+  );
+}
+
+function ReportForm({ g, d, busy, base, fresh, onChange, onSave, onCancel }: {
+  g: LedgerGroup; d: ReportDraft; busy: boolean; base: number | null; fresh?: boolean;
+  onChange: (d: ReportDraft) => void; onSave: () => void; onCancel: () => void;
+}) {
+  const byCopies = g.media === "print" && g.priceBasis !== "receipts";
+  const fee = royaltyOf(base, g.ratePct);
+  return (
+    <div className="pl-report">
+      {fresh && (
+        <label>{g.media === "print" ? "刷・版" : "対象期間"}
+          <input value={d.label} placeholder={g.media === "print" ? "2 刷" : "2027年1〜3月"} onChange={(e) => onChange({ ...d, label: e.target.value })} /></label>
+      )}
+      {fresh && (
+        <label>{g.media === "print" ? "刷了日" : "締め日"}
+          <input type="date" value={d.on} onChange={(e) => onChange({ ...d, on: e.target.value })} /></label>
+      )}
+      {byCopies ? (<>
+        <label>部数<input inputMode="numeric" value={d.copies} style={{ width: 90 }} aria-label="部数" onChange={(e) => onChange({ ...d, copies: e.target.value })} /></label>
+        <label>本体価格<input inputMode="numeric" value={d.price} style={{ width: 90 }} aria-label="本体価格" onChange={(e) => onChange({ ...d, price: e.target.value })} /></label>
+      </>) : (
+        <label>{g.media === "digital" ? "報告額（配信価格 × DL 数の合計）" : "受領額"}
+          <input inputMode="numeric" value={d.gross} style={{ width: 130 }} aria-label="報告額" onChange={(e) => onChange({ ...d, gross: e.target.value })} /></label>
+      )}
+      <span className="pl-calc">
+        {base !== null && g.ratePct ? <>{yen(base)} × {g.ratePct}% = <b>{yen(fee)}</b>
+          {g.mode === "lump_advance" && <span className="faint">（前払い {yen(g.advance)} から差し引くのは計算書で）</span>}</> : <span className="faint">数字を入れると許諾料の目安が出ます</span>}
+      </span>
+      <button className="btn btn-sm primary" disabled={busy || !base} onClick={onSave}>記録</button>
+      <button className="linky" onClick={onCancel}>やめる</button>
+    </div>
+  );
+}

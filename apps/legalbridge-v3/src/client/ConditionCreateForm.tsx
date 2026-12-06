@@ -4,7 +4,7 @@ import { parseLanguages, parseRegions } from "../server/core/rights-scope.js";
 import { CreateForm } from "./CreateForm.js";
 import { OutConditionForm } from "./OutConditionForm.js";
 import type { ServiceLinesCreated } from "./ServiceLinesForm.js";
-import { createCompanionDocument, inLieuCheck, licensePayload, licensePeriodMissing, LicenseTermsSection, newLicenseDraft,
+import { createCompanionDocument, inLieuCheck, licenseFeeMissing, licensePayload, licensePeriodMissing, LicenseTermsSection, newLicenseDraft,
          type LicenseDeliverable, type LicenseDraft } from "./LicenseTermsSection.js";
 import { CONDITION_KIND_LABEL } from "./labels.js";
 import { searchParties } from "./SearchSelect.js";
@@ -172,6 +172,7 @@ export function ConditionCreateForm(
     cur.pricingModel !== "fixed" && cur.pricingModel !== "unit_rate"
       ? "計算方式（定額か単価×数量。定期払い・売上連動は『業務委託（発注）』で）" : null,
     ...(inLieu ? check.missing : []),
+    ...licenseFeeMissing(lic),
     licensePeriodMissing(lic)
   ].filter((m): m is string => Boolean(m));
   const licAgreements = (candidates && candidates.length ? candidates : agreements)

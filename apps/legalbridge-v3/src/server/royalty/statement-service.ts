@@ -114,6 +114,9 @@ export interface StatementBasis {
   conditionUsageType?: string | null;
 }
 
+/** 一括の回の行の名前（「一括許諾料（紙・1回目）」）。台帳と計算書で同じ。 */
+export const lumpLineLabel = (media: "紙" | "電子", seq: number): string => `一括許諾料（${media}・${seq}回目）`;
+
 export interface CalculationPreview {
   condition: {
     id: number; conditionNo: string | null; currency: string; pricingModel: string;
@@ -236,7 +239,7 @@ export class RoyaltyStatementService {
               e.sample_quantity, e.gross_amount, e.amount, e.document_id, e.status, e.note,
               e.usage_type, e.out_condition_id, e.unit_amount, e.payment_stage, e.tax_included,
               e.scope_languages, e.scope_regions, to_jsonb(e) ->> 'edition_label' AS edition_label,
-              to_jsonb(e) ->> 'fee_kind' AS fee_kind,
+              to_jsonb(e) ->> 'fee_kind' AS fee_kind, to_jsonb(e) ->> 'lump_seq' AS lump_seq,
               COALESCE(e.rate_ppm, c.rate_ppm) AS rate_ppm,
               oc.condition_no AS out_condition_no, oc.name AS out_condition_name,
               oa.agreement_no AS out_agreement_no,
@@ -293,6 +296,17 @@ export class RoyaltyStatementService {
       if (e.document_id && !free.has(Number(e.document_id))) {
         throw new DomainError("CONFLICT", `${tag} はすでに別の文書に結ばれています`);
       }
+    }
+
+    // 出版の一括払い（244）の回の実績（248 の lump_seq）。料率を掛けず、前払い（AG）も差し引かず、回の金額をそのまま払う。
+    // 同じ条件の 1 枚に報告（ロイヤリティ）と混ぜると、前払いの差し引きがどちらに効くのか読めなくなるので分ける。
+    const lumpRows = rows.filter((e) => e.lump_seq !== null && e.lump_seq !== undefined && e.lump_seq !== "");
+    if (lumpRows.length) {
+      if (lumpRows.length !== rows.length) {
+        throw new DomainError("VALIDATION",
+          "一括の回と報告（ロイヤリティ）は、同じ条件の 1 枚の計算書に一緒に載せられません。別々の計算書にしてください");
+      }
+      return this.resolveLump(rows, condition, input);
     }
 
     // 利用形態が付いている実績は、その形で算定する。
@@ -452,6 +466,58 @@ export class RoyaltyStatementService {
     if (!period) throw new DomainError("VALIDATION", "対象期間を入れてください（実績に期間も日付もありません）");
     return {
       input: { ...input, period, reported, occurredOn: input.occurredOn ?? dates[dates.length - 1] ?? null },
+      events
+    };
+  }
+
+  /**
+   * 出版の一括払いの回の実績（248 の lump_seq）から。回の金額（実績の総額、無ければ実額）をそのまま行の額にする。
+   * 計算は定額（料率・最低保証・前払いの差し引きを掛けない。ReportedResult.lumpFee）。
+   * 一括を前払いにする条件（lump_advance）でも、前払いそのものを払う計算書なので差し引かない
+   * （差し引くのは、あとの報告の計算書）。
+   */
+  private resolveLump(
+    rows: Array<Record<string, any>>,
+    condition: ConditionEconomics,
+    input: CalculationInput
+  ): { input: CalculationInput & { period: string; reported: ReportedResult }; events: StatementBasis[] } {
+    const media = rows[0]?.in_usage_type === "pub_digital" ? "電子" : "紙";
+    const events: StatementBasis[] = rows.map((e) => {
+      const amount = Number(e.gross_amount ?? 0) > 0 ? Number(e.gross_amount) : Number(e.amount ?? 0);
+      if (!(amount > 0)) throw new DomainError("VALIDATION", `実績 #${e.id} に一括の金額が入っていません`);
+      const label = lumpLineLabel(media, Number(e.lump_seq));
+      return {
+        eventId: Number(e.id), eventType: String(e.event_type),
+        occurredOn: dateStr(e.occurred_on), period: str(e.period) ?? label,
+        basis: amount, quantity: null, sampleQuantity: null, salesInput: null, share: 0,
+        note: e.note ? String(e.note) : null,
+        basisNote: label,
+        unitAmount: null,
+        productName: statementProductName({
+          usageType: null, outConditionName: null, outWorkTitle: null,
+          inWorkTitle: str(e.in_work_title), inWorkKind: str(e.in_work_kind),
+          childTitles: Array.isArray(e.child_titles) ? e.child_titles : null,
+          eventWorkTitle: str(e.event_work_title), eventScope: null,
+          inUsageType: str(e.in_usage_type), period: str(e.period) ?? label,
+          eventLanguages: [], eventRegions: [], eventEdition: null
+        }) || null,
+        workTitle: str(e.event_work_title) ?? str(e.in_work_title),
+        conditionUsageType: str(e.in_usage_type),
+        amount
+      };
+    });
+    const total = events.reduce((a, e) => a + e.basis, 0);
+    for (const e of events) e.share = total > 0 ? e.basis / total : 0;
+    const dates = events.map((e) => e.occurredOn).filter(Boolean).sort() as string[];
+    const periods = [...new Set(events.map((e) => e.period).filter(Boolean))];
+    const period = String(input.period ?? "").trim()
+      || (periods.length === 1 ? String(periods[0]) : `${media}の一括許諾料`);
+    return {
+      input: {
+        ...input, period,
+        occurredOn: input.occurredOn ?? dates[dates.length - 1] ?? null,
+        reported: { grossOverrideMinor: total, lumpFee: true }
+      },
       events
     };
   }

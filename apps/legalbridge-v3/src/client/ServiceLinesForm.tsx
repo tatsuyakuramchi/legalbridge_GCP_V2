@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { searchWorks } from "./MatterAxis.js";
-import { createCompanionDocument, inLieuCheck, licensePayload, licensePeriodMissing, LicenseTermsSection, newLicenseDraft,
+import { createCompanionDocument, inLieuCheck, licenseFeeMissing, licensePayload, licensePeriodMissing, LicenseTermsSection, newLicenseDraft,
          type LicenseDraft, type LicMode } from "./LicenseTermsSection.js";
 import { CONTRACT_FORMS, CONTRACT_FORMS_EN, workShapeOf } from "../server/conditions/contract-form.js";
 import { isQuasiMandate } from "../server/conditions/time-settlement.js";
@@ -228,7 +228,7 @@ export function ServiceLinesForm(
     && (!hasContractor || licMode === "none" || contractorWithoutWork.length === 0)
     && (payMode !== "periodic" || (byRanges ? ranges.some((r) => r.from && r.to && r.from <= r.to) : (periodFrom && periodTo)))
     && (payMode !== "periodic" || periodUnit !== "custom" || periodUnitLabel.trim() !== "")
-    && timeReady && inLieuReady;
+    && timeReady && inLieuReady && (!hasContractor || licenseFeeMissing(lic).length === 0);
   /** 登録ボタンが押せない理由。ボタンの横に出す。 */
   const missing = [
     !partyId ? "受託者" : null,
@@ -244,6 +244,7 @@ export function ServiceLinesForm(
     timeSettled && !(num(hoursIncluded) > 0) ? "月間包括枠（時間）" : null,
     timeSettled && overageUnit.trim() === "" ? "超過単価" : null,
     ...(inLieu ? check.missing : []),
+    ...(hasContractor ? licenseFeeMissing(lic) : []),
     hasContractor ? licensePeriodMissing(lic) : null,
     inLieu && payMode === "periodic" ? "支払方法（初版利用許諾料は定期払いにできない）" : null
   ].filter((m): m is string => Boolean(m));

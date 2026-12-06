@@ -435,7 +435,7 @@ export class ConditionEventService {
       && input.eventType === "sales";
     // 初回の算定は、算定した報酬からイニシャル（条件の固定額）を引いた残額を払う（2026-12-01 の決定。発注書の支払期日の定め）。
     // 2 回目以降は算定した報酬そのまま。初回かどうかは、この条件に生きている売上の報告がまだ無いかで見る。
-    // 系列の選択で「差し引かない」にした条件（過去の発注書で固定額と業績連動を別々に払う約束。248）は差し引かない。
+    // 系列の選択で「差し引かない」にした条件（過去の発注書で固定額と業績連動を別々に払う約束。251）は差し引かない。
     const offsetOn = revenueShare
       ? ((await seriesOptionsFor(client, [conditionId])).get(conditionId)?.revenueInitialOffset ?? true) : true;
     const initialOffset = revenueShare && offsetOn && Number(condition.flat_amount ?? 0) > 0

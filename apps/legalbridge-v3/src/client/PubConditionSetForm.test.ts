@@ -20,3 +20,16 @@ test("出版の条件の登録：いまの入力で作られる条件を、登�
   assert.equal(pubSetSummary({ printRate: "11", transPrintRate: "50" }).detail,
     "地域：指定なし（全世界）／言語：指定なし（条件書には日本語と出ます）");
 });
+
+test("出版の条件の登録：払い方（一括払い）を選ぶと、料率が空でもその媒体の条件を作る", () => {
+  const lump = (mode: string, amounts: number[]) => JSON.stringify({
+    mode, rows: amounts.map((a) => ({ amount: String(a), payRule: "after_release", payOn: "" }))
+  });
+  // 紙は一括だけ（料率は空）、電子は一括＋ロイヤリティ（前払い）。
+  const s = pubSetSummary({ printLump: lump("lump", [100000, 200000]), digitalRate: "15", digitalLump: lump("lump_advance", [50000]) });
+  assert.equal(s.head, "登録される条件：紙出版 一括 300,000円・電子出版 15%（一括 50,000円を前払い）（2 本）");
+  // ロイヤリティだけを選んだ（料率が空）なら作らない。
+  assert.equal(pubSetSummary({ printLump: lump("royalty", []) }).head, "登録される条件：まだありません");
+  // 壊れた値はロイヤリティとして読む。
+  assert.equal(pubSetSummary({ printRate: "11", printLump: "{" }).head, "登録される条件：紙出版 11%（1 本）");
+});

@@ -1,9 +1,9 @@
 import type { Queryable } from "../core/db.js";
 
 /**
- * 条件の系列ごとの選択（248 の condition_series_options）。改訂しても同じ系列なので引き継がれる。
+ * 条件の系列ごとの選択（251 の condition_series_options）。改訂しても同じ系列なので引き継がれる。
  *   revenueInitialOffset … レベニューシェアで、初回の算定からイニシャル（固定額）を差し引くか（既定は差し引く）。
- * 表がまだ無い環境（248 の前）では、既定のまま読む（書くときは断る）。
+ * 表がまだ無い環境（251 の前）では、既定のまま読む（書くときは断る）。
  */
 export interface SeriesOptions { revenueInitialOffset: boolean }
 export const DEFAULT_SERIES_OPTIONS: SeriesOptions = { revenueInitialOffset: true };

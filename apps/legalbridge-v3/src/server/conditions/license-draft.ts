@@ -8,6 +8,35 @@ import { firstEditionFee, withinSixtyDays } from "./royalty-in-lieu.js";
  */
 
 export type LicMode = "separate" | "included" | "free" | "in_lieu" | "none";
+/**
+ * 別途のときの許諾料の計算方法（2026-12-05）。受注者帰属の許諾の計算方法は 4 択：
+ * 一括（lump）・一括＋ロイヤリティ（lump_royalty。別建てで両方払う）・ロイヤリティ（royalty）・
+ * 業務委託料に含む（mode=included。実質無償）。前 3 つは mode=separate のこの値で分ける。
+ */
+export type LicFee = "lump" | "lump_royalty" | "royalty";
+export const LIC_FEE_LABEL: Record<LicFee, string> = {
+  lump: "一括", lump_royalty: "一括＋ロイヤリティ", royalty: "ロイヤリティ"
+};
+/**
+ * 利用許諾条件の計算方法の呼び名（台帳・条件明細の画面に出す）。別途は値の持ち方から 一括／一括＋ロイヤリティ／
+ * ロイヤリティ を見分ける（一括＋ロイヤリティは料率と定額の両方を持つ）。
+ */
+export function licenseFeeKindLabel(c: { licenseFeeBasis: string | null; ratePct: number | null; flatAmount: number | null }): string | null {
+  switch (c.licenseFeeBasis) {
+    case "included": return "業務委託料に含む（実質無償）";
+    case "free": return "無償";
+    case "in_lieu": return "初版の利用許諾料を報酬として払う";
+    case "separate": {
+      const rate = c.ratePct != null && c.ratePct > 0;
+      const lump = c.flatAmount != null && c.flatAmount > 0;
+      return rate && lump ? `一括＋ロイヤリティ（${c.ratePct}%＋一括）` : lump ? "一括" : rate ? `ロイヤリティ（${c.ratePct}%）` : "別途";
+    }
+    default: return null;
+  }
+}
+
+export const feeHasLump = (f: LicFee) => f === "lump" || f === "lump_royalty";
+export const feeHasRoyalty = (f: LicFee) => f === "royalty" || f === "lump_royalty";
 export type Exclusivity = "" | "exclusive" | "non_exclusive";
 export interface InLieuRate { key: number; usageType: string; ratePct: string; exclusivity: Exclusivity }
 
@@ -41,7 +70,9 @@ export interface LicenseDraft {
   companion: "" | "pub_license_terms_v3" | "individual_license_terms_v4" | "pub_license_terms_v5" | "individual_license_terms_v5";
   /** 再許諾の可否（A-079）。 */
   sublicense: "no" | "consent" | "covered";
-  /** 別途のときの料率・定額。 */
+  /** 別途のときの計算方法（一括・一括＋ロイヤリティ・ロイヤリティ）。 */
+  fee: LicFee;
+  /** 別途のときの料率（ロイヤリティ）・一括の額。 */
   rate: string;
   flat: string;
   /**
@@ -64,6 +95,19 @@ export interface LicenseDeliverable {
   deliveryDue: string;
 }
 
+/**
+ * 受注者帰属の許諾の欄の、利用形態の既定（2026-12-05）。
+ * 作品が出版物なら出版：有効な刊行物が電子だけなら「出版（電子）」、それ以外（紙がある・刊行物が無い）は「出版（紙）」。
+ * 出版物でない・作品が分からないときは、これまでどおり「自社製造・自社販売」。
+ */
+export function defaultLicenseUsage(
+  work: { category: string; editionMedia?: { print: number; digital: number } | null } | null | undefined
+): string {
+  if (!work || work.category !== "publishing") return "in_house";
+  const m = work.editionMedia;
+  return m && m.digital > 0 && m.print === 0 ? "pub_digital" : "pub_print";
+}
+
 let rateKey = 1;
 export const newRate = (usageType: string, ratePct: string): InLieuRate =>
   ({ key: rateKey++, usageType, ratePct, exclusivity: "" });
@@ -75,7 +119,7 @@ export function newLicenseDraft(mode: LicMode = "included"): LicenseDraft {
     exclusivity: "", paymentTerms: "", payOn: "",
     fePrice: "", feCopies: "", feRate: "10", feExempt: "0", fePriceBasis: "", confirmDays: "45", exemptLater: "1",
     agreementId: "", creditFromWork: true, creditNotice: "", companion: "", sublicense: "consent",
-    rate: "", flat: "", termKind: "perpetual", termStart: "", termEnd: "", regions: "全世界", languages: "全言語"
+    fee: "lump", rate: "", flat: "", termKind: "perpetual", termStart: "", termEnd: "", regions: "全世界", languages: "全言語"
   };
 }
 
@@ -120,6 +164,17 @@ export function inLieuCheck(d: LicenseDraft, deliverables: LicenseDeliverable[])
   return { firstEdition: fe, provisional, rowsTotal, feOk, ratesOk, confirmOk, sixtyDayOver, missing, ready: missing.length === 0 };
 }
 
+/** 別途の許諾料の足りないところ（一括の額・料率）。別途でなければ空。 */
+export function licenseFeeMissing(d: Pick<LicenseDraft, "mode" | "fee" | "rate" | "flat">): string[] {
+  if (d.mode === "free" || d.mode === "none") return ["利用許諾料の計算方法（一括・一括＋ロイヤリティ・ロイヤリティ・業務委託料に含む から選ぶ）"];
+  if (d.mode !== "separate") return [];
+  const rate = num(d.rate);
+  return [
+    feeHasLump(d.fee) && !(num(d.flat) > 0) ? "利用許諾の一括の額" : null,
+    feeHasRoyalty(d.fee) && !(rate > 0 && rate <= 100) ? "利用許諾のロイヤリティの料率（0 より大きく 100 以下）" : null
+  ].filter((m): m is string => Boolean(m));
+}
+
 /** 許諾期間の足りないところ（有期なのに終了日が無い・終了が開始より前）。無ければ null。 */
 export function licensePeriodMissing(d: Pick<LicenseDraft, "mode" | "termKind" | "termStart" | "termEnd">): string | null {
   if (d.mode === "none" || d.termKind !== "fixed") return null;
@@ -144,8 +199,9 @@ export function licensePayload(d: LicenseDraft, opts: { workId: string; termStar
     exclusivity: d.exclusivity || null,
     paymentTerms: text(d.paymentTerms) ?? null,
     sublicense: d.sublicense,
-    ratePct: d.mode === "separate" && d.rate.trim() ? num(d.rate) : null,
-    flatAmount: d.mode === "separate" && !d.rate.trim() && d.flat.trim() ? Math.round(num(d.flat)) : null,
+    // 計算方法で送る値を決める（一括なら額だけ、ロイヤリティなら料率だけ、一括＋ロイヤリティなら両方）。
+    ratePct: d.mode === "separate" && feeHasRoyalty(d.fee) && d.rate.trim() ? num(d.rate) : null,
+    flatAmount: d.mode === "separate" && feeHasLump(d.fee) && d.flat.trim() ? Math.round(num(d.flat)) : null,
     termStart: text(d.termStart) ?? text(opts.termStart) ?? null,
     termEnd: d.termKind === "perpetual" ? null : text(d.termEnd) ?? null,
     scopes: scopes.length ? scopes : undefined,

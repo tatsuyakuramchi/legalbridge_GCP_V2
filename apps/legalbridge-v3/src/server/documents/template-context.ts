@@ -669,7 +669,7 @@ export function orderLinesFrom(context: Ctx): Row[] {
       reward_label: rewardLabelOf(c),
       // 料率（発注書の対価の計算に「料率 5%」と出す。po-sheet.ts）。
       ...(c.ratePct === null || c.ratePct === undefined ? {} : { rate_pct: c.ratePct }),
-      // レベニューシェアで初回にイニシャルを差し引かない約束（系列の選択。248）。発注書の支払期日の文言が変わる。
+      // レベニューシェアで初回にイニシャルを差し引かない約束（系列の選択。251）。発注書の支払期日の文言が変わる。
       ...(c.revenueInitialOffset === false ? { initial_offset: false } : {}),
       ...orderCalcExtras(c, c.termStart ?? null, c.termEnd ?? null, null)
     }));
@@ -1172,6 +1172,17 @@ export interface LicenseTermRow {
   credit: string;
   /** この利用許諾料が対象とする明細の条件 id（covers の元）。r7 の明細が利用許諾条件の番号を指すのに使う。 */
   cover_ids?: number[];
+  /** 許諾料の扱い（separate / included / free / in_lieu）。r7 の明細の「権利の帰属」に「報酬に利用許諾の対価を含む」を添える。 */
+  fee_basis?: string;
+  /** 別途のときの計算方法（lump／lump_royalty／royalty）。r7 の「計算の契機と支払」を書き分ける。 */
+  fee_kind?: string;
+}
+
+/** 別途の利用許諾料の計算方法。料率と一括の額（定額の列）の両方があれば一括＋ロイヤリティ。 */
+function feeKindOf(t: Ctx): "lump" | "lump_royalty" | "royalty" {
+  const rate = t.ratePct !== null && t.ratePct !== undefined && Number(t.ratePct) > 0 && String(t.pricingModel) === "revenue_rate";
+  const lump = t.flatAmount !== null && t.flatAmount !== undefined && Number(t.flatAmount) > 0;
+  return rate && lump ? "lump_royalty" : lump && !rate ? "lump" : "royalty";
 }
 
 const compactDate = (value: unknown): string => {
@@ -1273,6 +1284,10 @@ export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: R
         : "";
       // 初版分は制作報酬に充当し、上回った差額を初版の計算書で払う（2 版目以降はこの料率のとおり）。
       fee = en ? `${t.ratePct} % (first printing credited against the production fee${basisTag})` : `${t.ratePct} %（初版は制作報酬に充当${basisTag}）`;
+    } else if (t.ratePct !== null && t.ratePct !== undefined && String(t.pricingModel) === "revenue_rate"
+               && basis === "separate" && t.flatAmount !== null && t.flatAmount !== undefined && Number(t.flatAmount) > 0) {
+      // 一括＋ロイヤリティ（別建て。両方払う）。料率の条件に一括の額を定額の列で持たせてある。
+      fee = en ? `${t.ratePct} % + lump sum ${moneyOf(t.flatAmount, currency, "en")}` : `${t.ratePct} %＋一括 ${moneyOf(t.flatAmount, currency)}`;
     } else if (t.ratePct !== null && t.ratePct !== undefined && String(t.pricingModel) === "revenue_rate") {
       fee = `${t.ratePct} %`;
     } else if (String(t.pricingModel) === "unit_rate" && t.unitAmount !== null && t.unitAmount !== undefined) {
@@ -1326,7 +1341,7 @@ export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: R
       : "";
     return { usage, fee, guarantee, term, scope, condition_no: String(t.conditionNo ?? ""),
              covers: coversText(t), note, contract, credit: String(t.creditNotice ?? "").trim(),
-             ...coverIdsOf(t) };
+             ...coverIdsOf(t), fee_basis: basis, ...(basis === "separate" ? { fee_kind: feeKindOf(t) } : {}) };
   });
 }
 
@@ -1365,6 +1380,14 @@ export function withManualCovers(context: Ctx, manual: Record<string, unknown>):
   const terms = ((context.licenseTerms ?? []) as Ctx[]).map((t) =>
     String(t.licenseFeeBasis) === "in_lieu" ? { ...t, covers: ids, coverNames: names } : t);
   return { ...context, licenseTerms: terms };
+}
+
+/**
+ * 発注書の特約（発注台帳から出す紙）。自動で組む特約（初版の利用許諾料の発注）を先に、台帳の「本件業務の特約」を後に
+ * 並べる。どちらか片方ならそれだけ。両方空なら空（紙に特約の枠を出さない）。
+ */
+export function orderSpecialTerms(auto: string, ledger: unknown): string {
+  return [String(auto ?? "").trim(), String(ledger ?? "").trim()].filter(Boolean).join("\n\n");
 }
 
 export function inLieuSpecialTermsFor(context: Ctx): string {
@@ -1644,8 +1667,10 @@ export function suggestionsFor(
     const signDefaults = PURCHASE_ORDER_KEYS.has(templateKey)
       ? { SHOW_SIGN_SECTION: true, SHOW_ORDER_SIGN_SECTION: false } : {};
     // 利用許諾料で払う発注（A-075）の特約。台帳から組んだ文を既定にする。人が欄に書いていればそちら。
+    // 発注台帳から出す紙（2026-12-05）：台帳の「本件業務の特約」は _orderSpecialTerms で来る。自動の特約の後ろに続けて
+    // 両方を載せる（台帳に書くと自動の特約が消えていた）。
     const specialTerms = PURCHASE_ORDER_KEYS.has(templateKey) && !String(bound.SPECIAL_TERMS ?? "").trim()
-      ? inLieuSpecialTermsFor(withManualCovers(context, bound)) : "";
+      ? orderSpecialTerms(inLieuSpecialTermsFor(withManualCovers(context, bound)), bound._orderSpecialTerms) : "";
     const inLieuDefaults = specialTerms ? { SPECIAL_TERMS: specialTerms } : {};
     const condition = singleCondition(context) ?? context.condition;
     if (!condition) return { ...signDefaults, ...inLieuDefaults };

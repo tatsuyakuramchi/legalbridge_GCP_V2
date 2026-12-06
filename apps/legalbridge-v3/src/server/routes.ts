@@ -1,3 +1,4 @@
+import { licenseFeeKindLabel } from "./conditions/license-draft.js";
 import express, { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { dateStr, int, inTransaction, str, type Transactable } from "./core/db.js";
@@ -94,8 +95,10 @@ import { RightsOverviewService } from "./works/rights-matrix-overview.js";
 import { fileSafe, RightsMatrixReportService } from "./works/rights-matrix-report.js";
 import { WorkStructureCheckService } from "./works/structure-check.js";
 import { EDITION_RELATIONS, WorkEditionService, type EditionRelation } from "./works/editions.js";
+import { PubLedgerService } from "./royalty/pub-ledger.js";
 import { ReleaseReportService } from "./royalty/release-reports.js";
 import { PubLumpService } from "./conditions/pub-lump-service.js";
+import { hasLump, lumpProblem, readPubFeeMode } from "./documents/pub-lump.js";
 import { ConditionCheckService } from "./conditions/check-service.js";
 import { PAYMENT_STAGES, USAGE_TYPES } from "./royalty/usage-type.js";
 import { bundleLinesFor, bundleTotals } from "./royalty/bundle.js";
@@ -551,7 +554,7 @@ export function createRoutes(database: Transactable) {
       deliverableOwnership: z.enum(["orderer", "contractor"]).nullable().optional(),
       spec: z.string().trim().max(4000).nullable().optional(),
       periodUnitLabel: z.string().trim().max(20).nullable().optional(),
-      // レベニューシェアで、初回の算定からイニシャルを差し引くか（系列の選択。248）。
+      // レベニューシェアで、初回の算定からイニシャルを差し引くか（系列の選択。251）。
       initialOffset: z.boolean().optional(),
       // 定期払いの、契約期間内の回数。期間（開始〜終了）をこの回数に分けて、予定の回を組み直す。
       periodCount: z.coerce.number().int().min(1).max(120).optional()
@@ -1595,6 +1598,44 @@ export function createRoutes(database: Transactable) {
       : [];
     const ownerOf = new Map(owners.map((o) => [Number(o.id), o.counterparty_id == null ? null : Number(o.counterparty_id)]));
     res.json({ conditions: out.map((c) => ({ ...c, counterpartyId: ownerOf.get(c.id) ?? null })) });
+  }));
+
+  /**
+   * 業務委託の条件と、付随する利用許諾条件（2026-12-05）。受注者帰属の委託料には、同じ作品 × 受注者の利用許諾条件（IN）が付く
+   * （発注書の「利用許諾条件」の表と同じ引き方。初版の利用許諾料を兼ねる対応 condition_fee_covers も）。
+   * 委託料の画面では付随する利用許諾条件を、利用許諾条件の画面では対象の委託料を並べる。
+   */
+  router.get("/conditions/:id/companions", asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const r = await database.query(
+      `WITH me AS (SELECT id, kind, direction, work_id, counterparty_id, deliverable_ownership FROM conditions WHERE id = $1)
+       SELECT c.id, c.condition_no, c.name, c.kind, c.status, c.usage_type, c.license_fee_basis, c.deliverable_ownership,
+              c.rate_ppm, c.flat_amount,
+              EXISTS (SELECT 1 FROM condition_fee_covers f
+                       WHERE (f.license_condition_id = c.id AND f.service_condition_id = me.id)
+                          OR (f.service_condition_id = c.id AND f.license_condition_id = me.id)) AS covers
+         FROM conditions c, me
+        WHERE c.id <> me.id AND c.status IN ('active', 'draft', 'scheduled')
+          AND (
+            -- 委託料（受注者帰属）→ 同じ作品 × 受注者の利用許諾条件（IN）
+            (me.kind = 'service' AND c.kind = 'license' AND c.direction = 'in'
+             AND ((me.deliverable_ownership = 'contractor' AND c.work_id = me.work_id AND c.counterparty_id = me.counterparty_id)
+                  OR EXISTS (SELECT 1 FROM condition_fee_covers f WHERE f.license_condition_id = c.id AND f.service_condition_id = me.id)))
+            -- 利用許諾条件（IN）→ 同じ作品 × 受注者の受注者帰属の委託料
+            OR (me.kind = 'license' AND me.direction = 'in' AND c.kind = 'service'
+             AND ((c.deliverable_ownership = 'contractor' AND c.work_id = me.work_id AND c.counterparty_id = me.counterparty_id)
+                  OR EXISTS (SELECT 1 FROM condition_fee_covers f WHERE f.service_condition_id = c.id AND f.license_condition_id = me.id))))
+        ORDER BY c.condition_no NULLS LAST, c.id
+        LIMIT 50`, [id]);
+    res.json({ companions: (r.rows as Array<Record<string, any>>).map((x) => ({
+      id: Number(x.id), conditionNo: x.condition_no ?? null, name: String(x.name ?? ""), kind: String(x.kind), status: String(x.status),
+      usageType: x.usage_type ?? null, licenseFeeBasis: x.license_fee_basis ?? null, covers: x.covers === true,
+      // 計算方法の呼び名（一括・一括＋ロイヤリティ・ロイヤリティ・業務委託料に含む）。利用許諾条件だけ。
+      feeLabel: String(x.kind) === "license" ? licenseFeeKindLabel({
+        licenseFeeBasis: x.license_fee_basis ?? null,
+        ratePct: x.rate_ppm == null ? null : Number(x.rate_ppm) / 10000,
+        flatAmount: x.flat_amount == null ? null : Number(x.flat_amount) }) : null
+    })) });
   }));
 
   router.get("/conditions/:id", asyncRoute(async (req, res) => {
@@ -2818,6 +2859,11 @@ export function createRoutes(database: Transactable) {
    * 出版の条件を作品1点ぶん（紙・電子）まとめて登録する。
    * 出版条件書の一覧は、ここで作った2本を1行に畳んで出す。
    */
+  const lumpInstallmentSchema = z.object({
+    amount: z.coerce.number().positive(),
+    payRule: z.enum(["after_release", "on_date"]),
+    payOn: z.string().date().nullable().optional()
+  });
   const publishingTermsSchema = z.object({
     ratePct: z.coerce.number().min(0).max(100),
     exclusivity: z.enum(["exclusive", "non_exclusive"]).nullable().optional(),
@@ -2832,7 +2878,10 @@ export function createRoutes(database: Transactable) {
     targetPartyId: z.coerce.number().int().positive().nullable().optional(),
     // 版元からさらに再許諾している（チェック）と、その再許諾先（手入力）。241
     publisherSublicense: z.boolean().nullable().optional(),
-    publisherSublicensee: z.string().trim().max(200).nullable().optional()
+    publisherSublicensee: z.string().trim().max(200).nullable().optional(),
+    // 払い方と一括の回（244）。一括だけなら料率は 0 でよい。登録のあと PubLumpService で保存する。
+    feeMode: z.enum(["royalty", "lump", "lump_advance", "lump_separate"]).nullable().optional(),
+    lumpInstallments: z.array(lumpInstallmentSchema).max(24).nullable().optional()
   }).nullable().optional();
   const publishingTranslationSchema = z.object({
     ratePct: z.coerce.number().min(0).max(100),
@@ -2875,6 +2924,7 @@ export function createRoutes(database: Transactable) {
     translationPrint: publishingTranslationSchema,
     translationDigital: publishingTranslationSchema
   });
+  const pubLumpForSet = new PubLumpService(database, conditionWrites);
   router.post("/conditions/publishing-set", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const input = publishingSetSchema.parse(req.body ?? {});
@@ -2884,9 +2934,29 @@ export function createRoutes(database: Transactable) {
           throw new DomainError("VALIDATION", `${label}：出版の条件は独占・非独占を選んでください（条件書の一覧に「—」で出てしまいます）`);
         }
       }
-      res.status(201).json(await conditionWrites.createPublishingSet(
+      // 払い方（一括払い。244）。条件を作る前に確かめる（作ってから断ると、作った条件だけが残る）。
+      const lumps = ([["print", "紙", input.print], ["digital", "電子", input.digital]] as const)
+        .filter(([, , t]) => t && hasLump(readPubFeeMode(t.feeMode)))
+        .map(([key, label, t]) => ({
+          key, label, mode: readPubFeeMode(t!.feeMode),
+          installments: (t!.lumpInstallments ?? []).map((r, i) => ({ seq: i + 1, amount: r.amount, payRule: r.payRule, payOn: r.payOn ?? null }))
+        }));
+      for (const l of lumps) {
+        const t = input[l.key]!;
+        const problem = lumpProblem(l.mode, l.installments, t.ratePct > 0);
+        if (problem) throw new DomainError("VALIDATION", `${l.label}：${problem}`);
+      }
+      if (lumps.length && !(await pubLumpForSet.ready())) {
+        throw new DomainError("CONFLICT", "一括払いの表がまだありません（infra/v3/244 を当ててください）");
+      }
+      const created = await conditionWrites.createPublishingSet(
         { ...input, scopes: input.scopes?.map((s) => ({ ...s, code: s.code ?? null })) },
-        actor(res)));
+        actor(res));
+      for (const l of lumps) {
+        const id = created[l.key]?.id;
+        if (id) await pubLumpForSet.save(id, { mode: l.mode, installments: l.installments }, actor(res));
+      }
+      res.status(201).json(created);
     }));
 
   /**
@@ -3026,12 +3096,41 @@ export function createRoutes(database: Transactable) {
           ? { ...input.license, scopes: input.license.scopes?.map((s) => ({ ...s, code: s.code ?? null })) }
           : null
       }, actor(res));
-      // 行ごとの「イニシャルを差し引かない」（系列の選択。248）。行と作った条件は同じ並び。
+      // 行ごとの「イニシャルを差し引かない」（系列の選択。251）。行と作った条件は同じ並び。
       for (const [i, row] of input.rows.entries()) {
         const c = made.conditions[i];
         if (row.initialOffset === false && c) await setRevenueInitialOffset(database, c.id, false, actor(res));
       }
       res.status(201).json(made);
+    }));
+
+  // すでにある業務委託の条件（受注者帰属）から、利用許諾条件を 1 本立てる（発注台帳の明細の「＋ 利用許諾条件を作る」）。
+  // 計算方法は 4 択（一括・一括＋ロイヤリティ・ロイヤリティ＝separate、業務委託料に含む＝included）。
+  // 同じ 作品 × パート × 受注者 × 利用形態 の生きた条件があれば作らない（existed=true で返す）。
+  router.post("/conditions/:id/service-license", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const input = z.object({
+        mode: z.enum(["separate", "included"]),
+        agreementId: z.coerce.number().int().positive().nullable().optional(),
+        usageType: z.enum(
+          CONDITION_USAGE_TYPES.map((t) => t.value) as [ConditionUsageType, ...ConditionUsageType[]]).nullable().optional(),
+        ratePct: z.coerce.number().min(0).max(100).nullable().optional(),
+        flatAmount: z.coerce.number().int().min(0).nullable().optional(),
+        termStart: z.string().date().nullable().optional(),
+        termEnd: z.string().date().nullable().optional(),
+        scopes: z.array(z.object({
+          scopeType: z.enum(["region", "language"]), label: z.string().trim().min(1).max(100),
+          code: z.string().trim().max(20).nullable().optional()
+        })).max(100).optional(),
+        exclusivity: z.enum(["exclusive", "non_exclusive"]).nullable().optional(),
+        paymentTerms: z.string().trim().max(300).nullable().optional(),
+        creditNotice: z.string().trim().max(600).nullable().optional(),
+        creditFromWork: z.boolean().nullable().optional(),
+        sublicense: z.enum(["no", "consent", "covered"]).nullable().optional()
+      }).parse(req.body ?? {});
+      res.status(201).json(await conditionWrites.createServiceLicense(Number(req.params.id), {
+        ...input, scopes: input.scopes?.map((s) => ({ ...s, code: s.code ?? null }))
+      }, actor(res)));
     }));
 
   // すでにある委託料（初版の利用許諾料を報酬として払う形）から、利用許諾条件（紙・電子）を立てる。
@@ -6092,6 +6191,52 @@ export function createRoutes(database: Transactable) {
       }, actor(res));
       res.status(201).json({ document: out.document, statements: out.statements, totals: out.totals, lines: out.lines });
     }));
+
+  // 出版の台帳（作品 › 出版の台帳。royalty/pub-ledger.ts・docs/royalty-ledger.md §12）。画面を移らずに 実績 → 計算書 → 支払。
+  const pubLedger = new PubLedgerService(database, {
+    events: conditionEvents, issuer: statementIssuer, payments, editions: new WorkEditionService(database)
+  });
+  router.get("/works/:id/pub-ledger", asyncRoute(async (req, res) => {
+    res.json(await pubLedger.forWork(Number(req.params.id)));
+  }));
+  router.post("/pub-ledger/lump", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({
+      conditionId: z.coerce.number().int().positive(), seq: z.coerce.number().int().positive(),
+      occurredOn: z.string().date().nullable().optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await pubLedger.recordLump(input, actor(res)));
+  }));
+  router.post("/pub-ledger/release", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({ conditionId: z.coerce.number().int().positive(), on: z.string().date() }).parse(req.body ?? {});
+    res.json(await pubLedger.setRelease(input, actor(res)));
+  }));
+  router.post("/pub-ledger/statements", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({
+      entries: z.array(z.object({
+        conditionId: z.coerce.number().int().positive(),
+        eventIds: z.array(z.coerce.number().int().positive()).min(1).max(MAX_DOC_EVENTS)
+      })).min(1).max(50),
+      payOn: z.string().date().nullable().optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await pubLedger.draftStatement({ entries: input.entries, payOn: input.payOn ?? null }, actor(res)));
+  }));
+  // 引き出しの紙。下書きは、決定のときと同じ値（焼き付けた行・支払期日）でその場で描く（renderIssued は決定後の値だけ描く）。
+  router.get("/pub-ledger/statements/:id/html", asyncRoute(async (req, res) => {
+    const id = Number(req.params.id);
+    const d = await documents.find(id);
+    if (!d) throw new DomainError("NOT_FOUND", `文書 ${id} が見つかりません`);
+    if (d.status !== "draft") { res.type("html").send((await issues.renderIssued(id)).html); return; }
+    const manual = (d.manualInputs ?? {}) as Record<string, unknown>;
+    const eventIds = Array.isArray(manual._eventIds) ? (manual._eventIds as unknown[]).map(Number).filter(Number.isFinite) : [];
+    const r = await issues.preview({
+      templateKey: d.templateKey ?? "royalty_statement", conditionIds: d.conditions.map((c) => c.id), manualInputs: manual,
+      eventIds, documentId: id, agreementId: d.agreementId ?? null
+    });
+    res.type("html").send(r.html);
+  }));
+  router.post("/pub-ledger/statements/:id/decide", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    res.json(await pubLedger.decideStatement(Number(req.params.id), actor(res)));
+  }));
 
   /**
    * 文書を作る（1本化した入口）。

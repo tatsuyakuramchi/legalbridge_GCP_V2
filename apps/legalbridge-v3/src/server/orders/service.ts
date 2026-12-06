@@ -1,4 +1,5 @@
 import { seriesOptionsFor } from "../conditions/series-options.js";
+import { isAutoInLieuTerms } from "../conditions/royalty-in-lieu.js";
 import { type Queryable, type Transactable, inTransaction, int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
@@ -147,6 +148,8 @@ export interface OrderOutlook {
   /** 明細の行（台帳を重ねたもの）。画面の「明細」タブが紙と同じ値を出すのに使う。 */
   lines: Array<Record<string, unknown>>;
   html: string | null;
+  /** 紙に自動で入る特約（初版の利用許諾料の発注）。台帳の「本件業務の特約」はこの後に続く。無ければ空。 */
+  autoSpecialTerms: string;
   /** 1 ページ目の高さ（r7。署名欄が下端に収まるか）。測れなければ null。 */
   pageFit: PageFit | null;
   nextRevisionNo: number;
@@ -606,9 +609,10 @@ export class OrdersService {
       "SELECT order_no FROM orders WHERE supersedes_document_id = $1 AND state <> 'void' LIMIT 1", [documentId]);
     if (already.rows[0]) throw new DomainError("CONFLICT", `この発注書からは台帳 ${(already.rows[0] as Row).order_no} を起こしています`);
     const c = await this.database.query(
-      `SELECT dc.condition_id, c.counterparty_id, c.status FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
+      `SELECT dc.condition_id, c.counterparty_id, c.status, c.kind FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
         WHERE dc.document_id = $1 ORDER BY dc.line_no NULLS LAST, dc.condition_id`, [documentId]);
-    const lines = (c.rows as Row[]).filter((x) => String(x.status) !== "void");
+    // 利用許諾条件（受注者帰属の品目に付くもの）は明細にしない。発注書の「利用許諾条件」の表に作品 × 受注者で出る。
+    const lines = (c.rows as Row[]).filter((x) => String(x.status) !== "void" && String(x.kind) === "service");
     if (!lines.length) throw new DomainError("VALIDATION", "この発注書には生きている条件が載っていません");
     const parties = [...new Set(lines.map((x) => int(x.counterparty_id)).filter((x): x is number => x !== null))];
     const inputs = (doc.manual_inputs ?? {}) as Record<string, unknown>;
@@ -619,10 +623,14 @@ export class OrdersService {
       conditionIds: lines.map((x) => Number(x.condition_id))
     }, actor);
     // 手入力のうち、台帳の発注全体の事項と同じ名前の文字だけを引き継ぐ（未定にできる事項も値として）。
-    const carried = ORDER_FIELDS.filter((f) => f.input !== "contacts" && typeof inputs[f.key] === "string" && str(inputs[f.key]))
+    // 台帳から出した紙は、台帳の特約を _orderSpecialTerms に持つ（自動の特約は引き継がない：条件から組み直る）。
+    const source: Record<string, unknown> = { ...inputs,
+      ...(!str(inputs.SPECIAL_TERMS) && str(inputs._orderSpecialTerms) ? { SPECIAL_TERMS: inputs._orderSpecialTerms } : {}) };
+    if (isAutoInLieuTerms(source.SPECIAL_TERMS)) delete source.SPECIAL_TERMS;
+    const carried = ORDER_FIELDS.filter((f) => f.input !== "contacts" && typeof source[f.key] === "string" && str(source[f.key]))
       .map((f) => f.key);
     if (carried.length) {
-      await this.setFields(created.id, carried.map((key) => ({ conditionId: null, key, state: "set" as const, value: str(inputs[key]) })),
+      await this.setFields(created.id, carried.map((key) => ({ conditionId: null, key, state: "set" as const, value: str(source[key]) })),
         null, actor);
     }
     await this.database.query("UPDATE orders SET supersedes_document_id = $2 WHERE id = $1", [created.id, documentId]);
@@ -658,7 +666,9 @@ export class OrdersService {
                        WHERE l.condition_id = c.id AND o.state <> 'void') AS used
          FROM matter_links ml
          JOIN conditions c ON ml.target_type = 'condition' AND c.id::text = ml.target_ref
-        WHERE ml.matter_id = $1 AND c.status NOT IN ('void', 'superseded') ORDER BY c.id`, [matterId]);
+        WHERE ml.matter_id = $1 AND c.status NOT IN ('void', 'superseded')
+          -- 台帳の明細は業務委託の条件だけ。受注者帰属で一緒に作る利用許諾条件は、明細ではなく「利用許諾条件」の表に出る。
+          AND c.kind = 'service' ORDER BY c.id`, [matterId]);
     return {
       orders: (r.rows as Row[]).map((x) => ({ id: Number(x.id), orderNo: String(x.order_no), title: String(x.title ?? ""),
         state: String(x.state), counterparty: (x.party as string | null) ?? null, lines: Number(x.lines ?? 0),
@@ -710,11 +720,12 @@ export class OrdersService {
     const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) throw new DomainError("VALIDATION", "条件を選んでください");
     const r = await this.database.query(
-      `SELECT c.id, c.name, c.status, c.counterparty_id, p.name AS party_name
+      `SELECT c.id, c.name, c.status, c.kind, c.counterparty_id, p.name AS party_name
          FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id
         WHERE c.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], c.id)`, [ids]);
-    const rows = (r.rows as Row[]).filter((x) => String(x.status) !== "void");
-    if (!rows.length) throw new DomainError("VALIDATION", "生きている条件がありません");
+    // 明細は業務委託の条件だけ（利用許諾条件は「利用許諾条件」の表に出る。明細に入れると ¥0 の品目になっていた）。
+    const rows = (r.rows as Row[]).filter((x) => String(x.status) !== "void" && String(x.kind) === "service");
+    if (!rows.length) throw new DomainError("VALIDATION", "生きている業務委託の条件がありません");
     const matter = matterId ? (await this.database.query("SELECT title FROM matters WHERE id = $1", [matterId])).rows[0] as Row | undefined : undefined;
     const groups = new Map<string, Row[]>();
     for (const x of rows) {
@@ -908,12 +919,18 @@ export class OrdersService {
     const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) return [];
     const found = await client.query(
-      "SELECT id, status FROM conditions WHERE id = ANY($1::bigint[])", [ids]);
+      "SELECT id, status, kind, condition_no FROM conditions WHERE id = ANY($1::bigint[])", [ids]);
     const byId = new Map(found.rows.map((r) => [Number((r as Row).id), String((r as Row).status ?? "")]));
     const missing = ids.filter((i) => !byId.has(i));
     if (missing.length) throw new DomainError("NOT_FOUND", `条件が見つかりません（${missing.join("、")}）`);
     const dead = ids.filter((i) => byId.get(i) === "void");
     if (dead.length) throw new DomainError("VALIDATION", `無効の条件は明細にできません（${dead.join("、")}）`);
+    // 明細は業務委託の条件だけ。利用許諾条件は、受注者帰属の品目の「利用許諾条件」の表に作品 × 受注者で出る。
+    const other = (found.rows as Row[]).filter((r) => String(r.kind) !== "service");
+    if (other.length) {
+      throw new DomainError("VALIDATION", `業務委託でない条件は明細にできません（${other.map((r) => str(r.condition_no) ?? String(r.id)).join("、")}）。`
+        + "利用許諾条件は、権利を受注者に留保する品目の「利用許諾条件」の表に出ます");
+    }
     await client.query(
       `INSERT INTO order_lines (order_id, condition_id, line_no, added_by)
        SELECT $1, x.id, (SELECT COALESCE(max(line_no), 0) FROM order_lines WHERE order_id = $1) + x.ord, $3
@@ -1224,13 +1241,19 @@ export class OrdersService {
     // _orderLedger：明細を条件そのもので組む（受領で立てた予定の回から組まない。documents/issue-service.ts の chosenRefs）。
     // 発注者の担当者（社員）は _ownerStaffId で渡す（文書の担当者の選び方と同じ。STAFF_* に出る）。
     const ledgerInputs = { ...orderInputs(fields), ...(order.contactStaff ? { _ownerStaffId: order.contactStaff.id } : {}) };
+    // 台帳の「本件業務の特約」は SPECIAL_TERMS ではなく _orderSpecialTerms で渡す（2026-12-05）。手入力の SPECIAL_TERMS は
+    // 自動の特約（初版の利用許諾料の発注）を丸ごと置き換えるので、台帳に書くと自動の特約が紙から消えていた。
+    // 文書の文脈（template-context.ts の orderSpecialTerms）が 自動 → 台帳 の順に並べる。写し（比べる値）は台帳の値のまま。
+    const { SPECIAL_TERMS: ledgerSpecialTerms, ...paperInputs } = ledgerInputs as Record<string, unknown>;
     // 写しには担当者の名前も残す（補充の書面で 変更前 → 変更後 を名前で出す）。
     const staffLabel = order.contactStaff ? [order.contactStaff.department, order.contactStaff.name].filter(Boolean).join("　") : "";
     // 発注全体の未定の欄は紙の「発注の内容」と未定の一覧に出す（documents/po-sheet.ts の orderOpen）。
     const orderOpen = orderOpenOf(fields);
     const alertSettings = await this.database.query("SELECT value FROM settings WHERE key = $1", [ORDER_ALERT_KEY]);
     const mailCc = readOrderAlertSettings((alertSettings.rows[0] as Row | undefined)?.value).mailCc;
-    const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...ledgerInputs,
+    const inputs: Record<string, unknown> = { PROJECT_TITLE: order.title, title: order.title, _orderLedger: true, ...paperInputs,
+                                              ...(typeof ledgerSpecialTerms === "string" && ledgerSpecialTerms.trim()
+                                                ? { _orderSpecialTerms: ledgerSpecialTerms } : {}),
                                               ...(mailCc ? { _orderMailCc: mailCc } : {}),
                                               ...(orderOpen.length ? { _orderOpen: orderOpen } : {}),
                                               // 外部ディレクターへの発注（紙の題と業務の範囲の節）。
@@ -1323,6 +1346,7 @@ export class OrdersService {
         canIssue: reason === null, reason, lines,
         needsChangeInput: cls.kind === "change" || cls.kind === "split", changeCategories: CHANGE_CATEGORIES, paper,
         html: preview?.html ?? null,
+        autoSpecialTerms: autoSpecialTermsOf(preview?.binding.values?.SPECIAL_TERMS, draft.manualInputs?._orderSpecialTerms),
         pageFit,
         nextRevisionNo, nextDocumentNo: revisionDocumentNo(order.orderNo, nextRevisionNo)
       };
@@ -1542,7 +1566,7 @@ export interface ReorgCondition {
   /** 生きている実績・取り消していない支払の数。あれば、値を直すと過去の書類と数字が合わなくなる。 */
   /** 定期払いの予定の回の数（条件の版をまたいで）。 */
   rounds: number;
-  /** レベニューシェアで、初回の算定からイニシャルを差し引くか（系列の選択。248）。 */
+  /** レベニューシェアで、初回の算定からイニシャルを差し引くか（系列の選択。251）。 */
   initialOffset: boolean;
   /** 改訂前の版の数。あれば、回は版に分かれているので、ここでは回数を組み直せない。 */
   olderVersions: number;
@@ -1551,4 +1575,15 @@ export interface ReorgCondition {
   order: { id: number; orderNo: string } | null;
   /** 結び付いている発注書の番号（引用の候補）。 */
   orderDocuments: string[];
+}
+
+/**
+ * 紙の特約のうち自動で入った分（初版の利用許諾料の発注の特約）。紙の特約は 自動 → 台帳の特約 の順に並ぶので、
+ * 自動の見出しで始まるときだけ、後ろの台帳の分を外して返す。無ければ空。
+ */
+export function autoSpecialTermsOf(paper: unknown, ledger: unknown): string {
+  const text = String(paper ?? "");
+  if (!isAutoInLieuTerms(text)) return "";
+  const tail = String(ledger ?? "").trim();
+  return (tail && text.trimEnd().endsWith(tail) ? text.trimEnd().slice(0, text.trimEnd().length - tail.length) : text).trim();
 }

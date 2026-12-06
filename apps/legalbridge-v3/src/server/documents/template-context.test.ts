@@ -750,12 +750,20 @@ test("発注書：利用許諾条件は許諾料の扱いで料率・額の欄�
   assert.equal(rows.length, 3);
   assert.deepEqual(rows[1], { usage: "出版（紙）（独占）", fee: "8 %", guarantee: "MG ¥ 100,000",
                               term: "2026/10/01 〜 2029/09/30", scope: "日本 ／ 日本語", condition_no: "CL-1",
-                              covers: "", note: "", contract: "", credit: "" });
+                              covers: "", note: "", contract: "", credit: "", fee_basis: "separate", fee_kind: "royalty" });
   assert.equal(rows[2].fee, "利用許諾料は業務委託報酬に含む");
+  assert.equal(rows[2].fee_basis, "included", "発注書の品目の権利の帰属に「報酬に利用許諾の対価を含む」を添える材料");
+  assert.equal(rows[0].fee_basis, "free");
   assert.equal(rows[2].guarantee, "—");
   assert.equal(rows[2].term, "期間の定めなし");
   assert.equal(rows[2].scope, "全世界 ／ 全言語");
   assert.equal(rows[0].fee, "無償");
+  // 一括＋ロイヤリティ（別建て）：料率の条件に一括の額を定額の列で持つ。
+  const both = buildTemplateContext("purchase_order", ctx({ events: [], licenseTerms: [
+    { usageType: "pub_print", pricingModel: "revenue_rate", ratePct: 8, flatAmount: 300000, currency: "JPY",
+      licenseFeeBasis: "separate", conditionNo: "CL-4" }] }), { items: [] }).license_terms as Array<Record<string, string>>;
+  assert.match(both[0].fee, /^8 %＋一括 ¥ ?300,000$/);
+  assert.equal(both[0].fee_kind, "lump_royalty");
   assert.equal(rows[0].guarantee, "—", "含む・無償のときは MG/AG を出さない");
   assert.equal(rows[0].term, "2026/10/01 〜 （定めなし）");
   assert.equal(c.license_terms_missing, false);
@@ -1106,6 +1114,13 @@ test("発注書：保証利用許諾料に代える（A-075）。利用許諾条
   // 人が欄に書いていればそちら。in_lieu が無ければ特約は立てない。
   assert.equal((suggestionsFor("purchase_order", context, { SPECIAL_TERMS: "自前" }) as Record<string, unknown>).SPECIAL_TERMS, undefined);
   assert.equal("SPECIAL_TERMS" in suggestionsFor("purchase_order", { conditions, licenseTerms: [] }), false);
+  // 発注台帳から出す紙：台帳の「本件業務の特約」（_orderSpecialTerms）は自動の特約の後ろに続く（消さない）。
+  const both = (suggestionsFor("purchase_order", context, { _orderSpecialTerms: "台帳の特約：納品は分割で可" }) as Record<string, string>).SPECIAL_TERMS;
+  assert.ok(both.startsWith(s.SPECIAL_TERMS), "自動の特約が先");
+  assert.ok(both.endsWith("\n\n台帳の特約：納品は分割で可"), "台帳の特約が後");
+  // 自動の特約が無い発注なら、台帳の特約だけ。
+  assert.equal((suggestionsFor("purchase_order", { conditions, licenseTerms: [] }, { _orderSpecialTerms: "台帳の特約" }) as Record<string, string>).SPECIAL_TERMS,
+               "台帳の特約");
 });
 
 test("A-085：手入力 _inLieuCovers で、初版…支払済みの利用許諾条件の対象を選び直す（載っていない条件は落とす）", async () => {

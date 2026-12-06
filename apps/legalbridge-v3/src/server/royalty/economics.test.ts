@@ -143,3 +143,10 @@ test("税込（海外・内税）は税率 0（上乗せしない）", async () 
   const { TAX_RATE_BY_CATEGORY } = await import("./economics.js");
   assert.equal(TAX_RATE_BY_CATEGORY.included, 0);
 });
+
+test("一括の回の実績（248）：料率の条件でも回の金額をそのまま定額で払う。MG・前払いは掛けない", () => {
+  const condition = { ...base, ratePpm: 150000, agAmount: 5000000, mgAmount: 100 };
+  const reported = { grossOverrideMinor: 5000000, lumpFee: true };
+  assert.deepEqual(buildFeeTerms(condition, reported), { type: "fixed", unit_price: 5000000, quantity: 1 });
+  assert.deepEqual(buildAdjustments(condition, reported, 2000000), { mg_amount: 0, ag_amount: 0, ag_consumed_before: 0 });
+});

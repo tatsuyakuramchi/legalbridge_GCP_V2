@@ -8,6 +8,8 @@ import { searchParties } from "./SearchSelect.js";
 import { PublisherSelect } from "./PublisherSelect.js";
 import { conditionNameFor } from "../server/conditions/naming.js";
 import { SUBLICENSE_KINDS, sublicenseKindLabel } from "../server/core/condition-usage.js";
+import { hasLump } from "../server/documents/pub-lump.js";
+import { EMPTY_LUMP, LumpFeeFields, lumpDraftPayload, lumpDraftProblem, lumpDraftSummary, type LumpDraft } from "./LumpFeeFields.js";
 
 /**
  * 出版の条件を作品1点ぶん登録する（紙・電子）。
@@ -82,14 +84,29 @@ const digitalScheduleOf = (v: Record<string, string>) => payScheduleText(digital
 const filled = (v: unknown) => String(v ?? "").trim() !== "";
 const pct = (v: unknown) => `${String(v ?? "").trim().replace(/[%％]/g, "")}%`;
 
+/** 払い方（一括払い。244）。フォームの値は文字列なので JSON で持つ（printLump／digitalLump）。 */
+export const lumpOf = (v: Record<string, string>, m: "print" | "digital"): LumpDraft => {
+  try { const d = JSON.parse(v[`${m}Lump`] || "null") as LumpDraft | null; return d && d.mode ? d : EMPTY_LUMP; }
+  catch { return EMPTY_LUMP; }
+};
+/** その媒体の条件を作るか：料率が入っているか、一括払いを選んだか（一括だけなら料率は空でよい）。 */
+export const mediaOn = (v: Record<string, string>, m: "print" | "digital"): boolean =>
+  filled(v[`${m}Rate`]) || hasLump(lumpOf(v, m).mode);
+const rateNum = (v: unknown): number | null => { const n = rate(v); return n === null ? null : n; };
+/** 一覧の欄に出る文字（料率か一括の額）。 */
+const mediaText = (v: Record<string, string>, m: "print" | "digital"): string => {
+  const d = lumpOf(v, m);
+  return hasLump(d.mode) ? lumpDraftSummary(d, rateNum(v[`${m}Rate`])) : pct(v[`${m}Rate`]);
+};
+
 /**
  * いまの入力で作られる条件（フォームの最後に出す）。自社で出す分（紙・電子）を空にすると再許諾だけの条件になる、
  * 地域を選ばなければ全世界、が登録の前に目で分かるようにする。
  */
 export function pubSetSummary(v: Record<string, string>): { head: string; detail: string } {
   const made = [
-    filled(v.printRate) ? `紙出版 ${pct(v.printRate)}` : "",
-    filled(v.digitalRate) ? `電子出版 ${pct(v.digitalRate)}` : "",
+    mediaOn(v, "print") ? `紙出版 ${mediaText(v, "print")}` : "",
+    mediaOn(v, "digital") ? `電子出版 ${mediaText(v, "digital")}` : "",
     filled(v.transPrintRate) ? `${sublicenseKindLabel(v.transKind)}（紙）${pct(v.transPrintRate)}` : "",
     filled(v.transDigitalRate) ? `${sublicenseKindLabel(v.transKind)}（電子）${pct(v.transDigitalRate)}` : "",
     filled(v.sublicenseRate) ? `再許諾（紙・電子を分けない）${pct(v.sublicenseRate)}` : ""
@@ -97,7 +114,7 @@ export function pubSetSummary(v: Record<string, string>): { head: string; detail
   if (!made.length) {
     return { head: "登録される条件：まだありません", detail: "③ 自社で出す分か、④ 再許諾する分の料率を入れてください" };
   }
-  const own = filled(v.printRate) || filled(v.digitalRate);
+  const own = mediaOn(v, "print") || mediaOn(v, "digital");
   const sub = filled(v.transPrintRate) || filled(v.transDigitalRate) || filled(v.sublicenseRate);
   const kind = !own && sub ? "自社で出す分（紙・電子）は空なので作りません。再許諾だけの条件になります。"
     : own && !sub ? "再許諾する分は空なので作りません。" : "";
@@ -133,6 +150,11 @@ export function PubConditionSetForm(
       submitLabel="出版の条件を登録する"
       path="/conditions/publishing-set"
       submitOverride={(v) => {
+        // 払い方（一括払い）の入れ漏れは登録の前に止める（サーバも止める）。
+        for (const [m, label] of [["print", "紙"], ["digital", "電子"]] as const) {
+          const p = lumpDraftProblem(lumpOf(v, m), rateNum(v[`${m}Rate`]));
+          if (p) return Promise.reject(new Error(`${label}：${p}`));
+        }
         // 電子の料率が算定の基礎に対して珍しい（配信価格に 30% 超・受領額に 15% 未満）なら確かめてから保存する。
         if (!String(v.digitalRate ?? "").trim()) return null;
         const check = digitalBasisCheck(v.digitalPriceBasis, v.digitalRate);
@@ -182,7 +204,11 @@ export function PubConditionSetForm(
         { name: "_s3", type: "section", label: "③ 出版する分（紙・電子）",
           hint: "当社が出す本と、国内の版元（新紀元社・KADOKAWA・SB クリエイティブなど）に出させる本の料率。版元によって料率が違うときだけ「版元」を選びます。再許諾だけの条件（海外の翻訳出版だけを許諾してもらう、など）にするなら、紙・電子とも空のままにします" },
         { name: "printRate", label: "紙 料率（%）", type: "number", placeholder: "空なら作らない",
-          hint: "例：11。税抜定価 × 印税対象部数 × 料率。空なら紙の条件は作らない" },
+          hint: "例：11。税抜定価 × 印税対象部数 × 料率。空なら紙の条件は作らない（一括だけなら空のまま、下の払い方で「一括」を選ぶ）" },
+        { name: "printLump", label: "紙 払い方", block: true,
+          render: (v, set) => <LumpFeeFields name="new-print" media="print" rate={rateNum(v.printRate)} value={lumpOf(v, "print")}
+                                             onChange={(d) => set("printLump", JSON.stringify(d))} />,
+          hint: "ロイヤリティ／一括／一括＋ロイヤリティ。一括は何回にも分けられ、回ごとに支払時期を選ぶ。条件書の一覧・備考・第４条・第５条に出る" },
         // 版元（対象の許諾先）。版元ごとに料率が違うときだけ選ぶ。計算書の作品欄に「（◯◯ 版）」と出る。
         { name: "printTargetPartyId", label: "紙 版元", type: "search",
           search: searchParties, placeholder: "空なら一律（どの版元の分にも効く）",
@@ -190,22 +216,26 @@ export function PubConditionSetForm(
                                                ariaLabel="紙 版元"
                                                excludeId={v.counterpartyId ? Number(v.counterpartyId) : null}
                                                onChange={(id, name) => { set("printTargetPartyId", id); set("_printTargetName", name ?? ""); }} />,
-          visibleWhen: (v) => String(v.printRate ?? "").trim() !== "",
+          visibleWhen: (v) => mediaOn(v, "print"),
           hint: (v) => v.printTargetPartyId
             ? "版元専用：この版元から入る分だけがこの料率。条件名と計算書に版元名が出ます（作品名｜紙出版（版元）／作品名（版元 版））"
             : "一律：どの版元の分にもこの料率が効きます。新紀元社・KADOKAWA など版元ごとに料率が違うときだけ選び、版元ごとに 1 本ずつ登録します" },
         { name: "printExclusivity", label: "紙 独占区分", type: "select", required: true,
           options: [{ value: "non_exclusive", label: "非独占" }, { value: "exclusive", label: "独占" }],
-          visibleWhen: (v) => String(v.printRate ?? "").trim() !== "",
+          visibleWhen: (v) => mediaOn(v, "print"),
           hint: "必須。条件書の一覧に「独占／非独占」で出ます" },
         // 版元からさらに再許諾している（241）。条件書の作品の行の備考に「版元から再許諾：◯◯」と出る。
         { name: "printPublisherSublicense", label: "紙 版元からさらに再許諾している", type: "checkbox",
-          visibleWhen: (v) => String(v.printRate ?? "").trim() !== "",
+          visibleWhen: (v) => mediaOn(v, "print"),
           hint: "お金は版元から受け取る。再許諾先は条件書の作品の行の備考に出ます（翻訳版・グッズ等は ④ で別に登録）" },
         { name: "printPublisherSublicensee", label: "紙 再許諾先", placeholder: "○○出版、△△電子書店",
-          visibleWhen: (v) => String(v.printRate ?? "").trim() !== "" && v.printPublisherSublicense === "1" },
+          visibleWhen: (v) => mediaOn(v, "print") && v.printPublisherSublicense === "1" },
         { name: "digitalRate", label: "電子 料率（%）", type: "number", placeholder: "空なら作らない",
-          hint: "例：15。空なら電子の条件は作らない（条件書は「—」）。何に掛ける率かは次の「電子 算定の基礎」で選ぶ" },
+          hint: "例：15。空なら電子の条件は作らない（条件書は「—」）。何に掛ける率かは次の「電子 算定の基礎」で選ぶ。一括だけなら空のまま、下の払い方で「一括」を選ぶ" },
+        { name: "digitalLump", label: "電子 払い方", block: true,
+          render: (v, set) => <LumpFeeFields name="new-digital" media="digital" rate={rateNum(v.digitalRate)} value={lumpOf(v, "digital")}
+                                             onChange={(d) => set("digitalLump", JSON.stringify(d))} />,
+          hint: "ロイヤリティ／一括／一括＋ロイヤリティ。一括の支払時期は配信開始予定日を含む月の翌月末日か、任意の期日" },
         // 電子の算定の基礎。同じ料率でも配信価格と受領額では払う額が大きく違うので、必ず選ばせる（初期値なし）。
         { name: "digitalPriceBasis", label: "電子 算定の基礎", type: "select", required: true,
           options: DIGITAL_BASIS_OPTIONS,
@@ -217,20 +247,20 @@ export function PubConditionSetForm(
                                                ariaLabel="電子 版元"
                                                excludeId={v.counterpartyId ? Number(v.counterpartyId) : null}
                                                onChange={(id, name) => { set("digitalTargetPartyId", id); set("_digitalTargetName", name ?? ""); }} />,
-          visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "",
+          visibleWhen: (v) => mediaOn(v, "digital"),
           hint: (v) => v.digitalTargetPartyId
             ? "版元専用：この版元から入る分（入金・電子書籍の売上の取込）だけがこの料率。条件名と計算書に版元名が出ます"
             : "一律：どの版元の分にもこの料率が効きます。新紀元社・KADOKAWA・SB クリエイティブなど版元ごとに料率が違うときだけ選びます" },
         { name: "digitalExclusivity", label: "電子 独占区分", type: "select", required: true,
           options: [{ value: "non_exclusive", label: "非独占" }, { value: "exclusive", label: "独占" }],
-          visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "",
+          visibleWhen: (v) => mediaOn(v, "digital"),
           hint: "必須。条件書の一覧に「独占／非独占」で出ます" },
         // 版元からさらに再許諾している（241）。条件書の作品の行の備考に「版元から再許諾：◯◯」と出る。
         { name: "digitalPublisherSublicense", label: "電子 版元からさらに再許諾している", type: "checkbox",
-          visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "",
+          visibleWhen: (v) => mediaOn(v, "digital"),
           hint: "お金は版元から受け取る。再許諾先は条件書の作品の行の備考に出ます（翻訳版・グッズ等は ④ で別に登録）" },
         { name: "digitalPublisherSublicensee", label: "電子 再許諾先", placeholder: "○○出版、△△電子書店",
-          visibleWhen: (v) => String(v.digitalRate ?? "").trim() !== "" && v.digitalPublisherSublicense === "1" },
+          visibleWhen: (v) => mediaOn(v, "digital") && v.digitalPublisherSublicense === "1" },
         // 電子の集計のしかた。支払条件の文（計算書の回・条件書の支払の表が読む）と決済の型がここから決まる。
         { name: "digitalCycle", label: "電子 集計のしかた", type: "select",
           options: DIGITAL_CYCLES.map((c) => ({ value: c.value, label: c.label })),
@@ -322,6 +352,13 @@ export function PubConditionSetForm(
           kind: v.transKind === "translation" || v.transKind === "other" ? v.transKind : null,
           sublicensee: null, targetPartyId: int(v.transTargetPartyId), purpose: null
         });
+        // 払い方（一括払い）。ロイヤリティだけなら送らない（これまでどおり）。
+        const fee = (m: "print" | "digital") => {
+          const d = lumpOf(v, m);
+          if (!hasLump(d.mode)) return {};
+          const body = lumpDraftPayload(d);
+          return { feeMode: body.mode, lumpInstallments: body.installments };
+        };
         const viaPublisher = (m: "print" | "digital") => v[`${m}PublisherSublicense`] === "1"
           ? { publisherSublicense: true, publisherSublicensee: text(v[`${m}PublisherSublicensee`]) ?? null } : {};
         return {
@@ -337,9 +374,9 @@ export function PubConditionSetForm(
           renewStoppedOn: v.autoRenew ? (text(v.renewStoppedOn) ?? null) : undefined,
           taxCategory: v.taxCategory, notes: text(v.notes),
           scopes: scopes.length ? scopes : undefined,
-          print: print === null ? null : { ratePct: print, exclusivity: v.printExclusivity || null,
-                                           targetPartyId: int(v.printTargetPartyId), ...viaPublisher("print") },
-          digital: digital === null ? null : { ratePct: digital, exclusivity: v.digitalExclusivity || null,
+          print: !mediaOn(v, "print") ? null : { ratePct: print ?? 0, exclusivity: v.printExclusivity || null,
+                                           targetPartyId: int(v.printTargetPartyId), ...viaPublisher("print"), ...fee("print") },
+          digital: !mediaOn(v, "digital") ? null : { ratePct: digital ?? 0, exclusivity: v.digitalExclusivity || null, ...fee("digital"),
                                                targetPartyId: int(v.digitalTargetPartyId), ...viaPublisher("digital"),
                                                priceBasis: isDigitalBasis(v.digitalPriceBasis) ? v.digitalPriceBasis : null,
                                                ...digitalCycleOf(v) },

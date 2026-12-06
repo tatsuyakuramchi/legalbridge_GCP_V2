@@ -117,7 +117,7 @@ export class DocumentContextRepository {
   async build(input: DocumentContextInput, client: Queryable = this.database) {
     try {
       const conditions = await this.conditions(client, input.conditionIds, input.issuedOn ?? dateStr(new Date()));
-      // 系列の選択（レベニューシェアで初回にイニシャルを差し引くか。248）。差し引かない条件だけ印を付ける。
+      // 系列の選択（レベニューシェアで初回にイニシャルを差し引くか。251）。差し引かない条件だけ印を付ける。
       const options = await seriesOptionsFor(client, conditions.map((c) => Number(c.id)));
       for (const c of conditions) if (options.get(Number(c.id))?.revenueInitialOffset === false) (c as Record<string, unknown>).revenueInitialOffset = false;
       if (input.conditionIds.length && !conditions.length) {
