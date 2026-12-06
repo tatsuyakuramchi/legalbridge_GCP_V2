@@ -192,15 +192,17 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showPaper, setShowPaper] = useState(false);
+  // 補充・変更の書面の出し方（auto＝差分のとおり）。選ぶと「いま発行すると」と紙を組み直す。
+  const [paperKind, setPaperKind] = useState<PaperKindChoice>("auto");
   // 右の欄の幅（既定 340。紙を読むなら 700 前後まで広げる）。
   const side = useResizableWidth("orders.side", 340, 260, 1100);
 
   const load = useCallback(async () => {
     try {
-      const [o, l] = await Promise.all([api.get<OrderDetail>(`/orders/${id}`), api.get<OrderOutlook>(`/orders/${id}/outlook`)]);
+      const [o, l] = await Promise.all([api.get<OrderDetail>(`/orders/${id}`), api.get<OrderOutlook>(`/orders/${id}/outlook?paperKind=${paperKind}`)]);
       setOrder(o); setOutlook(l); setError(null);
     } catch (e) { setError(message(e)); }
-  }, [id]);
+  }, [id, paperKind]);
   useEffect(() => { void load(); }, [load]);
 
   /** 書き込んで読み直す。返り値に注意書きがあれば出す。 */
@@ -221,7 +223,8 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
    */
   const issue = (body: Record<string, unknown> = {}) => run(async () => {
     const r = await api.post<{ documentNo: string; kind: string; supplement?: { documentNo: string | null } | null;
-      writeBack?: { skipped?: Array<{ label: string; reason: string }> } }>(`/orders/${id}/issue`, body);
+      writeBack?: { skipped?: Array<{ label: string; reason: string }> } }>(`/orders/${id}/issue`, { ...body, paperKind });
+    setPaperKind("auto");
     const skipped = r.writeBack?.skipped ?? [];
     const labels = [...new Set(skipped.map((x) => x.label))].join("・");
     return { warning: `発行しました（${r.supplement ? `補充 ${r.supplement.documentNo ?? ""} と 変更 ` : ""}${r.documentNo}）。版のタブに出ます`
@@ -265,7 +268,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
       {notice && <div className="note ok">{notice}</div>}
       {/* 明細（表）は横に広いので、右の欄を上の帯にして表に幅を渡す。 */}
       {tab === "lines" && <OutlookStrip outlook={outlook} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
-        onIssue={issue} />}
+        onIssue={issue} onPaperKind={setPaperKind} />}
       {/* 右の欄（いま発行すると・紙のプレビュー）の幅は、境目をドラッグして変えられる（この端末に覚える）。 */}
       <div style={{ display: "grid", gridTemplateColumns: tab === "lines" ? "minmax(0, 1fr)" : `minmax(280px, 1fr) 10px ${side.width}px`, gap: tab === "lines" ? 12 : 6, alignItems: "start" }}>
         <div className="panel">
@@ -323,16 +326,17 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
         </div>
         {tab !== "lines" && <ResizeHandle {...side} label="右の欄の幅を変える" />}
         {tab !== "lines" && <OutlookPanel outlook={outlook} lines={order.lines} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
-          onIssue={issue} />}
+          onIssue={issue} onPaperKind={setPaperKind} />}
       </div>
     </div>
   );
 }
 
 /** 明細（表）のときの「いま発行すると」：1 行の帯。止めている欄は数と先頭だけ、紙は下に開く。 */
-function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue }: {
+function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue, onPaperKind }: {
   outlook: OrderOutlook | null; busy: boolean; locked: boolean; showPaper: boolean;
   setShowPaper: (v: boolean) => void; onIssue: IssueFn;
+  onPaperKind: (k: PaperKindChoice) => void;
 }) {
   if (!outlook) return null;
   const stops = [...outlook.blockers.map((b) => b.message), ...outlook.missing.map((m) => `必須の事項が空：${m}`)];
@@ -348,7 +352,7 @@ function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue 
         {!stops.length && outlook.reason && <span className="faint">{outlook.reason}</span>}
         <span style={{ flex: 1 }} />
         <button className="btn btn-sm" disabled={!outlook.html} onClick={() => setShowPaper(!showPaper)}>{showPaper ? "紙を閉じる" : "紙を見る"}</button>
-        {!locked && <IssueControl outlook={outlook} busy={busy} onIssue={onIssue} />}
+        {!locked && <IssueControl outlook={outlook} busy={busy} onIssue={onIssue} onPaperKind={onPaperKind} />}
       </div>
       {showPaper && outlook.html && <div className="panel-bd" style={{ paddingTop: 0 }}>
         <iframe className="preview" title="発注書のプレビュー" srcDoc={outlook.html} style={{ width: "100%", minHeight: 640 }} /></div>}
@@ -357,9 +361,10 @@ function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue 
 }
 
 /** 右の欄：いま発行すると（§5）。 */
-function OutlookPanel({ outlook, lines, busy, locked, showPaper, setShowPaper, onIssue }: {
+function OutlookPanel({ outlook, lines, busy, locked, showPaper, setShowPaper, onIssue, onPaperKind }: {
   outlook: OrderOutlook | null; lines: OrderDetail["lines"]; busy: boolean; locked: boolean; showPaper: boolean;
   setShowPaper: (v: boolean) => void; onIssue: IssueFn;
+  onPaperKind: (k: PaperKindChoice) => void;
 }) {
   if (!outlook) return <div className="panel"><div className="panel-bd faint">読み込み中…</div></div>;
   return (
@@ -390,7 +395,7 @@ function OutlookPanel({ outlook, lines, busy, locked, showPaper, setShowPaper, o
         <div className="row">
           <button className="btn btn-sm" disabled={!outlook.html} onClick={() => setShowPaper(!showPaper)}>{showPaper ? "紙を閉じる" : "紙を見る"}</button>
           <span style={{ flex: 1 }} />
-          {!locked && <IssueControl outlook={outlook} busy={busy} onIssue={onIssue} />}
+          {!locked && <IssueControl outlook={outlook} busy={busy} onIssue={onIssue} onPaperKind={onPaperKind} />}
         </div>
         {showPaper && outlook.html && <iframe className="preview" title="発注書のプレビュー" srcDoc={outlook.html} style={{ width: "100%", minHeight: 560 }} />}
       </div>
@@ -404,15 +409,38 @@ type IssueFn = (body?: Record<string, unknown>) => Promise<void>;
  * 発行のボタン。補充はそのまま出す（受注者の承諾を要しない）。補充と変更が混ざるときは分けて 2 通（先に補充、続けて変更）。変更は、
  * 約款第3条の区分・理由・費用の扱いを聞いてから出す（受注者の承諾の署名欄が付く）。
  */
-function IssueControl({ outlook, busy, onIssue }: { outlook: OrderOutlook; busy: boolean; onIssue: IssueFn }) {
+type PaperKindChoice = "auto" | "supplement" | "change";
+
+/** 補充・変更の書面の出し方を選ぶ（差分から自動で決まるものを既定にして、人が変えられる）。 */
+function PaperKindPicker({ outlook, busy, onPaperKind }: { outlook: OrderOutlook; busy: boolean; onPaperKind: (k: PaperKindChoice) => void }) {
+  const choices = outlook.paperChoices ?? [];
+  if (choices.length < 2) return null;
+  // 補充だけの差分は「補充」が自動。補充と変更が混ざる差分は「分けて 2 通」（auto）が自動。
+  const autoKey = choices.some((c) => c.key === "auto") ? "auto" : outlook.autoKind;
+  const current = outlook.paperKind === "auto" ? autoKey : outlook.paperKind;
+  const note = choices.find((c) => c.key === current)?.note ?? "";
+  return (
+    <label className="row" style={{ gap: 4, fontSize: 12 }} title={note}>
+      書面
+      <select value={current} disabled={busy} onChange={(e) => onPaperKind((e.target.value === autoKey ? "auto" : e.target.value) as PaperKindChoice)}>
+        {choices.map((c) => <option key={c.key} value={c.key}>{c.label}{c.key === autoKey ? "（自動）" : ""}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function IssueControl({ outlook, busy, onIssue, onPaperKind }: { outlook: OrderOutlook; busy: boolean; onIssue: IssueFn; onPaperKind: (k: PaperKindChoice) => void }) {
   const [asking, setAsking] = useState(false);
   const [category, setCategory] = useState("");
   const [reason, setReason] = useState("");
   const [cost, setCost] = useState("");
   const label = outlook.kind === "supplement" ? "補充を発行する" : outlook.kind === "split" ? "補充と変更を発行する…" : outlook.needsChangeInput ? "変更を発行する…" : "発行する";
   if (!outlook.needsChangeInput || !asking) {
-    return <button className="btn btn-sm primary" disabled={busy || !outlook.canIssue}
-      onClick={() => (outlook.needsChangeInput ? setAsking(true) : void onIssue())}>{label}</button>;
+    return <span className="row" style={{ gap: 6 }}>
+      <PaperKindPicker outlook={outlook} busy={busy} onPaperKind={onPaperKind} />
+      <button className="btn btn-sm primary" disabled={busy || !outlook.canIssue}
+        onClick={() => (outlook.needsChangeInput ? setAsking(true) : void onIssue())}>{label}</button>
+    </span>;
   }
   const needCost = category !== "" && category !== "other";
   const ok = category && reason.trim() && (!needCost || cost.trim());
