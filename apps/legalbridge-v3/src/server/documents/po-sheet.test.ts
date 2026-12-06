@@ -351,3 +351,26 @@ test("受注者帰属の品目の権利の帰属：利用許諾料が報酬に�
   assert.equal(rights([lic("included"), lic("separate")]), "受注者に留保（利用許諾型。条件は利用許諾条件 L-1・L-2）");
   assert.equal(rights([lic("included"), lic("included")]), "受注者に留保（利用許諾型。条件は利用許諾条件 L-1・L-2。報酬に利用許諾の対価を含む）");
 });
+
+test("利用許諾条件の「計算の契機と支払」は許諾料の扱いで書き分ける（含む・無償・一括に計算書の文を出さない）", () => {
+  const inc = licenseCalc({ fee_basis: "included", trigger: "event", usage_type: "pub_print" }, "末日", ["No.1"]);
+  assert.equal(inc.trigger_label, "報酬に含む");
+  assert.equal(inc.calc, "利用許諾料は No.1 の業務委託報酬に含めて支払う（別途の利用許諾料の計算書の発行・支払はない）");
+  assert.doesNotMatch(inc.calc, /計算書を発行し/);
+  assert.equal(licenseCalc({ fee_basis: "free" }, "末日").trigger_label, "無償");
+  const lump = licenseCalc({ fee_basis: "separate", fee_kind: "lump", trigger: "event", usage_type: "pub_print" }, "20日");
+  assert.deepEqual(lump, { trigger_label: "一括", calc: "一括の利用許諾料は、成果物を受領した日の属する月の翌月20日に支払う（利用許諾料の計算書は発行しない）" });
+  const both = licenseCalc({ fee_basis: "separate", fee_kind: "lump_royalty", trigger: "event", usage_type: "pub_print" }, "末日");
+  assert.equal(both.trigger_label, "一括＋イベント式");
+  assert.equal(both.calc, "一括の利用許諾料は、成果物を受領した日の属する月の翌月末日に支払う。ロイヤリティは、刷（製造）ごとに計算書を発行し、発行した月の翌月末日に支払う");
+  // ロイヤリティ・初版の特約はこれまでどおり。
+  assert.equal(licenseCalc({ fee_basis: "separate", fee_kind: "royalty", trigger: "event", usage_type: "pub_print" }, "末日").trigger_label, "イベント式");
+  assert.equal(licenseCalc({ fee_basis: "in_lieu", trigger: "periodic", cycle: "half_year" }, "末日").trigger_label, "時限式");
+});
+
+test("r7 の利用許諾条件のカード：業務委託報酬に含む条件は、対象の品目の報酬に含めて払うと書く", () => {
+  const sheet = buildPoSheet([{ condition_id: 11, line_no: 1, item_name: "原稿", amount_ex_tax: 100000, deliverable_ownership: "受注者" }],
+    { payDay: "末日", licenses: [{ usage: "出版（紙）（独占）", fee: "利用許諾料は業務委託報酬に含む", fee_basis: "included", trigger: "event", usage_type: "pub_print" }] });
+  assert.equal(sheet.licenses[0].trigger_label, "報酬に含む");
+  assert.match(sheet.licenses[0].calc, /No\.1 の業務委託報酬に含めて支払う/);
+});

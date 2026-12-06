@@ -1172,6 +1172,15 @@ export interface LicenseTermRow {
   cover_ids?: number[];
   /** 許諾料の扱い（separate / included / free / in_lieu）。r7 の明細の「権利の帰属」に「報酬に利用許諾の対価を含む」を添える。 */
   fee_basis?: string;
+  /** 別途のときの計算方法（lump／lump_royalty／royalty）。r7 の「計算の契機と支払」を書き分ける。 */
+  fee_kind?: string;
+}
+
+/** 別途の利用許諾料の計算方法。料率と一括の額（定額の列）の両方があれば一括＋ロイヤリティ。 */
+function feeKindOf(t: Ctx): "lump" | "lump_royalty" | "royalty" {
+  const rate = t.ratePct !== null && t.ratePct !== undefined && Number(t.ratePct) > 0 && String(t.pricingModel) === "revenue_rate";
+  const lump = t.flatAmount !== null && t.flatAmount !== undefined && Number(t.flatAmount) > 0;
+  return rate && lump ? "lump_royalty" : lump && !rate ? "lump" : "royalty";
 }
 
 const compactDate = (value: unknown): string => {
@@ -1330,7 +1339,7 @@ export function licenseTermRows(context: Ctx, lang: "ja" | "en" = "ja", items: R
       : "";
     return { usage, fee, guarantee, term, scope, condition_no: String(t.conditionNo ?? ""),
              covers: coversText(t), note, contract, credit: String(t.creditNotice ?? "").trim(),
-             ...coverIdsOf(t), fee_basis: basis };
+             ...coverIdsOf(t), fee_basis: basis, ...(basis === "separate" ? { fee_kind: feeKindOf(t) } : {}) };
   });
 }
 
