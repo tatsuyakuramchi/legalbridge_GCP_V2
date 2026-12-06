@@ -128,6 +128,12 @@ export interface MailCandidate {
 export interface OrderOutlook {
   kind: Classification["kind"];
   kindLabel: string;
+  /** 差分から自動で決まる書面の種類（人が選ぶ前）。kind は選んだ後のもの。 */
+  autoKind: Classification["kind"];
+  /** 選んだ書面の出し方（auto＝差分のとおり）。 */
+  paperKind: PaperKind;
+  /** 選べる出し方。変更（受注者の承諾が要る事項）を含むときは補充だけにはできない。 */
+  paperChoices: Array<{ key: PaperKind; label: string; note: string }>;
   /** 発行を止めている欄（空欄にできない欄・未定の書き方）。 */
   blockers: Blocker[];
   /** テンプレートの必須の未入力（文書の束縛が見つけたもの）。 */
@@ -1208,7 +1214,7 @@ export class OrdersService {
   }
 
   /** 台帳のいまから文書の下書きの入力を組む（明細は条件の種に台帳を重ね、前回の版と比べた印を付ける）。 */
-  private async compose(id: number, change: ChangeInput = {}, opts: { supplementOnly?: boolean } = {}) {
+  private async compose(id: number, change: ChangeInput = {}, opts: { supplementOnly?: boolean; paperKind?: PaperKind } = {}) {
     const order = await this.get(id);
     const fields: FieldRow[] = order.fields;
     const conditionIds = order.lines.map((l) => l.conditionId);
@@ -1302,6 +1308,9 @@ export class OrdersService {
       cur = supplementsOnly(prevSnapshot, cur, cls);
       cls = classify(prevSnapshot, cur);
     }
+    // 人が「変更の書面にする」と選んだら、補充にあたる確定・延長・担当者の変更も変更の書面 1 通に載せる（受注者の承諾の署名を取る）。
+    const autoKind = cls.kind;
+    if (opts.paperKind === "change" && prevSnapshot && (cls.kind === "supplement" || cls.kind === "split")) cls = { ...cls, kind: "change" };
     const marked = withMarks(lines, cls.marks);
     // 補充・変更の書面（前回の版があって差分があるとき）。補充と変更が混ざれば変更として出す（承諾で確定もまとめて受ける）。
     let paper: RevisionPaper | null = null;
@@ -1324,13 +1333,18 @@ export class OrdersService {
       inputs.ORDER_KIND = paper.kind === "supplement" ? "補充" : "変更";
     }
     const draft: DraftInput = { ...base, manualInputs: { ...inputs, items: marked } };
-    return { order, fields, lines: marked, cur, cls, draft, nextRevisionNo, paper };
+    return { order, fields, lines: marked, cur, cls, draft, nextRevisionNo, paper, autoKind };
   }
 
   /** いま発行すると（§5 の右の欄）。種別・止めている欄・紙のプレビュー。 */
-  async outlook(id: number): Promise<OrderOutlook> {
+  async outlook(id: number, paperKind: PaperKind = "auto"): Promise<OrderOutlook> {
     try {
-      const { order, fields, lines, cls, draft, nextRevisionNo, paper } = await this.compose(id);
+      const first = await this.compose(id);
+      const auto = first.cls.kind;
+      const chosen = validPaperKind(auto, paperKind);
+      // 自動のままなら組み直さない（明細の種を引くので重い）。
+      const { order, fields, lines, cls, draft, nextRevisionNo, paper } = chosen === "auto" ? first : await this.compose(id, {},
+        chosen === "supplement" && auto === "split" ? { supplementOnly: true } : { paperKind: chosen });
       const blockers = blockersOf(order.style, lines, fields);
       // 1 ページ目が収まらなければ、詰めて組み直す（行間・余白だけ。字の大きさと署名欄は変えない）。
       // それでも収まらなければ止める（署名欄が押し出され、クラウドサインの入力枠の位置がずれる）。
@@ -1341,7 +1355,8 @@ export class OrdersService {
       // 変更の区分・理由は発行のときに入れるので、ここでは止めない（画面が入力欄を出す）。
       const reason = gateReason(cls.kind, blockers, missing, null);
       return {
-        kind: cls.kind, kindLabel: KIND_LABEL[cls.kind], blockers, missing,
+        kind: cls.kind, kindLabel: chosen === "supplement" && auto === "split" ? "補充（変更にあたる事項は今回は出さない）" : KIND_LABEL[cls.kind],
+        autoKind: auto, paperKind: chosen, paperChoices: paperChoicesFor(auto), blockers, missing,
         openCount: cls.openCount, marks: cls.marks, changes: cls.changes,
         canIssue: reason === null, reason, lines,
         needsChangeInput: cls.kind === "change" || cls.kind === "split", changeCategories: CHANGE_CATEGORIES, paper,
@@ -1359,10 +1374,22 @@ export class OrdersService {
    * 決定に失敗したら下書きは捨てる。
    */
   async issue(id: number, actor: string, change: ChangeInput = {}, via: EventVia = "legal",
-              opts: { supplementOnly?: boolean } = {}): Promise<IssuedDocument & { revisionNo: number; kind: string; supplement?: { documentNo: string | null; revisionNo: number } }> {
+              opts: { supplementOnly?: boolean; paperKind?: PaperKind } = {}): Promise<IssuedDocument & { revisionNo: number; kind: string; supplement?: { documentNo: string | null; revisionNo: number } }> {
     // 補充と変更が混ざっていれば分けて出す：先に補充（署名なし）、続けて変更（受注者の承諾）。
     // supplementOnly なら補充だけ出して止める（事業部の入力ページの「補充の書面を出す」）。
+    // 人が出し方を選べる（paperKind）：変更＝補充にあたる事項も変更の書面 1 通にまとめる。補充＝補充にあたる事項だけを出す
+    // （変更にあたる事項は台帳に残り、次の発行で変更の書面になる）。変更だけのときは補充にできない（受注者の承諾が要る）。
     const first = await this.compose(id, change);
+    const paperKind = opts.paperKind && opts.paperKind !== "auto" ? opts.paperKind : null;
+    if (paperKind) {
+      if (validPaperKind(first.cls.kind, paperKind) !== paperKind) {
+        throw new DomainError("VALIDATION", paperKind === "supplement"
+          ? "受注者の承諾が要る変更があるので、補充の書面にはできません（変更の書面で出してください）"
+          : "この差分は変更の書面にできません");
+      }
+      if (paperKind === "change") return this.issueOne(id, actor, change, via, { paperKind: "change" });
+      if (first.cls.kind === "split") return this.issueOne(id, actor, {}, via, { supplementOnly: true });
+    }
     if (first.cls.kind === "split") {
       if (!opts.supplementOnly) {
         // 変更の区分・理由・費用の扱いが無ければ、補充も出さずに止める（片方だけ出て止まらないように）。
@@ -1378,7 +1405,7 @@ export class OrdersService {
   }
 
   private async issueOne(id: number, actor: string, change: ChangeInput, via: EventVia,
-                         opts: { supplementOnly?: boolean } = {}): Promise<IssuedDocument & { revisionNo: number; kind: string }> {
+                         opts: { supplementOnly?: boolean; paperKind?: PaperKind } = {}): Promise<IssuedDocument & { revisionNo: number; kind: string }> {
     const { order, fields, lines, cur, cls, draft, nextRevisionNo, paper } = await this.compose(id, change, opts);
     if (order.state === "void" || order.state === "closed") throw new DomainError("CONFLICT", "この台帳は発行できません");
     const blockers = blockersOf(order.style, lines, fields);
@@ -1468,6 +1495,36 @@ export class OrdersService {
       mail
     });
   }
+}
+
+/** 補充・変更の書面の出し方。auto＝差分のとおり（補充と変更が混ざれば 2 通）。 */
+export type PaperKind = "auto" | "supplement" | "change";
+
+/** 差分の種類ごとに選べる出し方。 */
+export function paperChoicesFor(auto: Classification["kind"]): Array<{ key: PaperKind; label: string; note: string }> {
+  if (auto === "supplement") return [
+    { key: "supplement", label: "補充の書面", note: "署名なし。メールで交付" },
+    { key: "change", label: "変更の書面", note: "受注者の承諾の署名を取る（変更の区分・理由を入れる）" }
+  ];
+  if (auto === "split") return [
+    { key: "auto", label: "補充と変更を分けて 2 通", note: "先に補充（署名なし）、続けて変更（承諾の署名）" },
+    { key: "change", label: "変更の書面 1 通にまとめる", note: "確定・延長も変更の書面に載せて承諾の署名を取る" },
+    { key: "supplement", label: "補充だけ出す", note: "変更にあたる事項は今回は出さない（次の発行で変更の書面）" }
+  ];
+  if (auto === "change") return [
+    { key: "change", label: "変更の書面", note: "受注者の承諾が要る事項があるので、補充にはできません" }
+  ];
+  return [];
+}
+
+/** 選んだ出し方が差分に合うか。合わなければ auto に戻す。 */
+export function validPaperKind(auto: Classification["kind"], kind: PaperKind | null | undefined): PaperKind {
+  if (!kind || kind === "auto") return "auto";
+  const keys = paperChoicesFor(auto).map((c) => c.key);
+  if (!keys.includes(kind)) return "auto";
+  // 補充だけ・変更だけのときに同じ種類を選ぶのは自動と同じ。
+  if ((auto === "supplement" && kind === "supplement") || (auto === "change" && kind === "change")) return "auto";
+  return kind;
 }
 
 /** 変更の書面に入れるもの（発行のとき）。 */

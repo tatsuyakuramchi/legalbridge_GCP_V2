@@ -702,14 +702,20 @@ export function createRoutes(database: Transactable) {
     await orders.get(id);
     res.json(bizLink({ secret: config.uploadSigningSecret, publicBaseUrl: config.publicBaseUrl }, id));
   }));
-  router.get("/orders/:id/outlook", asyncRoute(async (req, res) => { res.json(await orders.outlook(orderId(req))); }));
+  router.get("/orders/:id/outlook", asyncRoute(async (req, res) => {
+    const k = String(req.query.paperKind ?? "auto");
+    res.json(await orders.outlook(orderId(req), k === "supplement" || k === "change" ? k : "auto"));
+  }));
   router.post("/orders/:id/issue", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({
       category: z.string().trim().max(40).optional().nullable(),
       reason: z.string().trim().max(2000).optional().nullable(),
-      cost: z.string().trim().max(1000).optional().nullable()
+      cost: z.string().trim().max(1000).optional().nullable(),
+      // 補充・変更の書面の出し方（auto＝差分のとおり）。
+      paperKind: z.enum(["auto", "supplement", "change"]).optional()
     }).parse(req.body ?? {});
-    res.json(await orders.issue(orderId(req), actor(res), b));
+    const { paperKind, ...change } = b;
+    res.json(await orders.issue(orderId(req), actor(res), change, "legal", { paperKind: paperKind ?? "auto" }));
   }));
   // メールの CC から拾った提出の候補（orders/mail-candidates.ts）。人が確かめて提出にするか、見送る。
   router.post("/orders/:id/mail-candidates/:cid/accept", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
