@@ -146,6 +146,16 @@ export function noticeContactOf(values: Row, licensorIsCounterparty: boolean): C
 
 const norm = (v: unknown) => String(v ?? "").replace(/[\s　]/g, "").toLowerCase();
 
+/** 書き戻そうとしている担当者が当社の社員か（氏名またはメールが staff と同じ）。 */
+async function isOwnStaff(client: Queryable, v: ContactValue): Promise<boolean> {
+  const r = await client.query(
+    `SELECT 1 FROM staff
+      WHERE ($1::text <> '' AND lower(regexp_replace(COALESCE(name, ''), '[[:space:]　]', '', 'g')) = $1)
+         OR ($2::text <> '' AND lower(COALESCE(email, '')) = $2) LIMIT 1`,
+    [norm(v.name), String(v.email ?? "").trim().toLowerCase()]);
+  return r.rows.length > 0;
+}
+
 export interface StoredContact { id: number; name: string | null; email: string | null; phone: string | null; department: string | null; roles: string[] }
 
 /**
@@ -420,7 +430,10 @@ export async function applyWriteBack(client: Queryable, input: {
   // ---- 通知先 ----
   const party = await counterpartyOf(client, input);
   if (party) {
-    const contact = noticeContactOf(input.values, party.licensorIsCounterparty);
+    const found = noticeContactOf(input.values, party.licensorIsCounterparty);
+    // 当社の社員（担当者マスタ staff）の名前・メールは、取引先の担当者として書き戻さない。紙の受注者の担当者欄に
+    // 当社の担当者が出ていたとき（2026-12-06）、発行のたびに取引先の主担当として足されていた（大野佑太さんに松岡さん）。
+    const contact = found && !(await isOwnStaff(client, found)) ? found : null;
     if (contact) {
       const rows = (await client.query(
         `SELECT id, name, email, phone, department, COALESCE(roles, ARRAY[role]::text[]) AS roles
