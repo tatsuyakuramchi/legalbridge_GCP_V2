@@ -152,7 +152,7 @@ export function AgreementMapWorkspace(
               ずれ・未紐づけのあるものだけ{issueCount > 0 && !issuesOnly ? `（${issueCount}）` : ""}
             </label>
             <span className="faint" style={{ flexBasis: "100%" }}>
-              {keyword.trim() ? "契約の無い取引先も出します" : "契約か、契約に繋がっていない文書・条件明細のある取引先。名前で探すと全取引先から"}
+              {keyword.trim() ? "契約の無い取引先も出します" : "契約か、契約に繋がっていない文書・条件明細か、共著の取り分のある取引先。名前で探すと全取引先から"}
             </span>
           </div>
           <div className="ledger-tree">
@@ -163,6 +163,7 @@ export function AgreementMapWorkspace(
                 {p.issues > 0 && <span className="tag warn">ずれ {p.issues}</span>}
                 {p.unlinked > 0 && <span className="tag warn">未紐づけ {p.unlinked}</span>}
                 {p.looseConditions > 0 && <span className="tag warn" title="契約に載っていない条件明細">条件 {p.looseConditions}</span>}
+                {p.shareConditions > 0 && <span className="tag accent" title="共著の取り分に入っている出版の条件（相手先は代表）。「条件から条件書を作る」で並べられます">共著 {p.shareConditions}</span>}
                 <span className="faint">{p.roots}本</span>
               </button>
             ))}
