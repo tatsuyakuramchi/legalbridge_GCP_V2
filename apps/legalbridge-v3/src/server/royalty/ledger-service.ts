@@ -801,6 +801,7 @@ export class RoyaltyLedgerService {
       const row = (await this.database.query(
         `SELECT e.id, e.condition_id, e.usage_type, e.quantity, e.sample_quantity, e.unit_amount, e.gross_amount,
                 e.payment_stage, e.tax_included, e.out_condition_id, COALESCE(e.rate_ppm, c.rate_ppm) AS rate_ppm,
+                to_jsonb(e) ->> 'out_rate_ppm' AS out_rate_ppm,
                 e.document_id, d.document_no, d.status AS document_status
            FROM condition_events e JOIN conditions c ON c.id = e.condition_id
            LEFT JOIN documents d ON d.id = e.document_id
@@ -830,9 +831,12 @@ export class RoyaltyLedgerService {
           sampleQuantity: row.sample_quantity === null ? null : Number(row.sample_quantity),
           grossAmount: input.grossAmount !== undefined ? input.grossAmount : int(row.gross_amount),
           paymentStage: input.paymentStage !== undefined ? input.paymentStage : (row.payment_stage ?? null),
-          taxIncluded: input.taxIncluded !== undefined ? input.taxIncluded : (row.tax_included ?? null)
+          taxIncluded: input.taxIncluded !== undefined ? input.taxIncluded : (row.tax_included ?? null),
+          outRatePpm: int(row.out_rate_ppm)
         }, "この報告");
         patch.amount = roundRoyalty((basis * ppmToPct(int(row.rate_ppm))) / 100);
+        // 再許諾の MSRP × 料率 × 個数（252）は、受領額も式から出し直す（個数・MSRP を直したとき）。
+        if (int(row.out_rate_ppm)) patch.grossAmount = basis;
       } else if (input.grossAmount !== undefined) {
         // 利用形態なし（出版など）は 総額＝実額。
         patch.amount = input.grossAmount;

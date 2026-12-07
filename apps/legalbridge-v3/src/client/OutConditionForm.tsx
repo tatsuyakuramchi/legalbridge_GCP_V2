@@ -20,6 +20,10 @@ import { PAYMENT_TERMS_PRESETS_EN, PAYMENT_TERMS_PRESETS_JA } from "../server/co
  * 他社販売の許諾を選ぶ）を弾くのに使う。
  *
  * 作品画面・イン条件の詳細・実績入力の3か所から開く。どこから開いても同じ形。
+ *
+ * 取引モデルは OEM（プロダクトアウト＝自社製造・他社販売）か再許諾の 2 択（必ず選ぶ）。受領額（作者の算定の基礎）の出し方：
+ *   OEM … MSRP × 製造個数、または 卸価格 × 製造個数（price_basis＝list／supply、単価＝unit_amount）。作者へは × 作者の料率
+ *   再許諾 … MSRP × 料率 × 個数（revenue_rate・料率＝再許諾先との料率）、または 基準価格 × 個数（unit_rate）。作者へは × 作者の料率
  */
 
 export type OutUsage = "sublicense" | "oem";
@@ -103,7 +107,7 @@ export function OutConditionForm(
       title="許諾先（OUT）の登録"
       path="/conditions"
       submitLabel="許諾先を登録"
-      initial={{ usageType: "sublicense", pricingSub: "revenue_rate", pricingOem: "unit_rate",
+      initial={{ usageType: "", pricingSub: "revenue_rate", priceBasisOem: "",
                  currency: "JPY", taxCategory: "taxable", ...preset }}
       onValues={(v, set) => {
         setRef.current = set;
@@ -131,11 +135,13 @@ export function OutConditionForm(
         }
       }}
       fields={[
-        { name: "usageType", label: "取引形態", type: "select", required: true,
-          options: [{ value: "sublicense", label: "再許諾" }, { value: "oem", label: "自社製造・他社販売" }],
+        { name: "usageType", label: "取引モデル（どちらか）", type: "select", required: true,
+          options: [{ value: "oem", label: "OEM（プロダクトアウト：自社製造・他社販売）" }, { value: "sublicense", label: "再許諾" }],
           hint: (v) => v.usageType === "oem"
-            ? "自社で作って相手が売る。相手から受け取る卸単価 × 製造個数が算定の基礎"
-            : "相手に許諾して、相手から受け取った額が算定の基礎" },
+            ? "自社で作って相手が売る。MSRP か卸価格 × 製造個数が算定の基礎（作者へは × 作者の料率）"
+            : v.usageType === "sublicense"
+              ? "相手に許諾して相手が作って売る。MSRP × 料率 × 個数、または 基準価格 × 個数 が受領額（作者へは × 作者の料率）"
+              : "OEM（プロダクトアウト）か再許諾のどちらかを選んでください" },
         { name: "counterpartyId", label: (v) => v.usageType === "oem" ? "販売先" : "再許諾先",
           type: "search", required: true, search: searchParties, placeholder: "取引先名・コードで探す",
           valueLabel: presetLabels?.counterpartyId ?? partyLabel },
@@ -148,24 +154,26 @@ export function OutConditionForm(
         { name: "name", label: "製品名（条件名）", required: true,
           hint: "利用許諾料計算書の「製品名」にそのまま出る。初期値は 作品名｜許諾言語｜許諾地域｜相手先名" },
 
-        { name: "pricingSub", label: "受け取り方", type: "select", required: true,
-          visibleWhen: (v) => v.usageType !== "oem",
-          options: [{ value: "revenue_rate", label: "料率（相手の売上 × %）" },
-                    { value: "fixed", label: "定額" },
-                    { value: "none", label: "受領額を実績でそのまま入れる" }] },
-        { name: "pricingOem", label: "受け取り方", type: "select", required: true,
+        { name: "pricingSub", label: "受領額の出し方", type: "select", required: true,
+          visibleWhen: (v) => v.usageType === "sublicense",
+          options: [{ value: "revenue_rate", label: "MSRP × 料率 × 個数" },
+                    { value: "unit_rate", label: "基準価格 × 個数" }],
+          hint: (v) => v.pricingSub === "unit_rate"
+            ? "1 個あたりの基準価格（相手から受け取る額）× 個数。MSRP は実績ごとに入れない"
+            : "MSRP は報告ごとに入れる（料率はここの値が既定）" },
+        { name: "priceBasisOem", label: "算定の基礎", type: "select", required: true,
           visibleWhen: (v) => v.usageType === "oem",
-          options: [{ value: "unit_rate", label: "卸単価（1個あたり）" },
-                    { value: "none", label: "受領額を実績でそのまま入れる" }],
-          hint: "卸単価を入れておくと、実績入力で受領価格の欄に自動で入る" },
-        { name: "ratePct", label: "料率（%）", type: "number", required: true, placeholder: "10",
-          visibleWhen: (v) => v.usageType !== "oem" && v.pricingSub === "revenue_rate" },
-        { name: "flatAmount", label: "定額（最小通貨単位）", type: "money", required: true,
-          visibleWhen: (v) => v.usageType !== "oem" && v.pricingSub === "fixed",
-          hint: (v) => minorUnitHint(v.currency) },
-        { name: "unitAmount", label: "卸単価（最小通貨単位）", type: "money", required: true,
-          visibleWhen: (v) => v.usageType === "oem" && v.pricingOem === "unit_rate",
-          hint: (v) => minorUnitHint(v.currency) },
+          options: [{ value: "list", label: "MSRP × 製造個数" },
+                    { value: "supply", label: "卸価格 × 製造個数" }],
+          hint: "作者への許諾料は これ × 作者の料率。計算書の単価の名前（MSRP／卸価格）もこれで決まる" },
+        { name: "ratePct", label: "料率（%・再許諾先との）", type: "number", required: true, placeholder: "10",
+          visibleWhen: (v) => v.usageType === "sublicense" && v.pricingSub !== "unit_rate" },
+        { name: "unitAmount", type: "money", required: true,
+          label: (v) => v.usageType === "oem"
+            ? `${v.priceBasisOem === "list" ? "MSRP" : v.priceBasisOem === "supply" ? "卸価格" : "単価"}（1 個あたり・最小通貨単位）`
+            : "基準価格（1 個あたり・最小通貨単位）",
+          visibleWhen: (v) => v.usageType === "oem" || (v.usageType === "sublicense" && v.pricingSub === "unit_rate"),
+          hint: (v) => `${minorUnitHint(v.currency)}。許諾料の計算書で数を入れるとき、この単価が既定で入る` },
         { name: "currency", label: "通貨", type: "select", required: true,
           options: [{ value: "JPY", label: "JPY 円" }, { value: "USD", label: "USD" }, { value: "EUR", label: "EUR" }] },
         { name: "taxCategory", label: "税区分", type: "select",
@@ -196,7 +204,10 @@ export function OutConditionForm(
       ]}
       toPayload={(v) => {
         const oem = v.usageType === "oem";
-        const pricingModel = oem ? (v.pricingOem || "unit_rate") : (v.pricingSub || "revenue_rate");
+        const pricingModel = oem ? "unit_rate" : (v.pricingSub === "unit_rate" ? "unit_rate" : "revenue_rate");
+        // OEM＝MSRP／卸価格。再許諾の MSRP × 料率 × 個数は MSRP（list）。基準価格 × 個数は基準なし。
+        const priceBasis = oem ? (v.priceBasisOem === "list" || v.priceBasisOem === "supply" ? v.priceBasisOem : null)
+          : pricingModel === "revenue_rate" ? "list" : null;
         const more = v.more === "1";
         const scopes = [
           ...parseRegions(v.regions ?? "")
@@ -208,9 +219,8 @@ export function OutConditionForm(
           direction: "out", kind: "license", usageType: oem ? "oem" : "sublicense",
           name: text(v.name), counterpartyId: int(v.counterpartyId), workId: int(v.workId),
           agreementId: int(v.agreementId),
-          currency: v.currency || "JPY", taxCategory: v.taxCategory || "taxable", pricingModel,
+          currency: v.currency || "JPY", taxCategory: v.taxCategory || "taxable", pricingModel, priceBasis,
           ratePpm: pricingModel === "revenue_rate" && v.ratePct ? Math.round(Number(v.ratePct) * 10000) : undefined,
-          flatAmount: pricingModel === "fixed" ? int(v.flatAmount) : undefined,
           unitAmount: pricingModel === "unit_rate" ? int(v.unitAmount) : undefined,
           termStart: more ? text(v.termStart) : undefined, termEnd: more ? text(v.termEnd) : undefined,
           mgAmount: more ? int(v.mgAmount) : undefined, agAmount: more ? int(v.agAmount) : undefined,

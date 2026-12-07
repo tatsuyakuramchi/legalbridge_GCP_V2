@@ -9,7 +9,7 @@ import {
   type ConditionEconomics, type ReportedResult
 } from "./economics.js";
 import {
-  basisNoteOf, basisOf, methodLabelOf, usageTypeSpec,
+  basisNoteOf, basisOf, isMsrpRateBasis, methodLabelOf, usageTypeSpec,
   type PaymentStage, type UsageType
 } from "./usage-type.js";
 import { floorRoyalty, roundRoyalty, taxOf } from "./rounding.js";
@@ -244,6 +244,7 @@ export class RoyaltyStatementService {
               oc.condition_no AS out_condition_no, oc.name AS out_condition_name,
               oa.agreement_no AS out_agreement_no,
               op.name AS out_party_name, oc.currency AS out_currency,
+              to_jsonb(e) ->> 'out_rate_ppm' AS out_rate_ppm, to_jsonb(oc) ->> 'price_basis' AS out_price_basis,
               -- 製品名は利用形態で決める（product-name.ts）。ここは材料だけ引く。
               w.title AS in_work_title, w.kind AS in_work_kind, ow.title AS out_work_title,
               ew.title AS event_work_title, c.usage_type AS in_usage_type,
@@ -556,7 +557,10 @@ export class RoyaltyStatementService {
         grossAmount: int(e.gross_amount),
         paymentStage: (str(e.payment_stage) ?? null) as PaymentStage | null,
         taxIncluded: e.tax_included === null || e.tax_included === undefined
-          ? null : Boolean(e.tax_included)
+          ? null : Boolean(e.tax_included),
+        // 再許諾の MSRP × 料率 × 個数（252）・他社販売の単価の名前（MSRP／卸価格）。
+        outRatePpm: int(e.out_rate_ppm),
+        outPriceBasis: str(e.out_price_basis)
       };
       const basis = basisOf(shape, tag);
       const ratePct = ppmToPct(int(e.rate_ppm));
@@ -578,7 +582,8 @@ export class RoyaltyStatementService {
         methodLabel: methodLabelOf(shape),
         paymentStage: shape.paymentStage,
         // 単価は、自社販売ならイン条件（基準価格）、他社販売ならアウト条件の通貨（受領価格）。
-        basisNote: basisNoteOf(shape, usageType === "oem" ? (str(e.out_currency) ?? condition.currency) : condition.currency),
+        // MSRP も相手の通貨（再許諾の MSRP × 料率 × 個数）。
+        basisNote: basisNoteOf(shape, usageType === "oem" || isMsrpRateBasis(shape) ? (str(e.out_currency) ?? condition.currency) : condition.currency),
         // 名目（240）。ロイヤリティ／アドバンス。計算書の但し書きに出す（documents/royalty-patch.ts）。
         feeKind: str(e.fee_kind),
         outConditionId: int(e.out_condition_id),

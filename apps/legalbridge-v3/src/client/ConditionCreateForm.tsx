@@ -229,7 +229,7 @@ export function ConditionCreateForm(
     return (
       <div className="stack">
         <div className="note">
-          許諾（OUT）は再許諾か自社製造・他社販売の相手先なので、専用のフォームで登録します。
+          許諾（OUT）は OEM（プロダクトアウト：自社製造・他社販売）か再許諾の相手先なので、専用のフォームで登録します。
           <button type="button" className="btn btn-sm" style={{ marginLeft: 8 }}
                   onClick={() => setOutFrom(null)}>取得（IN）の登録に戻る</button>
         </div>

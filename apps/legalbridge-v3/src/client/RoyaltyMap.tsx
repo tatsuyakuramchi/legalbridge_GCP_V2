@@ -1,24 +1,34 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
+import { msrpRateReceipt, oemPriceName } from "../server/royalty/usage-type.js";
 
 /**
  * 作品 › 実績マップ（ボードゲームの許諾料。docs/royalty-map.md・server/royalty/map-service.ts）。
  *
  * 取引モデル（再許諾／自社製造・他社販売／自社製造・自社販売）× 相手先 のかたまりごとに、「いつの分か」を 1 行ずつ
  * 下へ積む（新しい分が上）。時限式は締めから「待ち」の行が版（言語）ごとに並び、イベント式は製造のたびに足す。
- * 入れる値：再許諾＝受領額、他社販売＝製造数 × 受領価格（1 個あたり）か卸代金の金額、自社販売＝販売数 × 基準価格。
+ * 入れる値：再許諾＝MSRP × 料率 × 個数 か 基準価格 × 個数（受領額）、他社販売（OEM）＝製造数 × MSRP か卸価格（許諾先の条件で決める）、
+ * 自社販売＝販売数 × 基準価格。アドバンスは受領額。作者への許諾料は どれも 算定の基礎 × 作者の料率。
  * 非加算個数（見本など）・許諾地域・版名（FF版など）も入れる。計算書の製品名は「作品名 英語版（北米）」「作品名 FF版」。
  * 作者ごとの未計算の行から、選んで計算書を作る。
  */
 
 type Usage = "in_house" | "oem" | "sublicense";
 interface MapIn { id: number; conditionNo: string | null; partyId: number; partyName: string; ratePct: number | null; unitAmount: number | null; timing: "periodic" | "event" }
-interface MapOut { id: number; conditionNo: string | null; partyId: number; partyName: string; languages: string[]; regions: string[]; unitAmount: number | null }
+interface MapOut {
+  id: number; conditionNo: string | null; partyId: number; partyName: string; languages: string[]; regions: string[]; unitAmount: number | null;
+  /** 受領額の出し方（再許諾：revenue_rate＝MSRP × 料率 × 個数／unit_rate＝基準価格 × 個数）。 */
+  pricingModel?: string | null; ratePct?: number | null;
+  /** 他社販売（OEM）の単価の基準。list＝MSRP／supply＝卸価格。 */
+  priceBasis?: string | null;
+}
 interface RowAuthor { eventId: number; conditionId: number; partyName: string; amount: number; documentId: number | null; documentNo: string | null }
 interface MapRow {
   key: string; status: "waiting" | "entered" | "issued"; occurredOn: string; period: string | null;
   languages: string[]; regions: string[]; edition: string | null;
   quantity: number | null; unitAmount: number | null; grossAmount: number | null; sampleQuantity: number | null; note: string | null;
+  /** 再許諾の MSRP × 料率 × 個数で入れた行の料率（%）。単価は MSRP、受領額はその積。 */
+  outRatePct?: number | null;
   payDueOn: string | null; feeKind: "royalty" | "advance" | null;
   authors: RowAuthor[]; schedules: Array<{ conditionId: number; scheduleId: number }>;
 }
@@ -28,6 +38,7 @@ interface RoyaltyMapData {
   blocks: MapBlock[];
   duplicates: Array<{ id: number; workCode: string | null; title: string; conditionCount: number }>;
   problems: string[];
+  fixes?: Array<{ id: number; conditionNo: string | null; label: string }>;
 }
 interface Unbilled {
   eventId: number; conditionId: number; conditionNo: string | null; workId: number | null; workTitle: string | null;
@@ -61,12 +72,34 @@ export function versionText(r: { languages: string[]; regions: string[]; edition
   return (v || "—") + (r.regions.length ? `（${r.regions.join("・")}）` : "");
 }
 
-/** 試算の算定の基礎（受領額・製造数 × 単価・販売数 × 基準価格。非加算個数を引く）。純粋関数。 */
-export function draftBasis(usage: Usage, d: { gross: string; quantity: string; unit: string; sample: string; method: "unit" | "amount" }): number | null {
-  if (usage === "sublicense" || (usage === "oem" && d.method === "amount")) return numOf(d.gross);
+/** 入れ方。unit＝個数 × 単価／amount＝受領額そのもの（アドバンス）／msrp＝MSRP × 料率 × 個数（再許諾）。 */
+export type EntryMethod = "unit" | "amount" | "msrp";
+
+/**
+ * 試算の算定の基礎（受領額・MSRP × 料率 × 個数・製造数 × 単価・販売数 × 基準価格。非加算個数を引く）。純粋関数。
+ * 作者への許諾料は これ × 作者の料率。
+ */
+export function draftBasis(usage: Usage, d: { gross: string; quantity: string; unit: string; sample: string; method: EntryMethod; outRate?: string }): number | null {
+  if (usage !== "in_house" && d.method === "amount") return numOf(d.gross);
   const q = numOf(d.quantity); const u = numOf(d.unit);
   if (q === null || u === null) return null;
+  if (usage === "sublicense" && d.method === "msrp") {
+    const r = numOf(d.outRate ?? "");
+    if (r === null) return null;
+    return msrpRateReceipt({ msrp: u, quantity: q, sampleQuantity: numOf(d.sample), outRatePpm: Math.round(r * 10000) });
+  }
   return Math.max(0, q - (numOf(d.sample) ?? 0)) * u;
+}
+
+/**
+ * 既定の入れ方。アドバンスは受領額。再許諾は許諾先の条件の計算方式（単価建て＝基準価格 × 個数、それ以外＝MSRP × 料率 × 個数）。
+ * 他社販売（OEM）・自社販売は個数 × 単価。純粋関数。
+ */
+export function defaultMethod(b: { usageType: Usage; out: { pricingModel?: string | null } | null } | null, fee: "royalty" | "advance"): EntryMethod {
+  if (!b || b.usageType === "in_house") return "unit";
+  if (fee === "advance") return "amount";
+  if (b.usageType === "sublicense") return b.out?.pricingModel === "unit_rate" ? "unit" : "msrp";
+  return "unit";
 }
 
 type FeeKind = "royalty" | "advance";
@@ -74,7 +107,10 @@ interface Draft {
   occurredOn: string; period: string; scheduleDue: string | null;
   /** 版（言語）と許諾地域は複数選べる（地域分・言語分をまとめた報告が来ることがある）。 */
   languages: string[]; regions: string[]; regionsText: string; edition: string;
-  gross: string; quantity: string; unit: string; sample: string; method: "unit" | "amount"; taxIncluded: boolean; note: string;
+  gross: string; quantity: string; unit: string; sample: string; method: EntryMethod;
+  /** 再許諾先との料率（%）。MSRP × 料率 × 個数のとき。 */
+  outRate: string;
+  taxIncluded: boolean; note: string;
 }
 
 /** チェックの入れ外し。並びは候補（許諾先の許諾言語・地域）の順にそろえる。純粋関数。 */
@@ -134,13 +170,21 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
   /** 支払期日は足しても引き継ぐ（同じ依頼の行は同じ期日）。 */
   const [payDueOn, setPayDueOn] = useState("");
   const today = new Date().toISOString().slice(0, 10);
-  const emptyDraft = (b?: MapBlock | null): Draft => ({
-    occurredOn: today, period: "", scheduleDue: null,
-    languages: b && b.languages.length === 1 ? [b.languages[0]!] : [], regions: b && b.regions.length === 1 ? [b.regions[0]!] : [], regionsText: "", edition: "",
-    gross: "", quantity: "", sample: "", method: "unit",
-    unit: String(b ? (b.usageType === "oem" ? b.out?.unitAmount ?? b.ins[0]?.unitAmount ?? "" : b.usageType === "in_house" ? b.ins[0]?.unitAmount ?? "" : "") : ""),
-    taxIncluded: false, note: ""
-  });
+  /** 入れ方ごとの単価の既定（OEM＝許諾先の MSRP／卸価格、再許諾の単価建て＝許諾先の基準価格、自社販売＝作者の条件の基準価格）。 */
+  const unitDefault = (b: MapBlock | null | undefined, method: EntryMethod): string => String(!b ? ""
+    : b.usageType === "oem" ? b.out?.unitAmount ?? b.ins[0]?.unitAmount ?? ""
+    : b.usageType === "in_house" ? b.ins[0]?.unitAmount ?? ""
+    : method === "unit" && b.out?.pricingModel === "unit_rate" ? b.out?.unitAmount ?? "" : "");
+  const emptyDraft = (b?: MapBlock | null, f: FeeKind = "royalty"): Draft => {
+    const method = defaultMethod(b ?? null, f);
+    return {
+      occurredOn: today, period: "", scheduleDue: null,
+      languages: b && b.languages.length === 1 ? [b.languages[0]!] : [], regions: b && b.regions.length === 1 ? [b.regions[0]!] : [], regionsText: "", edition: "",
+      gross: "", quantity: "", sample: "", method, unit: unitDefault(b, method),
+      outRate: b?.out?.ratePct === null || b?.out?.ratePct === undefined ? "" : String(b.out.ratePct),
+      taxIncluded: false, note: ""
+    };
+  };
   const [draft, setDraft] = useState<Draft>(emptyDraft());
   const [showHistory, setShowHistory] = useState(false);
 
@@ -160,7 +204,7 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
     if (!usage) return;
     if (!usageBlocks.some((b) => b.key === blockKey)) setBlockKey(usageBlocks.length === 1 ? usageBlocks[0]!.key : null);
   }, [usage, data]);
-  useEffect(() => { setDraft(emptyDraft(block)); }, [blockKey, fee]);
+  useEffect(() => { setDraft(emptyDraft(block, fee)); }, [blockKey, fee]);
 
   const authors = useMemo(() => {
     const m = new Map<number, string>();
@@ -173,8 +217,12 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
 
   const periods = block ? waitingPeriods(block.rows) : [];
   const periodic = block?.timing === "periodic";
-  const amountMode = block ? (block.usageType === "sublicense" || (block.usageType === "oem" && draft.method === "amount")) : true;
+  const amountMode = !!block && block.usageType !== "in_house" && draft.method === "amount";
+  const msrpMode = !!block && block.usageType === "sublicense" && draft.method === "msrp";
   const basis = block ? draftBasis(block.usageType, draft) : null;
+  /** 単価の名前。OEM は許諾先の条件の基準（MSRP／卸価格）。 */
+  const unitName = !block ? "単価" : block.usageType === "oem" ? oemPriceName(block.out?.priceBasis)
+    : msrpMode ? "MSRP" : "基準価格";
   const canAdd = !!block && block.ins.length > 0 && (block.out !== null || block.usageType === "in_house");
 
   async function add() {
@@ -189,12 +237,14 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
         quantity: amountMode ? null : numOf(draft.quantity),
         unitAmount: amountMode ? null : numOf(draft.unit),
         sampleQuantity: amountMode ? null : numOf(draft.sample),
-        taxIncluded: block.usageType === "in_house" ? null : draft.taxIncluded,
+        outRatePct: msrpMode ? numOf(draft.outRate) : null,
+        // 税込の割戻しは相手から受け取った額（受領額・OEM の単価）だけ。MSRP・基準価格は割り戻さない。
+        taxIncluded: block.usageType === "in_house" || msrpMode || (block.usageType === "sublicense" && draft.method === "unit") ? null : draft.taxIncluded,
         payDueOn: payDueOn || null, note: draft.note.trim() || null
       });
       // 続けて足せるように、版と数字だけ空にする（期間・発生日・期日はそのまま）。次の版を選んでおく。
       const rest = block.languages.filter((l) => !draft.languages.includes(l));
-      setDraft({ ...draft, languages: rest.length === 1 ? [rest[0]!] : [], gross: "", quantity: "", sample: "", note: "" });
+      setDraft({ ...draft, languages: rest.length === 1 ? [rest[0]!] : [], gross: "", quantity: "", sample: "", note: "" });  // 単価・料率は続けて使う
       setMsg("明細に足しました。続けて足せます（版・数字を入れて「明細に足す」）"); setTick((t) => t + 1);
     } catch (e) { setMsg((e as ApiError).message); } finally { setBusy(false); }
   }
@@ -226,9 +276,15 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
   }
 
   const valueOf = (b: MapBlock, r: MapRow) => {
+    if (r.outRatePct) {
+      return <span>{qty(r.quantity)} × MSRP {yen(r.unitAmount)} × {r.outRatePct}%{r.sampleQuantity ? <span className="faint">（非加算 {qty(r.sampleQuantity)}）</span> : null}
+        <div className="faint">{yen(r.grossAmount)}（受領額）</div></span>;
+    }
     if (r.grossAmount !== null) return <span>{yen(r.grossAmount)}</span>;
+    const total = b.usageType === "oem" ? (b.out?.priceBasis === "list" ? "（MSRP × 個数）" : b.out?.priceBasis === "supply" ? "（卸代金）" : "（受領価格 × 個数）")
+      : b.usageType === "sublicense" ? "（受領額）" : "（売上）";
     return <span>{qty(r.quantity)} × {yen(r.unitAmount)}{r.sampleQuantity ? <span className="faint">（非加算 {qty(r.sampleQuantity)}）</span> : null}
-      <div className="faint">{yen(Math.max(0, (r.quantity ?? 0) - (r.sampleQuantity ?? 0)) * (r.unitAmount ?? 0))}{b.usageType === "oem" ? "（卸代金）" : "（売上）"}</div></span>;
+      <div className="faint">{yen(Math.max(0, (r.quantity ?? 0) - (r.sampleQuantity ?? 0)) * (r.unitAmount ?? 0))}{total}</div></span>;
   };
   const chip = (on: boolean, label: React.ReactNode, onClick: () => void, key?: string) => (
     <button key={key} type="button" className="chip" aria-pressed={on} onClick={onClick}
@@ -242,6 +298,13 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
         <div className="note warn stack" style={{ gap: 4 }}>
           {data.duplicates.length > 0 && <span>題名が同じ作品がほかに {data.duplicates.length} 点あります（{data.duplicates.map((d) => `${d.workCode ?? `#${d.id}`} 条件 ${d.conditionCount} 本`).join("・")}）。条件の付いた作品へまとめてから入れてください。</span>}
           {data.problems.map((p) => <span key={p}>・{p}</span>)}
+          {onOpenCondition && (data.fixes ?? []).length > 0 && (
+            <span className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+              {(data.fixes ?? []).map((f) => (
+                <button key={f.id} className="linky" onClick={() => onOpenCondition(f.id)}>{f.conditionNo ?? `#${f.id}`} {f.label} を開いて利用区分を入れる</button>
+              ))}
+            </span>
+          )}
           {onOpenFlow && <button className="linky" style={{ alignSelf: "flex-start" }} onClick={onOpenFlow}>権利とお金の流れで直す</button>}
         </div>
       )}
@@ -337,28 +400,47 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
                   <input value={draft.edition} className="rq-in" aria-label="版名" placeholder="例：FF版" style={{ width: 220 }} onChange={(e) => setDraft({ ...draft, edition: e.target.value })} />
                 </Q>
               )}
-              <Q q={block.usageType === "sublicense" ? "いくら受け取りましたか？" : block.usageType === "oem" ? "いくつ作り、いくらで卸しましたか？" : "いくつ売れましたか？"}
-                 hint={block.usageType === "sublicense" ? "受領した再許諾料" : block.usageType === "oem" ? "製造数 × 受領価格、または卸代金の金額" : "販売数 × 基準価格"}>
-                {block.usageType === "oem" && (<>
-                  <label className="rq-check"><input type="radio" checked={draft.method === "unit"} onChange={() => setDraft({ ...draft, method: "unit" })} />製造数 × 受領価格で入れる</label>
-                  <label className="rq-check"><input type="radio" checked={draft.method === "amount"} onChange={() => setDraft({ ...draft, method: "amount" })} />卸代金の金額で入れる</label>
+              <Q q={amountMode ? "いくら受け取りましたか？"
+                    : block.usageType === "sublicense" ? "いくつ売れて、いくら受け取りますか？"
+                    : block.usageType === "oem" ? "いくつ作りましたか？" : "いくつ売れましたか？"}
+                 hint={amountMode ? (fee === "advance" ? "アドバンスの受領額" : "受領額")
+                    : block.usageType === "sublicense" ? "受領額を MSRP × 料率 × 個数、または 基準価格 × 個数 で出します"
+                    : block.usageType === "oem" ? `${unitName} × 製造個数（許諾先の条件で決める）`
+                    : "販売数 × 基準価格"}>
+                {block.usageType === "sublicense" && fee === "royalty" && (<>
+                  <label className="rq-check"><input type="radio" checked={draft.method === "msrp"}
+                    onChange={() => setDraft({ ...draft, method: "msrp", unit: "" })} />MSRP × 料率 × 個数</label>
+                  <label className="rq-check"><input type="radio" checked={draft.method === "unit"}
+                    onChange={() => setDraft({ ...draft, method: "unit", unit: unitDefault(block, "unit") })} />基準価格 × 個数</label>
                   <span className="rq-break" />
                 </>)}
                 {amountMode ? (
-                  <label className="rq-inline">{block.usageType === "sublicense" ? "受領額（再許諾料）" : "卸代金（受領額）"}
+                  <label className="rq-inline">受領額
                     <span className="row" style={{ gap: 4 }}><span className="faint">¥</span>
                       <input value={draft.gross} className="rq-in rq-num" inputMode="numeric" placeholder="0" style={{ width: 160 }}
                              onChange={(e) => setDraft({ ...draft, gross: e.target.value })} /></span></label>
                 ) : (<>
-                  <label className="rq-inline">{block.usageType === "oem" ? "製造数" : "販売数"}
+                  <label className="rq-inline">{block.usageType === "oem" ? "製造個数" : block.usageType === "sublicense" ? "個数" : "販売数"}
                     <input value={draft.quantity} className="rq-in rq-num" inputMode="numeric" placeholder="0" style={{ width: 110 }} onChange={(e) => setDraft({ ...draft, quantity: e.target.value })} /></label>
                   <label className="rq-inline">非加算個数<span className="faint">（見本など）</span>
                     <input value={draft.sample} className="rq-in rq-num" inputMode="numeric" placeholder="0" style={{ width: 100 }} onChange={(e) => setDraft({ ...draft, sample: e.target.value })} /></label>
-                  <label className="rq-inline">{block.usageType === "oem" ? "受領価格（1 個あたり）" : "基準価格"}
+                  <label className="rq-inline">{unitName}（1 個あたり）
                     <span className="row" style={{ gap: 4 }}><span className="faint">¥</span>
                       <input value={draft.unit} className="rq-in rq-num" inputMode="numeric" style={{ width: 120 }} onChange={(e) => setDraft({ ...draft, unit: e.target.value })} /></span></label>
+                  {msrpMode && (
+                    <label className="rq-inline">料率（再許諾先との）
+                      <span className="row" style={{ gap: 4 }}>
+                        <input value={draft.outRate} className="rq-in rq-num" inputMode="decimal" placeholder="0" style={{ width: 80 }} onChange={(e) => setDraft({ ...draft, outRate: e.target.value })} />
+                        <span className="faint">%</span></span></label>
+                  )}
+                  {block.usageType === "sublicense" && basis !== null && (
+                    <span className="faint">受領額 <b>{yen(basis)}</b>{msrpMode ? "（四捨五入）" : ""}</span>
+                  )}
+                  {block.usageType === "oem" && !block.out?.priceBasis && (
+                    <span className="faint">許諾先の条件で MSRP／卸価格 を選ぶと、ここと計算書の単価の名前が変わります</span>
+                  )}
                 </>)}
-                {block.usageType !== "in_house" && (
+                {(block.usageType === "oem" || amountMode) && (
                   <label className="rq-check"><input type="checkbox" checked={draft.taxIncluded} onChange={(e) => setDraft({ ...draft, taxIncluded: e.target.checked })} />税込の額（1.1 で割り戻す）</label>
                 )}
               </Q>

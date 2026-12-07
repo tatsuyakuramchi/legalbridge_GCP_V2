@@ -5,6 +5,7 @@ import { timingOf, type Timing } from "./ledger-service.js";
 import { titleKeySql } from "../works/dedupe.js";
 import { isBroadRegionLabel } from "../core/rights-scope.js";
 import type { ConditionEventService } from "../conditions/event-service.js";
+import { msrpRateReceipt } from "./usage-type.js";
 
 /**
  * 実績マップ（ボードゲームの許諾料。docs/royalty-map.md）。
@@ -20,7 +21,7 @@ import type { ConditionEventService } from "../conditions/event-service.js";
 
 export type MapUsage = "in_house" | "oem" | "sublicense";
 export const MAP_USAGES: MapUsage[] = ["sublicense", "oem", "in_house"];
-const USAGE_LABEL: Record<MapUsage, string> = { in_house: "自社製造・自社販売", oem: "自社製造・他社販売", sublicense: "再許諾" };
+const USAGE_LABEL: Record<MapUsage, string> = { in_house: "自社製造・自社販売", oem: "OEM（自社製造・他社販売）", sublicense: "再許諾" };
 const EVENT_TYPE: Record<MapUsage, string> = { in_house: "sales", oem: "manufacturing", sublicense: "sublicense_receipt" };
 /** 名目（240）。 */
 export type FeeKind = "royalty" | "advance";
@@ -37,6 +38,12 @@ export interface MapIn {
 export interface MapOut {
   id: number; seriesId: number; conditionNo: string | null; partyId: number; partyName: string;
   languages: string[]; regions: string[]; unitAmount: number | null;
+  /** 受領額の出し方（OUT 条件の計算方式）。再許諾：revenue_rate＝MSRP × 料率 × 個数／unit_rate＝基準価格 × 個数。 */
+  pricingModel?: string | null;
+  /** 再許諾先との料率（%）。再許諾の MSRP × 料率 × 個数の既定。 */
+  ratePct?: number | null;
+  /** 他社販売（OEM）の単価の基準。list＝MSRP／supply＝卸価格。 */
+  priceBasis?: string | null;
 }
 export interface MapRowAuthor { eventId: number; conditionId: number; partyName: string; amount: number; documentId: number | null; documentNo: string | null }
 export interface MapRow {
@@ -54,6 +61,8 @@ export interface MapRow {
   quantity: number | null; unitAmount: number | null; grossAmount: number | null;
   /** 非加算個数（見本など、作者に払わない数）。 */
   sampleQuantity: number | null;
+  /** 再許諾の MSRP × 料率 × 個数で入れた行の、再許諾先との料率（%。252）。単価は MSRP。 */
+  outRatePct?: number | null;
   /** 作者へ払う期日（入れたもの。235）。 */
   payDueOn: string | null;
   /** 名目（240）。royalty＝ロイヤリティ／advance＝アドバンス。空はこれまでの実績。 */
@@ -76,8 +85,10 @@ export interface RoyaltyMap {
   work: { id: number; workCode: string | null; title: string };
   blocks: MapBlock[];
   duplicates: Array<{ id: number; workCode: string | null; title: string; conditionCount: number }>;
-  /** マップに載せられない条件（利用区分の空の許諾先など）。 */
+  /** マップに載せられない条件（利用区分の空の許諾先・作者の条件など）。 */
   problems: string[];
+  /** 直しに開く条件（利用区分の空の条件）。画面のボタンになる。 */
+  fixes?: Array<{ id: number; conditionNo: string | null; label: string }>;
 }
 
 export interface MapEntryInput {
@@ -92,6 +103,11 @@ export interface MapEntryInput {
   quantity?: number | null; unitAmount?: number | null; grossAmount?: number | null;
   /** 非加算個数（見本など）。 */
   sampleQuantity?: number | null;
+  /**
+   * 再許諾の受領額を MSRP × 料率 × 個数で出すときの、再許諾先との料率（%）。unitAmount は MSRP。
+   * 受領額はここで出す（四捨五入）。作者への許諾料は 受領額 × 作者の料率。
+   */
+  outRatePct?: number | null;
   /** 作者へ払う期日（事業部の依頼の「振込期日」）。計算書の支払予定日になる。 */
   payDueOn?: string | null;
   /** 名目。アドバンスは締め（期間）に結ばない（時限式の条件でも初回のアドバンスがある）。 */
@@ -115,6 +131,27 @@ const langs = (xs: unknown): string[] =>
   (Array.isArray(xs) ? xs.map(String) : []).filter((x) => x && x !== "全言語");
 const sameSet = (a: string[], b: string[]) => a.length === b.length && [...a].sort().join("|") === [...b].sort().join("|");
 const num = (v: unknown): number | null => v === null || v === undefined ? null : Number(v);
+
+/**
+ * 再許諾の MSRP × 料率 × 個数の入力を読む（受領額を出す）。その形でなければ null。足りない値は止める。純粋関数。
+ * 受領額 ＝ MSRP ×（個数 − 非加算）× 料率 を四捨五入（usage-type.ts の msrpRateReceipt）。
+ */
+export function msrpEntryOf(input: Pick<MapEntryInput, "usageType" | "outRatePct" | "quantity" | "unitAmount" | "sampleQuantity" | "feeKind">):
+  { gross: number; quantity: number; sampleQuantity: number | null; msrp: number; outRatePpm: number } | null {
+  if (input.usageType !== "sublicense" || input.outRatePct === null || input.outRatePct === undefined) return null;
+  if (input.feeKind === "advance") throw new DomainError("VALIDATION", "アドバンスは受領額で入れてください（MSRP × 料率 × 個数は使いません）");
+  const outRatePpm = Math.round(Number(input.outRatePct) * 10000);
+  if (!(outRatePpm > 0 && outRatePpm <= 1_000_000)) throw new DomainError("VALIDATION", "再許諾先との料率（%）を 0 より大きく 100 以下で入れてください");
+  const msrp = Math.round(Number(input.unitAmount ?? 0));
+  if (!(msrp > 0)) throw new DomainError("VALIDATION", "MSRP（1 個あたり）を入れてください");
+  const quantity = Number(input.quantity ?? 0);
+  if (!(quantity > 0)) throw new DomainError("VALIDATION", "個数を入れてください");
+  const sampleQuantity = input.sampleQuantity === null || input.sampleQuantity === undefined ? null : Number(input.sampleQuantity);
+  if (!(quantity - (sampleQuantity ?? 0) > 0)) throw new DomainError("VALIDATION", "非加算個数を引くと0個になります");
+  const gross = msrpRateReceipt({ msrp, quantity, sampleQuantity, outRatePpm });
+  if (!(gross > 0)) throw new DomainError("VALIDATION", "MSRP × 料率 × 個数が 0 になります。数字を確かめてください");
+  return { gross, quantity, sampleQuantity, msrp, outRatePpm };
+}
 
 /** 実績の行の見分け（作者が違っても同じ報告なら 1 行）。純粋関数。 */
 export function rowKey(e: { occurredOn: string; period: string | null; languages: string[]; regions?: string[]; edition?: string | null;
@@ -157,7 +194,7 @@ export function mapBlocks(ins: Array<MapIn & { usageType: MapUsage }>, outs: Arr
 
 /** 実績にその列があるか（234・235 を当てる前の DB でも、その値を入れない記録は通す）。あると分かったら覚える。 */
 const eventColumns = new Set<string>();
-async function hasEventColumn(q: Queryable, column: "edition_label" | "pay_due_on" | "fee_kind"): Promise<boolean> {
+async function hasEventColumn(q: Queryable, column: "edition_label" | "pay_due_on" | "fee_kind" | "out_rate_ppm"): Promise<boolean> {
   if (eventColumns.has(column)) return true;
   const r = await q.query(`SELECT 1 FROM information_schema.columns
                             WHERE table_schema = current_schema() AND table_name = 'condition_events' AND column_name = $1`, [column]);
@@ -178,6 +215,7 @@ export class RoyaltyMapService {
         ORDER BY p.name, c.id`, [workId])).rows as Array<Record<string, any>>;
     const outRows = (await q.query(
       `SELECT c.id, COALESCE(c.series_id, c.id) AS series, c.condition_no, c.counterparty_id, p.name AS party_name, c.usage_type, c.unit_amount,
+              c.pricing_model, c.rate_ppm, to_jsonb(c) ->> 'price_basis' AS price_basis,
               (SELECT array_agg(sc.label ORDER BY sc.sort_order, sc.label) FROM condition_scopes sc
                 WHERE sc.condition_id = c.id AND sc.scope_type = 'language') AS languages,
               (SELECT array_agg(sc.label ORDER BY sc.sort_order, sc.label) FROM condition_scopes sc
@@ -196,12 +234,29 @@ export class RoyaltyMapService {
       id: Number(o.id), seriesId: Number(o.series), conditionNo: str(o.condition_no), partyId: Number(o.counterparty_id),
       partyName: String(o.party_name ?? ""), languages: langs(o.languages),
       regions: (Array.isArray(o.regions) ? o.regions.map(String) : []).filter((x: string) => x !== "全世界" && !isBroadRegionLabel(x)),
-      unitAmount: int(o.unit_amount), usageType: (o.usage_type ?? null) as MapUsage | null
+      unitAmount: int(o.unit_amount), usageType: (o.usage_type ?? null) as MapUsage | null,
+      pricingModel: str(o.pricing_model), ratePct: o.rate_ppm === null || o.rate_ppm === undefined ? null : ppmToPct(Number(o.rate_ppm)),
+      priceBasis: str(o.price_basis)
     }));
-    const problems = outsAll.filter((o) => !o.usageType).map((o) =>
-      `許諾先 ${o.partyName}（${o.conditionNo ?? `#${o.id}`}）は利用区分が空なので、マップに載せていません（再許諾・自社製造・他社販売のどちらかを条件明細で入れる）`);
+    // 利用区分の空の作者の条件（取込のまま等）。どのかたまりにも載らないので、直す先として出す。
+    const blankIns = (await q.query(
+      `SELECT c.id, c.condition_no, p.name AS party_name, c.rate_ppm
+         FROM conditions c JOIN parties p ON p.id = c.counterparty_id
+        WHERE c.direction = 'in' AND c.kind = 'license' AND c.status = 'active' AND c.work_id = $1 AND c.usage_type IS NULL
+        ORDER BY p.name, c.id`, [workId])).rows as Array<Record<string, any>>;
+    const blankOuts = outsAll.filter((o) => !o.usageType);
+    const problems = [
+      ...blankIns.map((c) =>
+        `作者の条件 ${c.party_name}${c.rate_ppm === null ? "" : ` ${ppmToPct(Number(c.rate_ppm))}%`}（${str(c.condition_no) ?? `#${c.id}`}）は利用区分が空なので、マップに載せていません（条件明細で OEM（自社製造・他社販売）・再許諾・自社製造・自社販売のどれかを入れる）`),
+      ...blankOuts.map((o) =>
+        `許諾先 ${o.partyName}（${o.conditionNo ?? `#${o.id}`}）は利用区分が空なので、マップに載せていません（条件明細で OEM（自社製造・他社販売）か再許諾を入れる）`)
+    ];
+    const fixes = [
+      ...blankIns.map((c) => ({ id: Number(c.id), conditionNo: str(c.condition_no), label: `${c.party_name}（作者）` })),
+      ...blankOuts.map((o) => ({ id: o.id, conditionNo: o.conditionNo, label: `${o.partyName}（許諾先）` }))
+    ];
     const outs = outsAll.filter((o): o is typeof o & { usageType: MapUsage } => isMapUsage(o.usageType));
-    return { ins, outs, problems };
+    return { ins, outs, problems, fixes };
   }
 
   async forWork(workId: number, today = new Date().toISOString().slice(0, 10)): Promise<RoyaltyMap> {
@@ -209,7 +264,7 @@ export class RoyaltyMapService {
     try {
       const w = (await q.query("SELECT id, work_code, title FROM works WHERE id = $1", [workId])).rows[0] as any;
       if (!w) throw new DomainError("NOT_FOUND", `作品 ${workId} が見つかりません`);
-      const { ins, outs, problems } = await this.loadConditions(q, workId);
+      const { ins, outs, problems, fixes } = await this.loadConditions(q, workId);
       const blocks = mapBlocks(ins, outs);
       const series = [...new Set(ins.map((c) => c.seriesId))];
 
@@ -218,7 +273,7 @@ export class RoyaltyMapService {
         `SELECT e.id, e.condition_id, COALESCE(c.series_id, c.id) AS series, e.usage_type, e.out_condition_id,
                 COALESCE(oc.series_id, oc.id) AS out_series, e.occurred_on, e.period, e.scope_languages, e.scope_regions,
                 to_jsonb(e) ->> 'edition_label' AS edition_label, to_jsonb(e) ->> 'pay_due_on' AS pay_due_on,
-                to_jsonb(e) ->> 'fee_kind' AS fee_kind,
+                to_jsonb(e) ->> 'fee_kind' AS fee_kind, to_jsonb(e) ->> 'out_rate_ppm' AS out_rate_ppm,
                 e.quantity, e.unit_amount, e.sample_quantity,
                 e.gross_amount, e.amount, e.note, e.work_id, e.schedule_id,
                 CASE WHEN d.status = 'void' THEN NULL ELSE e.document_id END AS document_id,
@@ -249,7 +304,8 @@ export class RoyaltyMapService {
           const base = {
             occurredOn: dateStr(e.occurred_on)!, period: str(e.period), languages: langs(e.scope_languages),
             regions: regionsOf(e.scope_regions), edition: str(e.edition_label), feeKind: readFeeKind(e.fee_kind),
-            quantity: num(e.quantity), unitAmount: int(e.unit_amount), grossAmount: int(e.gross_amount), sampleQuantity: num(e.sample_quantity)
+            quantity: num(e.quantity), unitAmount: int(e.unit_amount), grossAmount: int(e.gross_amount), sampleQuantity: num(e.sample_quantity),
+            outRatePct: e.out_rate_ppm ? ppmToPct(Number(e.out_rate_ppm)) : null
           };
           const key = rowKey(base);
           const row = byKey.get(key) ?? { key, status: "entered" as const, ...base, payDueOn: dateStr(e.pay_due_on), note: str(e.note), authors: [], schedules: [] };
@@ -275,7 +331,7 @@ export class RoyaltyMapService {
               if (has) continue;
               rows.push({
                 key: `wait|${due}|${lang}`, status: "waiting", occurredOn: due, period: label, languages: lang ? [lang] : [],
-                regions: [], edition: null, feeKind: "royalty", quantity: null, unitAmount: null, grossAmount: null, sampleQuantity: null, payDueOn: null, note: null, authors: [],
+                regions: [], edition: null, feeKind: "royalty", quantity: null, unitAmount: null, grossAmount: null, sampleQuantity: null, outRatePct: null, payDueOn: null, note: null, authors: [],
                 schedules: sch.filter((s) => dateStr(s.due_on) === due).map((s) => ({ conditionId: Number(s.condition_id), scheduleId: Number(s.id) }))
               });
             }
@@ -297,7 +353,8 @@ export class RoyaltyMapService {
         work: { id: Number(w.id), workCode: str(w.work_code), title: String(w.title ?? "") },
         blocks,
         duplicates: dupRows.map((d) => ({ id: Number(d.id), workCode: str(d.work_code), title: String(d.title ?? ""), conditionCount: Number(d.n ?? 0) })),
-        problems
+        problems,
+        fixes
       };
     } catch (error) { throw translate(error); }
   }
@@ -332,6 +389,11 @@ export class RoyaltyMapService {
         if (payDueOn && !(await hasEventColumn(client, "pay_due_on"))) {
           throw new DomainError("CONFLICT", "支払期日を入れるには、先に infra/v3/235_event_pay_due_on.sql を流してください");
         }
+        // 再許諾の MSRP × 料率 × 個数。受領額をここで出し、実績には受領額で立てて、MSRP・個数・料率を控える。
+        const msrp = msrpEntryOf(input);
+        if (msrp && !(await hasEventColumn(client, "out_rate_ppm"))) {
+          throw new DomainError("CONFLICT", "MSRP × 料率 × 個数で入れるには、先に infra/v3/252_event_out_rate.sql を流してください");
+        }
         const ids: number[] = [];
         for (const c of block.ins) {
           const dup = (await client.query(
@@ -352,12 +414,19 @@ export class RoyaltyMapService {
             [c.id, input.scheduleDue])).rows[0] as { id: number } | undefined : undefined;
           const made = await this.events.addWithin(client, c.id, {
             eventType: EVENT_TYPE[input.usageType] as any, occurredOn: input.occurredOn, period,
-            quantity: input.quantity ?? null, unitAmount: input.unitAmount ?? null, grossAmount: input.grossAmount ?? null,
-            sampleQuantity: input.sampleQuantity ?? null,
-            taxIncluded: input.taxIncluded ?? null, amount: 0, note: str(input.note),
+            ...(msrp
+              ? { quantity: null, unitAmount: null, grossAmount: msrp.gross, sampleQuantity: null, taxIncluded: null }
+              : { quantity: input.quantity ?? null, unitAmount: input.unitAmount ?? null, grossAmount: input.grossAmount ?? null,
+                  sampleQuantity: input.sampleQuantity ?? null, taxIncluded: input.taxIncluded ?? null }),
+            amount: 0, note: str(input.note),
             usageType: input.usageType as any, outConditionId: out?.id ?? null, languages, regions, workId: input.workId,
             scheduleId: sch ? Number(sch.id) : null
           }, actor);
+          if (msrp) {
+            await client.query(
+              "UPDATE condition_events SET quantity = $2, sample_quantity = $3, unit_amount = $4, out_rate_ppm = $5 WHERE id = $1",
+              [made.id, msrp.quantity, msrp.sampleQuantity, msrp.msrp, msrp.outRatePpm]);
+          }
           if (edition) await client.query("UPDATE condition_events SET edition_label = $2 WHERE id = $1", [made.id, edition]);
           if (payDueOn) await client.query("UPDATE condition_events SET pay_due_on = $2::date WHERE id = $1", [made.id, payDueOn]);
           if (feeKind) await client.query("UPDATE condition_events SET fee_kind = $2 WHERE id = $1", [made.id, feeKind]);

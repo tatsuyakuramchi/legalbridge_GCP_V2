@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mapBlocks, rowKey, type MapIn, type MapOut, type MapUsage } from "./map-service.js";
+import { mapBlocks, msrpEntryOf, rowKey, type MapIn, type MapOut, type MapUsage } from "./map-service.js";
 import { statementProductName, versionedProductName } from "./product-name.js";
 
 const inC = (id: number, partyId: number, usageType: MapUsage, over: Partial<MapIn> = {}): MapIn & { usageType: MapUsage } => ({
@@ -83,4 +83,14 @@ test("名目：但し書きの頭（ロイヤリティ（期間分）／アド�
 test("行の見分け：同じ日・同じ期間名でも、アドバンスとロイヤリティは別の行", () => {
   const a = { occurredOn: "2026-09-30", period: "2026年7〜9月", languages: ["英語"], regions: [], edition: null, quantity: null, unitAmount: null, grossAmount: 100 };
   assert.notEqual(rowKey({ ...a, feeKind: "royalty" }), rowKey({ ...a, feeKind: "advance" }));
+});
+
+test("再許諾の MSRP × 料率 × 個数：受領額を出す（四捨五入・非加算を引く）。その形でなければ null", () => {
+  assert.deepEqual(msrpEntryOf({ usageType: "sublicense", outRatePct: 15, quantity: 1000, unitAmount: 4980, sampleQuantity: 10 }),
+                   { gross: 739_530, quantity: 1000, sampleQuantity: 10, msrp: 4980, outRatePpm: 150_000 });
+  assert.equal(msrpEntryOf({ usageType: "sublicense", outRatePct: null, quantity: 1000, unitAmount: 4980 }), null);
+  assert.equal(msrpEntryOf({ usageType: "oem", outRatePct: 15, quantity: 1000, unitAmount: 4980 }), null);
+  assert.throws(() => msrpEntryOf({ usageType: "sublicense", outRatePct: 15, quantity: 0, unitAmount: 4980 }), /個数/);
+  assert.throws(() => msrpEntryOf({ usageType: "sublicense", outRatePct: 15, quantity: 10, unitAmount: null }), /MSRP/);
+  assert.throws(() => msrpEntryOf({ usageType: "sublicense", outRatePct: 15, quantity: 10, unitAmount: 100, feeKind: "advance" }), /アドバンス/);
 });
