@@ -102,7 +102,9 @@ export async function ensureAgreementForTerms(
   if (!rows.length) return null;
   const parties = [...new Set(rows.map((r) => int(r.counterparty_id)).filter(Boolean))];
   // 相手が2社にまたがる条件書は無い。あれば合意を勝手に立てない。
-  if (parties.length !== 1) return null;
+  // ただし受取人宛て（共著の取り分）は、条件の相手先（代表）が混ざってよい：合意の相手は受取人 1 人で、
+  // 条件明細は代表との契約のまま触らない（作品名で足すで、その人単独の作品と共著の作品を 1 枚に載せる）。
+  if (!payeeId && parties.length !== 1) return null;
   const partyId = payeeId ?? parties[0]!;
   const direction = rows.every((r) => r.direction === "out") ? "out" : "in";
 
@@ -210,11 +212,14 @@ export async function ensureAgreementForTerms(
             : "UPDATE documents SET agreement_id = $2 WHERE id = $1 AND (agreement_id IS NULL OR agreement_id = $3)",
     payeeId ? [input.documentId, agreementId] : [input.documentId, agreementId, parentId]);
   // 条件明細はこの器（個別契約・単体契約）のものにする。契約なしのものと、親の基本契約を
-  // 直接指しているもの（個別契約待ち）だけ。別の契約に載っているものは動かさない。受取人宛ては触らない。
-  const linked = !payeeId
+  // 直接指しているもの（個別契約待ち）だけ。別の契約に載っているものは動かさない。
+  // 受取人宛ては、共著の条件（相手先は代表）は代表との契約の明細のまま触らない。同じ紙に載せた
+  // 受取人その人が相手先の条件（その人単独の作品）だけ、受取人宛てでない紙と同じようにこの器に寄せる。
+  const own = payeeId ? rows.filter((r) => int(r.counterparty_id) === payeeId).map((r) => Number(r.id)) : input.conditionIds;
+  const linked = own.length
     ? await client.query(
         "UPDATE conditions SET agreement_id = $2 WHERE id = ANY($1::bigint[]) AND (agreement_id IS NULL OR agreement_id = $3) RETURNING id",
-        [input.conditionIds, agreementId, parentId])
+        [own, agreementId, parentId])
     : { rowCount: 0 };
 
   await recordAudit(client, {
@@ -330,7 +335,13 @@ export async function ensureWorkAgreements(
        LEFT JOIN agreements a ON a.id = c.agreement_id
       WHERE c.id = ANY($1::bigint[])`, [ids])).rows as any[];
   const parties = [...new Set(rows.map((r) => Number(r.counterparty_id)))];
-  if (parties.length !== 1) throw new DomainError("VALIDATION", "相手先の違う条件明細を 1 枚の条件書に載せることはできません");
+  if (parties.length !== 1) {
+    // 作品ごとの個別契約は条件明細の相手先（代表）の基本契約の下に立てて条件を寄せるので、相手先が混ざると決められない。
+    // 共著の受取人宛てで代表の違う作品をまとめるときは、出版等利用許諾条件書（作品ごとに番号ではない形）で出す。
+    throw new DomainError("VALIDATION",
+      "相手先の違う条件明細を 1 枚の「作品ごとに番号」の条件書に載せることはできません。"
+      + "共著の取り分（代表の違う作品）をまとめて受取人宛てに出すときは、出版等利用許諾条件書で出してください");
+  }
   const partyId = parties[0]!;
 
   // 基本契約：文書に付いた基本契約 → 条件の基本契約（個別契約ならその親）→ 取引先の基本契約（1 本だけのとき）。

@@ -753,6 +753,14 @@ export function DocumentsWorkspace(
       .filter((v): v is number => typeof v === "number"))];
     return ids.length === 1 ? ids[0]! : null;
   })();
+  /**
+   * 出版の条件書の相手（作品名で足すときの基準）。受取人を選んでいればその人（共著の取り分で出す紙）、
+   * 無ければ載せている条件明細の相手先。受取人宛ての紙は条件の相手先（代表）が混ざるので、相手先からは決まらない。
+   */
+  const pubDocParty = payeePartyId ?? licensorId;
+  const pubDocPartyName = pubDocParty === null ? null
+    : conditions.find((c) => c.counterparty?.id === pubDocParty)?.counterparty?.name
+      ?? termsShares.flatMap((c) => c.shares).find((s) => s.partyId === pubDocParty)?.partyName ?? null;
   // 出版の条件書で一覧を手で直している（訂正版で引き継いだ）とき、足した条件明細の作品の行を一覧の後ろに足す。
   // 足さないと、条件明細を選んでも紙の一覧に出ない（「自動に戻す」で手で直した行ごと作り直すしかなかった）。
   useEffect(() => {
@@ -1550,7 +1558,8 @@ export function DocumentsWorkspace(
                 {/* 出版の条件書：作品で見る・作品名で足す。条件明細の一覧だけでは数十タイトルの中身が分からない。 */}
                 {isPubTerms && (
                   <PubWorksPanel numbering={spec?.pubTitles ?? null} picked={picked} known={conditions}
-                    partyId={licensorId} partyName={licensorId ? conditions.find((c) => c.counterparty?.id === licensorId)?.counterparty?.name ?? null : null}
+                    partyId={pubDocParty} partyName={pubDocPartyName}
+                    onPayee={(id) => setPayeePartyId((cur) => cur ?? id)}
                     onAdd={(add) => {
                       setConditions((prev) => [...prev, ...add.filter((c) => !prev.some((p) => p.id === c.id))]);
                       setPicked((prev) => [...new Set([...prev, ...add.map((c) => c.id)])]);

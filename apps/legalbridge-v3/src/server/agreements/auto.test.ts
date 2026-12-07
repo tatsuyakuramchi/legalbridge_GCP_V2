@@ -133,6 +133,34 @@ test("受取人宛て：選んだ基本契約が受取人のものでなけれ�
   assert.equal(r?.conditionsLinked, 0, "条件は代表の契約のまま");
 });
 
+test("受取人宛て：その人単独の作品と共著の作品（代表は別の人）を 1 枚に載せても、受取人との合意を立てる。条件は触らない", async () => {
+  const db = new FakeDatabase((t) => {
+    if (t.includes("FROM conditions c")) return [
+      { id: 7, counterparty_id: 21, direction: "in", agreement_id: 40, agreement_kind: "master", work_title: "単独の本" },
+      { id: 8, counterparty_id: 5, direction: "in", agreement_id: 3, agreement_kind: "master", work_title: "共著の本" }
+    ];
+    if (t.includes("SELECT id, counterparty_id, kind FROM agreements")) return [{ id: 40, counterparty_id: 21, kind: "master" }];
+    if (t.includes("SELECT id, agreement_no, domain FROM agreements")) return [{ id: 40, agreement_no: "ARC-PUBM-2026-0021", domain: "license" }];
+    if (t.includes("count(*)::int AS n FROM agreements")) return [{ n: 0 }];
+    if (t.includes("INSERT INTO agreements")) return [{ id: 95 }];
+    return [];
+  });
+  const r = await ensureAgreementForTerms(db, {
+    ...base, conditionIds: [7, 8], templateKey: "pub_license_terms_v3", payeePartyId: 21, parentAgreementId: 40
+  }, "who");
+  assert.equal(r?.kind, "supplement");
+  assert.equal(r?.parentId, 40);
+  assert.equal(db.find("INSERT INTO agreements")!.params[2], 21, "合意の相手は受取人");
+  assert.deepEqual(db.find("UPDATE conditions SET agreement_id")!.params, [[7], 95, 40],
+    "受取人その人が相手先の条件（単独の作品）だけ寄せる。共著の条件（8）は代表の契約のまま");
+
+  // 受取人の無い紙で相手先が混ざれば、これまでどおり合意を立てない。
+  const mixed = new FakeDatabase((t) => t.includes("FROM conditions c")
+    ? [{ id: 7, counterparty_id: 21, direction: "in", agreement_id: null }, { id: 8, counterparty_id: 5, direction: "in", agreement_id: null }] : []);
+  assert.equal(await ensureAgreementForTerms(mixed, { ...base, conditionIds: [7, 8], templateKey: "pub_license_terms_v3" }, "who"), null);
+  assert.equal(mixed.find("INSERT INTO agreements"), undefined);
+});
+
 test("文書に基本契約が付いていれば、それを親に個別契約を立て、文書を個別契約に差し替える（基本契約に直付けしない）", async () => {
   const db = new FakeDatabase((t) => {
     if (t.includes("COALESCE(kind, 'master') AS kind, parent_id FROM agreements")) return [{ id: 3, agreement_no: "ARC-PUBM-2026-0001", kind: "master", parent_id: null }];
