@@ -66,6 +66,7 @@ import { rawRows } from "./documents/settled-batch.js";
 import { MatterTeardownService } from "./documents/teardown-service.js";
 import { AGREEMENT_DOMAINS, AgreementService, termInputForCondition } from "./agreements/service.js";
 import { PartyAgreementMapService } from "./agreements/party-map.js";
+import { listPartyTerms, termsDraftFor } from "./agreements/party-terms.js";
 import { MasterMergeService } from "./agreements/master-merge.js";
 import { AGREEMENT_CSV_HEADERS, agreementCsvValues } from "./agreements/csv.js";
 import { STATEMENT_MODELS } from "./royalty/statement-model.js";
@@ -874,6 +875,42 @@ export function createRoutes(database: Transactable) {
     if (!map) return res.status(404).json({ error: "取引先が見つかりません" });
     res.json(map);
   }));
+
+  /**
+   * 作者（取引先）の出版の条件：その人が相手先の条件と、共著の取り分に入っている条件（A-068）。
+   * その人宛ての条件書が出ているかの印つき（取引先⇔基本契約 › 条件から条件書を作る）。
+   */
+  router.get("/agreement-map/parties/:id/terms-conditions", asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const list = await listPartyTerms(database, id);
+    if (!list) return res.status(404).json({ error: "取引先が見つかりません" });
+    res.json(list);
+  }));
+
+  /**
+   * 選んだ条件で、その人宛ての条件書の下書きを作る。共著の条件が入っていれば受取人宛て（_payeePartyId）。
+   * 基本契約はその人のもの（termsDraftFor）。中身は文書の画面で直して決定する。
+   */
+  router.post("/agreement-map/parties/:id/terms-draft",
+    requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const id = z.coerce.number().int().positive().parse(req.params.id);
+      const body = z.object({
+        templateKey: z.string().trim().regex(/^pub_license_terms/, "出版の条件書のひな形を選んでください"),
+        conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(500)
+      }).parse(req.body ?? {});
+      const list = await listPartyTerms(database, id);
+      if (!list) return res.status(404).json({ error: "取引先が見つかりません" });
+      const plan = termsDraftFor(list, body.conditionIds);
+      if (plan.conditionIds.length !== new Set(body.conditionIds).size) {
+        throw new DomainError("VALIDATION", "この人の出版の条件ではない条件明細が入っています。一覧を読み直してください");
+      }
+      const made = await issues.createDraft({
+        templateKey: body.templateKey, conditionIds: plan.conditionIds, agreementId: plan.agreementId,
+        manualInputs: plan.manualInputs
+      }, actor(res));
+      res.status(201).json({ id: made.id, payee: plan.payee, works: plan.works, agreementId: plan.agreementId });
+    }));
 
   /**
    * 一括修正用の CSV。全件（partyId を渡せばその取引先の分）。

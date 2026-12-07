@@ -13,7 +13,8 @@ import type { TitleNumbering } from "../server/documents/pub-terms.js";
  *     足した作品は次の番号から（サーバの numberTitles。プレビューの pubTitles）。訂正元にあって外した作品は欠番として出す
  *   - 作品名で足す：作品を探して、その作品の出版の条件明細（取得・利用許諾・出版／出版の再許諾・今の版）を載せる。
  *     当たった作品にチェックを付けてまとめて載せる。すでに載せている条件明細があれば、同じ相手先（許諾者）の条件だけ
- *     （条件書は許諾者 1 者につき 1 枚）
+ *     （条件書は許諾者 1 者につき 1 枚）。共著の作品（A-068）は、条件の相手先が代表でも、この文書の相手が
+ *     取り分に入っていれば載せる。そのときは受取人をその人にする（受取人宛ての条件書。甲＝その人）
  *
  * 作品が数十になっても使えるように：探す欄は上に貼りつき、結果は一覧を押し下げずに重ねて出す。
  * 一覧は高さを決めて中でスクロールし、一覧の中を作品名・No. で探す・追加／欠番で絞る。上に件数を出す。
@@ -24,23 +25,46 @@ const USAGE_SHORT: Record<string, string> = { pub_print: "紙", pub_digital: "�
 const pct = (ppm: number | null) => (ppm === null ? "" : `${Number((ppm / 10000).toFixed(4))}%`);
 const norm = (v: unknown) => String(v ?? "").normalize("NFKC").replace(/[\s　]/g, "").toLowerCase();
 
-/** 作品の条件明細のうち、この条件書に載せられるもの（純粋関数）。相手先が決まっていればその相手先だけ。 */
-export function pubConditionsToAdd(conds: ConditionSummary[], partyId: number | null): ConditionSummary[] {
+/** 条件ごとの取り分に入っている人（共著。A-068）。条件 id → 人の id。 */
+export type ShareHolders = Map<number, number[]>;
+
+/**
+ * 作品の条件明細のうち、この条件書に載せられるもの（純粋関数）。相手先が決まっていればその相手先の条件と、
+ * その相手が取り分に入っている条件（共著の作品。条件の相手先は代表）。
+ */
+export function pubConditionsToAdd(conds: ConditionSummary[], partyId: number | null, holders: ShareHolders = new Map()): ConditionSummary[] {
   return conds.filter((c) => c.direction === "in" && c.kind === "license" && PUB_USAGES.has(String(c.usageType ?? ""))
     && (c.status === "active" || c.status === "scheduled")
-    && (partyId === null || c.counterparty?.id === partyId));
+    && (partyId === null || c.counterparty?.id === partyId || (holders.get(c.id) ?? []).includes(partyId)));
 }
 
-/** 作品を載せた結果（純粋関数）。載せる条件・理由。 */
-export type AddOutcome = { kind: "added"; conds: ConditionSummary[] } | { kind: "already" } | { kind: "other_party"; names: string[] } | { kind: "none" };
-export function addOutcome(conds: ConditionSummary[], partyId: number | null, picked: Set<number>): AddOutcome {
+/** 相手先は別（代表）で、取り分にだけ入っている条件か（純粋関数）。載せるなら受取人宛ての条件書にする。 */
+export const isShareOnly = (c: ConditionSummary, partyId: number | null, holders: ShareHolders = new Map()) =>
+  partyId !== null && c.counterparty?.id !== partyId && (holders.get(c.id) ?? []).includes(partyId);
+
+/** 作品を載せた結果（純粋関数）。載せる条件・理由。共著は、取り分で載せた条件があるか（coauthor）。 */
+export type AddOutcome = { kind: "added"; conds: ConditionSummary[]; coauthor?: boolean } | { kind: "already" } | { kind: "other_party"; names: string[] } | { kind: "none" };
+export function addOutcome(conds: ConditionSummary[], partyId: number | null, picked: Set<number>, holders: ShareHolders = new Map()): AddOutcome {
   const all = pubConditionsToAdd(conds, null);
-  const mine = pubConditionsToAdd(conds, partyId);
+  const mine = pubConditionsToAdd(conds, partyId, holders);
   const add = mine.filter((c) => !picked.has(c.id));
-  if (add.length) return { kind: "added", conds: add };
+  if (add.length) {
+    return add.some((c) => isShareOnly(c, partyId, holders)) ? { kind: "added", conds: add, coauthor: true } : { kind: "added", conds: add };
+  }
   if (mine.length) return { kind: "already" };
   if (all.length) return { kind: "other_party", names: [...new Set(all.map((c) => c.counterparty?.name ?? "—"))] };
   return { kind: "none" };
+}
+
+/** 条件の取り分に入っている人を引く（共著。A-068）。取り分の無い条件は入れない。 */
+async function shareHoldersOf(conditionIds: number[]): Promise<ShareHolders> {
+  const ids = [...new Set(conditionIds)];
+  const out: ShareHolders = new Map();
+  for (let i = 0; i < ids.length; i += 200) {
+    const r = await api.get<{ conditions: Array<{ id: number; shares: Array<{ partyId: number }> }> }>(`/conditions/shares?ids=${ids.slice(i, i + 200).join(",")}`);
+    for (const c of r.conditions) if (c.shares.length) out.set(c.id, c.shares.map((x) => x.partyId));
+  }
+  return out;
 }
 
 /** 一覧の絞り込み（純粋関数）。作品名・版元・No. で探し、追加／欠番で絞る。 */
@@ -53,16 +77,21 @@ export function filterWorks(numbering: TitleNumbering | null, q: string, tab: "a
   return { titles: tab === "gap" ? [] : titles, dropped };
 }
 
-export function PubWorksPanel({ numbering, picked, known, partyId, partyName, onAdd, onRemove }: {
+export function PubWorksPanel({ numbering, picked, known, partyId, partyName, onAdd, onRemove, onPayee }: {
   /** プレビューの一覧の番号（無ければまだ読み込み中）。 */
   numbering: TitleNumbering | null;
   picked: number[];
   /** 条件明細の候補（名前・利用形態を出すのに使う）。 */
   known: ConditionSummary[];
-  /** いま載せている条件明細の相手先（許諾者）。作品名で足すときは、この相手先の条件だけ。 */
+  /**
+   * この条件書の相手（受取人を選んでいればその人、無ければ載せている条件明細の相手先）。作品名で足すときは、
+   * この相手の条件と、この相手が取り分に入っている共著の条件だけ。
+   */
   partyId: number | null; partyName: string | null;
   onAdd: (conds: ConditionSummary[]) => void;
   onRemove: (conditionIds: number[]) => void;
+  /** 共著の条件を取り分で載せたとき、受取人をその人にする（相手先＝代表の条件が混ざるので、受取人宛てでないと出せない）。 */
+  onPayee?: (partyId: number) => void;
 }) {
   const [q, setQ] = useState("");
   const query = useDebounced(q.trim(), 300);
@@ -77,6 +106,8 @@ export function PubWorksPanel({ numbering, picked, known, partyId, partyName, on
   const [listQ, setListQ] = useState("");
   const [tab, setTab] = useState<"all" | "new" | "gap">("all");
   const searchRef = useRef<HTMLDivElement | null>(null);
+  // 相手（受取人）が替わったら、載せられるかの印は付け直す（別の許諾者だった作品が、取り分で載せられることがある）。
+  useEffect(() => { setOutcomes(new Map()); }, [partyId]);
 
   useEffect(() => {
     if (query.length < 1) { setHits(null); return; }
@@ -108,24 +139,30 @@ export function PubWorksPanel({ numbering, picked, known, partyId, partyName, on
     try {
       const results = await Promise.all(ids.map((id) =>
         api.get<{ conditions: ConditionSummary[] }>(`/conditions?workId=${id}&direction=in&kind=license&limit=200`).then((r) => [id, r.conditions] as const)));
+      // 共著の取り分（A-068）。条件の相手先が代表でも、この文書の相手が取り分に入っていれば載せられる。
+      const holders = await shareHoldersOf(results.flatMap(([, cs]) => pubConditionsToAdd(cs, null).map((c) => c.id)));
       const next = new Map(outcomes);
       const toAdd: ConditionSummary[] = [];
       const seen = new Set(pickedSet);
       // 許諾者が決まっていなければ、最初に載せる作品の許諾者に合わせる（条件書は 1 者につき 1 枚）。
       let party = partyId;
+      let coauthor = false;
       for (const [id, conds] of results) {
         if (party === null) party = pubConditionsToAdd(conds, null)[0]?.counterparty?.id ?? null;
-        const o = addOutcome(conds, party, seen);
+        const o = addOutcome(conds, party, seen, holders);
         next.set(id, o);
-        if (o.kind === "added") for (const c of o.conds) { toAdd.push(c); seen.add(c.id); }
+        if (o.kind === "added") { for (const c of o.conds) { toAdd.push(c); seen.add(c.id); } if (o.coauthor) coauthor = true; }
       }
       setOutcomes(next);
+      // 取り分で載せた共著の条件があれば、受取人をこの相手にする（甲＝この人。全体の料率とこの人の取り分を併記）。
+      if (coauthor && party !== null) onPayee?.(party);
       setFetched((prev) => [...prev.filter((p) => !results.some(([, cs]) => cs.some((c) => c.id === p.id))), ...results.flatMap(([, cs]) => cs)]);
       setChecked(new Set());
       const added = results.filter(([id]) => next.get(id)?.kind === "added").length;
       const skipped = results.length - added;
       if (toAdd.length) onAdd(toAdd);
       setNote([added ? `${added} 作品（条件明細 ${toAdd.length} 本）を載せました。番号は一覧に出ます` : "",
+               coauthor ? "共著の作品は取り分で載せました。受取人をこの人にしています（条件書は受取人宛て）" : "",
                skipped ? `${skipped} 作品は載せていません（結果の印を見てください）` : ""].filter(Boolean).join("。"));
     } catch (e) { setNote(e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); }
@@ -146,7 +183,7 @@ export function PubWorksPanel({ numbering, picked, known, partyId, partyName, on
   };
   const shown = filterWorks(numbering, listQ, tab);
   const statusLabel = (s: AddOutcome | null) => !s ? null
-    : s.kind === "added" ? <span className="tag ok">載せた</span>
+    : s.kind === "added" ? <span className="tag ok">{s.coauthor ? "載せた（共著の取り分）" : "載せた"}</span>
     : s.kind === "already" ? <span className="tag">載せ済み</span>
     : s.kind === "other_party" ? <span className="tag warn" title={`許諾者：${s.names.join("・")}`}>別の許諾者</span>
     : <span className="tag warn">出版の条件なし</span>;
