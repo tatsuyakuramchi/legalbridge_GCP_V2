@@ -686,7 +686,7 @@ infra/gcp/dump-for-local.sh              # postgres のパスワードを聞か�
 ```
 
 - 本番には **読むだけ** でつなぐ（`default_transaction_read_only=on`）。本番は変わらない
-- `pg_dump` は Cloud Shell の docker で PostgreSQL 17 のものを使う（手元の予備系と同じ版。本番は 15）
+- `pg_dump` は Cloud Shell に入っているもの（本番と同じ版以上なら）。古ければ docker の PostgreSQL 17（Google のミラー `mirror.gcr.io`）を使う
 - 取り出す前に表ごとの行数を正確に数えて控える（`rowcounts_v3.tsv`・`rowcounts_all.tsv`）
 - 最後に `legalbridge-export-YYYYmmdd_HHMM.tar` のダウンロードが開く。開かなければ Cloud Shell の「︙ › ダウンロード」でそのパスを指定
 - Proxy のトークンは約 1 時間で切れる。DB が大きく途中で 401 で落ちたら、もう一度流す

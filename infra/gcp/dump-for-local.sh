@@ -16,6 +16,7 @@
 #   infra/gcp/dump-for-local.sh
 #   PGUSER=legalbridge_v3_backup infra/gcp/dump-for-local.sh   # 読み取り専用ロールで取るとき（v3 だけ。丸ごとは取れない）
 #   SKIP_FULL=1 infra/gcp/dump-for-local.sh                     # v3 だけ取る
+#   USE_DOCKER=1 infra/gcp/dump-for-local.sh                    # Cloud Shell の pg_dump ではなく docker の 17 で取る
 #
 # パスワードは画面で聞く（引数や履歴に残さない）。PGPASSWORD が設定済みならそれを使う。
 # 終わると Cloud Shell のダウンロードを開く。PC では infra/local/dumps/ に置いて取り込む
@@ -33,7 +34,7 @@ export PGDATABASE="${PGDATABASE:-legalbridge}"
 export PGUSER="${PGUSER:-postgres}"
 # 本番には読むだけでつなぐ。万一ここから書く文が流れても本番は変わらない。
 export PGOPTIONS="-c default_transaction_read_only=on"
-PG_IMAGE="${PG_IMAGE:-postgres:17-alpine}"
+PG_IMAGE="${PG_IMAGE:-mirror.gcr.io/library/postgres:17-alpine}"
 SKIP_FULL="${SKIP_FULL:-}"
 
 STAMP="$(TZ=Asia/Tokyo date '+%Y%m%d_%H%M')"
@@ -65,11 +66,28 @@ SERVER_VERSION="$(psql -Atq -c "SHOW server_version")"
 SERVER_MAJOR="${SERVER_VERSION%%.*}"
 log "接続しました: ${PGUSER}@${PGDATABASE}（PostgreSQL ${SERVER_VERSION}）"
 
-# 3. pg_dump の選び方。手元の予備系は PostgreSQL 17 なので、17 の pg_dump で取るのが一番素直。
-#    Cloud Shell の docker で 17 のイメージを使う。docker が無ければ、本番以上の版の pg_dump を使う。
-if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+# 3. pg_dump の選び方。
+#    Cloud Shell に入っている pg_dump が本番と同じ版以上ならそれを使う（docker のイメージを落とさずに済む）。
+#    古ければ docker のイメージを使う。Docker Hub は Cloud Shell から詰まることがあるので、既定は Google のミラー。
+#    USE_DOCKER=1 で docker を使わせる、USE_DOCKER=0 で使わせない。
+USE_DOCKER="${USE_DOCKER:-auto}"
+LOCAL_MAJOR=""
+if command -v pg_dump >/dev/null 2>&1; then
+  LOCAL_MAJOR="$(pg_dump --version | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+fi
+if [ "$USE_DOCKER" = auto ]; then
+  if [ -n "$LOCAL_MAJOR" ] && [ "$LOCAL_MAJOR" -ge "$SERVER_MAJOR" ]; then USE_DOCKER=0; else USE_DOCKER=1; fi
+fi
+
+if [ "$USE_DOCKER" = 1 ]; then
+  command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 \
+    || die "docker が使えません。pg_dump ${SERVER_MAJOR} 以上を入れるか、docker を使えるようにしてください"
+  if ! docker image inspect "$PG_IMAGE" >/dev/null 2>&1; then
+    log "${PG_IMAGE} を落とします（最大 5 分）"
+    timeout 300 docker pull "$PG_IMAGE" \
+      || die "${PG_IMAGE} を落とせませんでした。PG_IMAGE=<別のイメージ> で指定し直してください"
+  fi
   log "pg_dump は docker の ${PG_IMAGE} を使います"
-  docker pull -q "$PG_IMAGE" >/dev/null
   pgtool() {
     local tool="$1"; shift
     docker run --rm --network host \
@@ -79,11 +97,10 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   }
   IN_OUT=/out
 else
-  command -v pg_dump >/dev/null 2>&1 || die "pg_dump も docker もありません"
-  LOCAL_MAJOR="$(pg_dump --version | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+  [ -n "$LOCAL_MAJOR" ] || die "pg_dump がありません（USE_DOCKER=1 で docker を使えます）"
   [ "$LOCAL_MAJOR" -ge "$SERVER_MAJOR" ] \
-    || die "pg_dump ${LOCAL_MAJOR} は本番 ${SERVER_MAJOR} より古いので取れません（docker を使えるようにしてください）"
-  log "pg_dump は Cloud Shell の ${LOCAL_MAJOR} を使います"
+    || die "pg_dump ${LOCAL_MAJOR} は本番 ${SERVER_MAJOR} より古いので取れません（USE_DOCKER=1 で docker を使えます）"
+  log "pg_dump は Cloud Shell の $(pg_dump --version) を使います"
   pgtool() { local tool="$1"; shift; "$tool" "$@"; }
   IN_OUT="$OUT"
 fi
