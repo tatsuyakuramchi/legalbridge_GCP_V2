@@ -236,7 +236,8 @@ export class DocumentContextRepository {
       const bases = events.length
         ? events.map((e) => ({
             minor: e.amountMinor,
-            taxCategory: conditions.find((c) => c.id === e.conditionId)?.taxCategory ?? "taxable"
+            taxCategory: (conditions.find((c) => c.id === e.conditionId)
+              ?? conditions.find((c) => c.seriesId === e.seriesId))?.taxCategory ?? "taxable"
           }))
         : conditions.map((c) => ({ minor: c.flatAmountMinor ?? 0, taxCategory: c.taxCategory }));
       const exTax = bases.reduce((sum, b) => sum + b.minor, 0);
@@ -561,7 +562,7 @@ export class DocumentContextRepository {
     // 行の並び（247 の periodic_line_settings）は、表がまだ無い環境では使わない（文書が作れなくならないように）。
     const sorted = await hasPeriodicSettings(client);
     const r = await client.query(
-      `SELECT e.id, e.condition_id, e.schedule_id, e.event_type, e.occurred_on, e.period, e.quantity,
+      `SELECT e.id, e.condition_id, COALESCE(c.series_id, c.id) AS series_id, e.schedule_id, e.event_type, e.occurred_on, e.period, e.quantity,
               e.gross_amount, e.deductions, e.amount, e.note,
               e.unit_amount AS event_unit_amount, e.rate_ppm AS event_rate_ppm,
               e.deliverable, e.inspected_on, e.inspector_dept, e.inspector_name,
@@ -606,6 +607,9 @@ export class DocumentContextRepository {
       return {
         id: Number(row.id),
         conditionId: Number(row.condition_id),
+        // 条件の系列（改訂の版をまたいだ同じ条件）。改訂すると、実績の付いた回は旧版に残る。文書の条件は新しい版なので、
+        // 実績の条件を id で探すと見つからない。系列で当てる（template-context.ts の conditionOfEvent）。
+        seriesId: Number(row.series_id ?? row.condition_id),
         eventType: String(row.event_type),
         occurredOn: dateStr(row.occurred_on),
         period: str(row.period) ?? str(row.schedule_label),
@@ -707,6 +711,7 @@ export class DocumentContextRepository {
               to_jsonb(c) ->> 'period_unit' AS period_unit, to_jsonb(c) ->> 'period_unit_label' AS period_unit_label,
               to_jsonb(c) ->> 'unit_label' AS unit_label,
               c.term_start, c.term_end, c.delivery_due, c.tax_category, c.payment_terms, c.contract_form,
+              COALESCE(c.series_id, c.id) AS series_id,
               c.time_settlement, c.hours_included, c.overage_unit_amount, c.shortfall_unit_amount,
               c.cycle,
               c.agreement_id, c.exclusivity, c.sublicensable, c.sublicense_consent,
@@ -771,6 +776,7 @@ export class DocumentContextRepository {
       const currency = String(row.currency ?? "JPY");
       return {
         id: Number(row.id),
+        seriesId: Number(row.series_id ?? row.id),
         conditionNo: str(row.condition_no),
         name: String(row.name ?? ""),
         direction: String(row.direction),
