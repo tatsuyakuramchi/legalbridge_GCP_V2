@@ -10,6 +10,9 @@
 #   ops import-contacts <dir>
 #                         連絡先と口座だけを本番の値にする（098_export_contacts.sql の結果）
 #   ops restore <file>    手元の写し（/dumps/…）をローカル DB に入れ直す
+#   ops check-counts <tsv>
+#                         本番で数えた表ごとの行数（infra/gcp/dump-for-local.sh の rowcounts_v3.tsv）と
+#                         手元の行数を突き合わせる
 #   ops fresh             本番データなしで開発用 DB を作る（模擬データ）
 #   ops grants            ランタイムロールの権限を当て直す
 #   ops upgrade           手元の DB を今のスキーマに合わせる（列を足したあと）
@@ -189,6 +192,27 @@ restore_sql() {
   # エクスポートは表だけなので、ビューは手元の定義から作る。
   log "ビューを作り直す"
   psql_local -f "$V3/002_views.sql" >/dev/null
+}
+
+# 本番で数えた行数（スキーマ<TAB>表<TAB>行数）と、手元の行数を突き合わせる。
+# infra/gcp/dump-for-local.sh が作る rowcounts_v3.tsv を渡す。ずれた表があれば 1 で終わる。
+check_counts() {
+  local file="$1"
+  [ -f "$file" ] || die "行数の控えが見つかりません: $file"
+  local schema table want got bad=0 n=0
+  while IFS=$'\t' read -r schema table want; do
+    want="${want%$'\r'}"
+    [ -n "$table" ] || continue
+    n=$((n + 1))
+    got=$(psql -Atq -c "SELECT count(*) FROM \"${schema//\"/\"\"}\".\"${table//\"/\"\"}\"" 2>/dev/null || echo "表が無い")
+    if [ "$got" != "$want" ]; then
+      bad=$((bad + 1))
+      printf '  ずれ  %s.%s  本番 %s / 手元 %s\n' "$schema" "$table" "$want" "$got"
+    fi
+  done < "$file"
+  [ "$n" -gt 0 ] || die "行数の控えが空です: $file"
+  [ "$bad" -eq 0 ] || die "${n} 表のうち ${bad} 表で行数がずれています"
+  log "${n} 表すべて行数が一致しました"
 }
 
 # ---------------------------------------------------------------------
@@ -1866,6 +1890,7 @@ case "${1:-}" in
   import-rows) shift; import_rows "${1:-}" ;;
   import-contacts) shift; import_contacts "${1:-}" ;;
   restore) [ -n "${2:-}" ] || die "使い方: ops restore /dumps/v3_YYYYmmdd_HHMM.dump"; restore "$2" ;;
+  check-counts) [ -n "${2:-}" ] || die "使い方: ops check-counts /dumps/<時点>/rowcounts_v3.tsv"; check_counts "$2" ;;
   fresh) fresh ;;
   grants) apply_grants ;;
   upgrade) upgrade ;;
@@ -1890,5 +1915,5 @@ case "${1:-}" in
   backup-export) backup_export ;;
   backup-close) shift; backup_close "${1:-}" ;;
   status) status ;;
-  *) sed -n '2,35p' "$0"; exit 2 ;;
+  *) sed -n '2,51p' "$0"; exit 2 ;;
 esac
