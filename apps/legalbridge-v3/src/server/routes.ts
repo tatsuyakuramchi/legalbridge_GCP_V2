@@ -4097,6 +4097,8 @@ export function createRoutes(database: Transactable) {
       sampleQuantity: z.coerce.number().min(0).nullable().optional(),
       unitAmount: z.coerce.number().int().min(0).nullable().optional(),
       grossAmount: z.coerce.number().int().min(0).nullable().optional(),
+      // 再許諾の MSRP × 料率 × 個数（unitAmount＝MSRP）。再許諾先との料率（%）。
+      outRatePct: z.coerce.number().gt(0).max(100).nullable().optional(),
       payDueOn: z.string().date().nullable().optional(),
       feeKind: z.enum(["royalty", "advance"]).nullable().optional(),
       taxIncluded: z.boolean().nullable().optional(),

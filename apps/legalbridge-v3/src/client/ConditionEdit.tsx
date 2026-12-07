@@ -469,6 +469,15 @@ export function ConditionEdit(
    * 新しい版は相手先も範囲も元から写すので、先に元を直しておく。
    */
   async function save() {
+    // 許諾の条件は利用区分（取引モデル）を必ず選ぶ。空だと許諾料の計算書のどのかたまりにも載らない。
+    // 許諾先（OUT）は OEM（プロダクトアウト）か再許諾の 2 択。
+    if (kindNow === "license" && !v.usageType) {
+      setError(detail.direction === "out"
+        ? "取引モデルを選んでください（OEM（プロダクトアウト：自社製造・他社販売）か再許諾）。「許諾の内容」の利用形態で選びます"
+        : "利用形態を選んでください（ボードゲームは OEM（自社製造・他社販売）・再許諾・自社製造・自社販売のどれか）。「許諾の内容」の利用形態で選びます");
+      setOpenSecs((s) => new Set([...s, "⑥"]));
+      return;
+    }
     // 電子（出版）は算定の基礎を必ず選ぶ。料率が基礎に対して珍しければ確かめる（受領額の契約を配信価格で登録する取り違えを防ぐ）。
     // 一括だけ（料率を使わない）なら算定の基礎は要らない。
     if (kindNow === "license" && detail.direction === "in" && v.usageType === "pub_digital" && v.licenseFeeBasis !== "in_lieu"
@@ -988,19 +997,48 @@ export function ConditionEdit(
             ? <div className="form-section"><b>⑥ 利用許諾の条件 — この条件では持ちません</b><small>受注者帰属の成果物の利用許諾（許諾料の扱い・クレジット表記・再許諾・地域と言語）は、別の条件『利用許諾』で持ちます。作品 × 構成要素 × 利用形態で 1 本。上の手順ナビの「関連する条件」から開けます</small></div>
             : null}
           {kindNow === "license" && (
-            <label className="field">
-              <span>利用形態</span>
+            <label className={`field${v.usageType ? "" : " missing"}`}>
+              <span>{detail.direction === "out" ? "取引モデル（どちらか）" : "利用形態"}{!v.usageType && <b style={{ color: "var(--danger, #b42318)" }}>　未設定</b>}</span>
               <select value={v.usageType} onChange={(e) => set("usageType", e.target.value)}>
-                <option value="">—</option>
-                {/* OUT（許諾先）は当社が相手に出す形。「自社製造・自社販売」は IN 専用。 */}
-                {CONDITION_USAGE_TYPES.filter((u) => detail.direction === "in" || u.value !== "in_house")
-                  .map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
+                <option value="">— 選んでください —</option>
+                {detail.direction === "out" ? (<>
+                  {/* 許諾先（OUT）は OEM（プロダクトアウト）か再許諾の 2 択。ほかの値の古い条件は、その値も残して出す。 */}
+                  <option value="oem">OEM（プロダクトアウト：自社製造・他社販売）</option>
+                  <option value="sublicense">再許諾</option>
+                  {v.usageType && v.usageType !== "oem" && v.usageType !== "sublicense" && (
+                    <option value={v.usageType}>{CONDITION_USAGE_TYPES.find((u) => u.value === v.usageType)?.label ?? v.usageType}（今の値）</option>
+                  )}
+                </>) : (<>
+                  <optgroup label="ボードゲーム">
+                    {CONDITION_USAGE_TYPES.filter((u) => u.family === "game")
+                      .map((u) => <option key={u.value} value={u.value}>{u.value === "oem" ? "OEM（自社製造・他社販売）" : u.label}</option>)}
+                  </optgroup>
+                  <optgroup label="出版">
+                    {CONDITION_USAGE_TYPES.filter((u) => u.family === "publishing")
+                      .map((u) => <option key={u.value} value={u.value}>{u.label}</option>)}
+                  </optgroup>
+                </>)}
               </select>
               <small className="faint">
                 {detail.direction === "in"
-                  ? "条件書の行・計算書の製品名はこれで決まる。1本に1つ"
-                  : "再許諾の実績はこの形の許諾先にしか付かない。作品画面の一覧にもこれが出る"}
+                  ? "条件書の行・計算書の製品名はこれで決まる。1本に1つ。空だと許諾料の計算書に載らない"
+                  : v.usageType === "oem"
+                    ? "自社で作って相手が売る。MSRP か卸価格 × 製造個数が算定の基礎（下の「算定の基礎」で選ぶ）。作者へは × 作者の料率"
+                    : v.usageType === "sublicense"
+                      ? "相手が作って売る。受領額＝MSRP × 料率 × 個数（計算方式：料率）か 基準価格 × 個数（計算方式：単価）。作者へは × 作者の料率"
+                      : "OEM（プロダクトアウト）か再許諾のどちらか。再許諾の実績はこの形の許諾先にしか付かない"}
               </small>
+            </label>
+          )}
+          {kindNow === "license" && detail.direction === "out" && v.usageType === "oem" && (
+            <label className={`field${v.priceBasis === "list" || v.priceBasis === "supply" ? "" : " missing"}`} id="f-priceBasisOem">
+              <span>算定の基礎（OEM）</span>
+              <select value={v.priceBasis === "list" || v.priceBasis === "supply" ? v.priceBasis : ""} onChange={(e) => set("priceBasis", e.target.value)}>
+                <option value="">— 選んでください —</option>
+                <option value="list">MSRP × 製造個数</option>
+                <option value="supply">卸価格 × 製造個数</option>
+              </select>
+              <small className="faint">作者への許諾料は これ × 作者の料率。単価（1 個あたり）は計算方式「単価」の欄。計算書の単価の名前（MSRP／卸価格）もこれで決まる</small>
             </label>
           )}
           {/* 算定の基礎。再許諾・他社販売は、入金（受領額）と製造・部数（単価 × 数量）のどちらの契約もある。
