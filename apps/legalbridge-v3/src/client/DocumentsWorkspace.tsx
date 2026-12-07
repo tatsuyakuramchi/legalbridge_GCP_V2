@@ -1249,8 +1249,11 @@ export function DocumentsWorkspace(
       setTermsNo(String(d.manualInputs?._termsNo ?? ""));
       setRefNoMode(refNoModeOf(d.manualInputs?._refNoMode));
       setShowRevision(String(d.manualInputs?._showRevision ?? "1") !== "0");
+      // 受取人（共著の取り分）宛ての下書き。戻さないと、開き直したプレビュー・保存・決定が相手先（代表）宛てになっていた。
+      setPayeePartyId(Number(d.manualInputs?._payeePartyId) > 0 ? Number(d.manualInputs._payeePartyId) : null);
       for (const [k, v] of Object.entries(d.manualInputs ?? {})) {
-        if (k === "_eventIds" || k === "_ownerStaffId" || k === "_parentPoNo" || k === "_inLieuCovers" || k === "_termsNo" || k === "_refNoMode" || k === "_showRevision") continue;
+        if (k === "_eventIds" || k === "_ownerStaffId" || k === "_parentPoNo" || k === "_inLieuCovers" || k === "_termsNo" || k === "_refNoMode" || k === "_showRevision"
+            || k === "_payeePartyId") continue;
         if (Array.isArray(v)) arrays[k] = v as Row[];
         else if (v !== null && v !== undefined && typeof v !== "object") values[k] = String(v);
       }

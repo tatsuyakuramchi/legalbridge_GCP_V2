@@ -789,6 +789,8 @@ export function App() {
           <AgreementMapWorkspace key={`am${focusFor("agreement-map") ?? mapParty ?? 0}`} onOpenImport={openImport}
             initialPartyId={focusFor("agreement-map") ?? mapParty} onOpen={openEntity}
             onCompose={(conditionIds) => startCompose(conditionIds, [], null, null)}
+            // 条件から条件書を作る：作った下書きを文書の画面で、直す状態で開く。
+            onOpenDocument={(id) => openDocumentAt(id, null, null, true)}
             onRegisterAgreement={startAgreement}
             initialMode={mapMode} onModeChange={setMapMode} onPartyChange={setMapParty} />
         )}
