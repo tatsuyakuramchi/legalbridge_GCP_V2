@@ -664,6 +664,73 @@ Windows のファイアウォールで 5433 番を塞いでおくこと（Docker
 この経路では写しに V1・V2 の `public` も含まれる。手元に置く範囲が広がるので、
 PC の管理はいっそう厳しくすること。
 
+## Cloud Run が止まり、Cloud SQL だけ届くとき
+
+アプリ（Cloud Run）が開けないので「アプリからバックアップを落として入れる」は使えない。
+Cloud SQL に届くなら、**Cloud Shell から `pg_dump` で丸ごと取り出して PC へ落とす**のがいちばん確実。
+社内ネットワークの 3307 番の制限も、Cloud Storage のバケットも関係しない（Cloud Shell は Google 側で動く）。
+
+| 経路 | 取れるもの | 向くとき |
+| --- | --- | --- |
+| **Cloud Shell + `infra/gcp/dump-for-local.sh`（おすすめ）** | v3 の全部（PDF の作り置きも）＋ DB 丸ごと（V1・V2 の public も） | Cloud Shell が開ける |
+| PC から `ops sync` | v3 の全部 | PC から 3307 番が通る（`ops netcheck`） |
+| Studio + `094_export_*.sql` → `ops import-rows`（「Studio から本番の中身を入れる」） | v3 の中身（PDF の作り置きは除く） | Cloud Shell も使えず、コンソールの Studio だけ開ける |
+
+GCP を手放す可能性があるなら、v3 だけでなく **DB 丸ごと**も取っておく（スクリプトの既定）。
+
+**1. Cloud Shell で取り出す**
+
+```bash
+cd ~/legalbridge_GCP_V2 && git pull      # 無ければ git clone
+infra/gcp/dump-for-local.sh              # postgres のパスワードを聞かれる
+```
+
+- 本番には **読むだけ** でつなぐ（`default_transaction_read_only=on`）。本番は変わらない
+- `pg_dump` は Cloud Shell の docker で PostgreSQL 17 のものを使う（手元の予備系と同じ版。本番は 15）
+- 取り出す前に表ごとの行数を正確に数えて控える（`rowcounts_v3.tsv`・`rowcounts_all.tsv`）
+- 最後に `legalbridge-export-YYYYmmdd_HHMM.tar` のダウンロードが開く。開かなければ Cloud Shell の「︙ › ダウンロード」でそのパスを指定
+- Proxy のトークンは約 1 時間で切れる。DB が大きく途中で 401 で落ちたら、もう一度流す
+
+**2. PC で取り込む（PowerShell、`infra\local` で）**
+
+```powershell
+git pull
+Move-Item "$HOME\Downloads\legalbridge-export-*.tar" dumps\
+tar -xf dumps\legalbridge-export-YYYYmmdd_HHMM.tar -C dumps
+docker compose up -d --build                                                  # 初めてなら「事前準備」の 1〜2 を先に
+docker compose run --rm ops restore /dumps/YYYYmmdd_HHMM/v3_YYYYmmdd_HHMM.dump
+docker compose run --rm ops check-counts /dumps/YYYYmmdd_HHMM/rowcounts_v3.tsv   # 全部の表の行数が本番と一致するか
+docker compose run --rm ops status
+```
+
+`check-counts` が「すべて一致」と出れば移し終わり。http://localhost:8080 を開くと左下の時点が取り出した時刻になる。
+ずれた表があれば名指しで出る（取り出し中に本番へ書き込みがあった場合など。止まっている本番ならずれない）。
+
+**3. V1・V2 を含む丸ごとの写しを手元に置く（保管・照会用）**
+
+予備系の DB に別の DB として入れる。アプリはこれを見ない。
+
+```powershell
+docker compose cp dumps\YYYYmmdd_HHMM\legalbridge_full_YYYYmmdd_HHMM.dump db:/tmp/full.dump
+docker compose exec db createdb -U postgres legalbridge_archive
+docker compose exec db pg_restore -U postgres --no-owner --no-privileges -d legalbridge_archive /tmp/full.dump
+docker compose exec db rm /tmp/full.dump
+```
+
+拡張機能などで警告が出ても、表と中身は入る。`rowcounts_all.tsv` と見比べて確かめる。
+
+**4. 後片付け**
+
+- Cloud Shell 側の `~/legalbridge-export` は消す（`rm -rf ~/legalbridge-export`）
+- PC の `dumps\` の tar と展開したフォルダは、ディスク暗号化された PC にだけ置く（口座番号・連絡先を含む）
+- 停止中に手元で書いて作業するなら、続けて下の「予備系で書いて、本番へ持ち帰る」
+
+**GCP の中で、DB の外にあるもの**
+
+- ファイル本体は Google Drive（Workspace）なので GCP が止まっても残る
+- Secret Manager の値（Slack・Backlog・CloudSign の鍵、`UPLOAD_SIGNING_SECRET` など）は DB には入っていない。
+  GCP を手放すなら、届くうちに控える（各サービス側で発行し直せるものは発行し直してもよい）
+
 ## GCP が停止したとき
 
 1. 予備系の PC で `docker compose ps` を見て db と app が上がっていることを確かめる
