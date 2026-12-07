@@ -321,7 +321,10 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
               })}
               onVoid={(eventId, reason) => run(() => api.post(`/orders/${id}/events/${eventId}/void`, { reason }))} />}
             {tab === "settle" && <SettleTab order={order} links={links} onOpenDocument={onOpenDocument} />}
-            {tab === "revisions" && <RevisionsTab order={order} onOpenDocument={onOpenDocument} />}
+            {tab === "revisions" && <RevisionsTab order={order} onOpenDocument={onOpenDocument} locked={locked} busy={busy}
+              onVoid={(documentId, documentNo, reason) => run(() => api.post(`/documents/${documentId}/void`, { reason }),
+                `${documentNo} を無効にしました。台帳を直して「発行する」で出し直してください（${
+                  order.revisionList.filter((x) => x.status !== "void").length <= 1 ? "当初の発注として出ます" : "直前の版からの補充・変更として出ます"}）`)} />}
           </div>
         </div>
         {tab !== "lines" && <ResizeHandle {...side} label="右の欄の幅を変える" />}
@@ -1310,20 +1313,49 @@ function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links
   );
 }
 
-function RevisionsTab({ order, onOpenDocument }: { order: OrderDetail; onOpenDocument: (id: number) => void }) {
+function RevisionsTab({ order, onOpenDocument, locked, busy, onVoid }: {
+  order: OrderDetail; onOpenDocument: (id: number) => void; locked: boolean; busy: boolean;
+  /** 版を無効にする（理由つき）。最新の生きている版だけ。無効にした後の発行は、残った直前の版との差分で出る（無ければ当初の発注）。 */
+  onVoid: (documentId: number, documentNo: string, reason: string) => Promise<void>;
+}) {
   const KIND: Record<string, string> = { initial: "第1版", supplement: "補充", change: "変更" };
+  const STATUS: Record<string, string> = { issued: "発行済み", void: "無効", draft: "下書き" };
+  const [voiding, setVoiding] = useState<number | null>(null);
+  const [reason, setReason] = useState("");
+  // 無効にできるのは、いちばん新しい生きている版だけ（途中の版を消すと、後の版の差分の元がずれる）。
+  const latestLive = order.revisionList.filter((r) => r.status === "issued").reduce<number | null>(
+    (m, r) => (m === null || r.revisionNo > m ? r.revisionNo : m), null);
   if (!order.revisionList.length) return <p className="faint">発行した版はまだありません。右の「発行する」で第1版（未定の事項があれば暫定版）を出します。</p>;
   return (
     <table>
-      <thead><tr><th>版</th><th>種別</th><th>書類番号</th><th>状態</th><th>発行</th></tr></thead>
+      <thead><tr><th>版</th><th>種別</th><th>書類番号</th><th>状態</th><th>発行</th><th></th></tr></thead>
       <tbody>
         {order.revisionList.map((r) => (
           <tr key={r.documentId}>
             <td>v{r.revisionNo}</td>
             <td>{KIND[r.revisionKind] ?? r.revisionKind}</td>
             <td><button className="linky code" onClick={() => onOpenDocument(r.documentId)}>{r.documentNo ?? `文書 ${r.documentId}`}</button></td>
-            <td>{r.status}</td>
+            <td>{STATUS[r.status] ?? r.status}</td>
             <td className="faint">{r.issuedAt?.slice(0, 10) ?? ""}</td>
+            <td>
+              {!locked && r.status === "issued" && r.revisionNo === latestLive && voiding !== r.documentId && (
+                <button className="btn btn-sm" disabled={busy} title="この版を無効にして、台帳を直して出し直す"
+                  onClick={() => { setVoiding(r.documentId); setReason(""); }}>無効にして出し直す…</button>)}
+              {voiding === r.documentId && (
+                <span className="stack" style={{ gap: 4, minWidth: 280 }}>
+                  <span className="faint" style={{ fontSize: 11.5 }}>
+                    {r.revisionKind === "initial"
+                      ? "第1版を無効にすると、次の発行は当初の発注（暫定版・発注書）として出ます。番号は次の版の番号です"
+                      : "この版を無効にすると、次の発行は直前の版からの補充・変更として出ます"}。受注者に送っていれば、差し替える旨を伝えてください。
+                  </span>
+                  <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="無効にする理由（例：特約の記載漏れのため出し直す）" />
+                  <span className="row" style={{ gap: 4 }}>
+                    <button className="btn btn-sm danger" disabled={busy || !reason.trim()}
+                      onClick={() => void onVoid(r.documentId, r.documentNo ?? `文書 ${r.documentId}`, reason.trim()).then(() => setVoiding(null))}>無効にする</button>
+                    <button className="btn btn-sm" onClick={() => setVoiding(null)}>やめる</button>
+                  </span>
+                </span>)}
+            </td>
           </tr>
         ))}
       </tbody>
