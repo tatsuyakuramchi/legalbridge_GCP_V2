@@ -167,14 +167,30 @@ export const rewardLabelOf = (condition: Ctx): string | null =>
  * 金額と料率は計算から出すのでここには置かない。置くと、人が打った金額と
  * 計算した金額のどちらが紙に出るのか読めなくなる。
  */
+/**
+ * 実績（または予定の回）の条件。id で探し、無ければ同じ系列（改訂の版をまたいだ同じ条件）の条件で当てる。
+ * 改訂すると実績の付いた回は旧版に残り、文書の条件は新しい版なので id では見つからない。以前はここで
+ * 先頭の条件（context.condition）に落ちていたので、検収書の明細の仕様が全行で先頭の条件の仕様になっていた（2026-12-07）。
+ * 条件が 1 本だけのときに限り、その条件に落とす。
+ */
+export function conditionOfEvent(context: Ctx, event: Ctx): Ctx {
+  const conditions = (context.conditions ?? []) as Ctx[];
+  const byId = conditions.find((c) => c.id === event.conditionId);
+  if (byId) return byId;
+  const series = event.seriesId;
+  const bySeries = series !== undefined && series !== null
+    ? conditions.find((c) => (c.seriesId ?? c.id) === series || c.id === series) : undefined;
+  if (bySeries) return bySeries;
+  return conditions.length <= 1 ? (context.condition ?? conditions[0] ?? {}) : {};
+}
+
 export function statementLabelRows(context: Ctx): Row[] {
   // 出版（利用形態の無い報告）も含める。以前は利用形態の付いた報告だけで、出版の計算書は
   // 対象契約・製品名を直す欄が 1 行も出なかった。
   return ((context.events ?? []) as Ctx[])
     .filter((event) => event.id)
     .map((event) => {
-      const condition = (context.conditions ?? []).find((c: Ctx) => c.id === event.conditionId)
-        ?? context.condition ?? {};
+      const condition = conditionOfEvent(context, event);
       const out = event.outCondition ?? {};
       return {
         eventId: event.id,
@@ -391,7 +407,7 @@ function serviceCompletionExtras(context: Ctx, block: Record<string, unknown>, m
   // 通知書の頭書き（精算方法・役務提供期間・実績時間）は、委託料の実績から出す。実費（交通費など）の実績を
   // 一緒に載せると、先頭がその実績になることがあり、時間精算の条件なのに「固定額」と出ていた（2026-12-02）。
   // 時間精算の条件の実績 → 委託料の条件の実績 → 先頭、の順で選ぶ。
-  const conditionOf = (e: Ctx | null) => (e && (context.conditions ?? []).find((c: Ctx) => c.id === e.conditionId)) ?? null;
+  const conditionOf = (e: Ctx | null) => (e ? (conditionOfEvent(context, e).id !== undefined ? conditionOfEvent(context, e) : null) : null);
   const first = events.find((e) => isTimeSettled(conditionOf(e) ?? {}))
     ?? events.find((e) => !isSettlementKind(conditionOf(e)?.kind))
     ?? events[0] ?? context.event ?? null;
@@ -464,8 +480,7 @@ export function deliveryLinesFrom(context: Ctx): Row[] {
     const settlementIds = new Set(((context.conditions ?? []) as Ctx[]).filter((c) => isSettlementKind(c.kind)).map((c) => c.id));
     const lineEvents = events.filter((e) => !settlementIds.has(e.conditionId));
     return foldPeriodicLines((lineEvents.length ? lineEvents : events).flatMap((event) => {
-      const condition = (context.conditions ?? []).find((c: Ctx) => c.id === event.conditionId)
-        ?? context.condition ?? {};
+      const condition = conditionOfEvent(context, event);
       const spec = condition.spec ?? condition.notes ?? event.note ?? "";
       let itemName = String(event.deliverable ?? condition.name ?? condition.work?.title ?? "");
       let split = splitSpec(spec);
