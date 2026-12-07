@@ -1442,8 +1442,14 @@ export interface ChosenRefs {
 }
 
 /** 文案の既定（特約）にも「対象」の選び直し（A-085）を渡す。束縛の結果には欄の値しか無い。 */
-function withCoversKey(values: Record<string, unknown>, manual: Record<string, unknown> | null | undefined): Record<string, unknown> {
-  return Array.isArray(manual?._inLieuCovers) ? { ...values, _inLieuCovers: manual!._inLieuCovers } : values;
+export function withCoversKey(values: Record<string, unknown>, manual: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  // 文案を組むのに要る内部の手入力も渡す：利用許諾料で払う品目（_inLieuCovers）と、発注台帳の「本件業務の特約」
+  // （_orderSpecialTerms。orders/service.ts）。後者を渡していなかったので、台帳に書いた特約が紙に出ていなかった（2026-12-07）。
+  return {
+    ...values,
+    ...(Array.isArray(manual?._inLieuCovers) ? { _inLieuCovers: manual!._inLieuCovers } : {}),
+    ...(typeof manual?._orderSpecialTerms === "string" ? { _orderSpecialTerms: manual._orderSpecialTerms } : {})
+  };
 }
 
 export function chosenRefs(manual: Record<string, unknown> | null | undefined): ChosenRefs {
