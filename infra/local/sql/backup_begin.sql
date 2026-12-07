@@ -112,6 +112,7 @@ BEGIN
     SELECT c.oid, c.relname
       FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
      WHERE ns.nspname = 'v3' AND c.relkind = 'r' AND c.relname <> 'document_sequences'
+       AND c.relname NOT LIKE 'condition\_holder\_190\_%'  -- 190 の控え・見直し用（持ち帰らない。push-export と同じ）
      ORDER BY c.relname
   LOOP
     SELECT string_agg(quote_literal(a.attname), ', ' ORDER BY array_position(i.indkey, a.attnum))

@@ -22,6 +22,7 @@ BEGIN
     SELECT c.oid, c.relname
       FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
      WHERE ns.nspname = 'v3' AND c.relkind = 'r' AND c.relname <> 'document_sequences'
+       AND c.relname NOT LIKE 'condition\_holder\_190\_%'  -- 190 の控え・見直し用（持ち帰らない。push-export と同じ）
        AND NOT EXISTS (SELECT 1 FROM pg_trigger tg WHERE tg.tgrelid = c.oid AND tg.tgname = 'zz_backup_capture')
      ORDER BY c.relname
   LOOP
@@ -51,4 +52,5 @@ COMMIT;
 SELECT c.relname AS "引き金の無い表（0 行なら全部に付いている）"
   FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
  WHERE ns.nspname = 'v3' AND c.relkind = 'r' AND c.relname <> 'document_sequences'
+       AND c.relname NOT LIKE 'condition\_holder\_190\_%'  -- 190 の控え・見直し用（持ち帰らない。push-export と同じ）
    AND NOT EXISTS (SELECT 1 FROM pg_trigger tg WHERE tg.tgrelid = c.oid AND tg.tgname = 'zz_backup_capture');
