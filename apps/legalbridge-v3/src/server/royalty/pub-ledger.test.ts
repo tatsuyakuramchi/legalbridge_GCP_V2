@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { endOfNextMonth, lumpPayOn, rowState } from "./pub-ledger.js";
+import { endOfNextMonth, lumpPayOn, rowPayees, rowState } from "./pub-ledger.js";
 import { lumpLineLabel } from "./statement-service.js";
 
 test("翌月末：月末・うるう年・年をまたぐ月", () => {
@@ -28,4 +28,14 @@ test("行の状態：実績が無ければ元の状態、実績 → 計算書 �
 test("一括の回の見出し：媒体と回", () => {
   assert.equal(lumpLineLabel("紙", 1), "一括許諾料（紙・1回目）");
   assert.equal(lumpLineLabel("電子", 2), "一括許諾料（電子・2回目）");
+});
+
+test("共著の取り分：受取人の計算書がそろうまでは「実績あり」のまま（1 人目で計算書にしない）", () => {
+  assert.equal(rowState({ eventId: 3, documentId: 9, paymentStatus: "planned", payeesDone: false }, "planned"), "recorded");
+  assert.equal(rowState({ eventId: 3, documentId: 9, paymentStatus: "paid", payeesDone: false }, "planned"), "recorded");
+  assert.equal(rowState({ eventId: 3, documentId: 9, paymentStatus: null, payeesDone: true }, "planned"), "issued");
+  assert.equal(rowState({ eventId: null, documentId: null, paymentStatus: null, payeesDone: false }, "planned"), "planned");
+  assert.deepEqual(rowPayees(undefined), []);
+  assert.deepEqual(rowPayees({ required: [{ partyId: 1, name: "土屋" }, { partyId: 2, name: "神保" }], issued: [1], documentIds: [9] }),
+    [{ partyId: 1, name: "土屋", issued: true }, { partyId: 2, name: "神保", issued: false }]);
 });

@@ -6283,7 +6283,9 @@ export function createRoutes(database: Transactable) {
     const input = z.object({
       entries: z.array(z.object({
         conditionId: z.coerce.number().int().positive(),
-        eventIds: z.array(z.coerce.number().int().positive()).min(1).max(MAX_DOC_EVENTS)
+        eventIds: z.array(z.coerce.number().int().positive()).min(1).max(MAX_DOC_EVENTS),
+        // 共著の取り分のある条件の受取人（A-068）。受取人ごとに 1 枚。
+        payeePartyId: z.coerce.number().int().positive().nullable().optional()
       })).min(1).max(50),
       payOn: z.string().date().nullable().optional()
     }).parse(req.body ?? {});
