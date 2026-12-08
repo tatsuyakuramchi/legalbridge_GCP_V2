@@ -18,3 +18,4 @@
 254_article12_heading.sql
 255_service_master_r3.sql
 256_service_master_r4.sql
+257_individual_license_terms_v5_r4.sql
