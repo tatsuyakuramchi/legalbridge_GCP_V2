@@ -218,8 +218,8 @@ SELECT
   d.issued_at,
   d.matter_id,
   COALESCE(a.title, m.title, fc.name, d.document_no) AS title,
-  COALESCE(ap.name, fp.name, mp.name)         AS counterparty,
-  COALESCE(ap.id, fp.id, mp.id)               AS counterparty_id,
+  COALESCE(ap.name, fp.name, pp.name, mp.name) AS counterparty,
+  COALESCE(ap.id, fp.id, pp.id, mp.id)         AS counterparty_id,
   dt.label                                    AS template_label,
   dc.condition_count
 FROM v3.documents d
@@ -240,7 +240,10 @@ LEFT JOIN LATERAL (
    ORDER BY x.line_no
    LIMIT 1
 ) fc ON true
-LEFT JOIN v3.parties fp ON fp.id = fc.counterparty_id;
+LEFT JOIN v3.parties fp ON fp.id = fc.counterparty_id
+-- 条件の無い文書（取引先だけを選んで作った基本契約書など）は、作るときに選んだ相手先（manual_inputs._partyId）。
+LEFT JOIN v3.parties pp ON pp.id = CASE WHEN d.manual_inputs->>'_partyId' ~ '^[0-9]+$'
+                                        THEN (d.manual_inputs->>'_partyId')::bigint END;
 
 COMMENT ON VIEW v3.v_document_display IS
   '文書の件名・相手先の解決を1箇所に集約する。現行は解決キー配列が4本に分裂していた。';
