@@ -14,7 +14,7 @@ import { orderMainDocs, MAIN_DOCS, MASTER_DOC } from "../workbench/catalog.js";
 
 /**
  * V5（著作物利用許諾基本契約書V5 と、その個別利用許諾条件書V5 の 3 本）。本文は infra/v3/templates、
- * 本番へは infra/v3/212 が運ぶ（make-template-sql.mjs が本文から組む）。
+ * 本番へは infra/v3/212 が運ぶ（make-template-sql.mjs が本文から組む。個別利用許諾条件書V5 の r4 は 257）。
  * 見張るのは：SQL が本文と同じこと、差し込みの名前がいまの計算ブロックからすべて出ること、
  * 事業別条項の位置と条の参照、条件書と基本契約の版の組み合わせの警告。
  */
@@ -36,6 +36,16 @@ test("V5：212 の SQL は templates の本文 4 本をそのまま運ぶ", () =
   assert.match(sql, /VALUES \('license_master_v5', '著作物利用許諾基本契約書V5', base_category, 'LIC', true\)/);
   assert.match(sql, /VALUES \('individual_license_terms_v5', '[^']+', base_category, 'ILT', true\)/);
   assert.match(sql, /VALUES \('pub_license_terms_v5_annex', '[^']+', base_category, 'PUBT', true\)/);
+});
+
+test("個別利用許諾条件書V5 r4：257 の SQL が本文を運び、署名日の枠は 18pt（CloudSign の 12px の文字が入る）", () => {
+  const sql = infra("257_individual_license_terms_v5_r4.sql");
+  assert.ok(sql.includes(`$tpl$${GAME.trimEnd()}\n$tpl$`), "257 の本文が templates と同じ");
+  assert.ok(GAME.includes("<!-- individual_license_terms_v5 r4 -->"));
+  assert.match(GAME, /\.field \.box \{[^}]*height: 18pt;/);
+  // 記名＋署名／押印の枠は高さを変えない（.sign-box が後から上書き）。
+  assert.match(GAME, /\.field \.sign-box \{[^}]*height: 17mm;/);
+  assert.ok(infra("deploy-migrations.txt").includes("257_individual_license_terms_v5_r4.sql"), "デプロイで 1 回流す");
 });
 
 // ---------------------------------------------------------------- 基本契約V5

@@ -315,10 +315,10 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- individual_license_terms_v5 r3 -->
+  html constant text := $tpl$<!-- individual_license_terms_v5 r4 -->
 <!--
   個別利用許諾条件書V5・ボードゲーム（individual_license_terms_v5）。著作物利用許諾基本契約書V5（license_master_v5）の
-  個別条件書。本番へは infra/v3/212 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
+  個別条件書。本番へは infra/v3/257 が運ぶ（r3 までは 212。infra/v3/tools/make-template-sql.mjs で本文から作る）。
   V4（individual_license_terms_v4）の体裁・差し込み（licenseTermsPatch）をそのまま使い、
   04 に事業別条項（ボードゲーム。基本契約V5 第3条第5項）を足した。通知先は 05。
   本文は 01〜05 ＋署名欄、可変長の一覧は改ページして別紙1〜3（V4 と同じ）。
@@ -404,10 +404,11 @@ DECLARE
   /* 印の枠。 */
   .stamp { width: 15mm; height: 15mm; border: .5px dashed #888; border-radius: 50%;
            display: flex; align-items: center; justify-content: center; color: #aaa; font-size: 8pt; }
-  /* 署名日・署名の枠。高さは 12pt 固定（CloudSign の入力欄をこの枠に合わせる）。 */
+  /* 署名日・署名の枠（CloudSign の入力欄をこの枠に合わせる）。署名日の枠は高さ 18pt 固定（r4。12pt では
+     CloudSign の 12px の文字の入力欄が収まらなかった）。記名＋署名／押印の枠は下の .sign-box の高さ。 */
   .field { display: flex; align-items: center; gap: 2mm; margin-top: 1.2mm; }
   .field .lbl { width: 10mm; color: #555; }
-  .field .box { flex: 1; height: 12pt; box-sizing: border-box; border: .5px solid #999; }
+  .field .box { flex: 1; height: 18pt; box-sizing: border-box; border: .5px solid #999; }
   /* 記名＋署名／押印の枠（ハイブリッド）。名称・代表者を左に刷り、右に印の丸。署名はこの枠に重ねる。 */
   .field.seal-row { align-items: stretch; }
   .sign .field .lbl { width: 14mm; }
@@ -659,7 +660,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- individual_license_terms_v5 r3 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- individual_license_terms_v5 r4 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'individual_license_terms_v5';
