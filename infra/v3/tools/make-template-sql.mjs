@@ -192,6 +192,27 @@ const TARGETS = [
 --     第8条の文言、契約の記録への反映
 --   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う。`
   }
+  ,{
+    no: "253", key: "service_master", label: "業務委託基本契約書",
+    body: "templates/service_master.html", mark: "<!-- service_master r2 -->",
+    prefix: "SVC",
+    categoryFrom: "license_master",
+    out: "253_service_master_r2.sql",
+    variables: [],
+    title: "業務委託基本契約書（service_master）r2：体裁を基本契約V5 に、条文をスポット約款第2版に",
+    intro: `--   業務委託基本契約書を作り直す（同じキー service_master の新しい版）。
+--
+--   ・体裁は著作物利用許諾基本契約書V5（license_master_v5）と同じ：右上に締結日・書類番号、当事者と前文のグレーの囲み、
+--     「1. 基本条件／2. 契約条項／3. 特約事項／4. 署名」、署名欄は 2 列（署名／押印の枠）、下の余白に書類名・番号・ページ。
+--   ・条文は業務委託基本契約約款（スポット契約用）第2版（terms_spot_2026_r2・全15条）を基本契約の形に直したもの。
+--     第1条〜第15条の番号と見出しは約款と同じ（発注書の「約款第3条」などが同じ条を指す）。
+--     個別契約は発注書への受注者の署名で成立（第1条）、第16条 有効期間（1年ごとの自動更新）、第17条 従前の取引 を足した。
+--   ・項目（入力欄）はコードが持つ（documents/service-master.ts の SERVICE_MASTER_VARIABLES）。この版の variables は空。
+--     項目を持つ旧版で作った文書（決定済み）は旧版の本文と項目のまま。下書きはプレビューの時点でこの版を使う。
+--   ・アプリ側は service-master.ts を含む版が先に出ていること（出ていないと、この版の入力欄が空で出る）。
+--   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
+--              WHERE d.template_key = 'service_master' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
+  }
 ];
 
 function build(t) {
