@@ -144,3 +144,10 @@ test("条件書：許諾者経由の取り分の人を受取人にしたら、�
   const direct = ctxWith({ counterpartyId: 5, shares: shares.map((s) => ({ ...s, viaCounterparty: false })) }, {});
   assert.equal(via({ ...direct, payee: { partyId: 7, name: "経由の人" } }), false, "当社から直接払う取り分なら受取人宛てでよい");
 });
+
+test("条件書の一覧：条件に繋がった行の原著作物名はいつも今の作品名（引き継いだ行に古い名前が残っていても）", () => {
+  const ctx = ctxWith({}, {});
+  const rows = pubTitleSeeds(ctx).map((r) => ({ ...r, title: "ＴＲＰＧルールブック　月の本", item_name: "ＴＲＰＧルールブック　月の本" }));
+  const titles = pubTermsPatch(ctx, { pub_titles: [...rows, { title: "手で足した本", edition: "" }] }).titles as Array<Record<string, any>>;
+  assert.deepEqual(titles.map((t) => t.title), ["月の本", "手で足した本"], "手で足した行は書いてある名前");
+});
