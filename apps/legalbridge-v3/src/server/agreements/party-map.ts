@@ -1,4 +1,5 @@
 import { type Queryable, type Transactable, inTransaction, dateStr, int, str } from "../core/db.js";
+import { PUB_TERMS_USAGES } from "./party-terms.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { DOMAIN_LABELS, KIND_LABEL, checkDirection, directionOf, type AgreementDirection, type AgreementDomain, type AgreementKind } from "./service.js";
@@ -533,6 +534,11 @@ export interface MapPartyRow {
   unlinked: number;
   /** 契約に載っていない条件明細の数。 */
   looseConditions: number;
+  /**
+   * 共著の取り分に入っている出版の条件の数（相手先は別の人＝代表。A-068）。取り分の中にいるだけの人は
+   * 契約も条件の相手先も無いことがあり、数えないと一覧に出なかった（条件から条件書を作るの入口）。
+   */
+  shareConditions: number;
 }
 
 /**
@@ -651,31 +657,50 @@ export class PartyAgreementMapService {
              FROM conditions co
              JOIN v_party_resolved r ON r.party_id = co.counterparty_id
             WHERE ${LOOSE_CONDITION_WHERE}
+            GROUP BY r.resolved_id),
+         sc AS (
+           -- 共著の取り分（系列でいちばん新しい組）に入っている、有効か予約の出版の条件。代表がその人自身の
+           -- 条件と、代表が分配する条件（distribution = representative）、許諾者経由の取り分は数えない（party-terms.ts と同じ見方）。
+           SELECT r.resolved_id AS party_id, count(DISTINCT c.id)::int AS share_conditions
+             FROM conditions c
+             JOIN condition_shares s ON s.condition_id = (
+                    SELECT max(cs.condition_id) FROM condition_shares cs JOIN conditions x ON x.id = cs.condition_id
+                     WHERE COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id))
+             JOIN v_party_resolved r ON r.party_id = s.party_id
+             JOIN v_party_resolved rc ON rc.party_id = c.counterparty_id
+            WHERE c.direction = 'in' AND c.kind = 'license' AND c.status IN ('active', 'scheduled')
+              AND c.usage_type = ANY($3::text[])
+              AND COALESCE(to_jsonb(c) ->> 'distribution', 'direct') <> 'representative'
+              AND rc.resolved_id <> r.resolved_id
+              AND NOT COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false)
             GROUP BY r.resolved_id)
          SELECT rp.id AS party_id, rp.name,
                 COALESCE(x.total, 0) AS total, COALESCE(x.roots, 0) AS roots,
                 COALESCE(x.documents, 0) AS documents, COALESCE(x.issues, 0) AS issues,
                 COALESCE(u.unlinked, 0) AS unlinked,
-                COALESCE(lc.loose_conditions, 0) AS loose_conditions
+                COALESCE(lc.loose_conditions, 0) AS loose_conditions,
+                COALESCE(sc.share_conditions, 0) AS share_conditions
            FROM matched m
            JOIN parties rp ON rp.id = m.resolved_id
            LEFT JOIN x ON x.party_id = m.resolved_id
            LEFT JOIN u ON u.party_id = m.resolved_id
            LEFT JOIN lc ON lc.party_id = m.resolved_id
+           LEFT JOIN sc ON sc.party_id = m.resolved_id
           WHERE ($1 <> '' OR COALESCE(x.total, 0) > 0 OR COALESCE(u.unlinked, 0) > 0
-                 OR COALESCE(lc.loose_conditions, 0) > 0)
+                 OR COALESCE(lc.loose_conditions, 0) > 0 OR COALESCE(sc.share_conditions, 0) > 0)
             AND ($2::boolean = false OR COALESCE(x.issues, 0) > 0 OR COALESCE(u.unlinked, 0) > 0
                  OR COALESCE(lc.loose_conditions, 0) > 0)
           ORDER BY (COALESCE(x.issues, 0) > 0 OR COALESCE(u.unlinked, 0) > 0
                     OR COALESCE(lc.loose_conditions, 0) > 0) DESC, rp.name
           LIMIT 500`,
-        [q ? `%${q}%` : "", query.issuesOnly === true]);
+        [q ? `%${q}%` : "", query.issuesOnly === true, [...PUB_TERMS_USAGES]]);
       return (r.rows as any[]).map((row) => ({
         id: Number(row.party_id), name: String(row.name ?? ""),
         total: Number(row.total ?? 0), roots: Number(row.roots ?? 0),
         documents: Number(row.documents ?? 0), issues: Number(row.issues ?? 0),
         unlinked: Number(row.unlinked ?? 0),
-        looseConditions: Number(row.loose_conditions ?? 0)
+        looseConditions: Number(row.loose_conditions ?? 0),
+        shareConditions: Number(row.share_conditions ?? 0)
       }));
     } catch (error) { throw translate(error); }
   }

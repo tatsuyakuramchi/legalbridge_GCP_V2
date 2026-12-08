@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 import type { ConditionDetail } from "../server/core/model.js";
 import { ListSearch, useDebounced } from "./ListTools.js";
+import { ShareImpactNote } from "./ShareImpact.js";
+import type { ShareImpact } from "../server/royalty/share-impact.js";
 
 /**
  * 共著の取り分（A-068。docs/royalty-shares.md）。
@@ -65,11 +67,21 @@ export function ConditionShares(
   const [parties, setParties] = useState<Array<{ id: number; name: string }>>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 変える前：この取り分が載っている決定済みの条件書・計算書。変えた後：訂正版の下書きを作る口。 */
+  const [impact, setImpact] = useState<ShareImpact | null>(null);
+  const [savedImpact, setSavedImpact] = useState<ShareImpact | null>(null);
 
   const applicable = detail.direction === "in" && detail.kind === "license" && detail.pricingModel === "revenue_rate";
   const shares = detail.shares ?? [];
   const whole = detail.ratePpm ?? null;
 
+  useEffect(() => {
+    if (!editing) { setImpact(null); return; }
+    let live = true;
+    api.get<ShareImpact>(`/conditions/${detail.id}/share-impact${detail.work && applyToWork ? "?work=1" : ""}`)
+      .then((r) => { if (live) setImpact(r); }).catch(() => { if (live) setImpact(null); });
+    return () => { live = false; };
+  }, [editing, detail.id, applyToWork]);
   useEffect(() => {
     if (!editing) return;
     const q = search.trim();
@@ -88,7 +100,7 @@ export function ConditionShares(
                              via: s.viaCounterparty === true }))
       // 空から始めるときは相手先を 1 行目に置く（たいてい代表＝相手先が 1 人目）。
       : detail.counterparty ? [{ partyId: detail.counterparty.id, name: detail.counterparty.name, value: "", note: "" }] : []);
-    setEditing(true); setError(null); setKeyword("");
+    setEditing(true); setError(null); setKeyword(""); setSavedImpact(null);
   }
 
   /** 入れ方を切り替える。打った値は同じ取り分のまま、もう片方の表し方に直す。 */
@@ -118,13 +130,21 @@ export function ConditionShares(
   async function save(clear = false) {
     setBusy(true); setError(null);
     try {
-      const r = await api.put<{ changed: Array<{ target: string; rows: number }> }>(`/conditions/${detail.id}/shares`, {
+      const r = await api.put<{ changed: Array<{ target: string; rows: number }>; impact?: ShareImpact }>(`/conditions/${detail.id}/shares`, {
         shares: clear ? [] : rows.map((r, i) => ({ partyId: r.partyId, sharePpm: ppm[i], note: r.note.trim() || null,
                                                     viaCounterparty: distribution === "direct" && r.via === true && r.partyId !== cpId })),
         distribution: clear ? null : distribution,
         applyToWork: Boolean(detail.work) && applyToWork
       });
       setApplied(r.changed.filter((c) => c.target.startsWith("condition_shares:")).map((c) => c.target.slice("condition_shares:".length)));
+      // 取り分・分配方法が変わったときだけ「古くなった条件書」を出す（同じ値で保存し直しただけなら出さない）。
+      const key = (xs: Array<{ partyId: number; sharePpm: number; via?: boolean }>) =>
+        xs.map((x) => `${x.partyId}:${x.sharePpm}:${x.via ? 1 : 0}`).sort().join(",");
+      const before = key(shares.map((x) => ({ partyId: x.partyId, sharePpm: x.sharePpm, via: x.viaCounterparty === true })));
+      const after = clear ? "" : key(rows.map((x, i) => ({ partyId: x.partyId, sharePpm: ppm[i]!,
+                                                          via: distribution === "direct" && x.via === true && x.partyId !== cpId })));
+      const moved = before !== after || (!clear && (detail.distribution ?? "direct") !== distribution) || (clear && shares.length > 0);
+      setSavedImpact(moved ? r.impact ?? null : null);
       setEditing(false); onDone();
     } catch (e) { setError((e as ApiError).message); }
     finally { setBusy(false); }
@@ -155,6 +175,9 @@ export function ConditionShares(
             {applied.length ? `同じ作品の ${applied.join("・")} にも同じ按分を入れました` : "この作品の他の料率条件はありません（この条件だけ）"}
           </div>
         </div>
+      )}
+      {!editing && savedImpact && (
+        <div className="panel-bd"><ShareImpactNote impact={savedImpact} after /></div>
       )}
       {!editing && shares.length > 0 && (
         <div className="panel-bd">
@@ -270,6 +293,7 @@ export function ConditionShares(
               この作品の他の料率条件（紙・電子）にも同じ按分を入れる（比率は同じ、料率はそれぞれの全体率で変わる。取り分を外すときも揃える）
             </label>
           )}
+          <ShareImpactNote impact={impact} />
           <div className="row">
             <button className="btn primary btn-sm" disabled={busy || !ok} onClick={() => void save()}>保存</button>
             {shares.length > 0 && (

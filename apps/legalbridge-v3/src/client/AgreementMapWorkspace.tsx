@@ -17,6 +17,7 @@ import { Relations } from "./Relations.js";
 import { ConditionMapping } from "./AgreementMapping.js";
 import { ContractFlow } from "./ContractFlow.js";
 import { ContractTable } from "./ContractTable.js";
+import { PartyTermsCompose } from "./PartyTermsCompose.js";
 import { AgreementVersionsButton, VersionReasonField } from "./AgreementVersions.js";
 import type { EntityKind } from "./Relations.js";
 import type { AgreementDomain, AgreementKind } from "../server/agreements/service.js";
@@ -51,12 +52,14 @@ const canBeOrder = (a: Pick<MapAgreement, "kind" | "agreementNo" | "title" | "do
   isOrderAgreement(a) || a.kind === "document" || (a.kind === "standalone" && a.domain === "service");
 
 export function AgreementMapWorkspace(
-  { initialPartyId, onOpen, onCompose, onRegisterAgreement, initialMode, onModeChange, onPartyChange, onOpenImport }: {
+  { initialPartyId, onOpen, onCompose, onOpenDocument, onRegisterAgreement, initialMode, onModeChange, onPartyChange, onOpenImport }: {
     /** 直した CSV の取り込み：一括処理 › まとめて登録・更新する を開く（取込の入口は 1 つ。docs/navigation.md）。 */
     onOpenImport?: (preset: ImportPreset) => void;
     initialPartyId?: number; onOpen?: (kind: EntityKind, id: number) => void;
     /** 条件を選んだ状態で文書の作成画面へ（表の、文書の無い契約から）。 */
     onCompose?: (conditionIds: number[]) => void;
+    /** 作った下書きを文書の画面で開く（条件から条件書を作る）。 */
+    onOpenDocument?: (documentId: number) => void;
     /** URL から来た切り替え（マップ／整理する）と、切り替え・取引先の変更を親（URL）へ知らせる。 */
     initialMode?: "map" | "tidy"; onModeChange?: (mode: "map" | "tidy") => void; onPartyChange?: (id: number | undefined) => void;
     /** 契約の登録へ（相手先を入れた状態で開く）。契約の無い取引先から始めるとき。 */
@@ -149,7 +152,7 @@ export function AgreementMapWorkspace(
               ずれ・未紐づけのあるものだけ{issueCount > 0 && !issuesOnly ? `（${issueCount}）` : ""}
             </label>
             <span className="faint" style={{ flexBasis: "100%" }}>
-              {keyword.trim() ? "契約の無い取引先も出します" : "契約か、契約に繋がっていない文書・条件明細のある取引先。名前で探すと全取引先から"}
+              {keyword.trim() ? "契約の無い取引先も出します" : "契約か、契約に繋がっていない文書・条件明細か、共著の取り分のある取引先。名前で探すと全取引先から"}
             </span>
           </div>
           <div className="ledger-tree">
@@ -160,6 +163,7 @@ export function AgreementMapWorkspace(
                 {p.issues > 0 && <span className="tag warn">ずれ {p.issues}</span>}
                 {p.unlinked > 0 && <span className="tag warn">未紐づけ {p.unlinked}</span>}
                 {p.looseConditions > 0 && <span className="tag warn" title="契約に載っていない条件明細">条件 {p.looseConditions}</span>}
+                {p.shareConditions > 0 && <span className="tag accent" title="共著の取り分に入っている出版の条件（相手先は代表）。「条件から条件書を作る」で並べられます">共著 {p.shareConditions}</span>}
                 <span className="faint">{p.roots}本</span>
               </button>
             ))}
@@ -170,7 +174,7 @@ export function AgreementMapWorkspace(
         <div className="stack">
           {!map && <div className="note">左から取引先を選んでください。</div>}
           {map && (
-            <PartyMapView map={map} onOpen={onOpen} onCompose={onCompose} onRegisterAgreement={onRegisterAgreement} sendVersion={version}
+            <PartyMapView map={map} onOpen={onOpen} onCompose={onCompose} onOpenDocument={onOpenDocument} onRegisterAgreement={onRegisterAgreement} sendVersion={version}
               onChanged={(msg) => { setNotice(msg); setError(null); bump(); }}
               onError={setError} />
           )}
@@ -181,8 +185,10 @@ export function AgreementMapWorkspace(
 }
 
 export function PartyMapView(
-  { map, onOpen, onCompose, onRegisterAgreement, onAddSupplement, onChanged, onError, sendVersion = 0 }: {
+  { map, onOpen, onCompose, onOpenDocument, onRegisterAgreement, onAddSupplement, onChanged, onError, sendVersion = 0 }: {
     sendVersion?: number;
+    /** 作った下書きを文書の画面で開く。渡されたときだけ「条件から条件書を作る」を出す。 */
+    onOpenDocument?: (documentId: number) => void;
     /** 条件を選んだ状態で文書の作成画面へ（表の、文書の無い契約から）。 */
     onCompose?: (conditionIds: number[]) => void;
     /** 基本契約の下に個別契約を足す（作業台から。その場で登録欄を開く）。無ければ出さない。 */
@@ -194,13 +200,13 @@ export function PartyMapView(
 ) {
   const [editing, setEditing] = useState<number | null>(null);
   /** マッピング（基本契約の列にカードを並べる）か、これまでの図（直す欄はこちら）。 */
-  const [view, setView] = useState<"table" | "mapping" | "tree">(() => {
+  const [view, setView] = useState<"table" | "mapping" | "tree" | "terms">(() => {
     try {
       const v = localStorage.getItem("amap.view");
-      return v === "tree" || v === "mapping" ? v : "table";
+      return v === "tree" || v === "mapping" || (v === "terms" && onOpenDocument) ? v : "table";
     } catch { return "table"; }
   });
-  const chooseView = (v: "table" | "mapping" | "tree") => { setView(v); try { localStorage.setItem("amap.view", v); } catch { /* 保存できなくても動く */ } };
+  const chooseView = (v: "table" | "mapping" | "tree" | "terms") => { setView(v); try { localStorage.setItem("amap.view", v); } catch { /* 保存できなくても動く */ } };
   /** 発注書を紐づける欄（文書か条件を選んだ状態で開く）。 */
   const [poLink, setPoLink] = useState<{ documentId: number | null; conditionIds: number[] } | null>(null);
   const orders = map.orders ?? [];
@@ -288,7 +294,14 @@ export function PartyMapView(
             <button className="chip" aria-pressed={view === "table"} onClick={() => chooseView("table")}>表（追加・解除）</button>
             <button className="chip" aria-pressed={view === "mapping"} onClick={() => chooseView("mapping")}>線の図</button>
             <button className="chip" aria-pressed={view === "tree"} onClick={() => chooseView("tree")}>図（種類・締結日などを直す）</button>
+            {onOpenDocument && (
+              <button className="chip" aria-pressed={view === "terms"} onClick={() => chooseView("terms")}
+                      title="この人の出版の条件（単独の作品と、取り分に入っている共著の作品）を並べ、選んで条件書を作る">条件から条件書を作る</button>
+            )}
           </div>
+          {view === "terms" && onOpenDocument && (
+            <PartyTermsCompose partyId={map.party.id} onOpen={onOpen} onOpenDocument={onOpenDocument} />
+          )}
           {view === "table" && (
             <ContractTable map={map} onOpen={onOpen} onCompose={onCompose} onChanged={onChanged} onError={onError} />
           )}

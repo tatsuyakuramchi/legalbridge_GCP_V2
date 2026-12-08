@@ -5,6 +5,8 @@ import { StatusTag, SettlementTag } from "./labels.js";
 import type { ConditionSummary } from "../server/core/model.js";
 import type { TitleNumbering } from "../server/documents/pub-terms.js";
 import { PubWorksPanel } from "./PubWorksPanel.js";
+import { PartyTermsCompose } from "./PartyTermsCompose.js";
+import type { PartyTermsCondition } from "../server/agreements/party-terms.js";
 import { api, ApiError, money } from "./api.js";
 import type { EntityKind } from "./Relations.js";
 import { DocumentDetail, type DocumentRow } from "./DocumentDetail.js";
@@ -17,7 +19,7 @@ import { BulkOrders } from "./BulkOrders.js";
 import { SettledImport } from "./SettledImport.js";
 import { DocumentImport } from "./DocumentImport.js";
 import { SendMany } from "./SendMany.js";
-import { SearchSelect, staffOptions, type SearchOption } from "./SearchSelect.js";
+import { SearchSelect, searchParties, staffOptions, type SearchOption } from "./SearchSelect.js";
 import { StatementBreakdown, type StatementLine, type StatementTotals } from "./StatementLines.js";
 import { LicenseTermsMatrix } from "./LicenseTermsMatrix.js";
 import { ConditionLabel } from "./ConditionLabel.js";
@@ -124,9 +126,15 @@ function PayeePicker(
 }
 
 /** 条件の取り分（共著）。条件書の「受取人」を選ぶ材料。 */
-interface TermsShares { id: number; shares: Array<{ partyId: number; partyName: string; sharePpm: number }>; distribution: "direct" | "representative";
+interface TermsShares { id: number; shares: Array<{ partyId: number; partyName: string; sharePpm: number; viaCounterparty?: boolean }>; distribution: "direct" | "representative";
                         /** 条件の相手先（代表）。受取人の欄には出さない（代表宛ては「相手先宛て」）。 */
                         counterpartyId?: number | null }
+
+/**
+ * 受取人（共著者宛て）にできる取り分。代表が分配する条件と、許諾者経由（221）の人の分は相手先（代表・許諾者）の
+ * 条件書・計算書に入るので、その人宛ての条件書は作らない。
+ */
+const payeeShares = (c: TermsShares) => (c.distribution === "representative" ? [] : c.shares.filter((s) => !s.viaCounterparty));
 
 /** 載せた条件すべての相手先（代表）その人か。受取人には選ばせない（選ぶと料率の欄が取り分になり、備考の取り分が出ない）。 */
 const isTermsCounterparty = (conditions: TermsShares[], partyId: number | null) =>
@@ -140,8 +148,10 @@ function TermsPayeePicker(
   { conditions, value, onChange }: { conditions: TermsShares[]; value: number | null; onChange: (id: number | null) => void }
 ) {
   const people = new Map<number, { name: string; count: number }>();
+  const viaNames = new Set<string>();
   for (const c of conditions) {
-    for (const s of c.shares) {
+    if (c.distribution !== "representative") for (const s of c.shares) if (s.viaCounterparty) viaNames.add(s.partyName);
+    for (const s of payeeShares(c)) {
       const cur = people.get(s.partyId) ?? { name: s.partyName, count: 0 };
       cur.count += 1; people.set(s.partyId, cur);
     }
@@ -149,7 +159,8 @@ function TermsPayeePicker(
   // 代表（条件の相手先）その人は並べない。代表宛ては「相手先（代表）宛て」で出す。
   for (const id of [...people.keys()]) { if (isTermsCounterparty(conditions, id)) people.delete(id); }
   if (!people.size) return null;
-  const all = conditions.filter((c) => c.shares.length).length;
+  for (const p of people.values()) viaNames.delete(p.name);
+  const all = conditions.filter((c) => payeeShares(c).length).length;
   return (
     <div className="field">
       <span>受取人（共著の取り分）</span>
@@ -163,6 +174,7 @@ function TermsPayeePicker(
         {value
           ? "甲がこの人になり、一覧の料率（全体）とこの人の取り分を併記します。基本契約はこの人のものを選んでください（選ばなければ単体契約として起こします）"
           : "取り分のある条件が入っています。相手先（代表）宛てなら、このままで備考に取り分が出ます。共著者ごとに出すなら受取人を選んでください（選んだ条件すべての取り分に入っている人だけ通ります）"}
+        {viaNames.size > 0 && `。${[...viaNames].join("・")} は許諾者経由の取り分なので、許諾者の条件書に入ります（ここには出しません）`}
       </small>
     </div>
   );
@@ -665,6 +677,12 @@ export function DocumentsWorkspace(
    * 1 枚の紙は 1 人宛てなので、受取人ごとに 1 枚ずつ出す。
    */
   const [payeePartyId, setPayeePartyId] = useState<number | null>(null);
+  /**
+   * 出版の条件書：誰宛てに作るか（作者。① の頭で先に決める）。決めると、作品名で足すときの基準がこの人になり、
+   * 単独の作品も共著の取り分も足す順に関係なく載る（決めないと最初に足した作品の相手先＝共著なら代表が基準になり、
+   * その後の本人の単独作品が「別の許諾者」で載らなかった）。共著の取り分が載れば受取人（この人）宛て。
+   */
+  const [addressee, setAddressee] = useState<{ id: number; name: string } | null>(null);
   /** 出版条件書：選んだ条件の取り分（受取人を選ぶ材料）。 */
   const isPubTerms = /^pub_license_terms/.test(templateKey);
   /** 表（明細の行）を入力欄より先に出すひな形。二次利用追加条件書は表が本体（作品・料率は表で入れる）。 */
@@ -678,11 +696,17 @@ export function DocumentsWorkspace(
         if (!live) return;
         setTermsShares(r.conditions);
         // 前に受取人として代表その人を選んでいた下書きは、相手先宛てに戻す。
-        setPayeePartyId((cur) => (isTermsCounterparty(r.conditions, cur) ? null : cur));
+        // 宛先（作者）を決めていて、その人が取り分に入っている共著の条件（相手先は代表）を載せたら、受取人をその人にする。
+        setPayeePartyId((cur) => {
+          if (isTermsCounterparty(r.conditions, cur)) return null;
+          if (cur === null && addressee && r.conditions.some((c) => c.counterpartyId !== addressee.id
+            && payeeShares(c).some((x) => x.partyId === addressee.id))) return addressee.id;
+          return cur;
+        });
       })
       .catch(() => { if (live) setTermsShares([]); });
     return () => { live = false; };
-  }, [isPubTerms, [...picked].sort((a, b) => a - b).join(",")]);
+  }, [isPubTerms, [...picked].sort((a, b) => a - b).join(","), addressee?.id]);
   /** 手入力に受取人を添える（条件書。計算書は試算の側で添える）。 */
   const inputsWithPayee = useMemo(
     () => {
@@ -753,6 +777,41 @@ export function DocumentsWorkspace(
       .filter((v): v is number => typeof v === "number"))];
     return ids.length === 1 ? ids[0]! : null;
   })();
+  /**
+   * 出版の条件書の相手（作品名で足すときの基準）。受取人を選んでいればその人（共著の取り分で出す紙）、
+   * 無ければ載せている条件明細の相手先。受取人宛ての紙は条件の相手先（代表）が混ざるので、相手先からは決まらない。
+   */
+  const pubDocParty = payeePartyId ?? addressee?.id ?? licensorId;
+  const pubDocPartyName = pubDocParty === null ? null
+    : conditions.find((c) => c.counterparty?.id === pubDocParty)?.counterparty?.name
+      ?? termsShares.flatMap((c) => c.shares).find((s) => s.partyId === pubDocParty)?.partyName
+      ?? (addressee?.id === pubDocParty ? addressee.name : null);
+  /** ① の「この人の条件を全部出す」（作者の出版の条件の一覧。単独と共著の取り分）。 */
+  const [showPartyTerms, setShowPartyTerms] = useState(false);
+  const [addNote, setAddNote] = useState<string | null>(null);
+  /** 宛先（作者）を替える。載せている条件は宛先ごとに違うので外す（確かめてから）。 */
+  const changeAddressee = (value: string, option: SearchOption | null) => {
+    const id = value ? Number(value) : null;
+    if (id === pubDocParty) return;
+    if (picked.length && !window.confirm(`宛先を替えると、載せている条件明細 ${picked.length} 本を外します。よいですか？`)) return;
+    if (picked.length) setPicked([]);
+    setPayeePartyId(null); setAgreementId(null); setAddNote(null);
+    setAddressee(id ? { id, name: option?.label ?? "" } : null);
+  };
+  /** 作者の条件の一覧で選んだ条件を、この文書に載せる。共著の取り分が入れば受取人（その人）宛て。 */
+  async function addPartyTerms(chosen: PartyTermsCondition[]) {
+    if (!chosen.length || pubDocParty === null) return;
+    const party = pubDocParty;
+    setAddNote(null);
+    try {
+      const r = await api.get<{ conditions: ConditionSummary[] }>(`/conditions?ids=${chosen.map((c) => c.id).join(",")}`);
+      setConditions((prev) => [...prev, ...r.conditions.filter((c) => !prev.some((p) => p.id === c.id))]);
+      setPicked((prev) => [...new Set([...prev, ...r.conditions.map((c) => c.id)])]);
+      if (chosen.some((c) => c.role === "share")) setPayeePartyId((cur) => cur ?? party);
+      const works = new Set(chosen.map((c) => c.workId ?? `c${c.id}`)).size;
+      setAddNote(`${works} 作品（条件明細 ${r.conditions.length} 本）を載せました`);
+    } catch (e) { setAddNote(e instanceof ApiError ? e.message : String(e)); }
+  }
   // 出版の条件書で一覧を手で直している（訂正版で引き継いだ）とき、足した条件明細の作品の行を一覧の後ろに足す。
   // 足さないと、条件明細を選んでも紙の一覧に出ない（「自動に戻す」で手で直した行ごと作り直すしかなかった）。
   useEffect(() => {
@@ -1077,6 +1136,7 @@ export function DocumentsWorkspace(
       // 日付と金額だけ落として、手で打った文字は次にも使う。
       setManual(keep); setLines({}); setPickedFields(new Set());
       setDraft(null); setPickedEvents([]); setStmt(null); setStmtPeriod(""); setRevise(null); setPayeePartyId(null);
+      setAddressee(null); setShowPartyTerms(false);
       setTouched(false);
       await reload();
       // 決定した文書は直せない。作成のフォームを開いたままにすると、決定した
@@ -1241,13 +1301,19 @@ export function DocumentsWorkspace(
       setTermsNo(String(d.manualInputs?._termsNo ?? ""));
       setRefNoMode(refNoModeOf(d.manualInputs?._refNoMode));
       setShowRevision(String(d.manualInputs?._showRevision ?? "1") !== "0");
+      // 受取人（共著の取り分）宛ての下書き。戻さないと、開き直したプレビュー・保存・決定が相手先（代表）宛てになっていた。
+      setPayeePartyId(Number(d.manualInputs?._payeePartyId) > 0 ? Number(d.manualInputs._payeePartyId) : null);
+      setAddressee(null); setShowPartyTerms(false);
       for (const [k, v] of Object.entries(d.manualInputs ?? {})) {
-        if (k === "_eventIds" || k === "_ownerStaffId" || k === "_parentPoNo" || k === "_inLieuCovers" || k === "_termsNo" || k === "_refNoMode" || k === "_showRevision") continue;
+        if (k === "_eventIds" || k === "_ownerStaffId" || k === "_parentPoNo" || k === "_inLieuCovers" || k === "_termsNo" || k === "_refNoMode" || k === "_showRevision"
+            || k === "_payeePartyId") continue;
         if (Array.isArray(v)) arrays[k] = v as Row[];
         else if (v !== null && v !== undefined && typeof v !== "object") values[k] = String(v);
       }
       // draft を先に立てる。ひな形を変えたときの既定読み込みに上書きさせない。
       setComposing(true);
+      // 下書きは載せるものが決まっている。② から（① へは見出しで戻れる）。
+      setStep("fill");
       setDraft({ id: d.id, no: d.documentNo });
       setTemplateKey(d.templateKey);
       // 改訂で旧版になった条件は、いまの版を選び直す（実績は系列で突き合わせるので残る）。
@@ -1306,6 +1372,14 @@ export function DocumentsWorkspace(
    * 並べられない幅では、見る面を切り替える。
    */
   const [composePane, setComposePane] = useState<"form" | "preview">("form");
+  /**
+   * 作る手順の段（2026-12）。① 載せるものを選ぶ（ひな形・条件明細・出版の作品一覧・実績。画面いっぱい、プレビューなし）
+   * → ② 中身を入れて決定（契約・受取人などの設定、入力欄、プレビューと点検）。条件を選ぶ欄と入力欄が 1 枚に縦に並び、
+   * 作るたびに長い条件の一覧を越えて入力欄へ降りていた。条件が決まって来たとき（下書き・訂正版・条件から作る）は ② から。
+   */
+  const stepsRef = useRef<HTMLDivElement | null>(null);
+  const [step, setStep] = useState<"pick" | "fill">(() =>
+    start && (start.conditionIds?.length || start.supersedesId || start.partyId || start.agreementId) ? "fill" : "pick");
   const listShown = !composeMode || listWhileComposing;
   /** 流れの帯に出す進み具合。開いている文書が決定済みなら「送る」、送付済みなら「済」。 */
   const flowPhase: FlowPhase = current?.phase === "sent" ? "sent" : current?.status === "issued" ? "issued" : "compose";
@@ -1334,6 +1408,54 @@ export function DocumentsWorkspace(
         return next;
       })} />
   ));
+  /** いまの段。条件を選ばないひな形（二次利用追加条件書）は ② だけ。 */
+  const composeStep: "pick" | "fill" = linesFirst ? "fill" : step;
+  const pickedWorks = new Set(picked.map((id) => {
+    const w = conditions.find((x) => x.id === id)?.work?.id;
+    return w ? `w${w}` : `c${id}`;
+  })).size;
+  const templateLabel = templates.find((t) => t.templateKey === templateKey)?.label ?? templateKey;
+  const addresseeName = (isPubTerms ? pubDocPartyName : null)
+    ?? (partyId ? conditions.find((c) => c.counterparty?.id === partyId)?.counterparty?.name ?? null : null);
+  // 段を移ったら段の見出しへ戻す（① の長い一覧の下で押しても、② の頭から見える）。
+  const toSteps = () => requestAnimationFrame(() => stepsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  const goFill = () => { setStep("fill"); setComposePane("form"); toSteps(); };
+  const goPick = () => { setStep("pick"); toSteps(); };
+  /** 段の見出し（押して行き来できる）。 */
+  const composeSteps = linesFirst ? null : (
+    <div className="compose-steps" role="tablist" aria-label="作る手順" ref={stepsRef}>
+      <button type="button" role="tab" className="chip" aria-selected={composeStep === "pick"} aria-pressed={composeStep === "pick"}
+              onClick={goPick}>① 載せるものを選ぶ{picked.length ? `（条件 ${picked.length} 本）` : ""}</button>
+      <span className="faint" aria-hidden="true">→</span>
+      <button type="button" role="tab" className="chip" aria-selected={composeStep === "fill"} aria-pressed={composeStep === "fill"}
+              onClick={goFill}>② 中身を入れて決定</button>
+    </div>
+  );
+  /** ② の頭：① で選んだもののまとめと、戻る口。 */
+  const pickSummary = (
+    <div className="pick-summary">
+      <div className="stack" style={{ gap: 2 }}>
+        <b>{templateLabel}</b>
+        <span className="faint">
+          {addresseeName ? `宛先：${addresseeName}${isPubTerms && payeePartyId ? "（受取人宛て）" : ""}　` : ""}
+          {picked.length ? `条件 ${picked.length} 本（作品 ${pickedWorks}）` : "条件明細なし"}
+          {pickedEvents.length ? `・実績 ${pickedEvents.length} 件` : ""}
+        </span>
+      </div>
+      <button type="button" className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={goPick}>載せるものを選び直す</button>
+    </div>
+  );
+  /** ① の下：次へ。 */
+  const pickFooter = (
+    <div className="compose-actions">
+      <button type="button" className="btn primary" onClick={goFill}>
+        {picked.length
+          ? `次へ：中身を入れる（条件 ${picked.length} 本${pickedEvents.length ? `・実績 ${pickedEvents.length} 件` : ""}）`
+          : "次へ：条件明細なしで中身を入れる"}
+      </button>
+      {!picked.length && <span className="faint">基本契約書など、条件明細を載せない文書はこのまま進めます</span>}
+    </div>
+  );
   return (
     <section className={`workspace${selected === null ? "" : " picked"}${flow ? " fullwidth" : ""}`}>
       <header className="workspace-head">
@@ -1402,7 +1524,7 @@ export function DocumentsWorkspace(
             )}
             {onBack && <button className="btn btn-sm" onClick={onBack.go}>← {onBack.label} の台帳へ戻る</button>}
             {issued.again && (
-              <button className="btn btn-sm" onClick={() => { setIssued(null); setComposing(true); }}>
+              <button className="btn btn-sm" onClick={() => { setIssued(null); setStep("pick"); setComposing(true); }}>
                 続けてもう1枚作る
               </button>
             )}
@@ -1425,7 +1547,7 @@ export function DocumentsWorkspace(
       <div className="stack">
         {!flow && !composing && !draft && !bulk && (
           <div className="row">
-            <button className="btn primary" onClick={() => (onOpenWorkbench ? onOpenWorkbench() : setComposing(true))}
+            <button className="btn primary" onClick={() => (onOpenWorkbench ? onOpenWorkbench() : (setStep("pick"), setComposing(true)))}
                     title="文書を作る・登録する・繋ぐのは作業テーブルで">
               新しく文書を作る（作業テーブルへ）
             </button>
@@ -1470,13 +1592,14 @@ export function DocumentsWorkspace(
         {(composing || draft) && (
         <>
         {/* 並べられない幅のときだけ出る切り替え。広い画面では CSS で消える。 */}
-        <div className="compose-switch">
+        {composeStep === "fill" && <div className="compose-switch">
           <button className="chip" aria-pressed={composePane === "form"}
                   onClick={() => setComposePane("form")}>入力</button>
           <button className="chip" aria-pressed={composePane === "preview"}
                   onClick={() => setComposePane("preview")}>プレビューと点検</button>
-        </div>
-        <div className={`compose pane-${composePane}`} ref={form} onChangeCapture={() => setTouched(true)}>
+        </div>}
+        {composeSteps}
+        <div className={`compose pane-${composeStep === "pick" ? "form" : composePane} step-${composeStep}`} ref={form} onChangeCapture={() => setTouched(true)}>
           {/* 左：何から作るか → 区分ごとの入力。右：プレビューと点検（付いてくる）。 */}
           <div className="stack compose-main">
           <div className="panel">
@@ -1510,6 +1633,7 @@ export function DocumentsWorkspace(
                   直して決定すると、この下書きが決定済みになります。
                 </div>
               )}
+              {(composeStep === "pick" || linesFirst) && (
               <label className="field">
                 <span>テンプレート</span>
                 {/* 下書きはひな形の版を持っている。ここで変えても発行はその版で走るので、
@@ -1526,9 +1650,12 @@ export function DocumentsWorkspace(
                   <small className="faint">{PUB_TERMS_TEMPLATE_HINT[templateKey]}</small>
                 )}
               </label>
+              )}
+              {composeStep === "fill" && !linesFirst && pickSummary}
 
               {/* 本文の当社担当者（【ご連絡先】・検収者）。ふつうは案件か作業の担当が自動で入る。
                   担当が替わった計算書の訂正版など、自動で決まらないときはここで選ぶ。 */}
+              {composeStep === "fill" && (
               <label className="field">
                 <span>当社担当者</span>
                 {(() => {
@@ -1543,14 +1670,47 @@ export function DocumentsWorkspace(
                 })()}
                 <small className="faint">本文の担当者・連絡先・検収者に差されます。空なら案件（無ければデイリータスクの作業）の担当</small>
               </label>
+              )}
 
               {/* 二次利用追加条件書は条件明細を選ばない（利用の行から決定のときに作る）。選ぶ欄は出さない。 */}
-              {!linesFirst && (
+              {!linesFirst && composeStep === "pick" && (
               <div className="stack" style={{ gap: 6 }}>
                 {/* 出版の条件書：作品で見る・作品名で足す。条件明細の一覧だけでは数十タイトルの中身が分からない。 */}
                 {isPubTerms && (
+                  <div className="field">
+                    <span>誰宛てに作るか（作者）</span>
+                    <div className="stack" style={{ gap: 6, minWidth: 0 }}>
+                    <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <div style={{ flex: 1, minWidth: 220 }}>
+                        <SearchSelect value={pubDocParty === null ? "" : String(pubDocParty)} search={searchParties}
+                                      valueLabel={pubDocPartyName ?? ""} emptyLabel="決めない（最初に載せた条件の相手先）"
+                                      placeholder="作者名・取引先コードで探す" onChange={changeAddressee} />
+                      </div>
+                      {pubDocParty !== null && (
+                        <button type="button" className="chip" aria-pressed={showPartyTerms}
+                                onClick={() => setShowPartyTerms((v) => !v)}>
+                          この人の条件を全部出す
+                        </button>
+                      )}
+                    </div>
+                    <small className="faint">
+                      先に決めると、作品名で足すときに単独の作品も共著の取り分も順番に関係なく載ります。
+                      共著の取り分が入れば受取人（この人）宛ての条件書になります
+                      {isPubTerms && payeePartyId ? "（いまは受取人宛て）" : ""}
+                    </small>
+                    {showPartyTerms && pubDocParty !== null && (
+                      <div className="panel" style={{ padding: 10 }}>
+                        <PartyTermsCompose partyId={pubDocParty} onDoc={picked} onChoose={(c) => void addPartyTerms(c)} />
+                      </div>
+                    )}
+                    {addNote && <small className="faint">{addNote}</small>}
+                    </div>
+                  </div>
+                )}
+                {isPubTerms && (
                   <PubWorksPanel numbering={spec?.pubTitles ?? null} picked={picked} known={conditions}
-                    partyId={licensorId} partyName={licensorId ? conditions.find((c) => c.counterparty?.id === licensorId)?.counterparty?.name ?? null : null}
+                    partyId={pubDocParty} partyName={pubDocPartyName}
+                    onPayee={(id) => setPayeePartyId((cur) => cur ?? id)}
                     onAdd={(add) => {
                       setConditions((prev) => [...prev, ...add.filter((c) => !prev.some((p) => p.id === c.id))]);
                       setPicked((prev) => [...new Set([...prev, ...add.map((c) => c.id)])]);
@@ -1655,6 +1815,10 @@ export function DocumentsWorkspace(
                     </button>
                   )}
                 </div>
+              </div>
+              )}
+              {!linesFirst && composeStep === "fill" && (
+              <div className="stack" style={{ gap: 6 }}>
                 {/* 引用する番号の出し方（A-072）。基本契約・発注書・個別契約のどれかに相手方番号の控えが
                     あるときだけ出す。控えが無ければ当社番号しか出せないので、選ばせない。 */}
                 {picked.length > 0 && partyId && theirNos.length > 0 && (
@@ -1784,7 +1948,7 @@ export function DocumentsWorkspace(
               </div>
               )}
 
-              {(events.length > 0 || ((usesDeliveryLines || isStatement) && picked.length > 0)) && (
+              {composeStep === "pick" && (events.length > 0 || ((usesDeliveryLines || isStatement) && picked.length > 0)) && (
                 <div className="stack" style={{ gap: 6 }}>
                   <div className="row">
                     <span className="faint">
@@ -1876,7 +2040,9 @@ export function DocumentsWorkspace(
               {/* 計算書の枠。ほかのひな形は本文の項目を人が埋めるが、計算書の金額は
                   条件と実績から計算して決まる。ここが無いと、条件を選んでも
                   入力欄が1つも出ないまま「決定する」だけが残る。 */}
-              {isStatement && (
+              {composeStep === "pick" && pickFooter}
+
+              {composeStep === "fill" && isStatement && (
                 <div className="stack" style={{ gap: 6 }}>
                   <label className="field">
                     <span>対象期間</span>
@@ -1918,6 +2084,7 @@ export function DocumentsWorkspace(
             </div>
           </div>
 
+          {composeStep === "fill" && (<>
           {/* 二次利用追加条件書：何をどの順に入れるか。表（利用の行）が本体で、入力欄は表の補足。 */}
           {linesFirst && (
             <div className="guide">
@@ -1978,8 +2145,10 @@ export function DocumentsWorkspace(
           {/* 明細の行。条件明細には無いが書類には要る項目（帰属先・支払方法・
               納期・支払日）は、ここで行ごとに入れる。二次利用追加条件書は表が本体なので、入力欄より先に出す（上）。 */}
           {!linesFirst && lineEditors}
+          </>)}
           </div>
 
+          {composeStep === "fill" && (
           <aside className="compose-side stack">
             <div className="panel">
               <div className="panel-hd">
@@ -2065,6 +2234,7 @@ export function DocumentsWorkspace(
               </div>
             )}
           </aside>
+          )}
         </div>
         </>
         )}

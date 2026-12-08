@@ -134,3 +134,13 @@ test("条件書：別建ては「料率＋一括」。料率の無い一括＋�
   assert.ok(pubTermsWarnings(ctx, "pub_license_terms_multi").some((w) => /一括払いの条文がありません/.test(w.message)));
   assert.ok(!pubTermsWarnings(ctx, "pub_license_terms_v5").some((w) => /一括払いの条文がありません/.test(w.message)));
 });
+
+test("条件書：許諾者経由の取り分の人を受取人にしたら、その人宛ては作らないと警告する", () => {
+  const shares = [{ partyId: 5, name: "許諾者", sharePpm: 900000 }, { partyId: 7, name: "経由の人", sharePpm: 100000, viaCounterparty: true }];
+  const ctx = ctxWith({ counterpartyId: 5, shares, distribution: "direct" }, { counterpartyId: 5, shares, distribution: "direct" });
+  const via = (c: Record<string, any>) => pubTermsWarnings(c, "pub_license_terms_v3").some((w) => /許諾者経由の取り分です/.test(w.message));
+  assert.equal(via({ ...ctx, payee: { partyId: 7, name: "経由の人" } }), true);
+  assert.equal(via({ ...ctx, payee: null }), false, "相手先宛てなら警告しない");
+  const direct = ctxWith({ counterpartyId: 5, shares: shares.map((s) => ({ ...s, viaCounterparty: false })) }, {});
+  assert.equal(via({ ...direct, payee: { partyId: 7, name: "経由の人" } }), false, "当社から直接払う取り分なら受取人宛てでよい");
+});

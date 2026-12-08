@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addOutcome, filterWorks, pubConditionsToAdd } from "./PubWorksPanel.js";
+import { addOutcome, filterWorks, isShareOnly, pubConditionsToAdd } from "./PubWorksPanel.js";
 import { missingPubRows } from "./DocumentsWorkspace.js";
 import type { ConditionSummary } from "../server/core/model.js";
 
@@ -74,4 +74,23 @@ test("一覧の行：条件を削除・外した作品の行は外す（手で�
   assert.equal(isStalePubTitleRow({ title: "乙の本", print_condition_id: 9 }, seeds), false);
   assert.equal(isStalePubTitleRow({ title: "乙の本", print_condition_id: 2 }, seeds), false, "改訂で id が変わった");
   assert.equal(isStalePubTitleRow({ title: "手で足した本", print_rate: "8%" }, seeds), false);
+});
+
+test("作品名で足す：共著の作品は、条件の相手先（代表）が別でも、この文書の相手が取り分に入っていれば載せる", () => {
+  // 条件 1：甲（5）単独。条件 2・3：代表は乙（9）で、甲と乙の取り分。条件 4：代表は丙（11）で、甲は取り分に入っていない。
+  const conds = [c(1, {}), c(2, { counterparty: { id: 9, name: "乙" } }), c(3, { counterparty: { id: 9, name: "乙" }, usageType: "pub_digital" }),
+                 c(4, { counterparty: { id: 11, name: "丙" } })];
+  const holders = new Map([[2, [5, 9]], [3, [5, 9]], [4, [9, 11]]]);
+  assert.deepEqual(pubConditionsToAdd(conds, 5, holders).map((x) => x.id), [1, 2, 3]);
+  assert.deepEqual(pubConditionsToAdd(conds, 5).map((x) => x.id), [1], "取り分を見なければ相手先だけ（これまでどおり）");
+  assert.equal(isShareOnly(conds[1]!, 5, holders), true);
+  assert.equal(isShareOnly(conds[0]!, 5, holders), false, "相手先その人の条件は取り分で載せたことにしない");
+  assert.equal(isShareOnly(conds[1]!, 9, holders), false, "代表から見れば相手先の条件");
+
+  // 共著の作品だけを載せる：受取人宛てにする印（coauthor）が付く。
+  assert.deepEqual(addOutcome([conds[1]!, conds[2]!], 5, new Set(), holders), { kind: "added", conds: [conds[1], conds[2]], coauthor: true });
+  // 代表その人が足すときは、ふつうに載る（受取人宛てにしない）。
+  assert.deepEqual(addOutcome([conds[1]!], 9, new Set(), holders), { kind: "added", conds: [conds[1]] });
+  // 取り分に入っていない作品は「別の許諾者」のまま。
+  assert.deepEqual(addOutcome([conds[3]!], 5, new Set(), holders), { kind: "other_party", names: ["丙"] });
 });

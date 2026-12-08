@@ -665,6 +665,11 @@ tr.report-total td { border-top: 2px solid var(--line-strong); font-weight: 600;
   .compose-side .preview{height:calc(100vh - 220px);min-height:420px}
 }
 .compose-side{position:sticky;top:12px}
+/* 作る手順の段（① 載せるものを選ぶ → ② 中身を入れて決定）。① は画面いっぱい・プレビューなし。 */
+.compose-steps{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.compose.step-pick{grid-template-columns:minmax(0,1fr)}
+.compose.step-pick .picker{max-height:min(56vh,620px)}
+.pick-summary{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--sunken)}
 .compose-side .preview{height:560px}
 .fsec .panel-hd h2{font-size:13px}
 .frow{display:grid;grid-template-columns:170px minmax(0,1fr);gap:10px;align-items:start;font-size:12px}

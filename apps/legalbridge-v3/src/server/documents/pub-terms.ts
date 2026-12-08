@@ -813,6 +813,17 @@ export function pubTermsWarnings(context: Data, templateKey: string = PUB_TERMS_
   // 受取人宛てだと、取り分の無い側は「2%（全体 10%）」にならず全体の率のまま出る（受取人がその条件の相手先なら載る）。
   // 黙って出さず名指しする。直すのは条件明細の取り分（紙・電子の両方に同じ取り分を入れる）。
   for (const w of sharesMismatch(conditions)) out.push({ kind: "other", message: w });
+  // 許諾者経由（221）の人の分は許諾者の計算書・条件書に入る。その人宛て（受取人宛て）の条件書は作らない。
+  const payee = context.payee as Data | null | undefined;
+  const payeeId = number(payee?.partyId);
+  if (payeeId != null) {
+    const via = conditions.filter((c) => text(c.distribution) !== "representative"
+      && list(c.shares).some((s) => number(s.partyId) === payeeId && s.viaCounterparty === true));
+    if (via.length) {
+      out.push({ kind: "other", message: `受取人（${text(payee?.name) || "この人"}）は ${via.map((c) => text(c.conditionNo) || `#${c.id}`).join("・")} で許諾者経由の取り分です。`
+        + "許諾者経由の人の分は許諾者の条件書・計算書に入るので、その人宛ての条件書は作りません。受取人を外して（相手先宛てにして）ください" });
+    }
+  }
   // どちらのひな形で出すか。作品が多いのに一覧を前に置くと、条文が何ページも
   // 後ろに行く。逆に数点で別紙にすると、1点のために別紙が1枚増える。
   const count = pubTitleSeeds(context).length;

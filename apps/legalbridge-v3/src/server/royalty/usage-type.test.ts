@@ -202,3 +202,29 @@ test("再許諾の部数建て：（部数 − 非加算部数）× 基準価格
   assert.throws(() => basisOf({ usageType: "sublicense", unitAmount: 1000 }, "行"), /部数を入れてください/);
   assert.throws(() => basisOf({ ...row, sampleQuantity: 4009 }, "行"), /非加算部数を引くと0部/);
 });
+
+test("再許諾の MSRP × 料率 × 個数：受領額は式から出す（控えた受領額と個数が両方あっても止めない）", () => {
+  const row = { usageType: "sublicense" as const, unitAmount: 4980, quantity: 1000, sampleQuantity: 10,
+                grossAmount: 739_530, outRatePpm: 150_000 };
+  assert.equal(basisOf(row, "行"), 739_530);
+  assert.equal(basisKindOf(row), "per_unit");
+  assert.equal(methodLabelOf(row), "再許諾（MSRP × 料率 × 個数）");
+  assert.equal(basisNoteOf(row, "JPY"), "990個（1,000 − 非加算 10）× MSRP ¥4,980 × 15%");
+  assert.equal(basisNoteOf({ ...row, sampleQuantity: null }), "1,000個 × MSRP × 15%");
+  // 料率の無い行は今までどおり（受領額と個数の両方は止める）
+  assert.throws(() => basisOf({ ...row, outRatePpm: null }, "行"), DomainError);
+  // MSRP・個数が無ければ止める
+  assert.throws(() => basisOf({ ...row, unitAmount: null }, "行"), /MSRP/);
+  assert.throws(() => basisOf({ ...row, quantity: 10, sampleQuantity: 10 }, "行"), /0個/);
+});
+
+test("他社販売（OEM）の単価の名前は許諾先の算定の基礎（MSRP／卸価格）で決まる", () => {
+  const row = { usageType: "oem" as const, unitAmount: 5000, quantity: 1000, sampleQuantity: 0 };
+  assert.equal(basisNoteOf({ ...row, outPriceBasis: "list" }, "JPY"), "1,000個 × MSRP ¥5,000");
+  assert.equal(basisNoteOf({ ...row, outPriceBasis: "supply" }, "JPY"), "1,000個 × 卸価格 ¥5,000");
+  assert.equal(basisNoteOf(row, "JPY"), "1,000個 × 受領価格 ¥5,000");
+  assert.equal(methodLabelOf({ ...row, outPriceBasis: "list" }), "自社製造・他社販売（MSRP × 製造個数）");
+  assert.equal(methodLabelOf({ ...row, outPriceBasis: "supply" }), "自社製造・他社販売（卸価格 × 製造個数）");
+  assert.equal(methodLabelOf(row), "自社製造・他社販売（受領価格 × 製造個数）");
+  assert.throws(() => basisOf({ ...row, unitAmount: null, outPriceBasis: "list" }, "行"), /MSRP（1個あたり）/);
+});

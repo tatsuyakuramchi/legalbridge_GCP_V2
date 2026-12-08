@@ -61,6 +61,7 @@
 \ir 247_periodic_line_settings.sql
 \ir 248_event_lump_seq.sql
 \ir 251_condition_series_options.sql
+\ir 252_event_out_rate.sql
 \ir 237_condition_period_unit.sql
 \ir 238_condition_period_unit_label.sql
 \ir 224_statement_fee_credit.sql

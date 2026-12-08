@@ -5,6 +5,7 @@ import {
   RateEditor, SharesEditor, distOf, pct, sameShares, withDist, type Distribution, type ShareEdit
 } from "./WorkMatrixEditor.js";
 import type { MatrixApplyResult, MatrixCondition } from "../server/works/matrix.js";
+import { ShareImpactNote } from "./ShareImpact.js";
 
 /**
  * 出版条件書の対象著作物を表で直す（文書の作成画面の「表で直す」。作品が多い条件書のため）。
@@ -388,6 +389,7 @@ export function PubTitlesTable({ rows, seed, pending, onClose, onApply, onLedger
                   : <span style={{ color: "var(--out)" }}>{i.message}</span>}</li>
               ))}
             </ul>
+            <ShareImpactNote impact={preview.shareImpact} />
           </div>
         )}
 

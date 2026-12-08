@@ -20,7 +20,7 @@
  */
 
 import { DomainError } from "../core/errors.js";
-import { toMajor } from "./economics.js";
+import { ppmToPct, toMajor } from "./economics.js";
 
 /**
  * 単価の表示（紙の「N個 × 基準価格 ¥4,000」）。最小通貨単位から主単位に直す。
@@ -143,7 +143,29 @@ export interface UsageBasisInput {
    * 画面に出る方式名が食い違う。選んでいるならそれを使う。
    */
   basisKind?: "per_unit" | "lump" | null;
+  /**
+   * 再許諾の受領額を「MSRP × 料率 × 個数」で出したときの、再許諾先（OUT 条件）との料率（百万分率。252）。
+   * このとき unitAmount は MSRP（1 個あたり）、quantity は個数、grossAmount はその積（受領額）。
+   * 作者への許諾料は 受領額 × 作者（IN）の料率。
+   */
+  outRatePpm?: number | null;
+  /** 他社販売（OEM）の単価の基準（許諾先＝OUT 条件の price_basis）。list＝MSRP／supply＝卸価格。紙の単価の名前になる。 */
+  outPriceBasis?: string | null;
 }
+
+/** 再許諾の「MSRP × 料率 × 個数」の行か。 */
+export const isMsrpRateBasis = (input: Pick<UsageBasisInput, "usageType" | "outRatePpm">): boolean =>
+  input.usageType === "sublicense" && Number(input.outRatePpm ?? 0) > 0;
+
+/** MSRP × 料率 × 個数（非加算を引く）。四捨五入。純粋関数。 */
+export function msrpRateReceipt(x: { msrp: number; quantity: number; sampleQuantity?: number | null; outRatePpm: number }): number {
+  const billable = Math.max(0, Number(x.quantity) - Number(x.sampleQuantity ?? 0));
+  return Math.round((Number(x.msrp) * billable * Number(x.outRatePpm)) / 1_000_000);
+}
+
+/** 他社販売（OEM）の単価の名前。MSRP／卸価格。基準が無い条件は今までどおり「受領価格」。 */
+export const oemPriceName = (basis: unknown): string =>
+  basis === "list" ? "MSRP" : basis === "supply" ? "卸価格" : "受領価格";
 
 /**
  * 受領額を割り戻すときの税率。国内の消費税に合わせて 10% 固定。
@@ -187,6 +209,7 @@ export function netOfTax(amount: number, taxIncluded: boolean | null | undefined
  */
 export function basisKindOf(input: UsageBasisInput): "per_unit" | "lump" {
   if (input.usageType === "in_house") return "per_unit";
+  if (isMsrpRateBasis(input)) return "per_unit";
   // 画面が形を指定しているならそれに従う。数字はまだ揃っていないことがある。
   if (input.basisKind) return input.basisKind;
   // 他社販売は受領額に料率を掛ける形が主。個数と単価が入っている行だけ、
@@ -204,6 +227,16 @@ export function basisKindOf(input: UsageBasisInput): "per_unit" | "lump" {
 export function basisOf(input: UsageBasisInput, tag: string): number {
   const gross = Number(input.grossAmount ?? 0);
   const sublicense = input.usageType === "sublicense";
+  if (isMsrpRateBasis(input)) {
+    // 再許諾の MSRP × 料率 × 個数。受領額（gross）はこの式の結果を控えたもの。式から出し直す。
+    if (!(Number(input.unitAmount ?? 0) > 0)) throw new DomainError("VALIDATION", `${tag}：MSRP（1 個あたり）を入れてください`);
+    if (!(Number(input.quantity ?? 0) > 0)) throw new DomainError("VALIDATION", `${tag}：個数を入れてください`);
+    if (!(Number(input.quantity) - Number(input.sampleQuantity ?? 0) > 0)) {
+      throw new DomainError("VALIDATION", `${tag}：非加算個数を引くと0個になります`);
+    }
+    return msrpRateReceipt({ msrp: Number(input.unitAmount), quantity: Number(input.quantity),
+                             sampleQuantity: input.sampleQuantity, outRatePpm: Number(input.outRatePpm) });
+  }
   if (sublicense && !(gross > 0) && !(Number(input.unitAmount ?? 0) > 0) && !(Number(input.quantity ?? 0) > 0)) {
     throw new DomainError("VALIDATION", `${tag}：再許諾は受領価格（または部数と基準価格）を入れてください`);
   }
@@ -223,7 +256,7 @@ export function basisOf(input: UsageBasisInput, tag: string): number {
     : Number(input.unitAmount ?? 0);
   const quantity = Number(input.quantity ?? 0);
   const sample = Number(input.sampleQuantity ?? 0);
-  const priceLabel = input.usageType === "oem" ? "受領価格（1個あたり）" : "基準価格";
+  const priceLabel = input.usageType === "oem" ? `${oemPriceName(input.outPriceBasis)}（1個あたり）` : "基準価格";
   if (!(Number(input.unitAmount ?? 0) > 0)) {
     throw new DomainError("VALIDATION", `${tag}：${priceLabel}を入れてください`);
   }
@@ -254,8 +287,16 @@ export function basisNoteOf(input: UsageBasisInput, currency?: string | null): s
   const sample = Number(input.sampleQuantity ?? 0);
   const billable = Math.max(0, quantity - sample);
   const amount = currency ? unitPriceLabel(input.unitAmount, currency) : "";
-  const price = `${input.usageType === "oem" ? "受領価格" : "基準価格"}${amount ? ` ${amount}` : ""}`;
   const n = (x: number) => x.toLocaleString("ja-JP");
+  if (isMsrpRateBasis(input)) {
+    // 「1,000個（1,010 − 非加算 10）× MSRP $25.00 × 15%」。受領額はこの積。
+    const msrp = `MSRP${amount ? ` ${amount}` : ""}`;
+    const rate = `${ppmToPct(Number(input.outRatePpm))}%`;
+    return sample > 0
+      ? `${head}${n(billable)}個（${n(quantity)} − 非加算 ${n(sample)}）× ${msrp} × ${rate}`
+      : `${head}${n(billable)}個 × ${msrp} × ${rate}`;
+  }
+  const price = `${input.usageType === "oem" ? oemPriceName(input.outPriceBasis) : "基準価格"}${amount ? ` ${amount}` : ""}`;
   // 再許諾の部数建て（版元の刷り部数など）。基準価格は相手の定価なので割り戻さない（税の式は付けない）。
   if (input.usageType === "sublicense") {
     return sample > 0
@@ -276,12 +317,17 @@ export function methodLabelOf(input: UsageBasisInput): string {
   if (!spec) return "";
   const stage = paymentStageLabel(input.paymentStage);
   const perUnit = basisKindOf(input) === "per_unit";
+  const oemPrice = oemPriceName(input.outPriceBasis);
   if (!stage) {
-    if (input.usageType === "sublicense") return perUnit ? "再許諾（基準価格 × 部数）" : spec.methodLabel;
-    return input.usageType === "oem" && !perUnit
-      ? "自社製造・他社販売（受領価格）" : spec.methodLabel;
+    if (input.usageType === "sublicense") {
+      return isMsrpRateBasis(input) ? "再許諾（MSRP × 料率 × 個数）" : perUnit ? "再許諾（基準価格 × 部数）" : spec.methodLabel;
+    }
+    if (input.usageType === "oem") return perUnit ? `自社製造・他社販売（${oemPrice} × 製造個数）` : "自社製造・他社販売（受領価格）";
+    return spec.methodLabel;
   }
-  const shape = !perUnit ? "受領価格" : input.usageType === "sublicense" ? "基準価格 × 部数" : "受領価格 × 製造個数";
+  const shape = !perUnit ? "受領価格"
+    : input.usageType === "sublicense" ? (isMsrpRateBasis(input) ? "MSRP × 料率 × 個数" : "基準価格 × 部数")
+    : `${oemPrice} × 製造個数`;
   return `${spec.label}（${stage}・${shape}）`;
 }
 
