@@ -194,7 +194,7 @@ const TARGETS = [
   }
   ,{
     no: "257", key: "boardgame_license_v1", label: "単独ボードゲーム契約V1",
-    body: "templates/boardgame_license_v1.html", mark: "<!-- boardgame_license_v1 r2 -->",
+    body: "templates/boardgame_license_v1.html", mark: "<!-- boardgame_license_v1 r3 -->",
     prefix: "ILT",
     categoryFrom: "individual_license_terms_v4",
     out: "257_boardgame_license_v1.sql",
@@ -212,21 +212,20 @@ const TARGETS = [
 --   ・アプリ側は boardgame_license_v1 を扱う版が先に出ていること（出ていないと入力欄が空で出る）。`
   }
   ,{
-    no: "258", key: "sublicense_register_v1", label: "再許諾先一覧V1",
-    body: "templates/sublicense_register_v1.html", mark: "<!-- sublicense_register_v1 r1 -->",
+    no: "258", key: "sublicense_register_v1", label: "再許諾先報告書V1",
+    body: "templates/sublicense_register_v1.html", mark: "<!-- sublicense_register_v1 r2 -->",
     prefix: "SLR",
     categoryFrom: "individual_license_terms_v4",
     out: "258_sublicense_register_v1.sql",
     variables: [],
-    title: "再許諾先一覧V1（sublicense_register_v1）の登録",
-    intro: `--   単独ボードゲーム契約V1（boardgame_license_v1）の再許諾先を、契約書とは別の 1 通にしたもの。
---   契約書（r2）の 02「再許諾」・03 が「許諾者と被許諾者が署名した再許諾先一覧（本契約書の番号を記載した別の文書）」として受ける。
+    title: "再許諾先報告書V1（sublicense_register_v1）の登録",
+    intro: `--   単独ボードゲーム契約V1（boardgame_license_v1）の再許諾先を、被許諾者から許諾者へ知らせる報告書。契約書とは別の 1 通。
+--   契約書（r3）の 02「再許諾」・03 が「被許諾者が許諾者に交付する再許諾先報告書（本契約書の番号を記載した別の文書）」として受ける。
 --
 --   ・新しいキーとして足す。既存のひな形には触れない。
---   ・署名欄を出すと署名で原契約の一部になり、原契約と異なるときはこの一覧が優先する（再許諾先ごとの料率を定めるとき）。
---     出さないときは、再許諾先を知らせる通知（原契約の条件のまま）。
+--   ・報告書なので署名欄は置かない。原契約の条件（料率など）は変えない（料率の列も無い）。
 --   ・項目（入力欄）はコードが持つ（documents/sublicense-register.ts の SUBLICENSE_REGISTER_V1_VARIABLES）。variables は空。
---   ・採番は SLR。決定しても契約は立たない（契約は原契約のまま）。
+--   ・採番は SLR。決定しても契約は立たない。
 --   ・アプリ側は sublicense_register_v1 を扱う版が先に出ていること（出ていないと入力欄が空で出る）。`
   }
   ,{

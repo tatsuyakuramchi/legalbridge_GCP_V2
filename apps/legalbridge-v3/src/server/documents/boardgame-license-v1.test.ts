@@ -57,9 +57,9 @@ test("単独V1：条件書と同じ差し込みで描け、差し込みが残ら
                    "05</span>通知先", "約款</span>著作物利用許諾約款", "別紙1</span>特約事項", "別紙2</span>対象著作物一覧"]) {
     assert.ok(out.includes(h), h);
   }
-  // 再許諾先の一覧は別の文書（sublicense_register_v1）。この契約書には別紙3として付けない（r2）。
+  // 再許諾先は別の文書（再許諾先報告書 sublicense_register_v1）で知らせる。別紙3として付けない（r2・r3）。
   assert.ok(!out.includes("別紙3"));
-  assert.ok(out.includes("再許諾先一覧（本契約書の番号を記載した別の文書）による。再許諾先一覧は本契約の一部となり"));
+  assert.ok(out.includes("再許諾先は、被許諾者が許諾者に交付する再許諾先報告書（本契約書の番号を記載した別の文書）により知らせる。再許諾先の許諾料その他の条件は本契約による。"));
   assert.ok(!out.includes("サブA社"), "条件書の再許諾先の行はこの契約書に出ない");
   // 並び：通知先 → 署名欄 → 約款 → 別紙
   assert.ok(out.indexOf("05</span>通知先") < out.indexOf('class="sign"'));
