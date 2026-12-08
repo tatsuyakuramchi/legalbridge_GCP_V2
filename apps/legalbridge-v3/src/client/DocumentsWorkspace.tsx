@@ -923,7 +923,10 @@ export function DocumentsWorkspace(
     ...(parentPoNo ? { _parentPoNo: parentPoNo } : {}),
     ...(termsNo ? { _termsNo: termsNo } : {}),
     ...(refNoMode !== "ours" ? { _refNoMode: refNoMode } : {}),
-    ...(payeePartyId ? { _payeePartyId: payeePartyId } : {})
+    ...(payeePartyId ? { _payeePartyId: payeePartyId } : {}),
+    // 条件の無い文書（基本契約書）は、呼んだ側が決めた相手先を添える。添えないと、入力欄と決定前の点検が
+    // 相手先なしで組まれ、プレビューには出ている受注者・許諾者の名称が「未入力」になっていた。
+    ...(!picked.length && start?.partyId ? { _partyId: start.partyId } : {})
   });
   useEffect(() => {
     if (!templateKey) { setSpec(null); setRendered(null); return; }
