@@ -143,7 +143,11 @@ export interface MatrixItemResult {
   revisedTo: { id: number; conditionNo: string | null; effectiveFrom: string | null; status: string } | null;
 }
 
-export interface MatrixApplyResult { applied: boolean; items: MatrixItemResult[] }
+export interface MatrixApplyResult {
+  applied: boolean; items: MatrixItemResult[];
+  /** 取り分・分配方法を直す条件が載っている決定済みの条件書・計算書（routes が添える。royalty/share-impact.ts）。 */
+  shareImpact?: import("../royalty/share-impact.js").ShareImpact;
+}
 
 /**
  * 名前に入っていれば「同じ取引モデルの書き方の違い」とみなす語。入っていない名前（二次利用の「商品化」など、

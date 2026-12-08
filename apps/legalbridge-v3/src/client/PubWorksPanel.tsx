@@ -61,8 +61,14 @@ async function shareHoldersOf(conditionIds: number[]): Promise<ShareHolders> {
   const ids = [...new Set(conditionIds)];
   const out: ShareHolders = new Map();
   for (let i = 0; i < ids.length; i += 200) {
-    const r = await api.get<{ conditions: Array<{ id: number; shares: Array<{ partyId: number }> }> }>(`/conditions/shares?ids=${ids.slice(i, i + 200).join(",")}`);
-    for (const c of r.conditions) if (c.shares.length) out.set(c.id, c.shares.map((x) => x.partyId));
+    const r = await api.get<{ conditions: Array<{ id: number; distribution?: string | null; shares: Array<{ partyId: number; viaCounterparty?: boolean }> }> }>(
+      `/conditions/shares?ids=${ids.slice(i, i + 200).join(",")}`);
+    // 共著者宛てに載せられるのは、当社から直接払う取り分だけ。代表が分配する条件と、許諾者経由の人の分は
+    // 相手先（代表・許諾者）の条件書に入る（party-terms.ts・missing-contracts.ts と同じ見方）。
+    for (const c of r.conditions) {
+      const holders = c.distribution === "representative" ? [] : c.shares.filter((x) => !x.viaCounterparty).map((x) => x.partyId);
+      if (holders.length) out.set(c.id, holders);
+    }
   }
   return out;
 }

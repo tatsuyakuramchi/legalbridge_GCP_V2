@@ -67,6 +67,7 @@ import { MatterTeardownService } from "./documents/teardown-service.js";
 import { AGREEMENT_DOMAINS, AgreementService, termInputForCondition } from "./agreements/service.js";
 import { PartyAgreementMapService } from "./agreements/party-map.js";
 import { listPartyTerms, termsDraftFor } from "./agreements/party-terms.js";
+import { EMPTY_SHARE_IMPACT, shareImpact, workRateConditionIds } from "./royalty/share-impact.js";
 import { MasterMergeService } from "./agreements/master-merge.js";
 import { AGREEMENT_CSV_HEADERS, agreementCsvValues } from "./agreements/csv.js";
 import { STATEMENT_MODELS } from "./royalty/statement-model.js";
@@ -4035,12 +4036,20 @@ export function createRoutes(database: Transactable) {
     /** 同じ作品の他の料率の許諾条件（紙・電子）にも同じ按分を入れる。 */
     applyToWork: z.boolean().optional()
   });
+  /** 取り分を変えると古くなる決定済みの条件書・計算書（royalty/share-impact.ts）。work=1 なら同じ作品の料率条件も。 */
+  const shareImpactIds = async (id: number, work: boolean) => (work ? [id, ...await workRateConditionIds(database, id)] : [id]);
+  router.get("/conditions/:id/share-impact", asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    res.json(await shareImpact(database, await shareImpactIds(id, String(req.query.work ?? "") === "1")));
+  }));
   router.put("/conditions/:id/shares",
     requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const { shares, distribution, applyToWork } = sharesSchema.parse(req.body ?? {});
-      res.json(await conditionWrites.replaceShares(Number(req.params.id), shares, actor(res), distribution ?? null,
-                                                   { applyToWork: applyToWork === true }));
+      const id = Number(req.params.id);
+      const result = await conditionWrites.replaceShares(id, shares, actor(res), distribution ?? null,
+                                                         { applyToWork: applyToWork === true });
+      res.json({ ...result, impact: await shareImpact(database, await shareImpactIds(id, applyToWork === true)) });
     }));
 
   // ---- 作品 ----
@@ -4723,13 +4732,20 @@ export function createRoutes(database: Transactable) {
     const ids = String(req.query.ids ?? "").split(",").map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);
     res.json({ groups: await workMatrix.duplicates(ids) });
   }));
+  /** 取り分・分配方法を直す条件があれば、古くなる決定済みの条件書・計算書を添える（確かめる・当てるの結果に出す）。 */
+  const matrixShareImpact = (b: z.infer<typeof matrixSchema>) => {
+    const ids = b.conditions.filter((c) => c.shares !== undefined || c.distribution !== undefined).map((c) => c.id);
+    return ids.length ? shareImpact(database, ids) : Promise.resolve(EMPTY_SHARE_IMPACT);
+  };
   router.post("/work-matrix/preview", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
     const b = matrixSchema.parse(req.body ?? {});
-    res.json(await workMatrix.apply({ ...b, effectiveFrom: b.effectiveFrom ?? null, creditFrom: b.creditFrom ?? null }, actor(res), { dryRun: true }));
+    const result = await workMatrix.apply({ ...b, effectiveFrom: b.effectiveFrom ?? null, creditFrom: b.creditFrom ?? null }, actor(res), { dryRun: true });
+    res.json({ ...result, shareImpact: await matrixShareImpact(b) });
   }));
   router.post("/work-matrix/apply", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = matrixSchema.parse(req.body ?? {});
-    res.json(await workMatrix.apply({ ...b, effectiveFrom: b.effectiveFrom ?? null, creditFrom: b.creditFrom ?? null }, actor(res)));
+    const result = await workMatrix.apply({ ...b, effectiveFrom: b.effectiveFrom ?? null, creditFrom: b.creditFrom ?? null }, actor(res));
+    res.json({ ...result, shareImpact: await matrixShareImpact(b) });
   }));
 
   router.get("/works/:id/credits", asyncRoute(async (req, res) => {

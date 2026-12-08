@@ -660,7 +660,7 @@ export class PartyAgreementMapService {
             GROUP BY r.resolved_id),
          sc AS (
            -- 共著の取り分（系列でいちばん新しい組）に入っている、有効か予約の出版の条件。代表がその人自身の
-           -- 条件と、代表が分配する条件（distribution = representative）は数えない（party-terms.ts と同じ見方）。
+           -- 条件と、代表が分配する条件（distribution = representative）、許諾者経由の取り分は数えない（party-terms.ts と同じ見方）。
            SELECT r.resolved_id AS party_id, count(DISTINCT c.id)::int AS share_conditions
              FROM conditions c
              JOIN condition_shares s ON s.condition_id = (
@@ -672,6 +672,7 @@ export class PartyAgreementMapService {
               AND c.usage_type = ANY($3::text[])
               AND COALESCE(to_jsonb(c) ->> 'distribution', 'direct') <> 'representative'
               AND rc.resolved_id <> r.resolved_id
+              AND NOT COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false)
             GROUP BY r.resolved_id)
          SELECT rp.id AS party_id, rp.name,
                 COALESCE(x.total, 0) AS total, COALESCE(x.roots, 0) AS roots,

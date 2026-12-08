@@ -55,5 +55,6 @@ test("一覧：単独の条件と共著の取り分の条件を、条件書の�
   const q = db.find("WITH cand AS")!;
   assert.match(q.text, /distribution', 'direct'\) <> 'representative'/, "代表が分配する条件の取り分の人は出さない");
   assert.match(q.text, /_payeePartyId/, "条件書は宛名（受取人。無ければ相手先）で数える");
+  assert.match(q.text, /NOT COALESCE\(\(to_jsonb\(s\) ->> 'via_counterparty'\)::boolean, false\)/, "許諾者経由の取り分の人は出さない（許諾者の条件書に入る）");
   assert.equal(await listPartyTerms(new FakeDatabase(() => []), 1), null, "取引先が無ければ null");
 });

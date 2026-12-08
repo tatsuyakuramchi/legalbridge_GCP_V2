@@ -16,7 +16,8 @@ import { LICENSE_MASTER_V5_KEY } from "../documents/license-master-v5.js";
  *
  *   - 対象：IN の利用許諾で、出版の利用区分（紙・電子・再許諾）、有効か予約（active / scheduled）
  *   - 取り分：系列でいちばん新しい組。代表が分配する条件（distribution = representative）の取り分の人は出さない
- *     （計算書・支払は代表 1 件なので、共著者宛ての条件書も出さない）
+ *     （計算書・支払は代表 1 件なので、共著者宛ての条件書も出さない）。許諾者経由（221）の取り分の人も出さない
+ *     （許諾者の計算書・条件書に入る）
  *   - 条件書：決定済みの条件書（出版条件書・個別利用許諾条件書・取り込んだ利用許諾契約書・覚書）と下書き。
  *     宛名（受取人。無ければ条件の相手先）がその人のものだけ数える（docs/royalty-shares.md §5.5 と同じ見方）
  */
@@ -94,6 +95,8 @@ export async function listPartyTerms(db: Queryable, partyId: number): Promise<Pa
            JOIN condition_shares s ON s.condition_id = c.share_condition_id
           WHERE ${SAME_PARTY("s.party_id")} AND NOT (${SAME_PARTY("c.counterparty_id")})
             AND COALESCE(to_jsonb(c) ->> 'distribution', 'direct') <> 'representative'
+            -- 許諾者経由（221）の人の分は許諾者の計算書・条件書に入る（その人宛ての条件書は作らない）。
+            AND NOT COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false)
        )
        SELECT c.id, c.condition_no, c.name, c.work_id, w.title AS work_title, c.usage_type, c.status, c.pricing_model,
               c.rate_ppm, c.counterparty_id, cp.name AS counterparty_name, m.role, m.share_ppm,

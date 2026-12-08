@@ -5,6 +5,8 @@ import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { usePublishers } from "./PublisherSelect.js";
 import { CONDITION_USAGE_TYPES, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
 import type { MatrixApplyResult, MatrixCondition, MatrixSearchHit, MatrixWork } from "../server/works/matrix.js";
+import { ShareImpactNote } from "./ShareImpact.js";
+import type { ShareImpact } from "../server/royalty/share-impact.js";
 import { roundToMillion, sharePpmFromEffective } from "../server/works/share-math.js";
 import { WorkDupMerge } from "./WorkDupMerge.js";
 import { buildFlow, inPubLabel, inSources, PUB_MEDIA_LABEL, type FlowEdition } from "../server/works/pub-flow.js";
@@ -155,6 +157,8 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
   const [creditFrom, setCreditFrom] = useState(todayStr());
   const [reason, setReason] = useState("");
   const [preview, setPreview] = useState<MatrixApplyResult | null>(null);
+  /** 当てたあと：取り分を変えて古くなった決定済みの条件書（訂正版の下書きを作る口）。 */
+  const [appliedImpact, setAppliedImpact] = useState<ShareImpact | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -304,7 +308,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
       setError(`独占・非独占が空の出版の条件があります（${noExcl.length} 本）。表の「独占」の欄で選んでください`);
       return;
     }
-    setBusy(true); setError(null); setNotice(null);
+    setBusy(true); setError(null); setNotice(null); setAppliedImpact(null);
     const body = {
       conditions: changes.conditions.map((x) => ({
         id: x.id, ...x.edit, targetPartyName: undefined,
@@ -321,6 +325,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
       const added = r.items.filter((i) => i.target === "add").length;
       const removed = r.items.filter((i) => i.target === "remove").length;
       setNotice(`まとめて変更しました（${r.items.length} 件${revised ? `・改訂 ${revised} 本` : ""}${added ? `・追加 ${added} 本` : ""}${removed ? `・削除 ${removed} 本` : ""}）`);
+      setAppliedImpact(r.shareImpact ?? null);
       setCondEdits(new Map()); setWorkEdits(new Map()); setAdds([]); setRemoves(new Set()); setPreview(null); setCell(null);
       setVersion((v) => v + 1);
     } catch (e) { setError((e as ApiError).message); }
@@ -351,6 +356,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
       <div className="panel-bd stack" style={{ gap: 12 }}>
         {error && <div className="alert">{error}</div>}
         {notice && <div className="note ok">{notice}</div>}
+        {notice && <ShareImpactNote impact={appliedImpact} after />}
 
         {/* 1. 探して置く */}
         <section className="stack" style={{ gap: 6 }}>
@@ -659,6 +665,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                 ))}
               </tbody>
             </table>
+            <ShareImpactNote impact={preview.shareImpact} />
           </section>
         )}
       </div>

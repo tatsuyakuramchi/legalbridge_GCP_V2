@@ -174,6 +174,8 @@ export class MissingContractsService {
            JOIN parties p ON p.id = s.party_id
            LEFT JOIN works w ON w.id = c.work_id
           WHERE s.party_id <> c.counterparty_id
+            -- 許諾者経由（221）の人の分は許諾者の計算書・条件書に入る。その人宛ての契約書は作らない。
+            AND NOT COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false)
           ORDER BY p.name, w.title NULLS LAST, c.id`, [TERMS_TEMPLATES, TERMS_IMPORT_KINDS]);
       for (const row of s.rows as Array<Record<string, any>>) {
         const partyId = Number(row.party_id);
