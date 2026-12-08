@@ -22,7 +22,13 @@ export const SERVICE_MASTER_VARIABLES: TemplateVariable[] = [
     dbField: "auto.today", noGuess: true },
   { name: "契約期間", label: "有効期間", type: "select", options: ["1年", "2年", "3年", "5年"], group: "I. 基本情報",
     noGuess: true, default: "1年",
-    helpText: "基本条件と第16条に出る期間。満了の1か月前までに申入れがなければ、以後1年ごとに自動更新" },
+    helpText: "締結日からの最初の期間。基本条件の「有効期間」に出て、第16条はそれを指す" },
+  { name: "更新期間", label: "自動更新", type: "select", options: ["1年", "2年", "3年", "自動更新しない"], group: "I. 基本情報",
+    noGuess: true, default: "1年",
+    helpText: "満了の時に終了の申入れがなければ、この期間ごとに自動更新する。「自動更新しない」なら期間満了で終わる" },
+  { name: "終了予告期間", label: "終了の申入れ期限", type: "select", options: ["1か月", "2か月", "3か月", "6か月"], group: "I. 基本情報",
+    noGuess: true, default: "1か月",
+    helpText: "更新させないときは、満了のこの期間前までに書面で申し入れる（自動更新するときだけ本文に出る）" },
   { name: "特約事項", label: "特約事項", type: "textarea", group: "I. 基本情報", noGuess: true,
     helpText: "本契約の条項に加えて適用する定め（条項と抵触するときは特約事項が優先）。空なら「なし」" },
 
@@ -56,6 +62,20 @@ export function serviceMasterTermYears(value: unknown): number {
   return [1, 2, 3, 5].includes(n) ? n : 1;
 }
 
+/** 「1年」〜「3年」→ 更新の年数。「自動更新しない」は 0。読めなければ既定の 1。 */
+export function serviceMasterRenewYears(value: unknown): number {
+  const raw = String(value ?? "").trim();
+  if (raw.includes("しない") || raw === "なし") return 0;
+  const n = Number(raw.replace(/[^0-9]/g, ""));
+  return [1, 2, 3].includes(n) ? n : 1;
+}
+
+/** 「1か月」〜「6か月」→ 月数。読めなければ既定の 1。 */
+export function serviceMasterNoticeMonths(value: unknown): number {
+  const n = Number(String(value ?? "").replace(/[^0-9]/g, ""));
+  return [1, 2, 3, 6].includes(n) ? n : 1;
+}
+
 /**
  * 本文に渡す値。項目（bound）→ 手入力（manual）→ 文脈 の順で見る（licenseMasterV5Patch と同じ規則）。
  * 支払先の 1 行（BANK_INFO）は共通の値（template-context の common）から来る。
@@ -80,6 +100,9 @@ export function serviceMasterPatch(context: Data, manual: Data = {}): Data {
     docNo: pick("書類番号") || text(context.document?.number),
     signDate: pick("締結日") || text(context.document?.issuedOn),
     termYears: serviceMasterTermYears(pick("契約期間")),
+    renewYears: serviceMasterRenewYears(pick("更新期間")),
+    autoRenew: serviceMasterRenewYears(pick("更新期間")) > 0,
+    noticeMonths: serviceMasterNoticeMonths(pick("終了予告期間")),
     specialTerms: pick("特約事項"),
 
     vendorName: pick("受注者名称") || text(counterparty.name),

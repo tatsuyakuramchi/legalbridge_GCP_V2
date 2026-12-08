@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderDocumentHtml } from "./render.js";
 import { blankPlaceholders } from "./preflight.js";
-import { SERVICE_MASTER_VARIABLES, serviceMasterPatch, serviceMasterTermYears } from "./service-master.js";
+import { SERVICE_MASTER_VARIABLES, serviceMasterPatch, serviceMasterTermYears, serviceMasterRenewYears, serviceMasterNoticeMonths } from "./service-master.js";
 import { bankInfoLine } from "./template-context.js";
 
 /**
@@ -34,14 +34,15 @@ const render = (c: Record<string, any>, manual: Record<string, unknown> = {}) =>
   return { values, out: renderDocumentHtml(BODY, values) };
 };
 
-test("業務委託基本契約書 r3：255 の SQL は本文をそのまま運び、項目は空（コードが持つ）", () => {
-  const sql = infra("255_service_master_r3.sql");
+test("業務委託基本契約書 r4：256 の SQL は本文をそのまま運び、項目は空（コードが持つ）", () => {
+  const sql = infra("256_service_master_r4.sql");
   assert.ok(sql.includes(`$tpl$${BODY.trimEnd()}\n$tpl$`));
   assert.match(sql, /VALUES \('service_master', '業務委託基本契約書', base_category, 'SVC', true\)/);
   assert.match(sql, /vars constant jsonb := '\[\]'::jsonb;/);
   const deploy = infra("deploy-migrations.txt").split("\n");
   assert.ok(deploy.indexOf("253_service_master_r2.sql") < deploy.indexOf("254_article12_heading.sql"));
   assert.ok(deploy.indexOf("254_article12_heading.sql") < deploy.indexOf("255_service_master_r3.sql"));
+  assert.ok(deploy.indexOf("255_service_master_r3.sql") < deploy.indexOf("256_service_master_r4.sql"));
 });
 
 test("業務委託基本契約書 r2：本文が差す名前はすべて計算ブロックから出る（個人・法人）", () => {
@@ -126,12 +127,26 @@ test("業務委託基本契約書 r2：有効期間と特約事項", () => {
   assert.equal(serviceMasterTermYears("4年"), 1);
   const out = render(ctx("corporate"), { 契約期間: "2年", 特約事項: "第6条の支払期日は月末締め翌月末払いとする。" }).out;
   assert.match(out, /締結日から2年間/);
-  assert.match(out, /本契約の有効期間は、締結日から2年間とする/);
+  // 第16条は基本条件を指すだけで、期間の数字は持たない。
+  assert.match(out, /本契約の有効期間、自動更新の有無、更新後の期間および更新を拒むときの終了の申入れの期限は、基本条件の「有効期間」に定めるとおりとする/);
   // 既定は 1 年・更新 1 年・1 か月前の申入れ。
   const plain = render(ctx("corporate")).out;
-  assert.match(plain, /締結日から1年間。満了の1か月前までにいずれからも書面で申入れがなければ、1年ごとに自動更新/);
-  assert.match(plain, /期間満了の1か月前までにいずれの当事者からも書面による終了の申入れがないときは、本契約は同一の条件でさらに1年間更新され/);
+  assert.match(plain, /締結日から1年間。満了の1か月前までにいずれからも書面で終了の申入れがなければ、同一の条件で1年ごとに自動更新（第16条）/);
   assert.ok(!plain.includes("3か月前"));
+  // 更新期間と申入れ期限を変える。
+  const longer = render(ctx("corporate"), { 契約期間: "3年", 更新期間: "2年", 終了予告期間: "3か月" }).out;
+  assert.match(longer, /締結日から3年間。満了の3か月前までにいずれからも書面で終了の申入れがなければ、同一の条件で2年ごとに自動更新/);
+  // 自動更新しない。
+  const fixed = render(ctx("corporate"), { 更新期間: "自動更新しない" }).out;
+  assert.match(fixed, /締結日から1年間。自動更新はせず、期間満了により終了（第16条）/);
+  assert.ok(!fixed.includes("ごとに自動更新"));
+  assert.equal(serviceMasterRenewYears("自動更新しない"), 0);
+  assert.equal(serviceMasterRenewYears(""), 1);
+  assert.equal(serviceMasterRenewYears("3年"), 3);
+  assert.equal(serviceMasterNoticeMonths("6か月"), 6);
+  assert.equal(serviceMasterNoticeMonths("4か月"), 1);
+  // 本文に期間の数字を直書きしていない（基本条件の項目だけが決める）。
+  assert.ok(!/1年ごとに|1か月前/.test(BODY));
   assert.match(out, /特約事項が優先する。<\/p>\s*<p class="art special">第6条の支払期日は月末締め翌月末払いとする。/);
   assert.match(render(ctx("corporate")).out, /<h2>3\. 特約事項<\/h2>\s*<p class="art">なし<\/p>/);
 });
