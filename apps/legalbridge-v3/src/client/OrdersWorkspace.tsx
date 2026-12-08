@@ -1,4 +1,6 @@
 import { OrderReorg } from "./OrderReorg.js";
+import { ConditionEdit, type EditResult } from "./ConditionEdit.js";
+import type { ConditionDetail } from "../server/core/model.js";
 import { SnippetPicker } from "./SnippetPicker.js";
 import { ServiceLinesForm } from "./ServiceLinesForm.js";
 import { OrderLineLicense } from "./OrderLineLicense.js";
@@ -48,8 +50,12 @@ const searchServiceConditions = async (q: string): Promise<SearchOption[]> => {
 };
 
 /** 検収・支払のタブ（取引管理を台帳の明細に絞って埋め込む）から、ほかの画面へ渡すもの。 */
+/** 台帳から別の画面へ行ったとき、戻る先として覚えておく台帳。 */
+export interface OrderRef { id: number; orderNo: string }
+
 interface SettleLinks {
-  onOpenCondition: (id: number) => void;
+  /** 条件明細を開く。台帳から開いたときは from（戻る先の台帳）を添える。 */
+  onOpenCondition: (id: number, from?: OrderRef) => void;
   /** 検収書を作る：作業テーブルへ（この回の実績を渡す）。 */
   onIssueRound: (h: DealHandoff) => void;
   /** 選んだ実績（複数の条件）で検収書・役務提供完了通知書を 1 通作る：作業テーブルへ。 */
@@ -63,14 +69,16 @@ interface BackLinks {
   onOpenWork?: (id: number) => void;
 }
 
-export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, onIssueRound, onComposeDocument, onOpenMatter, onOpenTask, onOpenWork }: {
+export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, onIssueRound, onComposeDocument, onOpenMatter, onOpenTask, onOpenWork, onComposeMaster }: {
   onOpenDocument: (id: number) => void;
   initialId?: number | null;
+  onComposeMaster?: (input: ComposeMasterInput) => void;
 } & SettleLinks & BackLinks) {
   const [openId, setOpenId] = useState<number | null>(initialId ?? null);
   return openId
     ? <OrderLedger id={openId} onBack={() => setOpenId(null)} onOpenDocument={onOpenDocument}
-        links={{ onOpenCondition, onIssueRound, onComposeDocument }} back={{ onOpenMatter, onOpenTask, onOpenWork }} />
+        links={{ onOpenCondition, onIssueRound, onComposeDocument }} back={{ onOpenMatter, onOpenTask, onOpenWork }}
+        onComposeMaster={onComposeMaster} />
     : <OrderList onOpen={setOpenId} />;
 }
 
@@ -181,8 +189,12 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: "events", label: "経過" }, { key: "settle", label: "検収・支払" }, { key: "revisions", label: "版" }
 ];
 
-function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
+/** 台帳から基本契約書を作りに行く（文書の画面。戻る先はこの台帳）。 */
+export interface ComposeMasterInput { order: OrderRef; counterpartyId: number | null; matterId: number | null }
+
+function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onComposeMaster }: {
   id: number; onBack: () => void; onOpenDocument: (id: number) => void; links: SettleLinks; back?: BackLinks;
+  onComposeMaster?: (input: ComposeMasterInput) => void;
 }) {
   const readOnly = useReadOnly();
   const [order, setOrder] = useState<OrderDetail | null>(null);
@@ -230,6 +242,10 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
     return { warning: `発行しました（${r.supplement ? `補充 ${r.supplement.documentNo ?? ""} と 変更 ` : ""}${r.documentNo}）。版のタブに出ます`
       + (skipped.length ? `。条件明細の${labels}は自動で直していません（${skipped[0].reason}）` : "") };
   });
+
+  // 台帳から条件明細へ行ったら、条件明細の画面の上に「← 発注台帳へ戻る」を出す（戻る先を添える）。
+  const from: OrderRef = { id, orderNo: order?.orderNo ?? `#${id}` };
+  const links: SettleLinks = { ...outer, onOpenCondition: (cid) => outer.onOpenCondition(cid, from) };
 
   if (!order) return <div className="stack"><button className="btn btn-sm" onClick={onBack}>← 一覧へ</button>{error && <div className="alert">{error}</div>}</div>;
   const locked = readOnly || order.state === "void" || order.state === "closed";
@@ -282,13 +298,14 @@ function OrderLedger({ id, onBack, onOpenDocument, links, back }: {
               ))}
             </div>
             {tab === "content" && <ContentTab order={order} locked={locked} busy={busy} setField={setField}
+              onComposeMaster={onComposeMaster ? () => onComposeMaster({ order: from, counterpartyId: order.counterparty?.id ?? null, matterId: order.matter?.id ?? null }) : undefined}
               autoSpecialTerms={outlook?.autoSpecialTerms ?? ""}
               setFields={(fields) => run(() => api.post(`/orders/${id}/fields/batch`, { fields }))}
               onSetLegacy={(documentNo, issuedOn) => run(() => api.put(`/orders/${id}/legacy-document`, { documentNo, issuedOn }),
                 documentNo ? "旧文書を結びました" : "旧文書を外しました")}
               onUpdate={(body) => run(() => api.patch(`/orders/${id}`, body), "保存しました")} />}
             {tab === "lines" && <LinesTab order={order} outlook={outlook} locked={locked} busy={busy}
-              onReload={() => void load()}
+              onReload={() => void load()} onOpenCondition={links.onOpenCondition}
               onSaveAll={async (fields, basis) => {
                 let ok = false;
                 await run(async () => { const r = await api.post(`/orders/${id}/fields/batch`, { fields, basis }); ok = true; return r; },
@@ -485,8 +502,10 @@ interface PartyContact { id: number; roles: string[]; name: string | null; email
 const CONTACT_ROLE: Record<string, string> = { primary: "主担当", signer: "署名者", billing: "請求先" };
 const contactName = (c: PartyContact) => [c.department, c.name].filter(Boolean).join("　") || c.email || `#${c.id}`;
 
-function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetLegacy, autoSpecialTerms }: {
+function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetLegacy, autoSpecialTerms, onComposeMaster }: {
   order: OrderDetail; locked: boolean; busy: boolean; setField: SetField;
+  /** 基本契約書を作る（文書の画面へ。戻る先はこの台帳）。 */
+  onComposeMaster?: () => void;
   /** 発注書に自動で入る特約（初版の利用許諾料の発注）。台帳の「本件業務の特約」はこの後に続く。 */
   autoSpecialTerms?: string;
   /** 旧文書（引き継ぐ過去の文書）を付ける・外す。 */
@@ -582,6 +601,8 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
         {!locked && <button className="btn btn-sm" disabled={busy} onClick={() => void onUpdate({ style: order.style === "fixed" ? "evolving" : "fixed" })}>
           「{STYLE_LABEL[order.style === "fixed" ? "evolving" : "fixed"]}」にする</button>}
       </div>
+
+      <MasterAgreementRow order={order} disabled={locked || busy} onUpdate={onUpdate} onCompose={locked ? undefined : onComposeMaster} />
 
       <LegacyDocumentEditor order={order} disabled={locked || busy} onSet={onSetLegacy} />
 
@@ -807,8 +828,10 @@ function pendingText(p: PendingCell, seedText: string): string {
  *   セルを押して直す（何か所でも。保存はまだ）→ 直したところは「旧 → 新」→ 下の帯でまとめて保存。
  *   未定は理由と予定日つき。同じ欄を全品目に入れることもできる。
  */
-function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, onReload }: {
+function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, onReload, onOpenCondition }: {
   order: OrderDetail; outlook: OrderOutlook | null; locked: boolean; busy: boolean;
+  /** 条件明細の画面で開く（戻る先にこの発注台帳を覚えておく）。 */
+  onOpenCondition?: (conditionId: number) => void;
   /** 条件明細をここで直したあと、台帳の表と紙を読み直す。 */
   onReload: () => void;
   onSaveAll: (fields: Array<Record<string, unknown>>, basis: string | null) => Promise<boolean>;
@@ -821,6 +844,15 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
   const [creating, setCreating] = useState(false);
   /** 店舗イベント審判業務のかんたん入力（店舗 → 担当取引先 → 開催日）で条件を作って足す。 */
   const [judging, setJudging] = useState(false);
+  /** 品目ごとの「詳しく編集」：条件明細の編集フォーム（ConditionEdit）をこの画面で開く。 */
+  const [detailEdit, setDetailEdit] = useState<ConditionDetail | null>(null);
+  const [detailNote, setDetailNote] = useState<string | null>(null);
+  const [detailErr, setDetailErr] = useState<string | null>(null);
+  async function openDetail(conditionId: number) {
+    setDetailErr(null); setDetailNote(null);
+    try { setDetailEdit(await api.get<ConditionDetail>(`/conditions/${conditionId}`)); }
+    catch (e) { setDetailErr(e instanceof ApiError ? e.message : String(e)); }
+  }
   const [pending, setPending] = useState<Map<string, PendingCell>>(new Map());
   const [cell, setCell] = useState<{ conditionId: number; key: LineKey } | null>(null);
   const [showPrinciple, setShowPrinciple] = useState(false);
@@ -886,6 +918,30 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
         </div>
       )}
       {editingConditions && <OrderReorg orderId={order.id} onSaved={onReload} onClose={() => setEditingConditions(false)} />}
+      {detailErr && <p className="err">{detailErr}</p>}
+      {detailNote && <p className="faint">{detailNote}</p>}
+      {detailEdit && (
+        <div className="panel" ref={(el) => el?.scrollIntoView({ block: "nearest" })}>
+          <div className="panel-bd stack">
+            <div className="row" style={{ alignItems: "center" }}>
+              <b>条件明細を編集：{detailEdit.conditionNo ?? `#${detailEdit.id}`}</b>
+              <span className="faint">{detailEdit.name}</span>
+              <span style={{ flex: 1 }} />
+              {onOpenCondition && <button className="linky" onClick={() => onOpenCondition(detailEdit.id)}>条件明細の画面で開く →</button>}
+            </div>
+            <ConditionEdit detail={detailEdit}
+              onOpenCondition={onOpenCondition}
+              onCancel={() => setDetailEdit(null)}
+              onDone={(r: EditResult) => {
+                setDetailEdit(null);
+                setDetailNote(r.revisedTo
+                  ? `実績があるので改訂しました（新しい版 #${r.revisedTo}）。台帳の明細は新しい版を見ます。`
+                  : "条件明細を保存しました");
+                onReload();
+              }} />
+          </div>
+        </div>
+      )}
       {!order.lines.length ? <p className="faint">明細の行がありません。条件明細（業務委託）を足してください。</p> : (
         <div>
           <table className="mx-table">
@@ -911,7 +967,14 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
                   <tr key={line.conditionId}>
                     <td>{i + 1}</td>
                     <td><b>{line.name}</b><div className="faint code" style={{ fontSize: 11 }}>{line.conditionNo}</div>
-                      <OrderLineLicense conditionId={line.conditionId} locked={locked} onChanged={onReload} /></td>
+                      <OrderLineLicense conditionId={line.conditionId} locked={locked} onChanged={onReload} />
+                      <div className="row" style={{ gap: 8, marginTop: 2 }}>
+                        <button className="linky" style={{ fontSize: 11.5 }} disabled={busy}
+                          title="算定方式・期間・支払・権利の範囲など、条件明細の細かい欄をこの画面で直します"
+                          onClick={() => void openDetail(line.conditionId)}>詳しく編集</button>
+                        {onOpenCondition && <button className="linky faint" style={{ fontSize: 11.5 }}
+                          onClick={() => onOpenCondition(line.conditionId)}>条件明細の画面へ</button>}
+                      </div></td>
                     {cols.map((def) => {
                       const f = fieldOf(order, line.conditionId, def.key);
                       const p = pending.get(cellKey(line.conditionId, def.key));
@@ -1409,6 +1472,59 @@ function OriginStrip({ orderId, openCount, back }: { orderId: number; openCount:
     </div>
   );
 }
+
+/**
+ * 基本契約：この発注書をどの基本契約の下の個別契約にするか。相手先の基本契約から選ぶか、
+ * まだ無ければ基本契約書を作りに行く（文書の画面。決定・締結したらここで選ぶ）。
+ * 選ばなければ、条件明細の契約から決まる（どれにも無ければ単体の発注書）。
+ */
+function MasterAgreementRow({ order, disabled, onUpdate, onCompose }: {
+  order: OrderDetail; disabled: boolean;
+  onUpdate: (body: Record<string, unknown>) => Promise<void>;
+  onCompose?: () => void;
+}) {
+  const partyId = order.counterparty?.id ?? null;
+  const [list, setList] = useState<MasterOption[] | null>(null);
+  useEffect(() => {
+    setList(null);
+    if (!partyId) return;
+    let live = true;
+    api.get<{ agreements: MasterOption[] }>(`/agreements?partyId=${partyId}`)
+      .then((r) => { if (live) setList(r.agreements.filter((a) => a.kind === "master")); })
+      .catch(() => { if (live) setList([]); });
+    return () => { live = false; };
+  }, [partyId]);
+  const usable = (list ?? []).filter((a) => !a.terminatedOn || a.id === order.agreementId);
+  const current = (list ?? []).find((a) => a.id === order.agreementId) ?? null;
+  const label = (a: MasterOption) => [a.agreementNo, a.title, MASTER_STATUS[a.status] ?? a.status,
+    a.executedOn ? `${a.executedOn} 締結` : null].filter(Boolean).join("　");
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <h3 style={{ margin: "8px 0 0", fontSize: 13 }}>基本契約</h3>
+      {!partyId ? <p className="faint" style={{ margin: 0 }}>先に相手先（受注者）を選んで保存すると、相手先の基本契約から選べます。</p> : (
+        <div className="row" style={{ alignItems: "center" }}>
+          <select value={order.agreementId ?? ""} disabled={disabled || list === null}
+                  onChange={(e) => void onUpdate({ agreementId: e.target.value ? Number(e.target.value) : null })}>
+            <option value="">（選ばない：条件明細の契約から決める）</option>
+            {order.agreementId && !current && <option value={order.agreementId}>#{order.agreementId}</option>}
+            {usable.map((a) => <option key={a.id} value={a.id}>{label(a)}</option>)}
+          </select>
+          {list !== null && !list.length && <span className="faint" style={{ fontSize: 12 }}>{order.counterparty?.name} との基本契約はまだありません</span>}
+          {onCompose && <button className="btn btn-sm" onClick={onCompose}
+            title="業務委託基本契約書の下書きを作ります。決定・締結したら、ここで選んでこの発注書を基本契約の下の個別契約にします">＋ 基本契約書を作る</button>}
+        </div>
+      )}
+      <p className="faint" style={{ margin: 0, fontSize: 12 }}>
+        選んだ基本契約は発注書の「基本契約」の行に入り、発行するとこの発注書はその下の個別契約になります。
+      </p>
+    </div>
+  );
+}
+interface MasterOption {
+  id: number; agreementNo: string | null; title: string; kind: string; status: string;
+  executedOn: string | null; terminatedOn: string | null;
+}
+const MASTER_STATUS: Record<string, string> = { executed: "締結済み", negotiating: "交渉中", draft: "下書き", terminated: "終了" };
 
 /**
  * 旧文書（この台帳が引き継ぐ過去の文書）。新しい発注書と旧文書を、文書どうしで結ぶ（条件明細を介さない）。
