@@ -5085,7 +5085,8 @@ export function createRoutes(database: Transactable) {
       phase: (["draft", "decided", "sent", "superseded", "void"] as const)
         .find((p) => p === String(req.query.phase ?? "")),
       batchId: req.query.batchId ? Number(req.query.batchId) : undefined,
-      partyId: req.query.partyId ? Number(req.query.partyId) : undefined
+      partyId: req.query.partyId ? Number(req.query.partyId) : undefined,
+      relatedTo: Number(req.query.relatedTo) > 0 ? Number(req.query.relatedTo) : undefined
     }) });
   }));
 

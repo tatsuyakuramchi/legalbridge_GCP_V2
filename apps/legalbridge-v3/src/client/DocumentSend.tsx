@@ -210,11 +210,11 @@ export function DocumentSend(
     }).catch(() => undefined);
   }, [documentId]);
 
-  // 同じ相手先の決定済みの文書。送る文書そのものと、差し替えられた古い版は出さない。
+  // 同じ相手先の決定済みの文書と、この文書が載っている基本契約の文書。送る文書そのものと、差し替えられた古い版は出さない。
   useEffect(() => {
+    // この文書が載っている基本契約（発注書の親・発注台帳で選んだ基本契約）の文書も出す。
     const partyId = docRecipients?.counterparty?.id;
-    if (!partyId) { setSiblings([]); return; }
-    api.get<{ documents: typeof siblings }>(`/documents?partyId=${partyId}&status=issued`)
+    api.get<{ documents: typeof siblings }>(`/documents?relatedTo=${documentId}${partyId ? `&partyId=${partyId}` : ""}&status=issued`)
       .then((r) => setSiblings(r.documents.filter((d) => d.id !== documentId)))
       .catch(() => setSiblings([]));
   }, [docRecipients?.counterparty?.id, documentId]);
