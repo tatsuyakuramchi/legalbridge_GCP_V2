@@ -23,7 +23,7 @@ import { IntakeWorkspace } from "./IntakeWorkspace.js";
 import { DailyTasksWorkspace, type TaskCtx } from "./DailyTasksWorkspace.js";
 import { WorkbenchWorkspace, WORKBENCH_STEPS, newWorkbenchState, loadWorkbenchState, type BulkMode, type WorkbenchEntry, type WorkbenchState } from "./WorkbenchWorkspace.js";
 import { DealsWorkspace } from "./DealsWorkspace.js";
-import { OrdersWorkspace } from "./OrdersWorkspace.js";
+import { OrdersWorkspace, type OrderRef } from "./OrdersWorkspace.js";
 import { NotificationBell } from "./NotificationBell.js";
 import { PayDocsWorkspace, type AuthorTarget, type PayDocsPane } from "./PayDocsWorkspace.js";
 import type { PayDocTile } from "../server/paydocs/rows.js";
@@ -104,6 +104,21 @@ export function App() {
   const [conditionSchedule, setConditionSchedule] = useState<number | null>(null);
   const openCondition = (id: number, scheduleId: number | null = null) => {
     setConditionId(id); setConditionSchedule(scheduleId); setView("conditions");
+  };
+  /**
+   * 発注台帳から条件明細へ来たときの戻る先。条件明細の画面の上に「← 発注台帳へ戻る」を出す。
+   * 条件明細・文書の画面の外へ出たら忘れる（メニューから開き直したときに残らないように）。
+   */
+  const [orderReturn, setOrderReturn] = useState<OrderRef | null>(null);
+  useEffect(() => { if (view !== "conditions") setOrderReturn(null); }, [view]);
+  const backToOrder = (o: OrderRef) => {
+    setConditionId(undefined); setCompose(null); setOpenDocument(undefined); setDocFlow(null);
+    setOrderReturn(null);
+    setFocus({ view: "orders", id: o.id }); setView("orders");
+  };
+  const openConditionFromOrder = (id: number, from?: OrderRef) => {
+    openCondition(id);
+    setOrderReturn(from ?? null);
   };
 
   /**
@@ -426,7 +441,7 @@ export function App() {
       if (!r || !VIEWS.current.has(r.view)) { setFocus(null); setView("home"); return; }
       const v = r.view as View;
       setPick(null);
-      setTaskCtx(null); setDocFlow(null); setCompose(null); setDocBack(null);
+      setTaskCtx(null); setDocFlow(null); setCompose(null); setDocBack(null); setOrderReturn(null);
       if (v === "conditions") { setConditionId(r.id ?? undefined); setConditionSchedule(null); setFocus(null); setView(v); return; }
       if (v === "documents") {
         setDocStep(r.params.step ?? null);
@@ -484,6 +499,7 @@ export function App() {
   /** メニュー・タブから開く。左から開いたときは、ほかの画面から持ち込んだ絞り・作業の繋がりを解く。 */
   const go = (to: NavTarget) => {
     if (to.view === "conditions") setConditionId(undefined);
+    setOrderReturn(null);
     // 案件から開いた絞りが残っていると、件数が合わずに見落とす。
     if (to.view === "drift") setDriftMatter(null);
     setTaskCtx(null);
@@ -679,7 +695,12 @@ export function App() {
             onCountsChange={(c) => setDailyCount(c.open)} onSelectId={pickFor("daily")} />
         )}
         {view === "orders" && (
-          <OrdersWorkspace key={focus?.view === "orders" ? `o${focus.id}` : "o"} onOpenDocument={(id) => openDocumentAt(id)} onOpenCondition={openCondition} onIssueRound={issueRound}
+          <OrdersWorkspace key={focus?.view === "orders" ? `o${focus.id}` : "o"} onOpenDocument={(id) => openDocumentAt(id)} onOpenCondition={openConditionFromOrder} onIssueRound={issueRound}
+            // 台帳から基本契約書を作る（業務委託基本契約書の下書き。文書の画面の上の帯から台帳へ戻れる）。
+            onComposeMaster={({ order, counterpartyId, matterId }) => startCompose([], [], matterId, "service_master", null, null, null, {
+              title: `発注台帳 ${order.orderNo}`, steps: ["発注台帳", "基本契約書を作る", "送る"], step: 1,
+              back: { label: `発注台帳 ${order.orderNo}`, go: () => backToOrder(order) }
+            }, counterpartyId)}
             onComposeDocument={(conditionIds, eventIds, templateKey) => startCompose(conditionIds, eventIds, null, templateKey)}
             // 台帳から元の作業へ戻る（案件・デイリータスク・作品台帳）。
             onOpenMatter={(id) => openEntity("matter", id)} onOpenWork={(id) => openEntity("work", id)}
@@ -730,6 +751,12 @@ export function App() {
             onIssueRound={issueRound}
             onOpenOrder={(id) => { setConditionId(undefined); setFocus({ view: "orders", id }); setView("orders"); }}
             onFixDrift={(matterId) => { setDriftMatter(matterId); setView("drift"); }} onSelectId={pickFor("matters")} />
+        )}
+        {view === "conditions" && orderReturn && (
+          <div className="note" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button className="btn btn-sm" onClick={() => backToOrder(orderReturn)}>← 発注台帳 {orderReturn.orderNo} へ戻る</button>
+            <span className="faint">発注台帳の明細から開いた条件明細です。直したら台帳に戻って「いま発行すると」を確かめてください</span>
+          </div>
         )}
         {view === "conditions" && (
           <ConditionsWorkspace key={`${conditionId ?? 0}-${conditionSchedule ?? 0}`} onOpenImport={openImport}

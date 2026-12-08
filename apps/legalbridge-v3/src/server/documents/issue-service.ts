@@ -747,9 +747,18 @@ export class DocumentIssueService {
 
         // 発注書は基本契約の下の個別契約（基本契約が無ければ単体契約）。決定した瞬間に器を立て、
         // 載せた条件明細はその器のものになる（基本契約は条件明細ではなく個別契約を持つ）。
-        const order = (template.templateKey === "purchase_order" || template.templateKey === "intl_purchase_order")
+        const isPurchaseOrder = template.templateKey === "purchase_order" || template.templateKey === "intl_purchase_order";
+        // 発注台帳で基本契約を選んでいれば（文書の agreement_id が基本契約）、その下の個別契約にする。
+        // 選んでいなければ、条件明細の契約の根から決める（ensureAgreementForOrder の既定）。
+        const chosenMaster = isPurchaseOrder && int(row.agreement_id)
+          ? int(((await client.query(
+              `SELECT id FROM agreements WHERE id = $1 AND COALESCE(kind, 'master') = 'master' AND order_document_id IS NULL`,
+              [int(row.agreement_id)])).rows[0] as any)?.id)
+          : null;
+        const order = isPurchaseOrder
           ? await ensureAgreementForOrder(client, {
               documentId, documentNo, conditionIds,
+              ...(chosenMaster ? { masterId: chosenMaster } : {}),
               title: str((row.manual_inputs as Record<string, unknown> | null)?.title) ?? `${template.label} ${documentNo}`
             }, actor)
           : null;
