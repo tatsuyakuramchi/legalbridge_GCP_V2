@@ -111,3 +111,11 @@ test("業務委託基本契約書 r2：相談窓口は第12条の下のグレー
   assert.match(out, /0120-996-206（平日 8:30〜19:00・土曜 8:30〜17:00）/);
   assert.ok(!out.includes("相談窓口：ＫＡＤＯＫＡＷＡ"));
 });
+
+test("第12条の見出しに「就業環境」を使わない（偽装請負と読まれないように）。約款第2版も同じ", () => {
+  for (const body of [BODY, TERMS]) {
+    assert.ok(!body.includes("就業環境"));
+    assert.match(body, /第12条（法令の遵守と受注者への配慮）/);
+  }
+  assert.ok(infra("deploy-migrations.txt").split("\n").includes("254_article12_heading.sql"));
+});
