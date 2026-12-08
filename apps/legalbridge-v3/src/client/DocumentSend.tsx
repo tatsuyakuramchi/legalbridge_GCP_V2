@@ -284,10 +284,17 @@ export function DocumentSend(
     return `${STEP_LABEL[step] ?? step}を飛ばしました`;
   });
   const requestSign = () => run(async () => {
-    const r = await api.post<{ outcome: Outcome }>(`/documents/${documentId}/sign`, {
-      signers: sign.signers.map((p) => ({ email: p.email, name: p.name ?? null })),
-      reportees: sign.reportees.map((p) => ({ email: p.email, name: p.name ?? null }))
-    });
+    // 添える文書があれば 1 つの封筒にまとめる（/documents/sign-many。各文書に「送った」が残る）。
+    const r = extras.length
+      ? await api.post<{ outcome: Outcome }>("/documents/sign-many", {
+          documentIds: [documentId, ...extras],
+          signers: sign.signers.map((p) => ({ email: p.email, name: p.name ?? undefined })),
+          reportees: sign.reportees.map((p) => ({ email: p.email, name: p.name ?? undefined }))
+        })
+      : await api.post<{ outcome: Outcome }>(`/documents/${documentId}/sign`, {
+          signers: sign.signers.map((p) => ({ email: p.email, name: p.name ?? null })),
+          reportees: sign.reportees.map((p) => ({ email: p.email, name: p.name ?? null }))
+        });
     return describe(r.outcome, "CloudSign の署名依頼");
   }, "CloudSign に下書きを作っています");
 
@@ -343,6 +350,39 @@ export function DocumentSend(
     ];
   })();
 
+  /** 一緒に添える文書を選ぶ欄。メールの段と CloudSign の段で同じ選び（extras）を使う。 */
+  const companionsPicker = (hint: string) => (
+    <>
+      <div className="frow"><div className="flabel"><span>一緒に添える文書</span></div>
+        <div className="fbody stack" style={{ gap: 4 }}>
+          {!siblings.length
+            ? <span className="faint">{docRecipients?.counterparty?.id
+                ? "同じ相手先の決定済みの文書はほかにありません"
+                : "この文書は相手先が決まっていないので、ほかの文書を添えられません"}</span>
+            : (<>
+              <input value={siblingFilter} placeholder="文書番号・種類・件名で絞る（基本契約書 など）"
+                     onChange={(e) => setSiblingFilter(e.target.value)} />
+              <div className="picker" style={{ maxHeight: 180, overflowY: "auto" }}>
+                {siblings
+                  .filter((d) => !siblingFilter.trim() || `${d.documentNo ?? ""} ${d.templateLabel ?? ""} ${d.title ?? ""}`
+                    .toLowerCase().includes(siblingFilter.trim().toLowerCase()) || extras.includes(d.id))
+                  .slice(0, 50)
+                  .map((d) => (
+                    <label key={d.id} className="row" style={{ gap: 6, padding: "2px 0", cursor: "pointer" }}>
+                      <input type="checkbox" checked={extras.includes(d.id)}
+                             onChange={(e) => setExtras((x) => e.target.checked ? [...x, d.id] : x.filter((y) => y !== d.id))} />
+                      <span className="code">{d.documentNo ?? `#${d.id}`}</span>
+                      <span>{d.templateLabel ?? "文書"}</span>
+                      <span className="faint">{d.title ?? ""}{d.issuedAt ? `（${d.issuedAt.slice(0, 10)}）` : ""}</span>
+                    </label>
+                  ))}
+              </div>
+              <small className="faint">同じ相手先の決定済みの文書と、この文書が載っている基本契約の文書から選べます（基本契約と個別契約を一緒に送るなど）。{hint}</small>
+            </>)}
+        </div></div>
+    </>
+  );
+
   const mailForm = () => (
     <div className="stack" style={{ gap: 8 }}>
       {modeOf("gmail") !== "live" && (
@@ -379,33 +419,7 @@ export function DocumentSend(
           <div className="faint" style={{ marginTop: 3 }}>
             {[documentNo ?? "この文書", ...extras.map((id) => siblings.find((d) => d.id === id)?.documentNo ?? `#${id}`)].join("・")} の PDF を添えます
           </div></div></div>
-      <div className="frow"><div className="flabel"><span>一緒に添える文書</span></div>
-        <div className="fbody stack" style={{ gap: 4 }}>
-          {!docRecipients?.counterparty?.id
-            ? <span className="faint">この文書は相手先が決まっていないので、ほかの文書を添えられません</span>
-            : !siblings.length
-            ? <span className="faint">同じ相手先の決定済みの文書はほかにありません</span>
-            : (<>
-              <input value={siblingFilter} placeholder="文書番号・種類・件名で絞る（基本契約書 など）"
-                     onChange={(e) => setSiblingFilter(e.target.value)} />
-              <div className="picker" style={{ maxHeight: 180, overflowY: "auto" }}>
-                {siblings
-                  .filter((d) => !siblingFilter.trim() || `${d.documentNo ?? ""} ${d.templateLabel ?? ""} ${d.title ?? ""}`
-                    .toLowerCase().includes(siblingFilter.trim().toLowerCase()) || extras.includes(d.id))
-                  .slice(0, 50)
-                  .map((d) => (
-                    <label key={d.id} className="row" style={{ gap: 6, padding: "2px 0", cursor: "pointer" }}>
-                      <input type="checkbox" checked={extras.includes(d.id)}
-                             onChange={(e) => setExtras((x) => e.target.checked ? [...x, d.id] : x.filter((y) => y !== d.id))} />
-                      <span className="code">{d.documentNo ?? `#${d.id}`}</span>
-                      <span>{d.templateLabel ?? "文書"}</span>
-                      <span className="faint">{d.title ?? ""}{d.issuedAt ? `（${d.issuedAt.slice(0, 10)}）` : ""}</span>
-                    </label>
-                  ))}
-              </div>
-              <small className="faint">同じ相手先の決定済みの文書から選べます（基本契約と個別契約を一緒に送るなど）。選ぶと 1 通に PDF を並べて送り、添えた文書にも同じ記録が残ります</small>
-            </>)}
-        </div></div>
+      {companionsPicker("選ぶと 1 通に PDF を並べて送り、添えた文書にも同じ記録が残ります")}
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <button className="btn primary" disabled={busy || !to.length || !subject.trim() || !body.trim()}
                 aria-busy={busy} onClick={() => void sendMail()}>
@@ -458,11 +472,12 @@ export function DocumentSend(
           { key: "signers", label: "署名者", hint: "並べた順に署名を求めます。1人以上。取引先の署名者と当社の署名者を入れます" },
           { key: "reportees", label: "確認者・CC", hint: "署名はしませんが、書類を見られます（事業部の担当者など）" }
         ]} />
-      <div className="faint">{documentNo ?? "この文書"} の PDF を CloudSign に<b>下書き</b>として載せます（相手にはまだ届きません）。CloudSign の画面で確かめてから送り、送ったら下の「手で記録する」で「送った」と残します。結果が届くと「締結」が済になります</div>
+      {companionsPicker("選ぶと 1 つの CloudSign の封筒に PDF を並べ、添えた文書にも同じ記録が残ります")}
+      <div className="faint">{[documentNo ?? "この文書", ...extras.map((id) => siblings.find((d) => d.id === id)?.documentNo ?? `#${id}`)].join("・")} の PDF を CloudSign に<b>下書き</b>として載せます（相手にはまだ届きません）。CloudSign の画面で確かめてから送り、送ったら下の「手で記録する」で「送った」と残します。結果が届くと「締結」が済になります</div>
       <div className="row">
         <button className="btn primary" disabled={busy || !isAdmin || sign.signers.length === 0}
                 aria-busy={busy} onClick={() => void requestSign()}>
-          {busy ? "作っています…" : `CloudSign に下書きを作る（署名者 ${sign.signers.length} 人${sign.reportees.length ? `・CC ${sign.reportees.length} 人` : ""}）`}
+          {busy ? "作っています…" : `CloudSign に下書きを作る（${extras.length ? `${extras.length + 1} 件・` : ""}署名者 ${sign.signers.length} 人${sign.reportees.length ? `・CC ${sign.reportees.length} 人` : ""}）`}
         </button>
       </div>
       {/* 予備系では連携が無い。CloudSign の画面から直接送ったぶんを、ここで手で記録する。 */}
