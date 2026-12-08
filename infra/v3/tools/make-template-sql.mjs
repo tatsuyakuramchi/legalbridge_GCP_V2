@@ -193,14 +193,18 @@ const TARGETS = [
 --   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う。`
   }
   ,{
-    no: "255", key: "service_master", label: "業務委託基本契約書",
-    body: "templates/service_master.html", mark: "<!-- service_master r3 -->",
+    no: "256", key: "service_master", label: "業務委託基本契約書",
+    body: "templates/service_master.html", mark: "<!-- service_master r4 -->",
     prefix: "SVC",
     categoryFrom: "license_master",
-    out: "255_service_master_r3.sql",
+    out: "256_service_master_r4.sql",
     variables: [],
-    title: "業務委託基本契約書（service_master）r3：秘密保持・個人情報・反社・準拠法と合意管轄を十分な形に",
-    intro: `--   r3（253 の r2 を置き換える。253・254 を流していなくてもこれだけでよい。253 のファイルは r2 のまま残す）
+    title: "業務委託基本契約書（service_master）r4：有効期間・自動更新・終了の申入れ期限を基本条件の項目で決める",
+    intro: `--   r4（255 の r3 を置き換える。255 のファイルは r3 のまま残す）
+--   ・有効期間を基本条件の項目で決める：契約期間（1・2・3・5年）、自動更新（1・2・3年／自動更新しない）、
+--     終了の申入れ期限（1・2・3・6か月前）。基本条件の「有効期間」にその値が出て、第16条はそれを指す。
+--
+--   r3（253 の r2 を置き換えた版）
 --   ・約款では簡素にしていた条を、基本契約として十分な形にした：
 --     第10条 秘密保持（定義・除外・開示できる相手・公的機関の命令・返還と消去・終了後5年）
 --     第11条 個人情報の保護（委託個人情報の目的外利用・第三者提供・外国への提供と保存の禁止、安全管理措置、
