@@ -5,6 +5,8 @@ import { StatusTag, SettlementTag } from "./labels.js";
 import type { ConditionSummary } from "../server/core/model.js";
 import type { TitleNumbering } from "../server/documents/pub-terms.js";
 import { PubWorksPanel } from "./PubWorksPanel.js";
+import { PartyTermsCompose } from "./PartyTermsCompose.js";
+import type { PartyTermsCondition } from "../server/agreements/party-terms.js";
 import { api, ApiError, money } from "./api.js";
 import type { EntityKind } from "./Relations.js";
 import { DocumentDetail, type DocumentRow } from "./DocumentDetail.js";
@@ -17,7 +19,7 @@ import { BulkOrders } from "./BulkOrders.js";
 import { SettledImport } from "./SettledImport.js";
 import { DocumentImport } from "./DocumentImport.js";
 import { SendMany } from "./SendMany.js";
-import { SearchSelect, staffOptions, type SearchOption } from "./SearchSelect.js";
+import { SearchSelect, searchParties, staffOptions, type SearchOption } from "./SearchSelect.js";
 import { StatementBreakdown, type StatementLine, type StatementTotals } from "./StatementLines.js";
 import { LicenseTermsMatrix } from "./LicenseTermsMatrix.js";
 import { ConditionLabel } from "./ConditionLabel.js";
@@ -665,6 +667,12 @@ export function DocumentsWorkspace(
    * 1 枚の紙は 1 人宛てなので、受取人ごとに 1 枚ずつ出す。
    */
   const [payeePartyId, setPayeePartyId] = useState<number | null>(null);
+  /**
+   * 出版の条件書：誰宛てに作るか（作者。① の頭で先に決める）。決めると、作品名で足すときの基準がこの人になり、
+   * 単独の作品も共著の取り分も足す順に関係なく載る（決めないと最初に足した作品の相手先＝共著なら代表が基準になり、
+   * その後の本人の単独作品が「別の許諾者」で載らなかった）。共著の取り分が載れば受取人（この人）宛て。
+   */
+  const [addressee, setAddressee] = useState<{ id: number; name: string } | null>(null);
   /** 出版条件書：選んだ条件の取り分（受取人を選ぶ材料）。 */
   const isPubTerms = /^pub_license_terms/.test(templateKey);
   /** 表（明細の行）を入力欄より先に出すひな形。二次利用追加条件書は表が本体（作品・料率は表で入れる）。 */
@@ -678,11 +686,17 @@ export function DocumentsWorkspace(
         if (!live) return;
         setTermsShares(r.conditions);
         // 前に受取人として代表その人を選んでいた下書きは、相手先宛てに戻す。
-        setPayeePartyId((cur) => (isTermsCounterparty(r.conditions, cur) ? null : cur));
+        // 宛先（作者）を決めていて、その人が取り分に入っている共著の条件（相手先は代表）を載せたら、受取人をその人にする。
+        setPayeePartyId((cur) => {
+          if (isTermsCounterparty(r.conditions, cur)) return null;
+          if (cur === null && addressee && r.conditions.some((c) => c.counterpartyId !== addressee.id
+            && c.shares.some((x) => x.partyId === addressee.id))) return addressee.id;
+          return cur;
+        });
       })
       .catch(() => { if (live) setTermsShares([]); });
     return () => { live = false; };
-  }, [isPubTerms, [...picked].sort((a, b) => a - b).join(",")]);
+  }, [isPubTerms, [...picked].sort((a, b) => a - b).join(","), addressee?.id]);
   /** 手入力に受取人を添える（条件書。計算書は試算の側で添える）。 */
   const inputsWithPayee = useMemo(
     () => {
@@ -757,10 +771,37 @@ export function DocumentsWorkspace(
    * 出版の条件書の相手（作品名で足すときの基準）。受取人を選んでいればその人（共著の取り分で出す紙）、
    * 無ければ載せている条件明細の相手先。受取人宛ての紙は条件の相手先（代表）が混ざるので、相手先からは決まらない。
    */
-  const pubDocParty = payeePartyId ?? licensorId;
+  const pubDocParty = payeePartyId ?? addressee?.id ?? licensorId;
   const pubDocPartyName = pubDocParty === null ? null
     : conditions.find((c) => c.counterparty?.id === pubDocParty)?.counterparty?.name
-      ?? termsShares.flatMap((c) => c.shares).find((s) => s.partyId === pubDocParty)?.partyName ?? null;
+      ?? termsShares.flatMap((c) => c.shares).find((s) => s.partyId === pubDocParty)?.partyName
+      ?? (addressee?.id === pubDocParty ? addressee.name : null);
+  /** ① の「この人の条件を全部出す」（作者の出版の条件の一覧。単独と共著の取り分）。 */
+  const [showPartyTerms, setShowPartyTerms] = useState(false);
+  const [addNote, setAddNote] = useState<string | null>(null);
+  /** 宛先（作者）を替える。載せている条件は宛先ごとに違うので外す（確かめてから）。 */
+  const changeAddressee = (value: string, option: SearchOption | null) => {
+    const id = value ? Number(value) : null;
+    if (id === pubDocParty) return;
+    if (picked.length && !window.confirm(`宛先を替えると、載せている条件明細 ${picked.length} 本を外します。よいですか？`)) return;
+    if (picked.length) setPicked([]);
+    setPayeePartyId(null); setAgreementId(null); setAddNote(null);
+    setAddressee(id ? { id, name: option?.label ?? "" } : null);
+  };
+  /** 作者の条件の一覧で選んだ条件を、この文書に載せる。共著の取り分が入れば受取人（その人）宛て。 */
+  async function addPartyTerms(chosen: PartyTermsCondition[]) {
+    if (!chosen.length || pubDocParty === null) return;
+    const party = pubDocParty;
+    setAddNote(null);
+    try {
+      const r = await api.get<{ conditions: ConditionSummary[] }>(`/conditions?ids=${chosen.map((c) => c.id).join(",")}`);
+      setConditions((prev) => [...prev, ...r.conditions.filter((c) => !prev.some((p) => p.id === c.id))]);
+      setPicked((prev) => [...new Set([...prev, ...r.conditions.map((c) => c.id)])]);
+      if (chosen.some((c) => c.role === "share")) setPayeePartyId((cur) => cur ?? party);
+      const works = new Set(chosen.map((c) => c.workId ?? `c${c.id}`)).size;
+      setAddNote(`${works} 作品（条件明細 ${r.conditions.length} 本）を載せました`);
+    } catch (e) { setAddNote(e instanceof ApiError ? e.message : String(e)); }
+  }
   // 出版の条件書で一覧を手で直している（訂正版で引き継いだ）とき、足した条件明細の作品の行を一覧の後ろに足す。
   // 足さないと、条件明細を選んでも紙の一覧に出ない（「自動に戻す」で手で直した行ごと作り直すしかなかった）。
   useEffect(() => {
@@ -1085,6 +1126,7 @@ export function DocumentsWorkspace(
       // 日付と金額だけ落として、手で打った文字は次にも使う。
       setManual(keep); setLines({}); setPickedFields(new Set());
       setDraft(null); setPickedEvents([]); setStmt(null); setStmtPeriod(""); setRevise(null); setPayeePartyId(null);
+      setAddressee(null); setShowPartyTerms(false);
       setTouched(false);
       await reload();
       // 決定した文書は直せない。作成のフォームを開いたままにすると、決定した
@@ -1251,6 +1293,7 @@ export function DocumentsWorkspace(
       setShowRevision(String(d.manualInputs?._showRevision ?? "1") !== "0");
       // 受取人（共著の取り分）宛ての下書き。戻さないと、開き直したプレビュー・保存・決定が相手先（代表）宛てになっていた。
       setPayeePartyId(Number(d.manualInputs?._payeePartyId) > 0 ? Number(d.manualInputs._payeePartyId) : null);
+      setAddressee(null); setShowPartyTerms(false);
       for (const [k, v] of Object.entries(d.manualInputs ?? {})) {
         if (k === "_eventIds" || k === "_ownerStaffId" || k === "_parentPoNo" || k === "_inLieuCovers" || k === "_termsNo" || k === "_refNoMode" || k === "_showRevision"
             || k === "_payeePartyId") continue;
@@ -1362,7 +1405,7 @@ export function DocumentsWorkspace(
     return w ? `w${w}` : `c${id}`;
   })).size;
   const templateLabel = templates.find((t) => t.templateKey === templateKey)?.label ?? templateKey;
-  const addresseeName = (isPubTerms && payeePartyId ? pubDocPartyName : null)
+  const addresseeName = (isPubTerms ? pubDocPartyName : null)
     ?? (partyId ? conditions.find((c) => c.counterparty?.id === partyId)?.counterparty?.name ?? null : null);
   // 段を移ったら段の見出しへ戻す（① の長い一覧の下で押しても、② の頭から見える）。
   const toSteps = () => requestAnimationFrame(() => stepsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
@@ -1623,6 +1666,37 @@ export function DocumentsWorkspace(
               {!linesFirst && composeStep === "pick" && (
               <div className="stack" style={{ gap: 6 }}>
                 {/* 出版の条件書：作品で見る・作品名で足す。条件明細の一覧だけでは数十タイトルの中身が分からない。 */}
+                {isPubTerms && (
+                  <div className="field">
+                    <span>誰宛てに作るか（作者）</span>
+                    <div className="stack" style={{ gap: 6, minWidth: 0 }}>
+                    <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <div style={{ flex: 1, minWidth: 220 }}>
+                        <SearchSelect value={pubDocParty === null ? "" : String(pubDocParty)} search={searchParties}
+                                      valueLabel={pubDocPartyName ?? ""} emptyLabel="決めない（最初に載せた条件の相手先）"
+                                      placeholder="作者名・取引先コードで探す" onChange={changeAddressee} />
+                      </div>
+                      {pubDocParty !== null && (
+                        <button type="button" className="chip" aria-pressed={showPartyTerms}
+                                onClick={() => setShowPartyTerms((v) => !v)}>
+                          この人の条件を全部出す
+                        </button>
+                      )}
+                    </div>
+                    <small className="faint">
+                      先に決めると、作品名で足すときに単独の作品も共著の取り分も順番に関係なく載ります。
+                      共著の取り分が入れば受取人（この人）宛ての条件書になります
+                      {isPubTerms && payeePartyId ? "（いまは受取人宛て）" : ""}
+                    </small>
+                    {showPartyTerms && pubDocParty !== null && (
+                      <div className="panel" style={{ padding: 10 }}>
+                        <PartyTermsCompose partyId={pubDocParty} onDoc={picked} onChoose={(c) => void addPartyTerms(c)} />
+                      </div>
+                    )}
+                    {addNote && <small className="faint">{addNote}</small>}
+                    </div>
+                  </div>
+                )}
                 {isPubTerms && (
                   <PubWorksPanel numbering={spec?.pubTitles ?? null} picked={picked} known={conditions}
                     partyId={pubDocParty} partyName={pubDocPartyName}

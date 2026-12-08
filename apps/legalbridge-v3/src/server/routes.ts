@@ -1513,6 +1513,11 @@ export function createRoutes(database: Transactable) {
 
   // ---- 条件 ----
   router.get("/conditions", asyncRoute(async (req, res) => {
+    // id を並べて引く（文書の画面で、作者の条件の一覧から選んだ条件を載せる）。一覧の形で返す。
+    if (typeof req.query.ids === "string") {
+      const ids = [...new Set(req.query.ids.split(",").map((v) => Number(v.trim())).filter((v) => Number.isInteger(v) && v > 0))].slice(0, 500);
+      return res.json({ conditions: await conditions.findMany(ids) });
+    }
     const direction = req.query.direction as "in" | "out" | undefined;
     res.json({ conditions: await conditions.list({
       keyword: String(req.query.q ?? ""),

@@ -52,12 +52,21 @@ export function defaultTermsTemplate(keys: string[], isV5: boolean, works: numbe
   return keys.includes(want) ? want : keys[0] ?? want;
 }
 
-export function PartyTermsCompose({ partyId, onOpen, onOpenDocument }: {
+export function PartyTermsCompose({ partyId, onOpen, onOpenDocument, onChoose, onDoc }: {
   partyId: number;
   onOpen?: (kind: EntityKind, id: number) => void;
   /** 作った下書きを文書の画面で開く（直して決定する）。 */
   onOpenDocument?: (documentId: number) => void;
+  /**
+   * 文書の画面の ①（載せるものを選ぶ）で使うとき：下書きは作らず、選んだ条件を渡す（いま作っている文書に載せる）。
+   * ひな形の欄と基本契約の行は出さない（文書の画面の側で決める）。
+   */
+  onChoose?: (chosen: PartyTermsCondition[]) => void;
+  /** いま作っている文書に載せている条件（「載せ済み」と出し、選べなくする）。 */
+  onDoc?: number[];
 }) {
+  const picking = Boolean(onChoose);
+  const onDocSet = useMemo(() => new Set(onDoc ?? []), [onDoc]);
   const readOnly = useReadOnly();
   const [list, setList] = useState<PartyTermsList | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,10 +86,16 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument }: {
     return () => { live = false; };
   }, [partyId]);
   useEffect(() => {
+    if (picking) return;
     api.get<{ templates: Array<{ templateKey: string; label: string }> }>("/document-templates")
       .then((r) => setTemplates(r.templates.filter((t) => /^pub_license_terms/.test(t.templateKey))))
       .catch(() => setTemplates([]));
-  }, []);
+  }, [picking]);
+  // 載せた条件は選びから外す（二重に載せない）。
+  useEffect(() => {
+    if (!onDocSet.size) return;
+    setChecked((prev) => (([...prev].some((id) => onDocSet.has(id))) ? new Set([...prev].filter((id) => !onDocSet.has(id))) : prev));
+  }, [onDocSet]);
 
   const rows = useMemo(() => filterTermsRows(list?.conditions ?? [], q, filter), [list, q, filter]);
   const groups = useMemo(() => groupByWork(rows), [rows]);
@@ -97,7 +112,7 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument }: {
 
   const toggle = (ids: number[], on: boolean) => setChecked((prev) => {
     const n = new Set(prev);
-    for (const id of ids) { if (on) n.add(id); else n.delete(id); }
+    for (const id of ids) { if (onDocSet.has(id)) continue; if (on) n.add(id); else n.delete(id); }
     return n;
   });
 
@@ -115,6 +130,12 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument }: {
   if (!list) return error ? <div className="alert">{error}</div> : <div className="faint">読み込み中…</div>;
   return (
     <div className="stack" style={{ gap: 8 }}>
+      {picking ? (
+        <p className="faint" style={{ margin: 0 }}>
+          {list.party.name} の出版の条件です（単独の作品と、共著で取り分に入っている作品）。チェックして「この文書に載せる」を押します。
+          共著の条件が入れば受取人（{list.party.name}）宛てになります。
+        </p>
+      ) : (<>
       <p className="faint" style={{ margin: 0 }}>
         {list.party.name} の出版の条件です。単独の作品（相手先がこの人）と、共著の作品（相手先は代表で、この人が取り分に入っている条件）を並べます。
         チェックした条件で条件書の下書きを作り、文書の画面で開きます。共著の条件が入れば受取人（{list.party.name}）宛てになります。
@@ -126,6 +147,7 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument }: {
           : <span className="faint">なし（決定で単体契約になります。先に基本契約を作るなら 運用 › 契約なし）</span>}
         {list.master && <span className="faint">{list.master.title}</span>}
       </div>
+      </>)}
       {error && <div className="alert">{error}</div>}
       <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <input type="search" value={q} placeholder="作品名・条件番号・代表の名前で探す" aria-label="条件を探す"
@@ -155,7 +177,8 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument }: {
                 <tr className="group-row">
                   <td>
                     <input type="checkbox" aria-label={`${g.title} をすべて選ぶ`}
-                           checked={g.conditions.every((c) => checked.has(c.id))}
+                           disabled={g.conditions.every((c) => onDocSet.has(c.id))}
+                           checked={g.conditions.every((c) => checked.has(c.id) || onDocSet.has(c.id))}
                            onChange={(e) => toggle(g.conditions.map((c) => c.id), e.target.checked)} />
                   </td>
                   <td colSpan={6}>
@@ -167,10 +190,12 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument }: {
                   const st = termsState(c);
                   return (
                     <tr key={c.id}>
-                      <td><input type="checkbox" aria-label={`${c.conditionNo ?? c.id} を選ぶ`} checked={checked.has(c.id)}
+                      <td><input type="checkbox" aria-label={`${c.conditionNo ?? c.id} を選ぶ`}
+                                 checked={checked.has(c.id) || onDocSet.has(c.id)} disabled={onDocSet.has(c.id)}
                                  onChange={(e) => toggle([c.id], e.target.checked)} /></td>
                       <td><button className="linky code" onClick={() => onOpen?.("condition", c.id)}>{c.conditionNo ?? `#${c.id}`}</button>
-                        {c.status === "scheduled" && <span className="tag" style={{ marginLeft: 4 }}>予約</span>}</td>
+                        {c.status === "scheduled" && <span className="tag" style={{ marginLeft: 4 }}>予約</span>}
+                        {onDocSet.has(c.id) && <span className="tag ok" style={{ marginLeft: 4 }}>載せ済み</span>}</td>
                       <td>{USAGE_SHORT[c.usageType ?? ""] ?? c.usageType ?? ""}</td>
                       <td>{pct(c.ratePpm)}{c.sharePpm !== null && <span className="faint">（この人 {pct(c.sharePpm)}）</span>}</td>
                       <td>{c.role === "share" ? <><span className="tag">代表</span> {c.counterpartyName}</> : <span className="faint">この人</span>}</td>
@@ -196,6 +221,16 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument }: {
           </tbody>
         </table>
       </div>
+      {picking ? (
+      <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <button type="button" className="btn primary" disabled={!chosen.length}
+                onClick={() => { onChoose?.(chosen); setChecked(new Set()); }}>
+          {chosen.length ? `選んだ ${chosenWorks} 作品（条件 ${chosen.length} 本）をこの文書に載せる` : "条件にチェックを付ける"}
+        </button>
+        {payee && <span className="faint">共著の条件が入るので、受取人（{list.party.name}）宛ての条件書になります</span>}
+        {chosen.some((c) => termsState(c) === "issued") && <span className="tag warn">条件書の出ている条件が入っています（直すなら前の条件書の訂正版で）</span>}
+      </div>
+      ) : (
       <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <label className="row" style={{ gap: 6, alignItems: "center" }}>
           <span>ひな形</span>
@@ -209,6 +244,7 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument }: {
         {payee && <span className="faint">共著の条件が入るので、受取人（{list.party.name}）宛ての条件書になります</span>}
         {chosen.some((c) => termsState(c) === "issued") && <span className="tag warn">条件書の出ている条件が入っています（同じ条件の条件書が 2 枚になります。直すなら前の条件書の訂正版で）</span>}
       </div>
+      )}
     </div>
   );
 }
