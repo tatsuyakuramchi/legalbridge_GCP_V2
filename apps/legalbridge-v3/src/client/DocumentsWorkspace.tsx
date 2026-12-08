@@ -126,9 +126,15 @@ function PayeePicker(
 }
 
 /** 条件の取り分（共著）。条件書の「受取人」を選ぶ材料。 */
-interface TermsShares { id: number; shares: Array<{ partyId: number; partyName: string; sharePpm: number }>; distribution: "direct" | "representative";
+interface TermsShares { id: number; shares: Array<{ partyId: number; partyName: string; sharePpm: number; viaCounterparty?: boolean }>; distribution: "direct" | "representative";
                         /** 条件の相手先（代表）。受取人の欄には出さない（代表宛ては「相手先宛て」）。 */
                         counterpartyId?: number | null }
+
+/**
+ * 受取人（共著者宛て）にできる取り分。代表が分配する条件と、許諾者経由（221）の人の分は相手先（代表・許諾者）の
+ * 条件書・計算書に入るので、その人宛ての条件書は作らない。
+ */
+const payeeShares = (c: TermsShares) => (c.distribution === "representative" ? [] : c.shares.filter((s) => !s.viaCounterparty));
 
 /** 載せた条件すべての相手先（代表）その人か。受取人には選ばせない（選ぶと料率の欄が取り分になり、備考の取り分が出ない）。 */
 const isTermsCounterparty = (conditions: TermsShares[], partyId: number | null) =>
@@ -142,8 +148,10 @@ function TermsPayeePicker(
   { conditions, value, onChange }: { conditions: TermsShares[]; value: number | null; onChange: (id: number | null) => void }
 ) {
   const people = new Map<number, { name: string; count: number }>();
+  const viaNames = new Set<string>();
   for (const c of conditions) {
-    for (const s of c.shares) {
+    if (c.distribution !== "representative") for (const s of c.shares) if (s.viaCounterparty) viaNames.add(s.partyName);
+    for (const s of payeeShares(c)) {
       const cur = people.get(s.partyId) ?? { name: s.partyName, count: 0 };
       cur.count += 1; people.set(s.partyId, cur);
     }
@@ -151,7 +159,8 @@ function TermsPayeePicker(
   // 代表（条件の相手先）その人は並べない。代表宛ては「相手先（代表）宛て」で出す。
   for (const id of [...people.keys()]) { if (isTermsCounterparty(conditions, id)) people.delete(id); }
   if (!people.size) return null;
-  const all = conditions.filter((c) => c.shares.length).length;
+  for (const p of people.values()) viaNames.delete(p.name);
+  const all = conditions.filter((c) => payeeShares(c).length).length;
   return (
     <div className="field">
       <span>受取人（共著の取り分）</span>
@@ -165,6 +174,7 @@ function TermsPayeePicker(
         {value
           ? "甲がこの人になり、一覧の料率（全体）とこの人の取り分を併記します。基本契約はこの人のものを選んでください（選ばなければ単体契約として起こします）"
           : "取り分のある条件が入っています。相手先（代表）宛てなら、このままで備考に取り分が出ます。共著者ごとに出すなら受取人を選んでください（選んだ条件すべての取り分に入っている人だけ通ります）"}
+        {viaNames.size > 0 && `。${[...viaNames].join("・")} は許諾者経由の取り分なので、許諾者の条件書に入ります（ここには出しません）`}
       </small>
     </div>
   );
@@ -690,7 +700,7 @@ export function DocumentsWorkspace(
         setPayeePartyId((cur) => {
           if (isTermsCounterparty(r.conditions, cur)) return null;
           if (cur === null && addressee && r.conditions.some((c) => c.counterpartyId !== addressee.id
-            && c.shares.some((x) => x.partyId === addressee.id))) return addressee.id;
+            && payeeShares(c).some((x) => x.partyId === addressee.id))) return addressee.id;
           return cur;
         });
       })
