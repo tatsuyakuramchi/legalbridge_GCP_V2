@@ -103,10 +103,15 @@ export function isRoyaltyComputedFieldHidden(
  * （Licensor_代表者名・代表者氏名・受託者代表者 …）ので、名前の組で見る。
  * 個人でも代理人などを代表者として登録してあれば（__counterpartyHasRep）欄は出す（必須にはしない）。
  */
-/** 契約書の当事者欄の代表者（個人は本人で埋めない。登録が無ければ欄ごと出さない）。 */
+/**
+ * 契約書の当事者欄の代表者（個人は本人で埋めない。登録が無ければ欄ごと出さない）。
+ * V5 の基本契約書・条件書・二次利用条件書の「許諾者代表者名」、業務委託基本契約書の「受注者代表者名」も同じ
+ * （入っていなかったので、個人の許諾者に本人の名前が代表者として入り、欄も出ていた）。
+ */
 const PARTY_BLOCK_REP_FIELDS: ReadonlySet<string> = new Set([
   "VENDOR_REP", "VENDOR_REPRESENTATIVE", "VENDOR_REPRESENTATIVE_SAMA", "LICENSOR_REP", "LICENSOR_REPRESENTATIVE",
-  "Licensor_代表者名", "代表者氏名", "代表者名様", "許諾者代表者", "受託者代表者", "representativeName"
+  "Licensor_代表者名", "代表者氏名", "代表者名様", "許諾者代表者", "受託者代表者", "representativeName",
+  "許諾者代表者名", "受注者代表者名"
 ]);
 /** 代表者の肩書・1 行（取引先に登録した代表者から出る。個人は無い）。 */
 const REP_TITLE_FIELDS: ReadonlySet<string> = new Set([
