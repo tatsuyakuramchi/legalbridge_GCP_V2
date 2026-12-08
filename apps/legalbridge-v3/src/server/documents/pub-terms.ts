@@ -1285,7 +1285,9 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     return {
       no: index + 1,
       termsNo,
-      title: text(row.title) || text(row.item_name),
+      // 原著作物名。条件に繋がった行はいつも今の作品名（行に書いてある名前は使わない）。作品名を直せば訂正版にも
+      // 新しい名前が出る（引き継いだ行に古い名前が残っていても）。版の違いなどは対象出版物名の欄で書く。手で足した行は書いてある文字。
+      title: (fromLedger ? text(termHead?.work?.title) : "") || text(row.title) || text(row.item_name),
       // 対象出版物名の欄。条件から出た行は、版元（紙・電子の条件の対象の許諾先）を「◯◯ 版」で添える
       // （条件が正。行に同じ名前がもう書いてあれば重ねない）。手で足した行は書いてある文字のまま。再許諾先は備考に出す。
       edition: (() => {
