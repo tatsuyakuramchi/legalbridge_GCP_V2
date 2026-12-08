@@ -294,6 +294,11 @@ export class DocumentRepository {
     batchId?: number;
     /** 相手先で絞る（統合を辿る）。メールに一緒に添える文書を選ぶとき。 */
     partyId?: number;
+    /**
+     * この文書が載っている基本契約の文書も当てる（partyId と「または」）。メールに一緒に添える文書を選ぶとき。
+     * 発注書の器（個別契約）の親の基本契約と、発注台帳で選んだ基本契約。相手先の登録が別でも出す。
+     */
+    relatedTo?: number;
   } = {}) {
     const where: string[] = [];
     const params: unknown[] = [];
@@ -320,16 +325,29 @@ export class DocumentRepository {
     if (query.phase === "void") where.push("d.status = 'void'");
     if (query.matterId) { params.push(query.matterId); where.push(`d.matter_id = $${params.length}`); }
     if (query.batchId) { params.push(query.batchId); where.push(`d.batch_id = $${params.length}`); }
+    // 相手先・載っている基本契約のどちらかに当たればよい。
+    const either: string[] = [];
+    if (query.relatedTo) {
+      params.push(query.relatedTo);
+      const i = params.length;
+      either.push(`d.agreement_id IN (
+                     SELECT a.parent_id FROM documents x JOIN agreements a ON a.id = x.agreement_id
+                      WHERE x.id = $${i} AND a.parent_id IS NOT NULL
+                     UNION
+                     SELECT o.agreement_id FROM documents x JOIN orders o ON o.id = x.order_id
+                      WHERE x.id = $${i} AND o.agreement_id IS NOT NULL)`);
+    }
     if (query.partyId) {
       params.push(query.partyId);
       // 受取人宛ての文書は受取人で当てる（代表の文書として出さない）。
       // 関係当事者（連名の文書）としても当てる。
-      where.push(`(COALESCE(pp.id, v.counterparty_id) IN (SELECT party_id FROM v_party_resolved
+      either.push(`(COALESCE(pp.id, v.counterparty_id) IN (SELECT party_id FROM v_party_resolved
                     WHERE resolved_id = (SELECT resolved_id FROM v_party_resolved WHERE party_id = $${params.length}))
                    OR EXISTS (SELECT 1 FROM document_parties xp JOIN v_party_resolved xr ON xr.party_id = xp.party_id
                                WHERE xp.document_id = d.id
                                  AND xr.resolved_id = (SELECT resolved_id FROM v_party_resolved WHERE party_id = $${params.length})))`);
     }
+    if (either.length) where.push(`(${either.join(" OR ")})`);
     if (query.unlinked) {
       where.push(`NOT EXISTS (SELECT 1 FROM document_conditions dc WHERE dc.document_id = d.id)`);
     }
