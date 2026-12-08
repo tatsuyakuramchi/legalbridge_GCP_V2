@@ -3,6 +3,7 @@ import { api, ApiError } from "./api.js";
 import { DocumentFields, type Candidate, type FormField } from "./DocumentFields.js";
 import { SendMany } from "./SendMany.js";
 import { useDebounced } from "./ListTools.js";
+import { SearchSelect, staffOptions } from "./SearchSelect.js";
 import { canonicalField, expandShared } from "../server/documents/field-synonyms.js";
 
 /**
@@ -19,7 +20,11 @@ import { canonicalField, expandShared } from "../server/documents/field-synonyms
 
 export interface SetCondition { id: number; conditionNo: string | null; name: string; work: { id: number; title: string } | null }
 export interface SetAgreement { id: number; agreementNo: string | null; title: string; status: string; kind: string }
-interface Preview { html: string; fields: FormField[]; missing: Array<{ name: string; label: string }>; candidates: Candidate[]; templateLabel?: string }
+interface Preview {
+  html: string; fields: FormField[]; missing: Array<{ name: string; label: string }>; candidates: Candidate[]; templateLabel?: string;
+  /** 本文に差す当社担当者と出どころ（人が選んだ／案件の担当／作業の担当）。 */
+  owner?: { name: string; source: "manual" | "matter" | "task" } | null;
+}
 
 type Role = "master" | "main" | "extra";
 interface DocSpec { uid: string; role: Exclude<Role, "master">; on: boolean; templateKey: string; conditionIds: number[]; reason: "split" | "work" }
@@ -65,6 +70,16 @@ export function DocumentSet({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ documents: Issued[]; agreementNo: string | null; error?: string } | null>(null);
   const [sending, setSending] = useState<null | "mail" | "cloudsign">(null);
+  /**
+   * 当社担当者（1 枚ずつ作る画面の「当社担当者」と同じ）。選ぶと全部の文書の担当者（_ownerStaffId）になり、
+   * 被許諾者（乙）通知先などの部署・氏名・メール・電話がまとめて入る。空なら自動（案件の担当）。
+   */
+  const [ownerStaffId, setOwnerStaffId] = useState<number | "">("");
+  const [staff, setStaff] = useState<Array<{ id: number; name: string; department?: string | null; status?: string }>>([]);
+  useEffect(() => {
+    api.get<{ staff: typeof staff }>("/staff")
+      .then((r) => setStaff(r.staff.filter((x) => (x.status ?? "active") === "active"))).catch(() => setStaff([]));
+  }, []);
 
   const makeMaster = masterMode === "create";
   const active = docs.filter((d) => d.on);
@@ -74,12 +89,13 @@ export function DocumentSet({
     ...active.map((d) => ({ uid: d.uid, role: d.role as Role, templateKey: d.templateKey, conditionIds: d.conditionIds }))
   ], [makeMaster, masterKey, active.map((d) => `${d.uid}:${d.templateKey}:${d.conditionIds.join(",")}`).join("|")]);
   // 共通の欄は組の名前で持ち、文書に渡すときに組のすべての欄の名前へ開く。
-  const inputsFor = (u: string) => ({ ...expandShared(shared), ...(own[u] ?? {}) });
+  const inputsFor = (u: string) => ({ ...expandShared(shared), ...(own[u] ?? {}),
+                                      ...(ownerStaffId ? { _ownerStaffId: ownerStaffId } : {}) });
   const agreementForPreview = (role: Role, key: string) =>
     role === "master" ? null : masterMode === "existing" && !/terms/.test(key) ? existingId : null;
 
   // プレビュー（必須の欄・入力欄・本文）。打つたびではなく少し待ってから。
-  const inputsJson = useDebounced(JSON.stringify({ shared, own, plan, existingId, masterMode }), 600);
+  const inputsJson = useDebounced(JSON.stringify({ shared, own, plan, existingId, masterMode, ownerStaffId }), 600);
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -264,6 +280,23 @@ export function DocumentSet({
             <div className="note warn">どの文書にも載っていない条件：{unassigned.map((c) => c.conditionNo ?? `#${c.id}`).join("、")}</div>
           )}
         </div>
+
+        {/* 当社担当者（全部の文書に入る）。 */}
+        {(() => {
+          const owner = plan.map((p) => ok(p.uid)?.owner).find(Boolean);
+          const auto = owner && owner.source !== "manual"
+            ? `自動：${owner.name}（${owner.source === "task" ? "デイリータスクの担当" : "案件の担当"}）`
+            : "自動（案件に繋がっていないので空欄になります。選んでください）";
+          return (
+            <label className="field">
+              <span>当社担当者（{plan.length} 枚に入ります）</span>
+              <SearchSelect value={ownerStaffId === "" ? "" : String(ownerStaffId)} options={staffOptions(staff)}
+                            emptyLabel={auto} valueLabel={auto} placeholder="氏名・部署で探す"
+                            onChange={(v) => setOwnerStaffId(v ? Number(v) : "")} />
+              <small className="faint">選んだ人の部署・氏名・メール・電話が、被許諾者（乙）通知先など本文の当社の担当者の欄にまとめて入ります。空なら案件の担当</small>
+            </label>
+          );
+        })()}
 
         {/* 共通の欄 */}
         {sharedFields.length > 0 && (
