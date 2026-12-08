@@ -19,6 +19,7 @@ import { foldPeriodicLines } from "./periodic-fold.js";
 import { editionPatch, royaltyStatementPatch } from "./royalty-patch.js";
 import { STATEMENT_DETAIL_LINES, detailSeedRows, statementDetailOn, statementDetailPatch } from "./statement-detail.js";
 import { isLicenseMasterV5Template, licenseMasterV5Patch } from "./license-master-v5.js";
+import { isServiceMasterTemplate, serviceMasterPatch } from "./service-master.js";
 import {
   badTermMonths, isLicenseMasterTemplate, licenseMasterTermOf, termMonthsOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
 } from "./license-master-term.js";
@@ -856,6 +857,10 @@ export function buildTemplateContext(
   }
   if (isLicenseMasterV5Template(templateKey)) {
     return { ...common, ...licenseMasterV5Patch(context, { ...manual, ...bound }) };
+  }
+  // 業務委託基本契約書 r2：値は camelCase の新しい名前だけ足す（旧版の本文が使う名前は上書きしない）。
+  if (isServiceMasterTemplate(templateKey)) {
+    return { ...common, ...serviceMasterPatch(context, { ...manual, ...bound }) };
   }
   // ライセンス利用許諾基本契約書：契約期間（第8条）の文言。開始日・終了期日・予告期間・更新後の期間から組む。
   if (isLicenseMasterTemplate(templateKey)) {

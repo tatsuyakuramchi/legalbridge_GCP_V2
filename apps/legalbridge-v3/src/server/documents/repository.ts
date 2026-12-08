@@ -8,6 +8,7 @@ import { parseVariables, type TemplateVariable } from "./binding.js";
 import { LICENSE_TERMS_V5_KEY, LICENSE_TERMS_VARIABLES, isLicenseTermsTemplate } from "./license-terms.js";
 import { PUB_TERMS_MULTI_EXTRA_VARIABLES, PUB_TERMS_VARIABLES, isPubTermsMulti, isPubTermsTemplate, isPubTermsV5 } from "./pub-terms.js";
 import { LICENSE_MASTER_V5_VARIABLES, isLicenseMasterV5Template } from "./license-master-v5.js";
+import { SERVICE_MASTER_VARIABLES, isServiceMasterTemplate } from "./service-master.js";
 import { SECONDARY_USE_VARIABLES, isSecondaryUseTemplate } from "./secondary-use.js";
 import { printedDocumentNumber, showRevisionOf } from "./numbering.js";
 import { DEFAULT_TAX_ROUNDING, TAX_ROUNDING_INPUT, TAX_ROUNDING_LABEL } from "../core/rounding.js";
@@ -240,6 +241,8 @@ function variablesFor(templateKey: string, declared: TemplateVariable[]): Templa
   if (isPubTermsV5(templateKey)) return PUB_TERMS_VARIABLES.map(v5SignatureField);
   if (isPubTermsTemplate(templateKey)) return PUB_TERMS_VARIABLES;
   if (isLicenseMasterV5Template(templateKey)) return LICENSE_MASTER_V5_VARIABLES;
+  // 業務委託基本契約書 r2 は項目をコードが持つ（版の variables が空）。項目を持つ旧版は上で旧版の項目を返す。
+  if (isServiceMasterTemplate(templateKey)) return SERVICE_MASTER_VARIABLES;
   if (isSecondaryUseTemplate(templateKey)) return SECONDARY_USE_VARIABLES;
   return declared;
 }

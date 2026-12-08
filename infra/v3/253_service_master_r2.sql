@@ -1,0 +1,248 @@
+-- =====================================================================
+-- 253 業務委託基本契約書（service_master）r2：体裁を基本契約V5 に、条文をスポット約款第2版に
+--
+--   業務委託基本契約書を作り直す（同じキー service_master の新しい版）。
+--
+--   ・体裁は著作物利用許諾基本契約書V5（license_master_v5）と同じ：右上に締結日・書類番号、当事者と前文のグレーの囲み、
+--     「1. 基本条件／2. 契約条項／3. 特約事項／4. 署名」、署名欄は 2 列（署名／押印の枠）、下の余白に書類名・番号・ページ。
+--   ・条文は業務委託基本契約約款（スポット契約用）第2版（terms_spot_2026_r2・全15条）を基本契約の形に直したもの。
+--     第1条〜第15条の番号と見出しは約款と同じ（発注書の「約款第3条」などが同じ条を指す）。
+--     個別契約は発注書への受注者の署名で成立（第1条）、第16条 有効期間（締結日から1年、満了の1か月前までに申入れがなければ1年ごとに自動更新）、第17条 従前の取引 を足した。
+--   ・項目（入力欄）はコードが持つ（documents/service-master.ts の SERVICE_MASTER_VARIABLES）。この版の variables は空。
+--     項目を持つ旧版で作った文書（決定済み）は旧版の本文と項目のまま。下書きはプレビューの時点でこの版を使う。
+--   ・アプリ側は service-master.ts を含む版が先に出ていること（出ていないと、この版の入力欄が空で出る）。
+--   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
+--              WHERE d.template_key = 'service_master' AND v.template_id = d.id AND v.version_no = （前の版番号）;
+--
+--   本文は infra/v3/templates/service_master.html（このファイルは infra/v3/tools/make-template-sql.mjs が組み立てる）。
+--   何度流しても同じ（未登録なら登録、登録済みで本文が同じなら何もしない、本文が違えば新しい版）。
+--
+--   実行: Cloud SQL Studio にそのまま貼る／ローカルは
+--         docker compose run --rm ops sql /v3/253_service_master_r2.sql
+--   止めるとき: UPDATE v3.document_templates SET is_active = false WHERE template_key = 'service_master';
+-- =====================================================================
+
+BEGIN;
+
+DO $do$
+DECLARE
+  html constant text := $tpl$<!-- service_master r2 -->
+<!--
+  業務委託基本契約書（service_master）r2。本番へは infra/v3/253 が運ぶ
+  （infra/v3/tools/make-template-sql.mjs で本文から作る。直すときはここを直して SQL を作り直す）。
+  体裁は著作物利用許諾基本契約書V5（license_master_v5）にそろえる。条文は業務委託基本契約約款（スポット契約用）第2版
+  （terms_spot_2026_r2）を基本契約の形に直したもの。第1条〜第15条の番号と見出しは約款と同じ（発注書の「約款第3条」などが
+  どちらでも同じ条を指すように）。基本契約に固有の定め（有効期間・従前の取引）は第16条・第17条に足す。
+  差し込みは serviceMasterPatch（apps/legalbridge-v3/src/server/documents/service-master.ts）の値。
+  ページ番号・書類番号は @page の余白ボックスで出す（描画器は Chromium の既定のヘッダー・フッターを切っている）。
+-->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>業務委託基本契約書 {{docNo}}</title>
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 13mm 14mm 16mm;
+    @bottom-left {
+      content: "業務委託基本契約書　{{docNo}}";
+      font: 6.5pt "Noto Sans CJK JP", "Yu Gothic", sans-serif; color: #777; vertical-align: top; padding-top: 3mm;
+    }
+    @bottom-right {
+      content: counter(page) " / " counter(pages);
+      font: 6.5pt "Noto Sans CJK JP", "Yu Gothic", sans-serif; color: #777; vertical-align: top; padding-top: 3mm;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", sans-serif; font-size: 8.6pt; line-height: 1.52; color: #222; margin: 0; }
+  /* 題名は中央、締結日・書類番号は右上。 */
+  .head { margin-bottom: 4px; }
+  h1 { font-size: 17pt; margin: 2px 0 8px; letter-spacing: .08em; text-align: center; }
+  .meta { font-size: 8pt; color: #555; text-align: right; line-height: 1.5; }
+  .meta b { font-family: monospace; font-weight: 600; color: #333; }
+  .box { background: #f3f3f3; padding: 8px 10px; margin-bottom: 12px; }
+  .box .grid { display: grid; grid-template-columns: 50% 50%; row-gap: 1px; font-size: 8.4pt; }
+  .box .lbl { font-weight: 700; color: #444; }
+  .box .pre { margin-top: 6px; padding-top: 6px; border-top: 1px solid #ddd; color: #555; font-size: 8pt; }
+  h2 { break-after: avoid; font-size: 10.5pt; border-left: 4px solid #222; padding-left: 7px; margin: 14px 0 6px; }
+  .kv { display: grid; grid-template-columns: 25% 75%; row-gap: 3px; margin: 0 0 4px 6px; }
+  .kv .k { color: #555; }
+  /* 条は項の境目でページを分けてよい（条ごと送ると長い条の前に大きな空白が出る）。項の途中・見出しの直後では分けない。 */
+  .art { margin: 0 0 3px; text-align: justify; orphans: 3; widows: 3; }
+  .art b { font-weight: 700; }
+  .art .p { display: block; padding-left: 1.1em; text-indent: -1.1em; break-inside: avoid; }
+  .chap { break-after: avoid; font-weight: 700; color: #555; font-size: 8.2pt; margin: 8px 0 2px; }
+  .end { text-align: right; color: #555; margin-top: 4px; }
+  .sig { break-inside: avoid; display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #ccc; margin-top: 6px; }
+  .sig > div { padding: 8px 10px; position: relative; }
+  .sig > div + div { border-left: 1px solid #ccc; }
+  .sig .t { font-weight: 700; margin-bottom: 4px; }
+  .sig .f { font-size: 7.4pt; color: #666; margin-top: 4px; }
+  .sig .v { border-bottom: 1px solid #555; width: 66%; min-height: 16px; }
+  .sig .seal { position: absolute; right: 12px; top: 34px; width: 60px; height: 60px; border: 1px solid #ccc; font-size: 7.4pt; color: #777; display: flex; align-items: center; justify-content: center; text-align: center; }
+  /* 相談窓口（第12条第2項）：前文の囲みと同じグレーのカード。途中でページを分けない。 */
+  .desk { break-inside: avoid; background: #f3f3f3; padding: 6px 10px; margin: 3px 0 6px 1.1em; font-size: 8.2pt; }
+  .desk-t { font-weight: 700; color: #444; margin-bottom: 2px; }
+  .desk-g { display: grid; grid-template-columns: 4.5em 1fr; row-gap: 1px; }
+  .desk-g .k { color: #555; }
+  .special { white-space: pre-wrap; }
+  .note { break-after: avoid; font-size: 7.6pt; color: #666; }
+</style>
+</head>
+<body>
+
+<div class="head">
+  <div class="meta">締結日：{{formatDateCompact signDate}}<br>書類番号：<b>{{docNo}}</b></div>
+  <h1>業務委託基本契約書</h1>
+</div>
+
+<div class="box">
+  <div class="grid">
+    <div class="lbl">当事者</div><div></div>
+    <div>発注者：{{clientName}}</div><div>受注者：{{vendorName}}</div>
+  </div>
+  <div class="pre">{{clientName}}（以下「発注者」という。）と{{vendorName}}（以下「受注者」という。）は、発注者が受注者に委託する業務の基本的な条件について、本書のとおり契約（以下「本契約」という。）を締結する。</div>
+</div>
+
+<h2>1. 基本条件</h2>
+<div class="kv">
+  <div class="k">個別契約</div><div>発注者が業務ごとに交付する発注書に、受注者が署名した時に成立する。発注書等が本契約と異なるときは、発注書等による（第1条）</div>
+  <div class="k">有効期間</div><div>締結日から{{termYears}}年間。満了の1か月前までにいずれからも書面で申入れがなければ、1年ごとに自動更新（第16条）</div>
+  <div class="k">支払</div><div>受領日から60日以内で発注書等に定める支払期日に振込（第6条）</div>
+  <div class="k">支払先</div><div>{{#if hasBank}}{{BANK_INFO}} ／ {{else}}受注者の指定する口座 ／ {{/if}}振込手数料：発注者負担</div>
+  <div class="k">税務</div><div>消費税：外税 ／ 源泉徴収：{{#if withholding}}あり{{else}}なし{{/if}} ／ 適格請求書発行事業者：{{#if vendorInvoiceNo}}登録済（{{vendorInvoiceNo}}）{{else}}未登録{{/if}}</div>
+  <div class="k">通知先</div><div>発注者：{{clientContact}}<br>受注者：{{vendorContact}}</div>
+  <div class="k">準拠法・管轄</div><div>日本法 ／ 東京地方裁判所（第一審専属）</div>
+</div>
+
+<h2>2. 契約条項</h2>
+
+<div class="chap">第1章　個別契約と業務の遂行</div>
+<p class="art"><b>第1条（個別契約の成立と明示）</b>　発注者は、業務ごとに発注書を交付して受注者に業務を委託し、個別の業務委託契約（以下「個別契約」という。）は、受注者が発注書に署名（電子契約サービスによる署名を含む。）した時に成立する。発注者が署名の前に発注を撤回するとき、および署名の前に発注者の求めにより受注者が業務を行ったときは、発注者は、受注者がそれまでに要した費用を負担する。
+<span class="p">2　本契約は、本契約の有効期間中に成立したすべての個別契約に適用する。発注書、仕様書その他発注者が書面（電磁的方法を含む。以下同じ。）で明示したもの（以下「発注書等」という。）と本契約が異なるときは、発注書等による。発注書等で本契約の条項を変更するときは、変更する条項とその内容を特定して記載する。</span>
+<span class="p">3　発注書等に内容を定められない事項があるときは、発注者は、その理由と定める予定日を発注書等に記載し、定まった後直ちに補充の書面で明示する。</span></p>
+<p class="art"><b>第2条（契約形態と業務の遂行）</b>　業務の契約形態（請負または準委任）は、発注書等に業務ごとに定める。定めがないときは、成果物の納品を目的とする業務は請負、それ以外の業務は準委任とする。
+<span class="p">2　請負の業務では、受注者は成果物を完成させて納品し、報酬は成果物の受領に対して支払う。準委任の業務では、受注者は善良な管理者の注意をもって業務を行い、成果物の完成の義務を負わず、報酬は業務の提供（発注書等で成果に対して支払うと定めたときは、その成果の受領）に対して支払う。</span>
+<span class="p">3　受注者は、独立した事業者として発注書等に従って業務を行い、発注者の指揮命令を受けない。業務の内容についての発注者の指示（仕様の確定、修正の求め等）は、発注書等に記載の発注者の担当者が行い、担当者以外の者（発注者が業務を委託した第三者を含む。）の指示は、担当者が了承したものに限り発注者の指示とする。</span></p>
+<p class="art"><b>第3条（修正と変更）</b>　報酬には、確定した仕様の範囲で行う軽微な修正を含む。受注者の責めに帰すべき事由による修正は、受注者の負担とする。
+<span class="p">2　発注者の都合による仕様の変更、提出物の作り直し、発注書等にない品目・案の追加（以下「変更等」という。）は、前項の修正に含まない。発注者は、変更等を求めるときはその旨を明らかにし、費用の額と納期の変更を受注者と協議して定め、書面で明示する。協議が調う前に受注者が行った作業の費用も、発注者が負担する。</span>
+<span class="p">3　受注者は、報酬および変更等について協議を求めることができ、発注者はこれに応じる。</span></p>
+<p class="art"><b>第4条（納品、受領および検査）</b>　受注者は、発注書等に定める期日、場所および方法で成果物を納品し、または役務を提供する。
+<span class="p">2　発注者は、納品された日に成果物を受領する。ただし、発注書等で内容の確認のための提出と定めたものは、発注者の担当者が確認を終えて通知した日に受領し、通知がなくても納期に発注者の管理下にあるものは、納期に受領したものとする。役務は、提供を終えた日に受領する。</span>
+<span class="p">3　発注者は、受領後、発注書等に定める期間（定めがなければ10営業日）内に検査し、結果を通知する。期間内に通知しないときは、検査に合格したものとみなす。成果物の所有権と危険は、検査の合格時に発注者に移る。</span></p>
+<p class="art"><b>第5条（契約不適合）</b>　請負の業務の成果物が個別契約の内容に適合しないとき（以下「不適合」という。）は、発注者は、相当の期間を定めて、受注者の費用で修補、代替物の引渡しまたは不足分の引渡し（以下「追完」という。）を請求できる。受注者は、発注者に不相当な負担を課さないときは、請求と異なる方法で追完できる。
+<span class="p">2　期間内に追完がないとき、追完が不能なとき、または受注者が追完を拒んだときは、発注者は、不適合の程度に応じた報酬の減額もしくは損害賠償を請求し、または当該個別契約を解除できる（不適合が軽微なときの解除を除く。）。</span>
+<span class="p">3　発注者の指示または指定素材による不適合は、受注者が不適当であることを知りながら告げなかったときを除き、受注者は責任を負わない。この場合の修正は、第3条第2項の変更等とする。</span>
+<span class="p">4　前各項は、発注者が検査の合格後6か月以内に不適合を通知した場合に限る（受注者が不適合を知り、または重大な過失により知らなかったときを除く。）。</span>
+<span class="p">5　準委任の業務で受注者が第2条第2項の注意を怠ったときは、発注者は損害賠償を請求できる。</span></p>
+<p class="art"><b>第6条（報酬の支払）</b>　発注者は、発注書等に定める報酬（消費税等を除く。）を、受領日から60日以内で発注書等に定める支払期日に、受注者の指定する口座へ振り込んで支払う。振込手数料は発注者の負担とする。手形その他、支払期日に代金の全額を現金で得ることが困難な方法では支払わない。
+<span class="p">2　発注者は、法令に従い源泉徴収税額を控除できる。</span>
+<span class="p">3　発注者が支払を遅延したときは、受領日から60日を経過した日から支払の日まで、年14.6％の遅延利息を支払う。</span></p>
+
+<div class="chap">第2章　権利と情報</div>
+<p class="art"><b>第7条（知的財産権）</b>　成果物の著作権（著作権法第27条および第28条の権利を含む。）その他の知的財産権は、発注書等に利用許諾型と定めたときを除き、報酬の支払と同時に受注者から発注者に移転し、その対価は報酬に含む。受注者は、発注者および発注者が指定する者に対し、著作者人格権を行使しない。
+<span class="p">2　利用許諾型のときは、権利は受注者に留保し、受注者は発注書等に定める範囲で発注者に利用を許諾する。</span>
+<span class="p">3　受注者は、従前から有する権利または第三者の権利を成果物に含めるときは事前に発注者に通知し、その扱いを協議する。成果物を実績として公開するときは、事前に発注者の承諾を得て、発注者が指定する日以降に行う。</span></p>
+<p class="art"><b>第8条（権利の保証）</b>　受注者は、成果物が第三者の権利を侵害しないこと、および第三者の素材（画像、フォント、音源、生成AIの出力等）を含むときは発注書等に定める利用に必要な権利処理を済ませたことを保証する。これに反して紛争が生じたときは、受注者が自己の費用と責任で解決し、発注者の損害（合理的な弁護士費用を含む。）を賠償する。
+<span class="p">2　発注者が提供または指定した素材（以下「指定素材」という。）は、発注者が必要な権利を有することを保証し、受注者は業務に必要な範囲で無償で使用できる。指定素材に起因する紛争は、発注者が自己の費用と責任で解決する。ただし、受注者が指示を超えて改変または使用したことによるものを除く。</span></p>
+<p class="art"><b>第9条（生成AI）</b>　受注者は、成果物に生成AIの出力を含めるときは、発注書等に定めがある場合を除き、事前に発注者の承諾を得て、納品の際に用いたサービスと該当する箇所を通知する。承諾なく含めた成果物は、個別契約の内容に適合しないものとする。
+<span class="p">2　受注者は、発注者の秘密情報、個人情報および指定素材を生成AIに入力しない。ただし、入力した情報が学習等に利用されない設定または契約のもとで、発注者の承諾を得たときを除く。</span>
+<span class="p">3　発注者は、受注者と別に合意して対価を定めた場合に限り、成果物を生成AIの学習に用い、または受注者の作風を模倣させる目的で生成AIに入力する。</span></p>
+<p class="art"><b>第10条（秘密保持と個人情報）</b>　当事者は、本契約または個別契約に関して知った相手方の秘密情報を、相手方の事前の書面による承諾なく第三者に開示せず、本契約および個別契約の目的以外に使用しない。ただし、公知の情報、自己の責めによらず公知となった情報、および正当な権限を有する第三者から秘密保持義務を負わずに得た情報を除く。本項は本契約の終了後5年間効力を有する。
+<span class="p">2　受注者は、個人情報を業務に必要な範囲でのみ扱い、法令に従い安全に管理し、漏えい等が生じたときは直ちに発注者に報告し、業務の終了後は発注者の指示に従い返却または消去する。</span></p>
+
+<div class="chap">第3章　一般条項</div>
+<p class="art"><b>第11条（再委託と譲渡）</b>　受注者は、発注者の事前の承諾なく、業務の全部または主要な部分を再委託しない。承諾を得たときも、再委託先に本契約および個別契約と同等の義務を負わせ、その行為について責任を負う。
+<span class="p">2　当事者は、相手方の事前の書面による承諾なく、本契約または個別契約上の地位または権利義務を譲渡し、または担保に供しない。</span></p>
+<p class="art"><b>第12条（法令の遵守と就業環境）</b>　発注者は、個別契約が製造委託等に係る中小受託事業者に対する代金の支払の遅延等の防止に関する法律または特定受託事業者に係る取引の適正化等に関する法律の対象となるときは、これらの法律が定める義務を守り、禁止される行為をしない。
+<span class="p">2　発注者は、受注者が業務に関してハラスメントを受けないよう相談に応じる体制を整え、受注者から育児または介護との両立についての申出があったときは必要な配慮をする。相談窓口は次のとおりとする。</span></p>
+<div class="desk">
+  <div class="desk-t">相談窓口（第12条第2項）</div>
+  <div class="desk-g">
+    <div class="k">窓口</div><div>ＫＡＤＯＫＡＷＡグループホットライン</div>
+    <div class="k">Web</div><div>https://koueki-tsuhou.com/sLMfZe8Pka9s/</div>
+    <div class="k">メール</div><div>kadokawa_group_hotline@dmsig.jp.nec.com</div>
+    <div class="k">電話</div><div>0120-996-206（平日 8:30〜19:00・土曜 8:30〜17:00）</div>
+  </div>
+</div>
+<p class="art"><b>第13条（反社会的勢力の排除）</b>　当事者は、自ら（役員、実質的支配者および従業員を含む。）が暴力団、暴力団員その他の反社会的勢力に該当せず、これと関係を持たないこと、ならびに相手方に暴力的な要求、不当な要求、信用の毀損または業務の妨害をしないことを表明し、保証する。
+<span class="p">2　相手方が前項に反したときは、催告なく本契約および個別契約の全部または一部を解除でき、解除により相手方に生じた損害を賠償しない。</span></p>
+<p class="art"><b>第14条（解除、中途解約および損害賠償）</b>　当事者は、相手方が本契約または個別契約に違反し、相当の期間を定めて催告しても是正しないときは、当該個別契約（違反が本契約の全体に関わるときは本契約および個別契約）を解除できる。
+<span class="p">2　発注者は、書面で通知して個別契約を中途で解約できる。この場合、発注者は、履行された部分の報酬と、受注者が解約までに要した費用を支払う。個別契約が継続的業務委託として特定受託事業者に係る取引の適正化等に関する法律の対象となるときは、同法の定めに従い30日前までに予告し、求めがあれば理由を開示する。</span>
+<span class="p">3　本契約または個別契約に関する損害賠償は、故意または重大な過失による場合を除き、当該個別契約の報酬額を上限とする。</span></p>
+<p class="art"><b>第15条（雑則）</b>　通知は、基本条件または発注書等に記載の連絡先に、書面または電子メールで行う。
+<span class="p">2　第5条、第7条から第10条まで、前条第3項、本条および次条第2項は、本契約または個別契約の終了後も効力を有する。</span>
+<span class="p">3　本契約および個別契約は日本法に準拠し、これらに関する紛争は東京地方裁判所を第一審の専属的合意管轄裁判所とする。本契約に定めのない事項は、当事者が誠実に協議して定める。</span></p>
+
+<div class="chap">第4章　期間</div>
+<p class="art"><b>第16条（有効期間）</b>　本契約の有効期間は、締結日から{{termYears}}年間とする。期間満了の1か月前までにいずれの当事者からも書面による終了の申入れがないときは、本契約は同一の条件でさらに1年間更新され、以後も同様とする。
+<span class="p">2　本契約が終了したときでも、終了の時に履行を終えていない個別契約には、その履行が終わるまで本契約が適用される。</span></p>
+<p class="art"><b>第17条（従前の取引）</b>　本契約の締結前に交付された発注書による取引で、締結の時に履行を終えていないものは、当事者が別に合意しない限り、その発注書と、その発注書に適用されていた約款その他の定めによる。</p>
+<p class="end">（以下余白）</p>
+
+<h2>3. 特約事項</h2>
+{{#if specialTerms}}<p class="art">本契約の条項に加え、次の特約事項を適用する。特約事項と本契約の条項が抵触するときは、特約事項が優先する。</p>
+<p class="art special">{{specialTerms}}</p>{{else}}<p class="art">なし</p>{{/if}}
+
+<h2>4. 署名</h2>
+<p class="note">発注者および受注者は、本契約の成立を証するため、本書の電磁的記録を作成し、各自電子署名を施して保管する。書面により締結する場合は本書2通を作成し、記名押印のうえ各1通を保有する。</p>
+<div class="sig">
+  <div><div class="t">発注者</div>
+    <div class="f">住所</div><div class="v">{{clientAddress}}</div>
+    <div class="f">会社名</div><div class="v">{{clientName}}</div>
+    <div class="f">代表者名</div><div class="v">{{clientRep}}</div>
+    <div class="seal">署名<br>／押印</div></div>
+  <div><div class="t">受注者</div>
+    <div class="f">住所</div><div class="v">{{vendorAddress}}</div>
+    <div class="f">{{#if vendorIsCorp}}会社名{{else}}氏名{{/if}}</div><div class="v">{{vendorName}}</div>
+    <div class="f">代表者名</div><div class="v">{{#if vendorIsCorp}}{{vendorRep}}{{else}}（個人のため省略）{{/if}}</div>
+    <div class="seal">署名<br>／押印</div></div>
+</div>
+
+</body>
+</html>
+$tpl$;
+  vars constant jsonb := '[]'::jsonb;
+  tpl_id bigint;
+  cur text;
+  base_category text;
+  next_no int;
+  new_id bigint;
+BEGIN
+  SELECT category INTO base_category FROM v3.document_templates WHERE template_key = 'license_master';
+
+  SELECT t.id, v.html_source INTO tpl_id, cur
+    FROM v3.document_templates t
+    LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
+   WHERE t.template_key = 'service_master';
+  IF tpl_id IS NULL THEN
+    INSERT INTO v3.document_templates (template_key, label, category, number_prefix, is_active)
+    VALUES ('service_master', '業務委託基本契約書', base_category, 'SVC', true)
+    RETURNING id INTO tpl_id;
+  ELSE
+    UPDATE v3.document_templates SET number_prefix = COALESCE(number_prefix, 'SVC'), is_active = true WHERE id = tpl_id;
+  END IF;
+  IF cur IS NOT DISTINCT FROM html THEN
+    RAISE NOTICE '253: 業務委託基本契約書は登録済み（本文も同じ）。何もしません';
+    RETURN;
+  END IF;
+  SELECT COALESCE(max(version_no), 0) + 1 INTO next_no
+    FROM v3.document_template_versions WHERE template_id = tpl_id;
+  INSERT INTO v3.document_template_versions (template_id, version_no, html_source, variables, comment, created_by)
+  VALUES (tpl_id, next_no, html, vars, '253: 業務委託基本契約書', 'sql:253')
+  RETURNING id INTO new_id;
+  UPDATE v3.document_templates SET current_version_id = new_id WHERE id = tpl_id;
+  RAISE NOTICE '253: 業務委託基本契約書を版 % として登録しました（版id %）', next_no, new_id;
+END
+$do$;
+
+COMMIT;
+
+-- 確認
+SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
+       v.version_no AS 版, length(v.html_source) AS 本文の長さ,
+       (strpos(v.html_source, '<!-- service_master r2 -->') > 0) AS 目印
+  FROM v3.document_templates t
+  LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
+ WHERE t.template_key = 'service_master';

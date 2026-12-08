@@ -14,3 +14,4 @@
 246_pub_terms_lump_fee_crlf.sql
 249_royalty_statement_pub_advance.sql
 250_royalty_statement_pub_lump.sql
+253_service_master_r2.sql
