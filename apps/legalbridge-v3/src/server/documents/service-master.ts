@@ -21,8 +21,8 @@ export const SERVICE_MASTER_VARIABLES: TemplateVariable[] = [
   { name: "締結日", label: "締結日", type: "date", group: "I. 基本情報", required: true,
     dbField: "auto.today", noGuess: true },
   { name: "契約期間", label: "有効期間", type: "select", options: ["1年", "2年", "3年", "5年"], group: "I. 基本情報",
-    noGuess: true, default: "3年",
-    helpText: "基本条件と第16条に出る期間。満了の3か月前までに申入れがなければ、以後1年ごとに自動更新" },
+    noGuess: true, default: "1年",
+    helpText: "基本条件と第16条に出る期間。満了の1か月前までに申入れがなければ、以後1年ごとに自動更新" },
   { name: "特約事項", label: "特約事項", type: "textarea", group: "I. 基本情報", noGuess: true,
     helpText: "本契約の条項に加えて適用する定め（条項と抵触するときは特約事項が優先）。空なら「なし」" },
 
@@ -50,10 +50,10 @@ export const SERVICE_MASTER_VARIABLES: TemplateVariable[] = [
 const text = (v: unknown): string => (v == null ? "" : String(v).trim());
 const joinContact = (parts: unknown[]) => parts.map((v) => text(v)).filter(Boolean).join(" ／ ");
 
-/** 「1年」〜「5年」→ 年数。読めなければ既定の 3。 */
+/** 「1年」〜「5年」→ 年数。読めなければ既定の 1。 */
 export function serviceMasterTermYears(value: unknown): number {
   const n = Number(String(value ?? "").replace(/[^0-9]/g, ""));
-  return [1, 2, 3, 5].includes(n) ? n : 3;
+  return [1, 2, 3, 5].includes(n) ? n : 1;
 }
 
 /**

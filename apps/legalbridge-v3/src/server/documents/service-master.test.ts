@@ -90,11 +90,24 @@ test("業務委託基本契約書 r2：第1条〜第15条の見出しは約款�
 
 test("業務委託基本契約書 r2：有効期間と特約事項", () => {
   assert.equal(serviceMasterTermYears("1年"), 1);
-  assert.equal(serviceMasterTermYears(""), 3);
-  assert.equal(serviceMasterTermYears("4年"), 3);
-  const out = render(ctx("corporate"), { 契約期間: "1年", 特約事項: "第6条の支払期日は月末締め翌月末払いとする。" }).out;
-  assert.match(out, /締結日から1年間/);
-  assert.match(out, /本契約の有効期間は、締結日から1年間とする/);
+  assert.equal(serviceMasterTermYears(""), 1);
+  assert.equal(serviceMasterTermYears("4年"), 1);
+  const out = render(ctx("corporate"), { 契約期間: "2年", 特約事項: "第6条の支払期日は月末締め翌月末払いとする。" }).out;
+  assert.match(out, /締結日から2年間/);
+  assert.match(out, /本契約の有効期間は、締結日から2年間とする/);
+  // 既定は 1 年・更新 1 年・1 か月前の申入れ。
+  const plain = render(ctx("corporate")).out;
+  assert.match(plain, /締結日から1年間。満了の1か月前までにいずれからも書面で申入れがなければ、1年ごとに自動更新/);
+  assert.match(plain, /期間満了の1か月前までにいずれの当事者からも書面による終了の申入れがないときは、本契約は同一の条件でさらに1年間更新され/);
+  assert.ok(!plain.includes("3か月前"));
   assert.match(out, /特約事項が優先する。<\/p>\s*<p class="art special">第6条の支払期日は月末締め翌月末払いとする。/);
   assert.match(render(ctx("corporate")).out, /<h2>3\. 特約事項<\/h2>\s*<p class="art">なし<\/p>/);
+});
+
+test("業務委託基本契約書 r2：相談窓口は第12条の下のグレーのカードに出す（本文には書き込まない）", () => {
+  const out = render(ctx("corporate")).out;
+  assert.match(out, /必要な配慮をする。相談窓口は次のとおりとする。<\/span><\/p>\s*<div class="desk">/);
+  assert.match(out, /<div class="desk-t">相談窓口（第12条第2項）<\/div>/);
+  assert.match(out, /0120-996-206（平日 8:30〜19:00・土曜 8:30〜17:00）/);
+  assert.ok(!out.includes("相談窓口：ＫＡＤＯＫＡＷＡ"));
 });

@@ -53,6 +53,11 @@
   .sig .f { font-size: 7.4pt; color: #666; margin-top: 4px; }
   .sig .v { border-bottom: 1px solid #555; width: 66%; min-height: 16px; }
   .sig .seal { position: absolute; right: 12px; top: 34px; width: 60px; height: 60px; border: 1px solid #ccc; font-size: 7.4pt; color: #777; display: flex; align-items: center; justify-content: center; text-align: center; }
+  /* 相談窓口（第12条第2項）：前文の囲みと同じグレーのカード。途中でページを分けない。 */
+  .desk { break-inside: avoid; background: #f3f3f3; padding: 6px 10px; margin: 3px 0 6px 1.1em; font-size: 8.2pt; }
+  .desk-t { font-weight: 700; color: #444; margin-bottom: 2px; }
+  .desk-g { display: grid; grid-template-columns: 4.5em 1fr; row-gap: 1px; }
+  .desk-g .k { color: #555; }
   .special { white-space: pre-wrap; }
   .note { break-after: avoid; font-size: 7.6pt; color: #666; }
 </style>
@@ -75,7 +80,7 @@
 <h2>1. 基本条件</h2>
 <div class="kv">
   <div class="k">個別契約</div><div>発注者が業務ごとに交付する発注書に、受注者が署名した時に成立する。発注書等が本契約と異なるときは、発注書等による（第1条）</div>
-  <div class="k">有効期間</div><div>締結日から{{termYears}}年間。満了の3か月前までにいずれからも書面で申入れがなければ、1年ごとに自動更新（第16条）</div>
+  <div class="k">有効期間</div><div>締結日から{{termYears}}年間。満了の1か月前までにいずれからも書面で申入れがなければ、1年ごとに自動更新（第16条）</div>
   <div class="k">支払</div><div>受領日から60日以内で発注書等に定める支払期日に振込（第6条）</div>
   <div class="k">支払先</div><div>{{#if hasBank}}{{BANK_INFO}} ／ {{else}}受注者の指定する口座 ／ {{/if}}振込手数料：発注者負担</div>
   <div class="k">税務</div><div>消費税：外税 ／ 源泉徴収：{{#if withholding}}あり{{else}}なし{{/if}} ／ 適格請求書発行事業者：{{#if vendorInvoiceNo}}登録済（{{vendorInvoiceNo}}）{{else}}未登録{{/if}}</div>
@@ -123,7 +128,16 @@
 <p class="art"><b>第11条（再委託と譲渡）</b>　受注者は、発注者の事前の承諾なく、業務の全部または主要な部分を再委託しない。承諾を得たときも、再委託先に本契約および個別契約と同等の義務を負わせ、その行為について責任を負う。
 <span class="p">2　当事者は、相手方の事前の書面による承諾なく、本契約または個別契約上の地位または権利義務を譲渡し、または担保に供しない。</span></p>
 <p class="art"><b>第12条（法令の遵守と就業環境）</b>　発注者は、個別契約が製造委託等に係る中小受託事業者に対する代金の支払の遅延等の防止に関する法律または特定受託事業者に係る取引の適正化等に関する法律の対象となるときは、これらの法律が定める義務を守り、禁止される行為をしない。
-<span class="p">2　発注者は、受注者が業務に関してハラスメントを受けないよう相談に応じる体制を整え、受注者から育児または介護との両立についての申出があったときは必要な配慮をする。相談窓口：ＫＡＤＯＫＡＷＡグループホットライン（https://koueki-tsuhou.com/sLMfZe8Pka9s/、kadokawa_group_hotline@dmsig.jp.nec.com、0120-996-206 平日8:30〜19:00・土曜8:30〜17:00）</span></p>
+<span class="p">2　発注者は、受注者が業務に関してハラスメントを受けないよう相談に応じる体制を整え、受注者から育児または介護との両立についての申出があったときは必要な配慮をする。相談窓口は次のとおりとする。</span></p>
+<div class="desk">
+  <div class="desk-t">相談窓口（第12条第2項）</div>
+  <div class="desk-g">
+    <div class="k">窓口</div><div>ＫＡＤＯＫＡＷＡグループホットライン</div>
+    <div class="k">Web</div><div>https://koueki-tsuhou.com/sLMfZe8Pka9s/</div>
+    <div class="k">メール</div><div>kadokawa_group_hotline@dmsig.jp.nec.com</div>
+    <div class="k">電話</div><div>0120-996-206（平日 8:30〜19:00・土曜 8:30〜17:00）</div>
+  </div>
+</div>
 <p class="art"><b>第13条（反社会的勢力の排除）</b>　当事者は、自ら（役員、実質的支配者および従業員を含む。）が暴力団、暴力団員その他の反社会的勢力に該当せず、これと関係を持たないこと、ならびに相手方に暴力的な要求、不当な要求、信用の毀損または業務の妨害をしないことを表明し、保証する。
 <span class="p">2　相手方が前項に反したときは、催告なく本契約および個別契約の全部または一部を解除でき、解除により相手方に生じた損害を賠償しない。</span></p>
 <p class="art"><b>第14条（解除、中途解約および損害賠償）</b>　当事者は、相手方が本契約または個別契約に違反し、相当の期間を定めて催告しても是正しないときは、当該個別契約（違反が本契約の全体に関わるときは本契約および個別契約）を解除できる。
@@ -134,7 +148,7 @@
 <span class="p">3　本契約および個別契約は日本法に準拠し、これらに関する紛争は東京地方裁判所を第一審の専属的合意管轄裁判所とする。本契約に定めのない事項は、当事者が誠実に協議して定める。</span></p>
 
 <div class="chap">第4章　期間</div>
-<p class="art"><b>第16条（有効期間）</b>　本契約の有効期間は、締結日から{{termYears}}年間とする。期間満了の3か月前までにいずれの当事者からも書面による終了の申入れがないときは、本契約は同一の条件でさらに1年間更新され、以後も同様とする。
+<p class="art"><b>第16条（有効期間）</b>　本契約の有効期間は、締結日から{{termYears}}年間とする。期間満了の1か月前までにいずれの当事者からも書面による終了の申入れがないときは、本契約は同一の条件でさらに1年間更新され、以後も同様とする。
 <span class="p">2　本契約が終了したときでも、終了の時に履行を終えていない個別契約には、その履行が終わるまで本契約が適用される。</span></p>
 <p class="art"><b>第17条（従前の取引）</b>　本契約の締結前に交付された発注書による取引で、締結の時に履行を終えていないものは、当事者が別に合意しない限り、その発注書と、その発注書に適用されていた約款その他の定めによる。</p>
 <p class="end">（以下余白）</p>
