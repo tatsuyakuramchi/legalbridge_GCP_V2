@@ -1,4 +1,5 @@
 import { licenseFeeKindLabel } from "./conditions/license-draft.js";
+import { mixedBundleParties } from "./documents/bundle-parties.js";
 import express, { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
 import { dateStr, int, inTransaction, str, type Transactable } from "./core/db.js";
@@ -6992,7 +6993,26 @@ export function createRoutes(database: Transactable) {
     const ids = [...new Set(documentIds.map(Number))];
     const loaded = [];
     for (const id of ids) loaded.push(await pdfOf(id));
-    const parties = [...new Set(loaded.map((x) => x.document.counterparty ?? "（相手先なし）"))];
+    // 相手先は統合先で比べる。発注書と、その発注書が載っている基本契約の文書は一緒に送ってよい（bundle-parties.ts）。
+    const rel = await database.query(
+      `SELECT d.id, r.resolved_id, d.agreement_id,
+              ARRAY(SELECT a.parent_id FROM agreements a WHERE a.id = d.agreement_id AND a.parent_id IS NOT NULL
+                    UNION
+                    SELECT o.agreement_id FROM orders o WHERE o.id = d.order_id AND o.agreement_id IS NOT NULL) AS master_ids
+         FROM documents d
+         LEFT JOIN v_document_display v ON v.document_id = d.id
+         LEFT JOIN v_party_resolved r ON r.party_id = COALESCE(
+           CASE WHEN d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$' THEN (d.manual_inputs->>'_payeePartyId')::bigint END,
+           v.counterparty_id)
+        WHERE d.id = ANY($1::bigint[])`, [ids]);
+    const relOf = new Map((rel.rows as Array<Record<string, any>>).map((x) => [Number(x.id), x]));
+    const parties = mixedBundleParties(loaded.map((x, i) => {
+      const r = relOf.get(ids[i]!) ?? {};
+      return { id: ids[i]!, name: x.document.counterparty ?? null,
+               resolvedId: r.resolved_id == null ? null : Number(r.resolved_id),
+               agreementId: r.agreement_id == null ? null : Number(r.agreement_id),
+               masterIds: ((r.master_ids ?? []) as unknown[]).map(Number) };
+    }));
     // 社内確認（担当者に送る）は相手先に届かないので、相手先が混ざっていてよい
     // （受取人宛ての条件書と代表宛ての文書を同じ担当者が見る、など）。
     if (parties.length > 1 && !options.allowMixed) {
