@@ -1400,7 +1400,7 @@ export class PartyAgreementMapService {
    * 状態は「交渉中」で立てる。締結日は「編集」で入れる（入れると締結済み）。
    */
   async agreementFromDocument(documentId: number, actor: string,
-                              options: { as?: "master" | "standalone" | "supplement" | null; parentId?: number | null } = {}): Promise<{
+                              options: { as?: "master" | "standalone" | "supplement" | null; parentId?: number | null; partyId?: number | null } = {}): Promise<{
     agreementId: number; agreementNo: string; kind: "master" | "supplement" | "standalone";
     parentNo: string | null; conditionsLinked: number;
   }> {
@@ -1427,7 +1427,15 @@ export class PartyAgreementMapService {
         const role = d.role as "master" | "terms" | null;
         // 文書を探して「基本契約／個別契約／単体契約」を押したとき（as）は、種類の分からない取り込み文書でも立てる。
         if (!role && !options.as) throw new DomainError("VALIDATION", "基本契約書・条件書でない文書からは契約を立てられません（既にある契約に繋いでください）");
-        if (!d.counterparty_id) throw new DomainError("VALIDATION", "この文書は相手先が決まっていません");
+        // 相手先が文書から引けない（条件も契約も無く、作るときの相手先も残っていない）ときは、
+        // 取引先の画面で登録した人が見ている取引先（partyId）を使う。
+        if (!d.counterparty_id && options.partyId) {
+          const pr = await client.query("SELECT party_id, resolved_id FROM v_party_resolved WHERE party_id = $1", [options.partyId]);
+          if (!pr.rows[0]) throw new DomainError("NOT_FOUND", `取引先 ${options.partyId} が見つかりません`);
+          d.counterparty_id = pr.rows[0].party_id;
+          d.resolved_id = pr.rows[0].resolved_id;
+        }
+        if (!d.counterparty_id) throw new DomainError("VALIDATION", "この文書は相手先が決まっていません（取引先の画面から登録すると、その取引先で登録します）");
         // 番号は文書番号から訂正版の枝番（-R3 など）を外したもの。それが使われていれば文書番号のまま。
         const taken = async (x: string) => Boolean((await client.query("SELECT id FROM agreements WHERE agreement_no = $1", [x])).rows[0]);
         const base = String(d.document_no).replace(/-R\d+$/i, "");

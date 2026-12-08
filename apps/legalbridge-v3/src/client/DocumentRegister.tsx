@@ -101,10 +101,12 @@ export function DocumentRegister(
 
   async function register(d: DocumentSummary, as: "master" | "supplement" | "standalone") {
     const parentId = as === "supplement" && sameParty(d) ? Number(parentOf[d.id] ?? masters[0]?.id ?? 0) || null : null;
+    // 相手先の入っていない文書は、いま見ている取引先の契約として登録する（確かめてから）。
+    if (!d.counterparty && !window.confirm(`${d.documentNo ?? `#${d.id}`} は相手先が入っていない文書です。${map.party.name} の契約として登録しますか？`)) return;
     setBusy(d.id);
     try {
       const r = await api.post<{ agreementNo: string; kind: string; parentNo: string | null; conditionsLinked: number }>(
-        `/agreement-map/documents/${d.id}/agreement`, { as, parentId });
+        `/agreement-map/documents/${d.id}/agreement`, { as, parentId, partyId: map.party.id });
       const what = r.kind === "master" ? "基本契約" : r.kind === "supplement" ? `${r.parentNo ?? "基本契約"} の下の個別契約` : "単体契約";
       setPicked((p) => new Set(p).add(d.id));
       setReload((v) => v + 1);

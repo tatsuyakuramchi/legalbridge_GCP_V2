@@ -375,6 +375,23 @@ test("文書から契約を立てる：検索結果のボタン（as）なら種
     .agreementFromDocument(1, "k", { as: "supplement" }), /基本契約がありません/);
 });
 
+test("文書から契約を立てる：相手先の引けない文書は、取引先の画面で見ている取引先（partyId）で立てる", async () => {
+  const db = (resolved: Record<string, unknown> | null) => new FakeDatabase((t) => {
+    if (t.includes("FOR UPDATE OF d")) return [{ id: 1, document_no: "ARC-SVC-2026-9000", status: "issued", agreement_id: null,
+      counterparty_id: null, resolved_id: null, label: "業務委託基本契約書", title: "ARC-SVC-2026-9000",
+      template_key: "service_master", role: "master" }];
+    if (t.includes("FROM v_party_resolved WHERE party_id = $1")) return resolved ? [resolved] : [];
+    if (t.includes("INSERT INTO agreements")) return [{ id: 56 }];
+    return [];
+  });
+  await assert.rejects(() => new PartyAgreementMapService(db(null)).agreementFromDocument(1, "k", { as: "master" }), /相手先が決まっていません/);
+  const ok = db({ party_id: 12, resolved_id: 12 });
+  const r = await new PartyAgreementMapService(ok).agreementFromDocument(1, "k", { as: "master", partyId: 12 });
+  assert.equal(r.kind, "master");
+  assert.equal(ok.find("INSERT INTO agreements")!.params[2], 12, "相手先は画面の取引先");
+  await assert.rejects(() => new PartyAgreementMapService(db(null)).agreementFromDocument(1, "k", { as: "master", partyId: 99 }), /取引先 99 が見つかりません/);
+});
+
 test("発注書が契約（単体契約・文書だけ）として登録されていれば、文書に寄せるよう知らせる", async () => {
   const { isOrderAgreement } = await import("./party-map.js");
   assert.equal(isOrderAgreement({ kind: "standalone", agreementNo: "ARC-PO-2026-0079", title: "x" }), true);

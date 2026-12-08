@@ -985,10 +985,12 @@ export function createRoutes(database: Transactable) {
       const body = z.object({
         as: z.enum(["master", "standalone", "supplement"]).nullable().optional(),
         // 個別契約の親（基本契約）。省けば同じ取引先・向きの基本契約から選ぶ。
-        parentId: z.coerce.number().int().positive().nullable().optional()
+        parentId: z.coerce.number().int().positive().nullable().optional(),
+        // 文書から相手先が引けないときに使う取引先（取引先の画面で見ている取引先）。
+        partyId: z.coerce.number().int().positive().nullable().optional()
       }).parse(req.body ?? {});
       res.status(201).json(await agreementMap.agreementFromDocument(Number(req.params.id), actor(res),
-        { as: body.as ?? null, parentId: body.parentId ?? null }));
+        { as: body.as ?? null, parentId: body.parentId ?? null, partyId: body.partyId ?? null }));
     }));
   // 基本契約の二重作成を 1 本に寄せる。試算 → 統合 → 下の決定済み文書を訂正版で出し直す。agreements/master-merge.ts
   const masterMerge = new MasterMergeService(database, {
