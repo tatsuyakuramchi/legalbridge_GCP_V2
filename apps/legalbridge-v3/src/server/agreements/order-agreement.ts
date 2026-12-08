@@ -123,6 +123,11 @@ export async function ensureAgreementForOrder(
       // 前の版の器を、いまの版に付け替える。
       await client.query("UPDATE agreements SET order_document_id = $2, updated_at = now() WHERE id = $1", [agreementId, input.documentId]);
     }
+    // 条件明細の相手先を付け替えてから訂正版を出したとき、器の相手先も条件に合わせる。
+    // 器の相手先は文書の相手先（宛名・送る相手）に先に効くので、古いままだと前の名義が残る。
+    if (rows.length && partyId && int(existing.counterparty_id) !== partyId) {
+      await client.query("UPDATE agreements SET counterparty_id = $2, updated_at = now() WHERE id = $1", [agreementId, partyId]);
+    }
     await client.query(
       `UPDATE agreements SET kind = $2, parent_id = $3, domain = COALESCE($4, domain), updated_at = now()
         WHERE id = $1 AND (COALESCE(kind, 'master') <> $2 OR parent_id IS DISTINCT FROM $3)`,

@@ -64,6 +64,20 @@ test("既に器があれば使い回し、親を合わせる（立て直さな�
   assert.deepEqual(d.find("UPDATE conditions SET agreement_id")!.params, [[501], 900], "器を指す条件はそのまま器に");
 });
 
+test("条件明細の相手先を付け替えて訂正版を出したら、器の相手先も条件に合わせる", async () => {
+  const d = db({ conds: [cond(501, { agreement_id: 77, agreement_kind: "supplement", agreement_parent: 3 })],
+                 existing: [{ id: 77, agreement_no: "ARC-PO-2026-0098", parent_id: 3, counterparty_id: 6, direction: "in", order_document_id: 97 }],
+                 master: [master(3, "ARC-SVC-2026-0001")] });
+  await ensureAgreementForOrder(d, input, "k");
+  assert.deepEqual(d.find("SET counterparty_id = $2")!.params, [77, 5]);
+  // 同じ相手先なら書かない。
+  const same = db({ conds: [cond(501, { agreement_id: 77, agreement_kind: "supplement", agreement_parent: 3 })],
+                    existing: [{ id: 77, agreement_no: "ARC-PO-2026-0098", parent_id: 3, counterparty_id: 5, direction: "in", order_document_id: 97 }],
+                    master: [master(3, "ARC-SVC-2026-0001")] });
+  await ensureAgreementForOrder(same, input, "k");
+  assert.equal(same.find("SET counterparty_id = $2"), undefined);
+});
+
 test("条件が無く器も無ければ何もしない。相手先が混ざれば断る", async () => {
   assert.equal(await ensureAgreementForOrder(db(), { ...input, conditionIds: [] }, "k"), null);
   await assert.rejects(ensureAgreementForOrder(db({ conds: [cond(501), cond(502, { counterparty_id: 6 })] }), input, "k"), /相手先の違う/);
