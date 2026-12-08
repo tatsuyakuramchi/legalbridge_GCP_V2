@@ -49,16 +49,18 @@ test("単独V1：条件書と同じ差し込みで描け、差し込みが残ら
   const { values, out } = render();
   const rowNames = new Set(["condName", "condNameEn", "condExclusivity", "condRegion", "condLang", "appliedRate",
     "condFormulaRated", "hasGuarantee", "ag", "mg", "currency", "lcName", "lcRole", "lcHolder", "lcNote",
-    "lcSourceDoc", "dealRates", "edition", "trigger", "note", "seId", "seText",
-    "slPartner", "slCond", "slRegion", "slLang", "slRate", "slDate", "slNote"]);
+    "lcSourceDoc", "dealRates", "edition", "trigger", "note", "seId", "seText"]);
   assert.deepEqual(blankPlaceholders(BODY, values, BOARDGAME_STANDALONE_V1_VARIABLES.map((v) => v.name))
     .filter((n) => !rowNames.has(n)), []);
   assert.ok(!out.includes("{{"));
   for (const h of ["01</span>対象著作物", "02</span>許諾条件", "03</span>再許諾", "04</span>ボードゲームに関する定め",
-                   "05</span>通知先", "約款</span>著作物利用許諾約款", "別紙1</span>特約事項", "別紙2</span>対象著作物一覧",
-                   "別紙3</span>再許諾先一覧"]) {
+                   "05</span>通知先", "約款</span>著作物利用許諾約款", "別紙1</span>特約事項", "別紙2</span>対象著作物一覧"]) {
     assert.ok(out.includes(h), h);
   }
+  // 再許諾先の一覧は別の文書（sublicense_register_v1）。この契約書には別紙3として付けない（r2）。
+  assert.ok(!out.includes("別紙3"));
+  assert.ok(out.includes("再許諾先一覧（本契約書の番号を記載した別の文書）による。再許諾先一覧は本契約の一部となり"));
+  assert.ok(!out.includes("サブA社"), "条件書の再許諾先の行はこの契約書に出ない");
   // 並び：通知先 → 署名欄 → 約款 → 別紙
   assert.ok(out.indexOf("05</span>通知先") < out.indexOf('class="sign"'));
   assert.ok(out.indexOf('class="sign"') < out.indexOf("著作物利用許諾約款（ボードゲーム用）"));

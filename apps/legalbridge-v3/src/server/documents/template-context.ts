@@ -24,6 +24,8 @@ import {
   badTermMonths, isLicenseMasterTemplate, licenseMasterTermOf, termMonthsOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
 } from "./license-master-term.js";
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
+import { isSublicenseRegisterTemplate, SUBLICENSE_REGISTER_ROWS, sublicenseRegisterPatch,
+  sublicenseRegisterWarnings } from "./sublicense-register.js";
 import { BOARDGAME_STANDALONE_V1_KEY, isLicenseTermsTemplate, licenseTermsPatch, licenseTermsSeeds,
          licenseTermsSuggestions } from "./license-terms.js";
 import { PUB_TITLES_FIELD, isPubTermsMulti, isPubTermsTemplate, isPubTermsV5, pubTermsMultiWarnings, pubTermsPatch, pubTermsSuggestions,
@@ -112,6 +114,8 @@ export function lineFieldsFor(templateKey: string): string[] {
   if (isLicenseTermsTemplate(templateKey)) {
     return ["v3_conds", "v3_lcs", "v3_sublicensees", "v3_calc_base_rows", "v3_special_extras"];
   }
+  // 再許諾先一覧は再許諾先の表 1 つ（行は人が入れる。種は空）。
+  if (isSublicenseRegisterTemplate(templateKey)) return [SUBLICENSE_REGISTER_ROWS];
   // 出版の条件書は「対象著作物の一覧」1つ。作品1点が1行で、紙・電子の条件が畳まれる。
   if (isPubTermsTemplate(templateKey)) return [PUB_TITLES_FIELD];
   // 二次利用追加条件書は「許諾する二次利用」の表 1 つ。1 行が 1 つの利用で、決定のときに条件明細になる。
@@ -851,6 +855,9 @@ export function buildTemplateContext(
   // 束縛に無い名前（明細の配列・内部の _ 付き）は手入力のまま通す。
   if (isLicenseTermsTemplate(templateKey)) {
     return { ...common, ...licenseTermsPatch(context, { ...manual, ...bound }) };
+  }
+  if (isSublicenseRegisterTemplate(templateKey)) {
+    return { ...common, ...sublicenseRegisterPatch(context, { ...manual, ...bound }) };
   }
   if (isPubTermsTemplate(templateKey)) {
     return { ...common, ...pubTermsPatch(context, { ...manual, ...bound }, { v5: isPubTermsV5(templateKey), keepOrder: isPubTermsMulti(templateKey) }) };
@@ -1738,6 +1745,9 @@ function templateWarningsBase(templateKey: string, context: Ctx, manual: Record<
     const ignored = typedMonths && String(manual.CONTRACT_END ?? "").trim() && term.lengthMonths !== typedMonths
       ? [`終了期日を直接入れているので、契約期間（${typedMonths}か月）は使っていません。月数から計算するなら終了期日を空にしてください`] : [];
     return [...bad, ...ignored, ...licenseMasterTermProblems(term)].map((message) => ({ kind: "other" as const, message }));
+  }
+  if (isSublicenseRegisterTemplate(templateKey)) {
+    return sublicenseRegisterWarnings(manual).map((message) => ({ kind: "other" as const, message }));
   }
   const version = termsVersionWarnings(templateKey, context);
   if (isSecondaryUseTemplate(templateKey)) return secondaryUseWarnings(context, manual);

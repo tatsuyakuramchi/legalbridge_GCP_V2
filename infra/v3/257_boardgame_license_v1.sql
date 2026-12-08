@@ -24,7 +24,7 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- boardgame_license_v1 r1 -->
+  html constant text := $tpl$<!-- boardgame_license_v1 r2 -->
 <!--
   単独ボードゲーム契約V1（boardgame_license_v1）。基本契約なしで、この 1 通で契約が完結する。
   本番へは infra/v3/257 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
@@ -33,6 +33,7 @@ DECLARE
     ・監修、承諾付きの再許諾、原許諾の承認（みなし承認の除外）の定めを置かない
     ・署名欄は常に出す（署名で成立する）
     ・署名欄の後ろに約款（全10条）を付ける。見本は約款で各版4個に固定
+    ・再許諾先の一覧は別の文書（再許諾先一覧 sublicense_register_v1）。この契約書には別紙として付けない（r2）
   考え方と決定事項は docs/boardgame-license-draft.md。
 -->
 <!DOCTYPE html>
@@ -190,7 +191,7 @@ DECLARE
   <tr><td class="k">対象製品</td><td>「{{productName}}」（以下「対象製品」という。）</td></tr>
   <tr><td class="k">利用の範囲</td><td>被許諾者は、第1条に定める対象著作物を対象製品に利用し、対象製品を企画、開発、製造及び販売（販売店その他の第三者を通じた販売を含む。）し、並びに対象製品の広告、宣伝その他販売促進のために必要な範囲で対象著作物を利用することができる。これら以外の利用については、許諾者及び被許諾者が別途書面により合意するものとする。</td></tr>
   <tr><td class="k">許諾期間</td><td>{{#if termText}}{{termText}}{{else}}本許諾の開始日は{{formatDate startDate}}とし、期間の定めはないものとする。{{/if}}</td></tr>
-  {{#if (eq sublicenseMode "covered")}}<tr><td class="k">再許諾</td><td>被許諾者は、本契約に定める範囲内で、第三者に対して対象著作物の利用を再許諾することができる。再許諾先ごとに料率その他の条件を定めるときは、別紙3「再許諾先一覧」に記載する。</td></tr>{{/if}}
+  {{#if (eq sublicenseMode "covered")}}<tr><td class="k">再許諾</td><td>被許諾者は、本契約に定める範囲内で、第三者に対して対象著作物の利用を再許諾することができる。再許諾先ごとに料率その他の条件を定めるときは、許諾者と被許諾者が署名した再許諾先一覧（別の文書）による。</td></tr>{{/if}}
   {{#if (eq sublicenseMode "none")}}<tr><td class="k">再許諾</td><td>被許諾者は、第三者に対して対象著作物の利用を再許諾することができない。</td></tr>{{/if}}
   <tr><td class="k">クレジット</td><td>{{#if creditAuthor}}著作者名：{{creditAuthor}}{{else}}著作者名：表示しない{{/if}}{{#if copyrightNotice}}　／　著作権表示：{{copyrightNotice}}{{/if}}（約款第3条第3項）</td></tr>
   <tr><td class="k">特約事項</td><td>{{#if specialExtras.length}}本契約に関する個別の追加条件、例外その他の特約事項は、別紙1「特約事項」に定める。別紙1は本契約の一部を構成し、本契約書の本文および約款に優先して適用される。{{else}}なし{{/if}}</td></tr>
@@ -229,7 +230,7 @@ DECLARE
 </table>
 
 <h2><span class="no">03</span>再許諾<span class="en">SUBLICENSE</span></h2>
-<p>被許諾者は、再許諾するときは、約款第2条第4項に従い、再許諾先に本契約と同等の義務を課す。再許諾先ごとに料率その他の条件を定めるときは、別紙3「再許諾先一覧」に記載する。</p>
+<p>被許諾者は、再許諾するときは、約款第2条第4項に従い、再許諾先に本契約と同等の義務を課す。再許諾先ごとに料率その他の条件を定めるときは、許諾者と被許諾者が署名した再許諾先一覧（本契約書の番号を記載した別の文書）による。再許諾先一覧は本契約の一部となり、本契約書と異なるときは再許諾先一覧が優先する。</p>
 
 <h2><span class="no">04</span>ボードゲームに関する定め<span class="en">BOARD GAME TERMS</span></h2>
 <p>本条を変更するときは、別紙1「特約事項」に定める。</p>
@@ -389,26 +390,6 @@ DECLARE
   {{/if}}
 </table>
 </div>
-
-<div class="part">
-<h2><span class="no">別紙3</span>再許諾先一覧<span class="en">SUBLICENSE REGISTER</span></h2>
-<p class="lead">再許諾先ごとに料率その他の条件を定めるときに記載する。一覧の1行が再許諾1件。料率は、当該再許諾について被許諾者が許諾者に支払う許諾料の料率を示す。</p>
-<table class="grid">
-  <thead>
-    <tr><th class="c" style="width:7mm">No.</th><th>再許諾先</th><th>取引モデル</th><th>地域 / 言語</th><th class="c" style="width:14mm">料率</th><th class="c" style="width:20mm">開始日</th></tr>
-  </thead>
-  <tbody>
-  {{#each sublicensees}}
-    <tr><td class="c">{{index1 @index}}</td><td>{{slPartner}}</td><td>{{slCond}}</td><td>{{slRegion}} / {{slLang}}</td>
-      <td class="c">{{#if slRate}}{{slRate}}%{{/if}}</td><td class="c">{{formatDateDot slDate}}</td></tr>
-    {{#if slNote}}<tr class="memo"><td></td><td>備考</td><td colspan="4">{{slNote}}</td></tr>{{/if}}
-  {{/each}}
-  {{#unless sublicensees.length}}
-    <tr><td></td><td colspan="5">（記載なし）</td></tr>
-  {{/unless}}
-  </tbody>
-</table>
-</div>
 </div>
 
 </body>
@@ -453,7 +434,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- boardgame_license_v1 r1 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- boardgame_license_v1 r2 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'boardgame_license_v1';

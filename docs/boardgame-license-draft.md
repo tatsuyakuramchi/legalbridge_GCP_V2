@@ -225,7 +225,7 @@
 
 | 物 | 場所 |
 |---|---|
-| 本文（条件書01〜05＋署名欄＋約款10条＋別紙1〜3） | `infra/v3/templates/boardgame_license_v1.html` |
+| 本文（条件書01〜05＋署名欄＋約款10条＋別紙1・2） | `infra/v3/templates/boardgame_license_v1.html` |
 | 登録の SQL（`make-template-sql.mjs` が組む） | `infra/v3/257_boardgame_license_v1.sql`（`deploy-migrations.txt` に追加） |
 | 項目・差し込み | `documents/license-terms.ts`（`BOARDGAME_STANDALONE_V1_KEY`・`BOARDGAME_STANDALONE_V1_VARIABLES`。差し込みは `licenseTermsPatch` に税・振込先・クレジットを足した） |
 | 警告 | `documents/template-context.ts` の `termsVersionWarnings`：基本契約が選ばれている／再許諾が承諾制 |
@@ -240,6 +240,31 @@
 デプロイ：アプリを先に出す → `257_boardgame_license_v1.sql` を流す（何度流しても同じ）。
 止めるとき：`UPDATE v3.document_templates SET is_active = false WHERE template_key = 'boardgame_license_v1';`
 
+### 6.1 再許諾先一覧を別の文書にした（r2）
+
+再許諾先の一覧は契約書の別紙3 にせず、**別の文書「再許諾先一覧V1」**（キー `sublicense_register_v1`）にした。
+契約書（`boardgame_license_v1` r2）は 02「再許諾」・03 で「再許諾先ごとに料率その他の条件を定めるときは、
+許諾者と被許諾者が署名した再許諾先一覧（本契約書の番号を記載した別の文書）による。再許諾先一覧は本契約の一部となり、
+本契約書と異なるときは再許諾先一覧が優先する。」と受ける。契約書の別紙は 別紙1 特約事項・別紙2 対象著作物一覧 の2つ。
+
+| 物 | 場所 |
+|---|---|
+| 本文 | `infra/v3/templates/sublicense_register_v1.html` |
+| 登録の SQL | `infra/v3/258_sublicense_register_v1.sql`（`deploy-migrations.txt` に追加。採番 SLR） |
+| 項目・差し込み・注意 | `documents/sublicense-register.ts`（`SUBLICENSE_REGISTER_V1_VARIABLES`・`sublicenseRegisterPatch`・`sublicenseRegisterWarnings`） |
+| 行の編集欄 | `client/LineItems.tsx` の `SUBLICENSE_REGISTER_COLUMNS`（`LINE_SECTIONS.slr_rows`） |
+| 試験 | `documents/sublicense-register.test.ts`・`client/SublicenseRegister.test.ts` |
+
+- 中身：作成日・番号・原契約の番号（必須）・対象製品、許諾者・被許諾者、再許諾先の表
+  （再許諾先・取引モデル・地域・言語・料率・開始日・終了日・備考）。料率が空の行は「原契約による」。
+- 署名欄「表示する」（既定）：署名で原契約の一部になり、原契約と異なるときは一覧が優先する（再許諾先ごとの料率を定めるとき）。
+- 署名欄「表示しない」：再許諾先を知らせる通知として出す（原契約の条件を変えない）。
+- 注意（発行は止めない）：行が 1 つも無い／料率を定めた行があるのに署名欄を出していない。
+- 決定しても契約は立たない（条件書の一覧には入れていない）。
+
+デプロイ：アプリを先に出す → `257`（r2 に置き換わる）・`258` を流す。
+
 まだやっていないこと：
+- 再許諾先一覧の原契約の番号を、案件の契約書から自動で入れること（いまは手で入れる）。
 - 作業テーブルで、基本契約のない相手先のときにこの契約書を既定にし、基本契約の作成を勧めないようにすること（いまは選択肢として選ぶ）。
 - 一括作成（`missing-contracts.ts`）でこの契約書を作ること。

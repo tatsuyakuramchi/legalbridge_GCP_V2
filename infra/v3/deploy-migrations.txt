@@ -19,3 +19,4 @@
 255_service_master_r3.sql
 256_service_master_r4.sql
 257_boardgame_license_v1.sql
+258_sublicense_register_v1.sql

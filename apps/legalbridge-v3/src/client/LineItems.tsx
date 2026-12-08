@@ -370,6 +370,25 @@ export function sortRows(rows: Row[], seed: Row[], key: string, desc = false): R
     .map((x) => x.r);
 }
 
+/**
+ * 再許諾先一覧（sublicense_register_v1）の行。再許諾先 1 社が 1 行。
+ * 取引モデルの名前は条件書の取引モデル（server/documents/license-terms.ts の FIXED_DEALS）と同じ。
+ */
+export const SUBLICENSE_REGISTER_COLUMNS: Column[] = [
+  { name: "partner", label: "再許諾先", helpText: "会社名。空の行は紙に出ない" },
+  { name: "deal_model", label: "取引モデル", type: "select",
+    options: ["権利許諾（サブライセンス）", "自社製造・他社販売", "自社製造・自社販売"].map((v) => ({ value: v, label: v })) },
+  { name: "region", label: "地域", suggestions: ["全世界", "日本", "日本を除く全世界"] },
+  { name: "language", label: "言語", suggestions: ["全言語", "日本語", "英語"] },
+  { name: "rate", label: "料率（%）", type: "number",
+    helpText: "原契約と違う料率にするときだけ入れる（署名欄を出す）。空なら原契約の料率" },
+  { name: "start_date", label: "開始日", type: "date" },
+  { name: "end_date", label: "終了日", type: "date", helpText: "空なら原契約の許諾期間による" },
+  { name: "note", label: "備考" }
+];
+const sublicenseRowSubtitle = (row: Row): string =>
+  [show(row.deal_model), show(row.region), show(row.rate) ? `${show(row.rate)}%` : "原契約の料率"].filter(Boolean).join("・");
+
 export const LINE_SECTIONS: Record<string, {
   title: string; columns: Column[]; intl?: Column[]; hint: string;
   /** 行の見出しに添える文字（条件から出た値の確認用）。 */
@@ -381,6 +400,8 @@ export const LINE_SECTIONS: Record<string, {
            sorters: [{ key: "published_on", label: "発行日順に並べる" }, { key: "published_on", label: "新しい順", desc: true }],
            hint: "選んだ条件明細から、作品1点が1行。紙・電子の料率と独占区分は条件明細の写しで、"
                + "ここでは直せない（直すなら条件を直す）。著作権表示・共同著作・備考はここで入れる" },
+  slr_rows: { title: "再許諾先", columns: SUBLICENSE_REGISTER_COLUMNS, subtitle: sublicenseRowSubtitle,
+           hint: "「行を足す」で再許諾先を 1 社ずつ入れる。原契約と違う料率を定める行があるときは、署名欄を出して両者で署名する" },
   sut_uses: { title: "許諾する二次利用（決定のときに条件明細になる）", columns: SUT_USE_COLUMNS, subtitle: sutUseSubtitle,
            hint: "「行を足す」で、利用（商品化・映像化など）を 1 行ずつ入れる。自社で行う分と再許諾する分は行を分ける。"
                + "決定すると、行ごとに条件明細（自社＝自社製造・自社販売、再許諾＝再許諾）ができて、この紙に結び付く" },
