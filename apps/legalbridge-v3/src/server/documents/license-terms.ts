@@ -29,7 +29,13 @@ export const LICENSE_TERMS_V4_KEY = "individual_license_terms_v4";
  * 事業別条項（04 ボードゲームに関する定め）を足したもの。旧基本契約の相手先は V4 のまま。
  */
 export const LICENSE_TERMS_V5_KEY = "individual_license_terms_v5";
-export const LICENSE_TERMS_KEYS = [LICENSE_TERMS_KEY, LICENSE_TERMS_V4_KEY, LICENSE_TERMS_V5_KEY];
+/**
+ * 単独ボードゲーム契約V1。基本契約なしで、この1通で契約が完結する（条件書の本文＋末尾の約款・全10条）。
+ * 差し込みは V5 と同じ（licenseTermsPatch）。監修・承諾付きの再許諾・基本契約の参照を持たず、
+ * 許諾期間・税・振込先・クレジットを自分で書く。見本は約款で各版4個に固定。docs/boardgame-license-draft.md。
+ */
+export const BOARDGAME_STANDALONE_V1_KEY = "boardgame_license_v1";
+export const LICENSE_TERMS_KEYS = [LICENSE_TERMS_KEY, LICENSE_TERMS_V4_KEY, LICENSE_TERMS_V5_KEY, BOARDGAME_STANDALONE_V1_KEY];
 export const isLicenseTermsTemplate = (templateKey: string): boolean =>
   LICENSE_TERMS_KEYS.includes(templateKey);
 
@@ -159,6 +165,19 @@ export const LICENSE_TERMS_VARIABLES: TemplateVariable[] = [
   { name: "v3_sublicensees", label: "サブライセンシー", type: "array", group: "VII. サブライセンス" },
   { name: "v3_calc_base_rows", label: "算定基準", type: "array", group: "VIII. 算定基準" },
   { name: "v3_special_extras", label: "特記事項", type: "array", group: "IX. 特記" }
+];
+
+/**
+ * 単独ボードゲーム契約V1 の項目。基本契約名・署名欄（常に出す）・監修者は持たない（基本契約に頼らず、
+ * 途中で承諾を得る定めも置かないため）。クレジット（著作者名・著作権表示）を足す。
+ */
+export const BOARDGAME_STANDALONE_V1_VARIABLES: TemplateVariable[] = [
+  ...LICENSE_TERMS_VARIABLES.filter((v) => !["基本契約名", "署名欄", "監修者"].includes(v.name))
+    .map((v) => (v.name === "v3_special_extras" ? { ...v, label: "特約事項" } : v)),
+  { name: "クレジット_著作者名", label: "クレジット（著作者名）", group: "IV. 許諾概要", noGuess: true,
+    helpText: "箱とルールブックに表示する著作者名（約款第3条3項）。著作者が表示を望まないときは空にする" },
+  { name: "著作権表示", label: "著作権表示", group: "IV. 許諾概要", noGuess: true,
+    helpText: "本製品に表示する著作権表示（例：© 2027 ◯◯）" }
 ];
 
 // ---------------------------------------------------------------------------
@@ -831,6 +850,12 @@ export function licenseTermsPatch(context: Data, manual: Data = {}): Data {
     licensorAddress: pick("Licensor_住所", "licensorAddress"),
     licensorRep: pick("Licensor_代表者名", "licensorRep"),
     licenseeAddress: pick("Licensee_住所", "licenseeAddress"),
-    licenseeRep: pick("Licensee_代表者名", "licenseeRep")
+    licenseeRep: pick("Licensee_代表者名", "licenseeRep"),
+    // 以下は単独ボードゲーム契約V1 が使う（基本契約の頭書にあった税・支払先と、クレジット）。
+    withholding: context.condition?.counterparty?.withholding === true,
+    licensorInvoiceNo: text(context.condition?.counterparty?.invoiceNo),
+    hasBank: Boolean(context.bank),
+    creditAuthor: pick("クレジット_著作者名", "creditAuthor"),
+    copyrightNotice: pick("著作権表示", "copyrightNotice")
   };
 }

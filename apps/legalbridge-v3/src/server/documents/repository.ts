@@ -5,7 +5,8 @@ import type { Queryable, Transactable } from "../core/db.js";
 import { dateStr, int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { parseVariables, type TemplateVariable } from "./binding.js";
-import { LICENSE_TERMS_V5_KEY, LICENSE_TERMS_VARIABLES, isLicenseTermsTemplate } from "./license-terms.js";
+import { BOARDGAME_STANDALONE_V1_KEY, BOARDGAME_STANDALONE_V1_VARIABLES, LICENSE_TERMS_V5_KEY, LICENSE_TERMS_VARIABLES,
+  isLicenseTermsTemplate } from "./license-terms.js";
 import { PUB_TERMS_MULTI_EXTRA_VARIABLES, PUB_TERMS_VARIABLES, isPubTermsMulti, isPubTermsTemplate, isPubTermsV5 } from "./pub-terms.js";
 import { LICENSE_MASTER_V5_VARIABLES, isLicenseMasterV5Template } from "./license-master-v5.js";
 import { SERVICE_MASTER_VARIABLES, isServiceMasterTemplate } from "./service-master.js";
@@ -229,6 +230,7 @@ function variablesFor(templateKey: string, declared: TemplateVariable[]): Templa
   if (isRoyaltyStatementKey(templateKey)) return withStatementDetail(declared);
   if (declared.length) return declared;
   if (templateKey === LICENSE_TERMS_V5_KEY) return LICENSE_TERMS_VARIABLES.map(v5SignatureField);
+  if (templateKey === BOARDGAME_STANDALONE_V1_KEY) return BOARDGAME_STANDALONE_V1_VARIABLES;
   if (isLicenseTermsTemplate(templateKey)) return LICENSE_TERMS_VARIABLES;
   // 出版の条件書（V3）も項目はコードが持つ。ひな形の SQL は本文だけを運ぶ。
   if (isPubTermsMulti(templateKey)) {

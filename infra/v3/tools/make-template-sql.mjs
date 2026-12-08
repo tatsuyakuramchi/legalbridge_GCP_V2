@@ -193,6 +193,25 @@ const TARGETS = [
 --   決定済みの文書は変わらない。下書きはプレビューの時点で新しい版を使う。`
   }
   ,{
+    no: "257", key: "boardgame_license_v1", label: "単独ボードゲーム契約V1",
+    body: "templates/boardgame_license_v1.html", mark: "<!-- boardgame_license_v1 r1 -->",
+    prefix: "ILT",
+    categoryFrom: "individual_license_terms_v4",
+    out: "257_boardgame_license_v1.sql",
+    variables: [],
+    title: "単独ボードゲーム契約V1（boardgame_license_v1）の登録",
+    intro: `--   基本契約なしで、この 1 通で契約が完結するボードゲームの利用許諾契約書。
+--   個別利用許諾条件書V5（ボードゲーム）の本文（条件）に、署名欄と約款（全10条）を付けたもの。
+--   考え方と決定事項は docs/boardgame-license-draft.md。
+--
+--   ・新しいキーとして足す。既存のひな形（individual_license_terms_v3/v4/v5・license_master_v5）と、その版の文書には触れない。
+--   ・基本契約がある相手先は従来の条件書を使う（この契約書で基本契約が選ばれていると警告を出す。発行は止めない）。
+--   ・監修・承諾付きの再許諾・みなし承認の定めは置かない。署名欄は常に出す。見本は約款で各版4個に固定。
+--   ・項目（入力欄）はコードが持つ（documents/license-terms.ts の BOARDGAME_STANDALONE_V1_VARIABLES）。variables は空。
+--   ・採番はボードゲームの条件書と同じ ILT。決定すると単体契約が立つ（agreements/auto.ts）。
+--   ・アプリ側は boardgame_license_v1 を扱う版が先に出ていること（出ていないと入力欄が空で出る）。`
+  }
+  ,{
     no: "256", key: "service_master", label: "業務委託基本契約書",
     body: "templates/service_master.html", mark: "<!-- service_master r4 -->",
     prefix: "SVC",

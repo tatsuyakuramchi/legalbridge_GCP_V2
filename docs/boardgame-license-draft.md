@@ -215,3 +215,31 @@
 残り：
 - 監修・原作の承認、AI学習の解禁が必要な取引に使う、別紙1 の特約の定型文を用意するか。
 - 法務の確認：損害賠償を民法に任せること、解除を協議にすること（相手方の違反に当社から解除するときも協議が先になる）、反社条項の文言。
+
+---
+
+## 6. 実装：単独ボードゲーム契約V1（2026-12-08）
+
+この案を **単独ボードゲーム契約V1**（キー `boardgame_license_v1`）として作った。基本契約の有無で出し分けるのではなく、
+**基本契約なしの相手先専用の別のひな形**にした（V5 の条件書には触れない）。
+
+| 物 | 場所 |
+|---|---|
+| 本文（条件書01〜05＋署名欄＋約款10条＋別紙1〜3） | `infra/v3/templates/boardgame_license_v1.html` |
+| 登録の SQL（`make-template-sql.mjs` が組む） | `infra/v3/257_boardgame_license_v1.sql`（`deploy-migrations.txt` に追加） |
+| 項目・差し込み | `documents/license-terms.ts`（`BOARDGAME_STANDALONE_V1_KEY`・`BOARDGAME_STANDALONE_V1_VARIABLES`。差し込みは `licenseTermsPatch` に税・振込先・クレジットを足した） |
+| 警告 | `documents/template-context.ts` の `termsVersionWarnings`：基本契約が選ばれている／再許諾が承諾制 |
+| 条件書として扱う一覧 | `conditions/contracts.ts`・`agreements/auto.ts`（決定で単体契約が立つ）・`agreements/party-map.ts`・`matters/grid-service.ts`・`documents/document-set.ts`・`documents/unsent-bundles.ts`・`documents/context-repository.ts`・`conditions/royalty-in-lieu.ts` |
+| 作業テーブル（ゲーム IN） | `workbench/catalog.ts`：選択肢の2番目（既定は V5 のまま）。旧基本契約の相手先では最後 |
+| 試験 | `documents/boardgame-license-v1.test.ts` |
+
+- 採番は ILT（ボードゲームの条件書と同じ）。
+- 項目：条件書V5 の項目から「基本契約名」「署名欄」「監修者」を除き、「クレジット（著作者名）」「著作権表示」を足した。
+- 見出しは「ボードゲーム利用許諾契約書」。
+
+デプロイ：アプリを先に出す → `257_boardgame_license_v1.sql` を流す（何度流しても同じ）。
+止めるとき：`UPDATE v3.document_templates SET is_active = false WHERE template_key = 'boardgame_license_v1';`
+
+まだやっていないこと：
+- 作業テーブルで、基本契約のない相手先のときにこの契約書を既定にし、基本契約の作成を勧めないようにすること（いまは選択肢として選ぶ）。
+- 一括作成（`missing-contracts.ts`）でこの契約書を作ること。

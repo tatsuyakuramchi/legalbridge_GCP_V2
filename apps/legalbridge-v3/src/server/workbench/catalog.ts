@@ -20,6 +20,7 @@ export const isOutPattern = (p: WorkbenchPattern) => p === "game_out" || p === "
 export const MAIN_DOCS: Record<WorkbenchPattern, Array<{ key: string; label: string }>> = {
   // IN は著作物利用許諾基本契約書V5 の下の V5 を先に。旧基本契約の相手先は V4・V3（plan-service が並べ替える）。
   game_in: [{ key: "individual_license_terms_v5", label: "個別利用許諾条件書V5（ボードゲーム）" },
+            { key: "boardgame_license_v1", label: "単独ボードゲーム契約V1（基本契約なし）" },
             { key: "individual_license_terms_v4", label: "個別利用許諾条件書V4（旧基本契約の相手先）" },
             { key: "individual_license_terms_v3", label: "個別利用許諾条件書V3（旧基本契約の相手先）" }],
   // 出版 IN：出版基本契約の個別契約として「出版等利用許諾条件書（作品追加の合意）」を作るのが基本（A-080・A-097）。
@@ -80,7 +81,10 @@ export const isV5TermsKey = (key: string): boolean => /_v5(_annex)?$/.test(key) 
  */
 export function orderMainDocs(mains: Array<{ key: string; label: string }>, legacyMaster: boolean) {
   if (!legacyMaster) return mains;
-  return [...mains.filter((m) => !isV5TermsKey(m.key)), ...mains.filter((m) => isV5TermsKey(m.key))];
+  // 単独ボードゲーム契約V1 は基本契約なしの相手先のもの。基本契約のある相手先では最後に回す。
+  const standalone = (key: string) => key === "boardgame_license_v1";
+  return [...mains.filter((m) => !isV5TermsKey(m.key) && !standalone(m.key)),
+          ...mains.filter((m) => isV5TermsKey(m.key)), ...mains.filter((m) => standalone(m.key))];
 }
 
 /** 本体の文書に載せる条件。型ごとに向きと種類が決まる。 */

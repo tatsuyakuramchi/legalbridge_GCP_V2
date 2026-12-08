@@ -24,7 +24,7 @@ import {
   badTermMonths, isLicenseMasterTemplate, licenseMasterTermOf, termMonthsOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
 } from "./license-master-term.js";
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
-import { isLicenseTermsTemplate, licenseTermsPatch, licenseTermsSeeds,
+import { BOARDGAME_STANDALONE_V1_KEY, isLicenseTermsTemplate, licenseTermsPatch, licenseTermsSeeds,
          licenseTermsSuggestions } from "./license-terms.js";
 import { PUB_TITLES_FIELD, isPubTermsMulti, isPubTermsTemplate, isPubTermsV5, pubTermsMultiWarnings, pubTermsPatch, pubTermsSuggestions,
          pubTermsWarnings, pubTitleSeeds, withPubRateDigits } from "./pub-terms.js";
@@ -1786,6 +1786,7 @@ const LEGACY_TERMS_KEYS = new Set(["individual_license_terms_v3", "individual_li
  */
 export function termsVersionWarnings(templateKey: string, context: Ctx): Warning[] {
   const master = contextMasterAgreement(context) as Ctx | null;
+  if (templateKey === BOARDGAME_STANDALONE_V1_KEY) return boardgameStandaloneWarnings(context, master);
   if (V5_TERMS_KEYS.has(templateKey)) {
     if (!master) {
       return [{ kind: "other", message: "基本契約が選ばれていません。V5 の個別条件書は著作物利用許諾基本契約書V5 の下で使います。"
@@ -1801,6 +1802,25 @@ export function termsVersionWarnings(templateKey: string, context: Ctx): Warning
       + "（出版：個別利用許諾条件書V5（出版）、ボードゲーム：個別利用許諾条件書V5（ボードゲーム））を使ってください" }];
   }
   return [];
+}
+
+/**
+ * 単独ボードゲーム契約V1（基本契約なしで完結する1通）。発行は止めない。
+ * - 基本契約がある相手先は従来の条件書を使う（約款と基本契約が二重になる）。
+ * - 再許諾を「許諾者の承諾があれば可」にした条件明細は、この契約では書けない（承諾を得る定めを置かない）。
+ */
+function boardgameStandaloneWarnings(context: Ctx, master: Ctx | null): Warning[] {
+  const out: Warning[] = [];
+  if (master) {
+    out.push({ kind: "other", message: `基本契約「${String(master.title ?? master.no ?? "")}」が選ばれています。`
+      + "単独ボードゲーム契約V1 は基本契約なしで完結する契約書です。基本契約の相手先には個別利用許諾条件書（ボードゲーム）を使ってください" });
+  }
+  const condition = (context.condition ?? {}) as Ctx;
+  if (condition.sublicensable === true && condition.sublicenseConsent !== "covered") {
+    out.push({ kind: "other", message: "条件明細の再許諾が「許諾者の承諾があれば可」です。単独ボードゲーム契約V1 は承諾を得る定めを置かないので、"
+      + "本文には再許諾の行が出ません。条件の編集で「不可」か「範囲内で可」を選び直してください" });
+  }
+  return out;
 }
 
 /**
