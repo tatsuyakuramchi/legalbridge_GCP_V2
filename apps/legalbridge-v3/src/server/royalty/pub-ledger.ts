@@ -9,6 +9,7 @@ import type { ConditionEventService } from "../conditions/event-service.js";
 import type { PaymentService } from "../payments/service.js";
 import type { WorkEditionService } from "../works/editions.js";
 import { readInstallments } from "../conditions/pub-lump-service.js";
+import { payeeCoverage, payeesComplete, type PayeeCoverage } from "./payee-coverage.js";
 import {
   PUB_FEE_MODE_LABEL, RELEASE_LABEL, hasLump, hasRoyalty, lumpRateText, lumpTotal, payRuleText, readPubFeeMode, yenText,
   type LumpInstallment, type PubFeeMode, type PubMediaKind
@@ -54,6 +55,11 @@ export interface PubLedgerRow {
   documentNo: string | null;
   paymentId: number | null;
   paymentNo: string | null;
+  /**
+   * 共著の取り分（当社が各人に払う。A-068）で、計算書が要る受取人と、出したかどうか。取り分の無い・代表が分ける条件は空。
+   * 受取人ごとに 1 枚ずつ出すので、全員そろうまで行は「実績あり」のまま選べる。
+   */
+  payees: Array<{ partyId: number; name: string; issued: boolean }>;
 }
 
 export interface PubLedgerGroup {
@@ -103,13 +109,19 @@ export function lumpPayOn(installment: Pick<LumpInstallment, "payRule" | "payOn"
   return releaseOn ? endOfNextMonth(releaseOn) : null;
 }
 
-/** 行の状態（実績・文書・支払から）。 */
-export function rowState(r: { eventId: number | null; documentId: number | null; paymentStatus: string | null },
+/** 行の状態（実績・文書・支払から）。共著の受取人の計算書がそろっていなければ（payeesDone = false）、まだ「実績あり」。 */
+export function rowState(r: { eventId: number | null; documentId: number | null; paymentStatus: string | null; payeesDone?: boolean },
                          fallback: PubLedgerState): PubLedgerState {
   if (!r.eventId) return fallback;
+  if (r.payeesDone === false) return "recorded";
   if (r.paymentStatus === "paid") return "paid";
   if (r.documentId) return "issued";
   return "recorded";
+}
+
+/** 行に出す受取人（計算書が要る人と、出したかどうか）。 */
+export function rowPayees(c: PayeeCoverage | undefined): PubLedgerRow["payees"] {
+  return (c?.required ?? []).map((p) => ({ partyId: p.partyId, name: p.name, issued: c!.issued.includes(p.partyId) }));
 }
 
 /** 日付（Tokyo）。 */
@@ -220,6 +232,8 @@ export class PubLedgerService {
               WHERE a.event_id = e.id AND y.status <> 'canceled' ORDER BY y.id DESC LIMIT 1) pay ON true
           WHERE e.status = 'active' AND COALESCE(c.series_id, c.id) = ANY($1::bigint[])
           ORDER BY e.occurred_on, e.id`, [series])).rows as Array<Record<string, any>> : [];
+      // 共著の取り分の受取人ごとの計算書（1 人目で「計算書」にしない）。
+      const coverage = await payeeCoverage(q, events.map((e) => Number(e.id)));
       const condIdsBySeries = new Map<number, number[]>();
       if (series.length) {
         const r = await q.query("SELECT id, COALESCE(series_id, id) AS series FROM conditions WHERE COALESCE(series_id, id) = ANY($1::bigint[])", [series]);
@@ -255,11 +269,13 @@ export class PubLedgerService {
             label: c.mode === "lump_advance" ? `一括（前払い）${inst.length > 1 ? ` ${i.seq}回目` : ""}` : `一括 ${i.seq}回目`,
             sub: payRuleText(i, c.media), seq: i.seq, amount: i.amount, reportAmount: null,
             payOn, payBasis: i.payRule === "after_release" && release.on ? `${releaseLabel} ${release.on} から` : null,
-            state: rowState({ eventId: e ? Number(e.id) : null, documentId: int(e?.document_id), paymentStatus: str(e?.payment_status) },
+            state: rowState({ eventId: e ? Number(e.id) : null, documentId: int(e?.document_id), paymentStatus: str(e?.payment_status),
+                              payeesDone: e ? payeesComplete(coverage.get(Number(e.id))) : undefined },
                             payOn ? "planned" : "date_wait"),
             occurredOn: dateStr(e?.occurred_on) ?? null, eventId: e ? Number(e.id) : null, scheduleId: null,
             documentId: int(e?.document_id), documentNo: str(e?.document_no),
-            paymentId: int(e?.payment_id), paymentNo: str(e?.payment_no)
+            paymentId: int(e?.payment_id), paymentNo: str(e?.payment_no),
+            payees: e ? rowPayees(coverage.get(Number(e.id))) : []
           });
         }
         if (hasRoyalty(c.mode)) {
@@ -275,10 +291,12 @@ export class PubLedgerService {
                 : `報告額 ${yenText(report, c.currency)} × ${rateText}`,
               seq: null, amount: ratePct ? toMajor(floorRoyalty((grossMinor * ratePct) / 100), c.currency) : null, reportAmount: report,
               payOn: str(e.schedule_pay_on), payBasis: null,
-              state: rowState({ eventId: Number(e.id), documentId: int(e.document_id), paymentStatus: str(e.payment_status) }, "recorded"),
+              state: rowState({ eventId: Number(e.id), documentId: int(e.document_id), paymentStatus: str(e.payment_status),
+                                payeesDone: payeesComplete(coverage.get(Number(e.id))) }, "recorded"),
               occurredOn: dateStr(e.occurred_on), eventId: Number(e.id), scheduleId: int(e.schedule_id),
               documentId: int(e.document_id), documentNo: str(e.document_no),
-              paymentId: int(e.payment_id), paymentNo: str(e.payment_no)
+              paymentId: int(e.payment_id), paymentNo: str(e.payment_no),
+              payees: rowPayees(coverage.get(Number(e.id)))
             });
           }
           const ids = new Set(condIdsBySeries.get(c.series) ?? [c.id]);
@@ -290,7 +308,7 @@ export class PubLedgerService {
                 : `部数 × 本体価格 × ${rateText}${c.mode === "lump_advance" ? "。前払いから差し引く" : ""}`,
               seq: null, amount: null, reportAmount: null, payOn: str(s.pay_on), payBasis: `締め ${s.due_on}`,
               state: "waiting", occurredOn: str(s.due_on), eventId: null, scheduleId: Number(s.id),
-              documentId: null, documentNo: null, paymentId: null, paymentNo: null
+              documentId: null, documentNo: null, paymentId: null, paymentNo: null, payees: []
             });
           }
         }
@@ -390,7 +408,10 @@ export class PubLedgerService {
     } catch (error) { throw translate(error); }
   }
 
-  /** 選んだ行で計算書の下書きを作る（引き出しで紙を見る）。作者は 1 人に限る。 */
+  /**
+   * 選んだ行で計算書の下書きを作る（引き出しで紙を見る）。作者は 1 人に限る。
+   * 共著の取り分のある条件は、行ごとに受取人（payeePartyId）を渡す（受取人ごとに 1 枚。StatementIssuer.payeeOf）。
+   */
   async draftStatement(input: { entries: StatementEntry[]; payOn: string | null }, actor: string) {
     const entries = input.entries.filter((e) => (e.eventIds ?? []).length);
     if (!entries.length) throw new DomainError("VALIDATION", "実績のある行を選んでください（予定のままの行は計算書に載りません）");
@@ -405,7 +426,8 @@ export class PubLedgerService {
       manualInputs: {
         ...(payOn ? { PAYMENT_DATE: payOn, paymentDueDate: payOn, 支払期日: payOn } : {}),
         // 決めるときに同じ束で決める（issueDraft）。
-        _pubLedgerEntries: entries.map((e) => ({ conditionId: e.conditionId, eventIds: e.eventIds }))
+        _pubLedgerEntries: entries.map((e) => ({ conditionId: e.conditionId, eventIds: e.eventIds,
+                                                 ...(e.payeePartyId ? { payeePartyId: e.payeePartyId } : {}) }))
       }
     }, actor);
     return { documentId: made.id, totals: made.totals, lines: made.lines, templateKey: made.templateKey, payOn };
@@ -422,8 +444,9 @@ export class PubLedgerService {
     if (draft.status !== "draft") throw new DomainError("CONFLICT", "この計算書はもう決まっているか、捨てられています");
     const manual = (draft.manual_inputs ?? {}) as Record<string, unknown>;
     const entries = Array.isArray(manual._pubLedgerEntries)
-      ? (manual._pubLedgerEntries as Array<{ conditionId: number; eventIds: number[] }>)
-          .map((e) => ({ conditionId: Number(e.conditionId), eventIds: (e.eventIds ?? []).map(Number) }))
+      ? (manual._pubLedgerEntries as Array<{ conditionId: number; eventIds: number[]; payeePartyId?: number | null }>)
+          .map((e) => ({ conditionId: Number(e.conditionId), eventIds: (e.eventIds ?? []).map(Number),
+                         ...(e.payeePartyId ? { payeePartyId: Number(e.payeePartyId) } : {}) }))
       : [];
     if (!entries.length) throw new DomainError("VALIDATION", "出版の台帳で作った下書きではありません（文書の画面から決めてください）");
     const issued = await this.deps.issuer.issueDraft(documentId, entries, actor);
