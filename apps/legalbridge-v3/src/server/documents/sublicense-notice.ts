@@ -39,7 +39,7 @@ export const SUBLICENSE_NOTICE_VARIABLES: TemplateVariable[] = [
   { name: "対象契約番号", label: "対象契約の番号", group: "I. 基本情報", noGuess: true },
   { name: "対象製品", label: "対象製品・対象著作物", group: "I. 基本情報", noGuess: true },
   { name: "回答期限", label: "ご回答の期限（承諾書）", type: "date", group: "I. 基本情報", noGuess: true,
-    helpText: "承諾書だけに出ます。空なら期限を書きません" },
+    helpText: "空なら期限を書きません" },
 
   { name: "許諾者名称", label: "許諾者 名称", group: "II. 許諾者（宛先）", required: true, from: "condition.counterparty.name" },
   { name: "許諾者住所", label: "許諾者 住所", type: "textarea", group: "II. 許諾者（宛先）", from: "condition.counterparty.address" },
@@ -63,6 +63,10 @@ export const SUBLICENSE_NOTICE_VARIABLES: TemplateVariable[] = [
   { name: "内容", label: "内容（製品・版・数量の見込みなど）", type: "textarea", group: "IV. 相手先", noGuess: true },
   { name: "備考", label: "備考", type: "textarea", group: "IV. 相手先", noGuess: true }
 ];
+
+/** 回答期限は承諾書だけ（通知書のフォームには出さない）。 */
+export const sublicenseNoticeVariables = (templateKey: string): TemplateVariable[] =>
+  templateKey === SUBLICENSE_CONSENT_KEY ? SUBLICENSE_NOTICE_VARIABLES : SUBLICENSE_NOTICE_VARIABLES.filter((v) => v.name !== "回答期限");
 
 type Data = Record<string, any>;
 const text = (v: unknown): string => (v == null ? "" : String(v).trim());

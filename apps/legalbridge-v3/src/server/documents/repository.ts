@@ -10,7 +10,7 @@ import { PUB_TERMS_MULTI_EXTRA_VARIABLES, PUB_TERMS_VARIABLES, isPubTermsMulti, 
 import { LICENSE_MASTER_V5_VARIABLES, isLicenseMasterV5Template } from "./license-master-v5.js";
 import { SERVICE_MASTER_VARIABLES, isServiceMasterTemplate } from "./service-master.js";
 import { SECONDARY_USE_VARIABLES, isSecondaryUseTemplate } from "./secondary-use.js";
-import { SUBLICENSE_NOTICE_VARIABLES, isSublicenseNoticeTemplate } from "./sublicense-notice.js";
+import { isSublicenseNoticeTemplate, sublicenseNoticeVariables } from "./sublicense-notice.js";
 import { printedDocumentNumber, showRevisionOf } from "./numbering.js";
 import { DEFAULT_TAX_ROUNDING, TAX_ROUNDING_INPUT, TAX_ROUNDING_LABEL } from "../core/rounding.js";
 
@@ -246,7 +246,7 @@ function variablesFor(templateKey: string, declared: TemplateVariable[]): Templa
   if (isServiceMasterTemplate(templateKey)) return SERVICE_MASTER_VARIABLES;
   if (isSecondaryUseTemplate(templateKey)) return SECONDARY_USE_VARIABLES;
   // 再許諾・他社販売（OEM）の通知書／承諾書（sublicense-notice.ts）。
-  if (isSublicenseNoticeTemplate(templateKey)) return SUBLICENSE_NOTICE_VARIABLES;
+  if (isSublicenseNoticeTemplate(templateKey)) return sublicenseNoticeVariables(templateKey);
   return declared;
 }
 

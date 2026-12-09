@@ -7,7 +7,7 @@ import { renderDocumentHtml } from "./render.js";
 import { blankPlaceholders } from "./preflight.js";
 import {
   SUBLICENSE_CONSENT_KEY, SUBLICENSE_NOTICE_KEY, SUBLICENSE_NOTICE_VARIABLES, draftSublicenseNotice, isSublicenseNoticeTemplate,
-  prefersSignature, slnModelOf, sublicenseNoticePatch, sublicenseNoticeWarnings
+  prefersSignature, slnModelOf, sublicenseNoticeVariables, sublicenseNoticePatch, sublicenseNoticeWarnings
 } from "./sublicense-notice.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -43,6 +43,9 @@ test("キーと送り方の既定：承諾書だけ署名（CloudSign）を既�
   assert.equal(prefersSignature(SUBLICENSE_NOTICE_KEY), false);
   assert.equal(slnModelOf("oem"), "自社製造・他社販売（OEM）");
   assert.equal(slnModelOf("sublicense"), "再許諾");
+  // 回答期限は承諾書のフォームだけ。
+  assert.ok(sublicenseNoticeVariables(SUBLICENSE_CONSENT_KEY).some((v) => v.name === "回答期限"));
+  assert.ok(!sublicenseNoticeVariables(SUBLICENSE_NOTICE_KEY).some((v) => v.name === "回答期限"));
 });
 
 test("通知書（OEM）：表題・相手先・販売名義・料率、異議の期限の文があり、承諾欄はない", () => {
