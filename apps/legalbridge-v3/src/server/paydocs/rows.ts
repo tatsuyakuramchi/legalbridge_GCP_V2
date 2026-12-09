@@ -46,6 +46,8 @@ export interface PdEvent {
    * 報告は 1 人目の計算書だけを指すので、これが空でなければ「文書済」にしない。
    */
   missingPayees?: string[];
+  /** 同じ受取人（取引先 id つき）。 */
+  missingPayeeParties?: Array<{ partyId: number; name: string }>;
   /** ほかの受取人の計算書（明細で繋がる、決定済み）。 */
   extraDocumentIds?: number[];
 }
@@ -100,7 +102,9 @@ export interface PayDocRow {
   templateKey: string; documentLabel: string;
   doc: { state: DocState; partial: boolean; draftId: number | null; documents: PdDocRef[];
          /** 共著の取り分で、まだ計算書の無い受取人。 */
-         missingPayees?: string[] };
+         missingPayees?: string[];
+         /** 同じ受取人（取引先 id つき）。その人の計算書を作る先へ渡す。 */
+         missingPayeeParties?: Array<{ partyId: number; name: string }> };
   send: { state: SendState; on: string | null; via: string | null };
   receipt: { state: ReceiptState; dueOn: string | null; on: string | null; via: string | null };
   payment: { state: PayState; paymentIds: number[]; paymentNo: string | null; dueOn: string | null; paidOn: string | null };
@@ -281,6 +285,7 @@ function buildRow(c: PdCondition, x: {
     if (d && d.status === "issued") { issued.set(d.id, d); if (!(e.missingPayees ?? []).length) covered++; }
   }
   const missingPayees = [...new Set(x.events.flatMap((e) => e.missingPayees ?? []))];
+  const missingPayeeParties = [...new Map(x.events.flatMap((e) => e.missingPayeeParties ?? []).map((p) => [p.partyId, p])).values()];
   const eventIds = x.events.map((e) => e.id);
   const draft = covered < x.events.length
     ? ctx.drafts.find((d) => d.eventIds.some((id) => eventIds.includes(id))) ?? null : null;
@@ -367,7 +372,8 @@ function buildRow(c: PdCondition, x: {
     label: x.label, periodFrom: x.periodFrom, closeOn: x.closeOn, payOn: x.payOn, roundNo: x.roundNo,
     trigger, source, amount, templateKey: settlement.templateKey, documentLabel: settlement.label,
     doc: { state: docState, partial: docState !== "done" && (covered > 0 || issued.size > 0), draftId: draft?.id ?? null, documents,
-           ...(missingPayees.length ? { missingPayees } : {}) },
+           ...(missingPayees.length ? { missingPayees } : {}),
+           ...(missingPayeeParties.length ? { missingPayeeParties } : {}) },
     send, receipt, payment, next, overdue,
     past: tracked.length > 0 && tracked.every((d) => d.past),
     skipped: ctx.skipped

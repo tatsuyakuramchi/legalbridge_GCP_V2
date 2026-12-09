@@ -27,6 +27,10 @@ export const payeesComplete = (c: PayeeCoverage | undefined): boolean =>
 export const missingPayees = (c: PayeeCoverage | undefined): string[] =>
   !c ? [] : c.required.filter((p) => !c.issued.includes(p.partyId)).map((p) => p.name);
 
+/** まだ計算書の無い受取人（取引先 id つき）。画面から「その人の計算書を作る」へ渡す。 */
+export const missingPayeeParties = (c: PayeeCoverage | undefined): Array<{ partyId: number; name: string }> =>
+  !c ? [] : c.required.filter((p) => !c.issued.includes(p.partyId));
+
 /**
  * 組み立て（純粋関数）。events は報告と系列、shares は系列ごとの取り分（いちばん新しい版のもの）と分配の仕方、
  * lines は決定した計算書の明細（報告・受取人・文書）。

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
 import type { BoardTab, BoardTask, WorkBoard } from "../server/works/board.js";
 import type { DocumentSummary } from "../server/documents/repository.js";
+import { openWorkPubLedger } from "./route.js";
 
 /**
  * 作品台帳の上の帯と「この作品の作業」（発注台帳の上の帯・「この台帳の作業」にならう）。
@@ -41,7 +42,8 @@ export function WorkBoardStrip({ workId, code, title, kindLabel, status, conditi
   const names = (rows: Array<{ name: string }>) =>
     rows.length ? rows.slice(0, 3).map((r) => r.name).join("・") + (rows.length > 3 ? ` ほか ${rows.length - 3}` : "") : "—";
   const open = (t: BoardTask) => {
-    if (t.open.documentId && onOpenDocument) onOpenDocument(t.open.documentId);
+    if (t.open.payee) openWorkPubLedger(workId, { conditionId: t.open.payee.conditionId, payeePartyId: t.open.payee.partyId });
+    else if (t.open.documentId && onOpenDocument) onOpenDocument(t.open.documentId);
     else if (t.open.tab) onOpenTab(t.open.tab);
   };
 
@@ -99,7 +101,7 @@ export function WorkBoardStrip({ workId, code, title, kindLabel, status, conditi
 }
 
 export const TAB_LABEL: Record<BoardTab, string> = {
-  conditions: "条件", rights: "権利とお金の流れ", royaltyMap: "許諾料の計算書", paydocs: "支払文書",
+  conditions: "条件", rights: "権利とお金の流れ", royaltyMap: "許諾料の計算書", pubLedger: "出版の台帳", paydocs: "支払文書",
   documents: "書類", work: "作品情報"
 };
 

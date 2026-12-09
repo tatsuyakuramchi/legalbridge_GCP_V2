@@ -1,7 +1,8 @@
 import { type Queryable, type Transactable, dateStr, inTransaction, int, num, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
-import { missingPayees, payeeCoverage } from "../royalty/payee-coverage.js";
+import { conditionUsageLabel } from "../core/condition-usage.js";
+import { missingPayeeParties, missingPayees, payeeCoverage } from "../royalty/payee-coverage.js";
 import { RECEIVED_VIA, SENT_VIA, type ManualReceivedVia, type ManualSentVia } from "../documents/delivery.js";
 import {
   buildPayDocRows, countTiles, isTodo, sortRows, TILE_TEST,
@@ -127,6 +128,7 @@ export class PayDocsService {
       const cov = coverage.get(e.id);
       if (!cov) continue;
       e.missingPayees = missingPayees(cov);
+      e.missingPayeeParties = missingPayeeParties(cov);
       e.extraDocumentIds = cov.documentIds.filter((id) => id !== e.documentId);
     }
     const docIds = [...new Set(events.flatMap((e) => [e.documentId, ...(e.extraDocumentIds ?? [])]).filter((x): x is number => !!x))];
@@ -202,15 +204,19 @@ export class PayDocsService {
   }
 
   /** 作品ごとの数（作品の検索結果に出す）。 */
-  async countsByWork(workIds: number[]): Promise<Map<number, { make: number; unsent: number; await: number; overdue: number; wait: number; rounds: number }>> {
-    const out = new Map<number, { make: number; unsent: number; await: number; overdue: number; wait: number; rounds: number }>();
+  async countsByWork(workIds: number[]): Promise<Map<number, WorkPayCounts>> {
+    const out = new Map<number, WorkPayCounts>();
     if (!workIds.length) return out;
     const all = (await this.rows({ workIds })).filter((r) => r.source.state !== "before" && !r.past);
     for (const id of workIds) {
       const rows = all.filter((r) => r.work?.id === id);
       const t = countTiles(rows);
-      out.set(id, { make: t.make + t.draft, unsent: t.unsent, await: t.await, overdue: t.overdue, wait: t.wait,
-                    rounds: rows.length });
+      // 共著者の計算書がまだの回は、受取人ごとの作業に出す（「作れる回」には数えない。二重に出さない）。
+      const payees = coauthorPending(rows);
+      const payeeRows = new Set(payees.map((p) => p.rowKey));
+      const makeOnly = rows.filter((r) => TILE_TEST.make(r) && payeeRows.has(r.key)).length;
+      out.set(id, { make: t.make + t.draft - makeOnly, unsent: t.unsent, await: t.await, overdue: t.overdue, wait: t.wait,
+                    rounds: rows.length, payees: payees.map(({ rowKey: _k, ...p }) => p) });
     }
     return out;
   }
@@ -485,4 +491,29 @@ export class PayDocsService {
 function validDate(v: unknown): string | null {
   const s = String(v ?? "").trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) ? s : null;
+}
+
+/** 作品の支払文書の数え（作品台帳の作業）。payees は共著者の計算書がまだの回（受取人ごと）。 */
+export interface WorkPayCounts {
+  make: number; unsent: number; await: number; overdue: number; wait: number; rounds: number;
+  payees?: CoauthorPending[];
+}
+export interface CoauthorPending {
+  partyId: number; name: string; conditionId: number; usageType: string | null;
+  /** 回の名前（「電子出版 第1回 2025年7月〜2026年6月」）。 */
+  round: string;
+}
+
+/** 共著者の計算書がまだの回（受取人ごと）。下書きがある回は下書きを仕上げる作業なので外す。純粋関数。 */
+export function coauthorPending(rows: PayDocRow[]): Array<CoauthorPending & { rowKey: string }> {
+  const out: Array<CoauthorPending & { rowKey: string }> = [];
+  for (const r of rows) {
+    if (r.past || r.doc.state !== "make") continue;
+    for (const p of r.doc.missingPayeeParties ?? []) {
+      const usage = r.condition.usageType ? conditionUsageLabel(r.condition.usageType) : null;
+      out.push({ rowKey: r.key, partyId: p.partyId, name: p.name, conditionId: r.condition.id, usageType: r.condition.usageType,
+                 round: [usage, r.roundNo ? `第${r.roundNo}回` : null, r.label].filter(Boolean).join(" ") });
+    }
+  }
+  return out;
 }

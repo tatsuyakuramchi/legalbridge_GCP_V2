@@ -73,3 +73,12 @@ test("帯：作者・許諾先は取引先ごとに 1 回", () => {
   assert.deepEqual(p.authors, [{ partyId: 1, name: "作者A" }]);
   assert.deepEqual(p.licensees, [{ partyId: 2, name: "X社" }]);
 });
+
+test("共著者の計算書がまだの回：受取人ごとの作業。出版は出版の台帳を受取人つきで開く", () => {
+  const t = boardTasks({ flow: { ins: [], outs: [], routes: [], warnings: [] }, documents: [], noticeDocs: [],
+    pay: { make: 0, unsent: 0, await: 0, overdue: 0, wait: 0, rounds: 1,
+           payees: [{ partyId: 7, name: "夏本久美子", conditionId: 33, usageType: "pub_digital", round: "電子出版 第1回 2025年7月〜2026年6月" }] } });
+  assert.equal(t.length, 1);
+  assert.match(t[0].label, /共著者 夏本久美子 の計算書がまだありません/);
+  assert.deepEqual(t[0].open, { tab: "pubLedger", payee: { partyId: 7, conditionId: 33 } });
+});

@@ -84,6 +84,35 @@ export function openWorkRoyalty(workId: number): void {
 export const wantsWorkRoyalty = (): boolean =>
   typeof window !== "undefined" && parseHash(window.location.hash)?.params.tab === WORK_ROYALTY_TAB;
 
+/**
+ * 作品のページの「出版の台帳」を開く。共著者の計算書がまだの回から来たときは、その受取人と条件を添える
+ * （出版の台帳がその受取人の計算書がまだの行を選び、受取人を選んだ状態にする）。
+ */
+export const WORK_PUB_TAB = "pub";
+export interface PubLedgerFocus { conditionId: number | null; payeePartyId: number; nonce: number }
+export function openWorkPubLedger(workId: number, focus?: { conditionId?: number | null; payeePartyId: number } | null): void {
+  if (typeof window === "undefined") return;
+  const params: Record<string, string> = { tab: WORK_PUB_TAB };
+  if (focus) {
+    params.payee = String(focus.payeePartyId);
+    if (focus.conditionId) params.cond = String(focus.conditionId);
+  }
+  window.history.pushState(window.history.state, "", formatHash({ view: "works", id: workId, params }));
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+/** いまの URL が作品の「出版の台帳」を指していれば、その作品と受取人（無ければ null）。 */
+export function pubLedgerTarget(hash = typeof window === "undefined" ? "" : window.location.hash):
+  { workId: number | null; focus: PubLedgerFocus | null } | null {
+  const r = parseHash(hash);
+  if (!r || r.view !== "works" || r.params.tab !== WORK_PUB_TAB) return null;
+  const payee = Number(r.params.payee);
+  const cond = Number(r.params.cond);
+  return {
+    workId: r.id ?? null,
+    focus: payee > 0 ? { payeePartyId: payee, conditionId: cond > 0 ? cond : null, nonce: Date.now() } : null
+  };
+}
+
 /** ボードゲームの取引モデル（自社製造・自社販売／自社製造・他社販売／再許諾）か。出版（紙・電子）は含めない。 */
 export const isGameUsage = (usageType: string | null | undefined): boolean =>
   usageType === "in_house" || usageType === "oem" || usageType === "sublicense";

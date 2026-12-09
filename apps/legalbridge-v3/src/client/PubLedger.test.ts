@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { entriesFor, needsPayee, payOnOf, pendingPayees, royaltyOf, selectable, selectionProblem } from "./PubLedger.js";
+import { entriesFor, focusRows, needsPayee, payOnOf, pendingPayees, royaltyOf, selectable, selectionProblem } from "./PubLedger.js";
 
 const pick = (kind: "lump" | "report", conditionId: number, partyId = 800) =>
   ({ row: { kind, conditionId }, group: { partyId } }) as Parameters<typeof selectionProblem>[0][number];
@@ -54,4 +54,13 @@ test("共著の取り分：受取人を選んだら、その人の分がまだ�
   assert.deepEqual(entriesFor(rows, 1), [{ conditionId: 5, eventIds: [12], payeePartyId: 1 }]);
   assert.deepEqual(entriesFor(rows, 2), [{ conditionId: 5, eventIds: [11, 12], payeePartyId: 2 }]);
   assert.deepEqual(entriesFor([{ conditionId: 7, eventId: 1 }, { conditionId: 7, eventId: 2 }], null), [{ conditionId: 7, eventIds: [1, 2] }]);
+});
+
+test("受取人を選んで来たとき：同じ条件のまだの行だけを選ぶ。無ければその人のまだの行すべて", () => {
+  const row = (key: string, conditionId: number, issued: boolean, state: "recorded" | "issued" = "recorded") =>
+    ({ key, conditionId, state, payees: [{ partyId: 7, name: "夏本久美子", issued }, { partyId: 8, name: "代表", issued: true }] });
+  const rows = [row("a", 1, false), row("b", 1, true), row("c", 2, false), row("d", 1, false, "issued")];
+  assert.deepEqual(focusRows(rows, { conditionId: 1, payeePartyId: 7 }), ["a"]);
+  assert.deepEqual(focusRows(rows, { conditionId: 99, payeePartyId: 7 }), ["a", "c"]);
+  assert.deepEqual(focusRows(rows, { conditionId: null, payeePartyId: 8 }), []);
 });

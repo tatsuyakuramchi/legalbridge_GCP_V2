@@ -16,15 +16,20 @@ import { dealTaskLabel, dealTaskSteps, isContractDoc, workDeals, type SalesSeen,
  *   ・支払文書（作れる・未送付・受領待ち・期限超過）
  * 並べ方は 急ぎ（alert）→ 確かめる（warn）→ やる（todo）→ 待ち（wait）。
  */
-export type BoardTab = "conditions" | "rights" | "royaltyMap" | "paydocs" | "documents" | "work";
+export type BoardTab = "conditions" | "rights" | "royaltyMap" | "pubLedger" | "paydocs" | "documents" | "work";
 export interface BoardTask {
   key: string;
   tone: "alert" | "warn" | "todo" | "wait";
   label: string;
   detail?: string | null;
-  open: { tab?: BoardTab; documentId?: number; conditionIds?: number[] };
+  /** payee：出版の台帳で、この受取人の計算書がまだの行を選んで開く（共著の取り分）。 */
+  open: { tab?: BoardTab; documentId?: number; conditionIds?: number[]; payee?: { partyId: number; conditionId: number } };
 }
-export interface PayCounts { make: number; unsent: number; await: number; overdue: number; wait: number; rounds: number }
+export interface PayCounts {
+  make: number; unsent: number; await: number; overdue: number; wait: number; rounds: number;
+  /** 共著者の計算書がまだの回（受取人ごと。paydocs/service.ts coauthorPending）。 */
+  payees?: Array<{ partyId: number; name: string; conditionId: number; usageType: string | null; round: string }>;
+}
 export interface WorkBoard {
   authors: Array<{ partyId: number; name: string }>;
   licensees: Array<{ partyId: number; name: string }>;
@@ -83,6 +88,13 @@ export function boardTasks(input: {
   const p = input.pay;
   if (p && p.rounds) {
     if (p.overdue) tasks.push({ key: "pay-overdue", tone: "alert", label: `支払文書：期限を過ぎた回が ${p.overdue} 件あります`, open: { tab: "paydocs" } });
+    for (const x of p.payees ?? []) {
+      const pub = /^pub_/.test(x.usageType ?? "");
+      tasks.push({ key: `pay-payee-${x.conditionId}-${x.partyId}-${x.round}`, tone: "todo",
+        label: `支払文書：共著者 ${x.name} の計算書がまだありません`,
+        detail: `${x.round}。${pub ? "出版の台帳で受取人を選んで作ります" : "支払文書から作ります"}`,
+        open: pub ? { tab: "pubLedger", payee: { partyId: x.partyId, conditionId: x.conditionId } } : { tab: "paydocs" } });
+    }
     if (p.make) tasks.push({ key: "pay-make", tone: "todo", label: `支払文書：作れる回が ${p.make} 件あります`, detail: "検収書・計算書を作ります", open: { tab: "paydocs" } });
     if (p.unsent) tasks.push({ key: "pay-unsent", tone: "todo", label: `支払文書：未送付が ${p.unsent} 件あります`, open: { tab: "paydocs" } });
     if (p.await) tasks.push({ key: "pay-await", tone: "wait", label: `支払文書：受領待ちが ${p.await} 件あります`, open: { tab: "paydocs" } });
