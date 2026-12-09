@@ -115,11 +115,12 @@ export async function materializeSecondaryUseRows(
       currency: "JPY",
       taxCategory: "taxable",
       exclusivity: use.exclusivity,
-      termStart: use.termStart || null, termEnd: use.termEnd || null,
+      // 出版の個別条件書にそろえる行は、条件明細に日付を持たせない（更新で伸びる。紙の文が正）。
+      termStart: use.termFollow ? null : use.termStart || null, termEnd: use.termFollow ? null : use.termEnd || null,
       sublicensee: use.actor === "sublicense" ? use.sublicensee || null : null,
       scopes: scopes.length ? scopes : undefined,
       notes: [`二次利用（${use.category}）`,
-              use.maker === "licensor" ? "許諾者が制作" : "",
+              use.maker === "licensor" ? "許諾者が制作（自ら提供）" : use.maker === "licensor_ordered" ? "許諾者が制作（発注書）" : "",
               use.countBasis === "sold" ? "販売数量で算定" : use.countBasis === "received" ? "販売サイトからの受領額で算定" : "",
               use.content, use.feeNote].filter(Boolean).join("／")
     }, actor);

@@ -1,4 +1,4 @@
-<!-- secondary_use_terms r3 -->
+<!-- secondary_use_terms r4 -->
 <!--
   二次利用追加条件書（secondary_use_terms）。商品化・映像化・デジタルゲーム化その他の二次利用と、その再許諾の条件を定める。
   出版等許諾基本契約書（pub_master_*）では第4条第1項の「追加条件書」、著作物利用許諾基本契約書V5（license_master_v5）では
@@ -10,6 +10,9 @@
   r3：算定の基礎に「販売サイトからの受領額」（BOOTH などで当社が売る。サイトは販売の委託先で再許諾先ではない）。
       03 を「再許諾・委託」にして常に出す（再許諾の行が無ければ「再許諾しない」。販売サイトへの販売の委託は再許諾にあたらない）。
       05 の各行に主語（乙／被許諾者）を付けた。再許諾の行が無い紙には、05・07・08 の再許諾先の文を出さない。
+  r4：作る者が許諾者の行を「自ら提供する（委託業務に当たらない。乙の回答は販売するかどうかに限る）」と
+      「発注書で依頼する（基本契約第12条）」に分けた。06 の監修の行は、当社・再許諾先が作る行があるときだけ。
+      07 の著作権表示が「表示を行い（…）。」で切れていたのを直した。許諾期間を「出版の個別条件書と同じ（更新を含む）」にできる。
 -->
 <!DOCTYPE html>
 <html lang="ja">
@@ -194,7 +197,7 @@
       <td>{{actor}}{{#if makerNote}}<span class="role">{{makerNote}}</span>{{/if}}</td>
       <td class="c">{{exclusivity}}</td>
       <td>{{scope}}</td>
-      <td class="s">{{term}}</td>
+      <td{{#if termIsDates}} class="s"{{/if}}>{{term}}</td>
     </tr>
   {{/each}}
   </tbody>
@@ -236,10 +239,11 @@
 
 <h2><span class="no">06</span>監修・承認<span class="en">APPROVAL</span></h2>
 <table class="kv">
-  {{#if hasLicensorMade}}<tr><td class="k">{{licensorCodes}}　{{partyA}}の制作</td><td>{{licensorCodes}} に用いるもの（データ等）は{{partyA}}が制作し、02 の利用の内容に従って{{partyB}}に提供する。{{partyB}}は、提供を受けた日から{{checkDays}}営業日以内に、販売に用いることの可否（修正を求めるときは理由を付す。）を回答する。{{partyB}}は、販売に必要な範囲で、形式の変換、見本・宣伝素材の作成その他の軽微な調整を行うことができる。これを超えて内容を変更するときは、{{partyA}}の承諾を得る。</td></tr>{{/if}}
-  <tr><td class="k">監修の対象</td><td>{{approvalTargets}}</td></tr>
-  <tr><td class="k">回答の期限</td><td>{{partyA}}は、提出を受けた日から{{approvalDays}}営業日以内に、承認または修正の求め（理由を付す。）を回答する。{{#if approvalDeemed}}期限までに回答がないときは、{{partyB}}は書面で催告し、催告から{{approvalDeemedDays}}営業日以内に回答がないときは承認があったものとみなす。{{else}}期限までに回答がないときは、{{partyB}}は書面で催告し、{{partyA}}および{{partyB}}は、制作・発売の日程を踏まえて速やかに協議する。回答がないことのみをもって承認があったものとはみなさない。{{/if}}</td></tr>
-  <tr><td class="k">人格権への配慮</td><td>二次利用に伴う改変は、対象著作物の本質的な特徴および{{partyA}}の名誉・声望を害しない範囲で行う（{{#if isV5}}基本契約第7条{{else}}基本契約第5条および第26条{{/if}}）。監修で承認した内容に従った改変について、{{partyA}}は異議を述べない。</td></tr>
+  {{#if hasLicensorOffered}}<tr><td class="k">{{offeredCodes}}　{{partyA}}の制作</td><td>{{offeredCodes}} に用いるもの（データ等。以下「提供物」という。）は、{{partyA}}が自らの判断で制作し、{{partyB}}に提供する。{{partyA}}による提供物の制作は、{{#if isV5}}基本契約第12条の委託業務{{else}}{{partyB}}が{{partyA}}に委託する業務{{/if}}に当たらず、{{partyB}}は制作の報酬を支払わない（提供物の利用の対価は 04 による）。{{partyB}}は、提供を受けた日から{{checkDays}}営業日以内に、提供物を販売するかどうかを回答する。回答は販売するかどうかに限り、{{partyB}}は提供物の修正を求めない。{{partyB}}は、販売に必要な範囲で、形式の変換、見本・宣伝素材の作成その他の軽微な調整を行うことができる。これを超えて内容を変更するときは、{{partyA}}の承諾を得る。</td></tr>{{/if}}
+  {{#if hasLicensorOrdered}}<tr><td class="k">{{orderedCodes}}　{{partyA}}の制作</td><td>{{orderedCodes}} に用いるもの（データ等。以下「成果物」という。）は、{{partyB}}が{{#if isV5}}基本契約第12条に基づき発行する発注書{{else}}発行する発注書{{/if}}により{{partyA}}に制作を委託し、{{partyA}}が制作して{{partyB}}に納入する。仕様・納期・報酬・検収および修正の範囲は、発注書による。成果物の利用の対価（04）は、発注書の報酬とは別に支払う。{{partyB}}は、販売に必要な範囲で、形式の変換、見本・宣伝素材の作成その他の軽微な調整を行うことができる。</td></tr>{{/if}}
+  {{#if hasLicenseeMade}}<tr><td class="k">監修の対象{{#if hasLicensorMade}}（{{licenseeCodes}}）{{/if}}</td><td>{{approvalTargets}}</td></tr>
+  <tr><td class="k">回答の期限</td><td>{{partyA}}は、提出を受けた日から{{approvalDays}}営業日以内に、承認または修正の求め（理由を付す。）を回答する。{{#if approvalDeemed}}期限までに回答がないときは、{{partyB}}は書面で催告し、催告から{{approvalDeemedDays}}営業日以内に回答がないときは承認があったものとみなす。{{else}}期限までに回答がないときは、{{partyB}}は書面で催告し、{{partyA}}および{{partyB}}は、制作・発売の日程を踏まえて速やかに協議する。回答がないことのみをもって承認があったものとはみなさない。{{/if}}</td></tr>{{/if}}
+  <tr><td class="k">人格権への配慮</td><td>二次利用に伴う改変は、対象著作物の本質的な特徴および{{partyA}}の名誉・声望を害しない範囲で行う（{{#if isV5}}基本契約第7条{{else}}基本契約第5条および第26条{{/if}}）。{{#if hasLicenseeMade}}監修で承認した内容に従った改変について、{{partyA}}は異議を述べない。{{/if}}</td></tr>
 </table>
 
 <h2><span class="no">07</span>権利の帰属・著作権表示<span class="en">OWNERSHIP / CREDIT</span></h2>
@@ -247,7 +251,7 @@
   <tr><td class="k">原著作物の権利</td><td>対象著作物の著作権（著作権法第27条および第28条の権利を含む。）は{{partyA}}に留保される。本書による許諾は、02 に記載した範囲に限る。</td></tr>
   {{#if hasLicensorMade}}<tr><td class="k">{{partyA}}が制作したもの</td><td>{{licensorCodes}} で{{partyA}}が制作して提供したものの著作権は{{partyA}}に留保され、対象著作物として 02 の範囲で{{partyB}}に利用を許諾する。{{partyA}}は、提供したものが第三者の権利を侵害しないことを保証する。</td></tr>{{/if}}
   <tr><td class="k">二次的著作物</td><td>{{#if hasSublicense}}二次利用により{{partyB}}または再許諾先が新たに創作した部分（商品のデザイン、映像、脚本、音楽等）の権利は、その創作者または{{partyB}}・再許諾先間の契約の定める者に帰属する。{{else}}二次利用により{{partyB}}（委託先を含む。）が新たに創作した部分（商品のデザイン、宣伝素材等）の権利は、その創作者または{{partyB}}と創作者との間の契約の定める者に帰属する。{{/if}}ただし、対象著作物に係る{{partyA}}の権利を制限しない。</td></tr>
-  <tr><td class="k">著作権表示</td><td>{{partyB}}は、商品・映像その他の成果物および宣伝素材に、01 の著作権表示{{#if creditText}}および「{{creditText}}」の表示{{/if}}を行い{{#if hasSublicense}}、再許諾先にも行わせる{{/if}}（{{#if isV5}}基本契約第16条{{else}}基本契約第24条{{/if}}）。</td></tr>
+  <tr><td class="k">著作権表示</td><td>{{partyB}}は、商品・映像その他の成果物および宣伝素材に、01 の著作権表示{{#if creditText}}および「{{creditText}}」の表示{{/if}}を行{{#if hasSublicense}}い、再許諾先にも行わせる{{else}}う{{/if}}（{{#if isV5}}基本契約第16条{{else}}基本契約第24条{{/if}}）。</td></tr>
 </table>
 
 <h2><span class="no">08</span>終了時の取扱い<span class="en">TERMINATION</span></h2>

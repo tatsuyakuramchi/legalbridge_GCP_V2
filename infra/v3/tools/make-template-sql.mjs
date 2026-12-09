@@ -151,7 +151,7 @@ const TARGETS = [
   },
   {
     no: "219", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r3 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
     prefix: "SUT",
     // 分類は出版の条件書と同じ（許諾の条件を定める紙）。
     categoryFrom: "pub_license_terms_v3",
@@ -273,7 +273,7 @@ const TARGETS = [
   ,{
     // 219 と同じ本文。219 は流し済みなので、直した版はこれが運ぶ。
     no: "260", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r3 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
     prefix: "SUT",
     categoryFrom: "pub_license_terms_v3",
     out: "260_secondary_use_terms_r2.sql",
@@ -297,7 +297,7 @@ const TARGETS = [
   ,{
     // 219・260 と同じ本文。260 は流し済みなので、直した版はこれが運ぶ。
     no: "261", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r3 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
     prefix: "SUT",
     categoryFrom: "pub_license_terms_v3",
     out: "261_secondary_use_terms_r3.sql",
@@ -312,6 +312,29 @@ const TARGETS = [
 --   ・05 の各行に主語（乙／被許諾者）を付けた。支払時期の欄に文を丸ごと打っても「までに支払う。」が重ならない（アプリ側で整える）
 --   ・再許諾の行が無い紙には、05 の報告・07 の二次的著作物と著作権表示・08 の再許諾先の文を出さない
 --   ・利用区分に「その他（電子データ販売）」（アプリ側）
+--   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
+--   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
+--              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
+  }
+  ,{
+    // 219・260・261 と同じ本文。261 は流し済みなので、直した版はこれが運ぶ。
+    no: "262", key: "secondary_use_terms", label: "二次利用追加条件書",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    prefix: "SUT",
+    categoryFrom: "pub_license_terms_v3",
+    out: "262_secondary_use_terms_r4.sql",
+    variables: [],
+    title: "二次利用追加条件書（secondary_use_terms）r4：許諾者が作るものの位置づけ・07 の著作権表示・許諾期間・監修の行",
+    intro: `--   r4（261 の r3 を置き換える）
+--   ・作る者が許諾者の行を 2 つに分けた（06）
+--       自ら提供：許諾者が自らの判断で作って提供する。基本契約第12条の委託業務に当たらず、制作の報酬は払わない。
+--                 乙の回答は販売するかどうかに限り、修正は求めない（報酬の無い委託・修正の繰り返しと読まれないように）
+--       発注書で依頼：乙が第12条の発注書で制作を委託する。仕様・納期・報酬・検収・修正の範囲は発注書。利用の対価（04）は別
+--   ・06 の監修の対象・回答の期限（甲が乙の制作物を見る）と「監修で承認した改変」の一文は、当社・再許諾先が作る行があるときだけ出す
+--   ・07 の著作権表示：再許諾の行が無い紙で「表示を行い（基本契約第16条）。」と切れていたのを「表示を行う（…）。」に直した
+--   ・02 の許諾期間を「（出版の個別条件書の番号）の許諾期間と同じ（更新を含む）」にできる（アプリ側。文のときは折り返す）
+--   ・アプリ側：電子データ販売の行で利用の内容が空なら既定の文、販売の支払時期の既定を「当該集計期間の翌四半期の末日」、
+--     算定の基礎に料率や「当社」が入っていたら決定の前に注意
 --   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
 --   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
 --              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
