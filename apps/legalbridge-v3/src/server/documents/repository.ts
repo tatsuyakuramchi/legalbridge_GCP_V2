@@ -302,6 +302,10 @@ export class DocumentRepository {
      * 発注書の器（個別契約）の親の基本契約と、発注台帳で選んだ基本契約。相手先の登録が別でも出す。
      */
     relatedTo?: number;
+    /** 作品で絞る：その作品に付いた条件を載せた文書（作品台帳の「書類」）。 */
+    workId?: number;
+    /** 文書 id で引く。 */
+    ids?: number[];
   } = {}) {
     const where: string[] = [];
     const params: unknown[] = [];
@@ -328,6 +332,12 @@ export class DocumentRepository {
     if (query.phase === "void") where.push("d.status = 'void'");
     if (query.matterId) { params.push(query.matterId); where.push(`d.matter_id = $${params.length}`); }
     if (query.batchId) { params.push(query.batchId); where.push(`d.batch_id = $${params.length}`); }
+    if (query.workId) {
+      params.push(query.workId);
+      where.push(`EXISTS (SELECT 1 FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
+                           WHERE dc.document_id = d.id AND c.work_id = $${params.length})`);
+    }
+    if (query.ids) { params.push(query.ids); where.push(`d.id = ANY($${params.length}::bigint[])`); }
     // 相手先・載っている基本契約のどちらかに当たればよい。
     const either: string[] = [];
     if (query.relatedTo) {
