@@ -4728,7 +4728,9 @@ export function createRoutes(database: Transactable) {
       renewMonths: z.coerce.number().int().min(1).max(120).nullable().optional(),
       // 版元からさらに再許諾している（241）と再許諾先（手入力）。出版（紙・電子）の作者の条件だけ。
       publisherSublicense: z.boolean().optional(),
-      publisherSublicensee: z.string().trim().max(200).nullable().optional()
+      publisherSublicensee: z.string().trim().max(200).nullable().optional(),
+      // 支払条件（文）。電子書籍は集計のしかた（年 1 回・年 2 回・年 4 回）として読める文だけ（works/matrix.ts が確かめる）。
+      paymentTerms: z.string().trim().max(500).nullable().optional()
     })).max(500),
     works: z.array(z.object({
       id: z.coerce.number().int().positive(),

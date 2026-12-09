@@ -24,3 +24,4 @@
 260_secondary_use_terms_r2.sql
 261_secondary_use_terms_r3.sql
 262_secondary_use_terms_r4.sql
+263_pub_terms_v5_pay_from_conditions.sql
