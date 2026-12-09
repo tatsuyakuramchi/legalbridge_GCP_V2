@@ -1478,3 +1478,18 @@ tr.pl-last>td{background:#FFF8DC}
 /* 作品台帳「この作品の作業」の行（WorkBoard.tsx） */
 .board-task:hover{background:var(--sunken)}
 @media (max-width: 640px){.board-go{display:none}}
+/* 作品台帳の「概要」「経過」（WorkOverview.tsx） */
+.linklike{background:none;border:0;padding:0;color:var(--accent);cursor:pointer;font:inherit;text-align:left}
+.linklike:hover{text-decoration:underline}
+.overview-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:12px;align-items:start}
+@media (max-width: 900px){.overview-grid{grid-template-columns:minmax(0,1fr)}}
+.overview-route{border-top:1px solid var(--line);padding:10px 14px}
+.overview-route:first-child{border-top:0}
+.overview-route-hd{display:flex;gap:8px;align-items:baseline;margin-bottom:6px}
+.overview-route-bd{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:10px;align-items:start}
+.overview-route-bd > div{display:flex;flex-direction:column;gap:4px;min-width:0}
+@media (max-width: 640px){.overview-route-bd{grid-template-columns:minmax(0,1fr)}.overview-route-bd > span{display:none}}
+.overview-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.overview-tile{background:var(--sunken);border-radius:8px;padding:8px 10px}
+table.timeline td{vertical-align:baseline}
+@media (max-width: 640px){table.timeline .tl-actor{display:none}}

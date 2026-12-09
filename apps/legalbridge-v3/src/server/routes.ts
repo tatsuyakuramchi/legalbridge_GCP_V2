@@ -93,6 +93,7 @@ import { ReceiptSettleService } from "./royalty/receipt-settle.js";
 import { RoyaltyMapService } from "./royalty/map-service.js";
 import { WorkRightsFlowService } from "./works/rights-flow.js";
 import { WorkBoardService } from "./works/board.js";
+import { WorkTimelineService } from "./works/timeline.js";
 import { WorkRightsMatrixService } from "./works/rights-matrix.js";
 import { RightsOverviewService } from "./works/rights-matrix-overview.js";
 import { fileSafe, RightsMatrixReportService } from "./works/rights-matrix-report.js";
@@ -4166,6 +4167,16 @@ export function createRoutes(database: Transactable) {
   }));
   router.get("/works/:id/rights-flow", asyncRoute(async (req, res) => {
     res.json(await new WorkRightsFlowService(database, royaltyReceipts).forWork(Number(req.params.id)));
+  }));
+  // 作品台帳の「経過」（works/timeline.ts）。監査記録から、この作品・条件・文書・支払・計算書の出来事を新しい順に。
+  router.get("/works/:id/timeline", asyncRoute(async (req, res) => {
+    const q = z.object({
+      before: z.coerce.number().int().positive().optional(),
+      limit: z.coerce.number().int().positive().max(300).optional(),
+      kind: z.enum(["work", "condition", "document", "payment", "statement"]).optional()
+    }).parse(req.query ?? {});
+    res.json(await new WorkTimelineService(database).forWork(Number(req.params.id),
+      { before: q.before ?? null, limit: q.limit, kind: q.kind ?? null }));
   }));
   // 作品台帳の帯と「この作品の作業」（works/board.ts）。権利の流れ・文書・支払文書から、やることだけを集める。
   router.get("/works/:id/board", asyncRoute(async (req, res) => {
