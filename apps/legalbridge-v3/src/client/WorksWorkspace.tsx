@@ -28,6 +28,7 @@ import { CONDITION_KIND_LABEL, EVENT_TYPE_LABEL, StatusTag } from "./labels.js";
 import { useReadOnly } from "./read-only.js";
 import { DetailBack, isWideLayout } from "./DetailBack.js";
 import { WorkBoardStrip, WorkDocuments } from "./WorkBoard.js";
+import { WorkOverview, WorkTimeline } from "./WorkOverview.js";
 
 export type { DocBack } from "./RoyaltyLedger.js";
 
@@ -192,8 +193,8 @@ export function WorksWorkspace(
   useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   // 「利用許諾計算」タブは閉じた（A-074）。報告・計算書は支払文書の「作家の報告と計算書」へ。
   // ほかの画面の「計算書を作る」から来たとき（#/works/<id>?tab=royalty）は「許諾料の計算書」を開く。
-  // 作品台帳（発注台帳にならう 1 画面）：上の帯と「この作品の作業」の下にタブ。最初は「条件」。
-  const [pane, setPane] = useState<"conditions" | "work" | "royaltyMap" | "pubLedger" | "rights" | "matrix" | "paydocs" | "ledger" | "documents">(() => wantsWorkRoyalty() ? "royaltyMap" : "conditions");
+  // 作品台帳（発注台帳にならう 1 画面）：上の帯と「この作品の作業」の下にタブ。最初は「概要」。
+  const [pane, setPane] = useState<"overview" | "conditions" | "work" | "royaltyMap" | "pubLedger" | "rights" | "matrix" | "paydocs" | "ledger" | "documents" | "timeline">(() => wantsWorkRoyalty() ? "royaltyMap" : "overview");
   /** 作品・条件を取り直したら増やす（「この作品の作業」を取り直す）。 */
   const [boardTick, setBoardTick] = useState(0);
   /** 支払文書のタブの見せ方：進み順（支払文書の表）か、条件ごと（回号・根拠の契約書・計算書）。 */
@@ -859,6 +860,8 @@ export function WorksWorkspace(
           )}
           {work && (
             <div className="tabs" role="tablist" aria-label="作品の見出し">
+              {/* 流れの縮図・直近のお金・支払・書類の状況・最近の経過。 */}
+              <button role="tab" aria-selected={pane === "overview"} onClick={() => setPane("overview")}>概要</button>
               {/* 条件（利用形態ごとに 1 本）と許諾できる上限。 */}
               <button role="tab" aria-selected={pane === "conditions"} onClick={() => setPane("conditions")}>条件</button>
               {/* 作者（IN）・作品の系譜・許諾先（OUT）とその対応、直近のお金（docs/navigation.md §5）。通知書・承諾書もここから。 */}
@@ -869,6 +872,8 @@ export function WorksWorkspace(
               <button role="tab" aria-selected={pane === "paydocs"} onClick={() => setPane("paydocs")}>支払文書</button>
               {/* この作品の条件を載せた文書を、種類ごとに決定・送付・署名の段階つきで。 */}
               <button role="tab" aria-selected={pane === "documents"} onClick={() => setPane("documents")}>書類</button>
+              {/* この作品・条件・文書・支払・計算書で起きたこと（監査記録から）。 */}
+              <button role="tab" aria-selected={pane === "timeline"} onClick={() => setPane("timeline")}>経過</button>
               {/* 許諾地域 × 許諾言語。どこを誰に出したか・空き・独占のぶつかりを表で。 */}
               <button role="tab" aria-selected={pane === "matrix"} onClick={() => setPane("matrix")}>地域×言語</button>
               {/* 案件の「条件ごと」と同じ表を、作品 1 点で（案件をまたいで）。条件・実績・発注書・検収書・支払を 1 行で直す。 */}
@@ -879,6 +884,13 @@ export function WorksWorkspace(
           )}
           {work && pane === "documents" && (
             <WorkDocuments workId={work.id} onOpenDocument={onOpenDocument} />
+          )}
+          {work && pane === "overview" && (
+            <WorkOverview workId={work.id} payments={activity?.payments ?? []}
+                          onOpenTab={(tab) => setPane(tab)} onOpenDocument={onOpenDocument} onOpenCondition={onOpenCondition} />
+          )}
+          {work && pane === "timeline" && (
+            <WorkTimeline workId={work.id} onOpenDocument={onOpenDocument} onOpenCondition={onOpenCondition} />
           )}
           {work && pane === "ledger" && (
             <WorkLedger workId={work.id} onOpenCondition={onOpenCondition} onOpenDocument={onOpenDocument}
