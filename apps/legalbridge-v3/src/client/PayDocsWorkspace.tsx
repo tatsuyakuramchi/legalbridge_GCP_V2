@@ -2,6 +2,7 @@ import { OrderSettlement, type SettlementSource } from "./OrderSettlement.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, money } from "./api.js";
 import { useReadOnly } from "./read-only.js";
+import { openWorkPubLedger } from "./route.js";
 import { SearchSelect, searchParties, type SearchOption } from "./SearchSelect.js";
 import { EventEntryForm } from "./EventEntryForm.js";
 import { RoyaltyLedger, type DocBack } from "./RoyaltyLedger.js";
@@ -70,8 +71,17 @@ const NEXT_LABEL: Record<NextAction, string> = {
   send: "送る・送付済みにする", remind_receipt: "受領を督促", record_receipt: "受領を記録", pay: "支払を立てる", none: "—"
 };
 
-/** 次にすることの札。許諾料の報告・計算書は作家の台帳へ移る。 */
-const nextLabel = (r: PayDocRow) => isLedgerRow(r) && r.next === "compose" ? "計算書を作る（作家の台帳へ）"
+/**
+ * 共著者の計算書がまだの出版の回か。出版（紙・電子）の取り分のある回は、作品の「出版の台帳」で受取人を選んで作る
+ * （作家の台帳は相手先＝代表の台帳なので、共著者の分はそこから作れない）。
+ */
+export const coauthorPubRow = (r: Pick<PayDocRow, "condition" | "doc" | "work">): boolean =>
+  /^pub_/.test(r.condition.usageType ?? "") && !!r.work && (r.doc.missingPayeeParties ?? []).length > 0;
+
+/** 次にすることの札。許諾料の報告・計算書は作家の台帳へ移る。共著者の分は出版の台帳へ。 */
+const nextLabel = (r: PayDocRow) => r.next === "compose" && coauthorPubRow(r)
+  ? `${r.doc.missingPayeeParties!.length === 1 ? r.doc.missingPayeeParties![0].name : "共著者"} の計算書を作る（出版の台帳へ）`
+  : isLedgerRow(r) && r.next === "compose" ? "計算書を作る（作家の台帳へ）"
   : isLedgerRow(r) && r.next === "record_event" ? (r.trigger === "active" ? "製造を入れる（作家の台帳へ）" : "報告を入れる（作家の台帳へ）")
   : NEXT_LABEL[r.next];
 
@@ -110,8 +120,17 @@ function DocCell({ r, onOpenDocument }: { r: PayDocRow; onOpenDocument: (id: num
       {r.doc.documents.map((d) => (
         <div key={d.id}><button className="linky code" onClick={() => onOpenDocument(d.id)}>{d.documentNo ?? `#${d.id}`}</button></div>
       ))}
-      {/* 共著の取り分：まだ計算書の無い受取人（1 人目の計算書だけで決定にしない）。 */}
-      {r.doc.missingPayees?.length ? <div className="faint">{r.doc.missingPayees.join("・")} の計算書がまだ</div> : null}
+      {/* 共著の取り分：まだ計算書の無い受取人（1 人目の計算書だけで決定にしない）。押すとその人の計算書を作る先へ。 */}
+      {coauthorPubRow(r) ? (
+        <div className="stack" style={{ gap: 2, marginTop: 2 }}>
+          {r.doc.missingPayeeParties!.map((p) => (
+            <button key={p.partyId} className="linky" style={{ textAlign: "left" }}
+                    onClick={() => openWorkPubLedger(r.work!.id, { conditionId: r.condition.id, payeePartyId: p.partyId })}>
+              {p.name} の計算書がまだ → 作る
+            </button>
+          ))}
+        </div>
+      ) : r.doc.missingPayees?.length ? <div className="faint">{r.doc.missingPayees.join("・")} の計算書がまだ</div> : null}
     </>
   );
 }
@@ -301,6 +320,12 @@ function PayDocsTable(
 
   /** 次にすること（1 行）。作る・下書きは画面を移る。 */
   function act(r: PayDocRow, action: NextAction) {
+    // 共著者の計算書がまだの出版の回：作品の「出版の台帳」で、その人を受取人に選んだ状態で開く。
+    if (action === "compose" && coauthorPubRow(r)) {
+      const ps = r.doc.missingPayeeParties!;
+      openWorkPubLedger(r.work!.id, ps.length === 1 ? { conditionId: r.condition.id, payeePartyId: ps[0].partyId } : null);
+      return;
+    }
     // 許諾料（IN・料率/単価）の報告と計算書は作家の台帳で（作家でまとめる・取引モデル・報告の行）。
     if (isLedgerRow(r) && (action === "compose" || action === "record_event")) {
       onOpenAuthor({ partyId: r.party!.id, partyName: r.party!.name, workId: null,

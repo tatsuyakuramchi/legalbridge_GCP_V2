@@ -119,7 +119,22 @@ export const royaltyOf = (base: number | null, ratePct: number | null): number |
 /** 報告の入力（行の中）。 */
 interface ReportDraft { label: string; on: string; gross: string; copies: string; price: string }
 
-export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenCondition?: (id: number) => void }) {
+/**
+ * 受取人の計算書がまだの行（共著の取り分）。支払文書・作品の作業から「○○の計算書を作る」で来たときに選んでおく行。
+ * 同じ条件の行があればそれだけ、無ければ（改訂で条件の版が変わったなど）その受取人のまだの行すべて。純粋関数。
+ */
+export function focusRows(rows: Array<Pick<LedgerRow, "key" | "conditionId" | "payees" | "state">>,
+                          focus: { conditionId: number | null; payeePartyId: number }): string[] {
+  const pending = rows.filter((r) => selectable(r) && (r.payees ?? []).some((p) => p.partyId === focus.payeePartyId && !p.issued));
+  const same = focus.conditionId ? pending.filter((r) => r.conditionId === focus.conditionId) : [];
+  return (same.length ? same : pending).map((r) => r.key);
+}
+
+export function PubLedger({ workId, onOpenCondition, focus = null }: {
+  workId: number; onOpenCondition?: (id: number) => void;
+  /** 選んでおく受取人と条件（共著者の計算書がまだの回から来たとき）。 */
+  focus?: { conditionId: number | null; payeePartyId: number; nonce: number } | null;
+}) {
   const readOnly = useReadOnly();
   const [data, setData] = useState<Ledger | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -135,6 +150,10 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
   const [payee, setPayee] = useState<number | null>(null);
   const [queue, setQueue] = useState<Queue | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
+  /** 受取人を選んでおいたときの案内（見つからなかったときも知らせる）。 */
+  const [focusNote, setFocusNote] = useState<{ text: string; warn: boolean } | null>(null);
+  const appliedFocus = useRef<number | null>(null);
 
   const load = () => api.get<Ledger>(`/works/${workId}/pub-ledger`).then((d) => { setData(d); setError(null); })
     .catch((e: ApiError) => setError(e.message));
@@ -151,6 +170,21 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
   };
 
   const all = useMemo(() => (data?.groups ?? []).flatMap((g) => g.rows.map((row) => ({ row, group: g }))), [data]);
+  // 支払文書・作品の作業から「○○の計算書を作る」で来たら、その人の計算書がまだの行を選び、受取人を選んでおく。
+  useEffect(() => {
+    if (!data || !focus || appliedFocus.current === focus.nonce) return;
+    appliedFocus.current = focus.nonce;
+    const keys = focusRows(all.map((x) => x.row), focus);
+    const name = all.flatMap((x) => x.row.payees ?? []).find((p) => p.partyId === focus.payeePartyId)?.name ?? "受取人";
+    if (!keys.length) {
+      setFocusNote({ text: `${name} の計算書がまだの行は見つかりませんでした（もう作ってあるか、実績が入っていません）`, warn: true });
+      return;
+    }
+    setPicked(new Set(keys));
+    setPayee(focus.payeePartyId);
+    setFocusNote({ text: `${name} の計算書がまだの ${keys.length} 行を選びました。下の「${name} の計算書を作る」で作ります`, warn: false });
+    window.setTimeout(() => actionsRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
+  }, [data, focus?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   const chosen = all.filter((x) => picked.has(x.row.key));
   const problem = selectionProblem(chosen);
   const payDates = [...new Set(chosen.map((x) => x.row.payOn ?? ""))];
@@ -397,7 +431,8 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
       </div>
 
       {canWrite && (
-        <div className="pl-actions">
+        <div className="pl-actions" ref={actionsRef}>
+          {focusNote && <span className={`note${focusNote.warn ? " warn" : ""}`} style={{ flexBasis: "100%" }}>{focusNote.text}</span>}
           {!problem && payees.length > 0 && (
             <label className="row" style={{ gap: 6 }}>受取人（共著の取り分）
               <select aria-label="受取人" value={pickedPayee?.partyId ?? ""}

@@ -16,7 +16,7 @@ import { WorkLedger } from "./WorkLedger.js";
 import { WorkRightsFlow } from "./WorkRightsFlow.js";
 import { PubLedger } from "./PubLedger.js";
 import { RoyaltyMap } from "./RoyaltyMap.js";
-import { wantsWorkRoyalty } from "./route.js";
+import { pubLedgerTarget, wantsWorkRoyalty, type PubLedgerFocus } from "./route.js";
 import { WorkRightsMatrix } from "./WorkRightsMatrix.js";
 import { RightsMatrixOverview } from "./RightsMatrixOverview.js";
 import { WorkMatrixEditor } from "./WorkMatrixEditor.js";
@@ -194,7 +194,20 @@ export function WorksWorkspace(
   // 「利用許諾計算」タブは閉じた（A-074）。報告・計算書は支払文書の「作家の報告と計算書」へ。
   // ほかの画面の「計算書を作る」から来たとき（#/works/<id>?tab=royalty）は「許諾料の計算書」を開く。
   // 作品台帳（発注台帳にならう 1 画面）：上の帯と「この作品の作業」の下にタブ。最初は「概要」。
-  const [pane, setPane] = useState<"overview" | "conditions" | "work" | "royaltyMap" | "pubLedger" | "rights" | "matrix" | "paydocs" | "ledger" | "documents" | "timeline">(() => wantsWorkRoyalty() ? "royaltyMap" : "overview");
+  const [pane, setPane] = useState<"overview" | "conditions" | "work" | "royaltyMap" | "pubLedger" | "rights" | "matrix" | "paydocs" | "ledger" | "documents" | "timeline">(() => wantsWorkRoyalty() ? "royaltyMap" : pubLedgerTarget() ? "pubLedger" : "overview");
+  /** 出版の台帳で選んでおく受取人（共著者の計算書がまだの回から来たとき）。 */
+  const [pubFocus, setPubFocus] = useState<PubLedgerFocus | null>(() => pubLedgerTarget()?.focus ?? null);
+  // 同じ作品のまま「出版の台帳」へ飛んだとき（作品の支払文書・作業から）。作品が変わるときは画面ごと作り直る。
+  useEffect(() => {
+    const onPop = () => {
+      const t = pubLedgerTarget();
+      if (!t || (t.workId !== null && t.workId !== selected)) return;
+      setPane("pubLedger");
+      setPubFocus(t.focus);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [selected]);
   /** 作品・条件を取り直したら増やす（「この作品の作業」を取り直す）。 */
   const [boardTick, setBoardTick] = useState(0);
   /** 支払文書のタブの見せ方：進み順（支払文書の表）か、条件ごと（回号・根拠の契約書・計算書）。 */
@@ -898,7 +911,7 @@ export function WorksWorkspace(
               onChanged={() => { void reloadWork(); void reloadTree(); }} />
           )}
           {work && pane === "pubLedger" && hasPub && (
-            <PubLedger workId={work.id} onOpenCondition={onOpenCondition} />
+            <PubLedger workId={work.id} onOpenCondition={onOpenCondition} focus={pubFocus} />
           )}
           {work && pane === "royaltyMap" && (
             <RoyaltyMap workId={work.id} onOpenCondition={onOpenCondition} onOpenDocument={(id) => onOpenDocument?.(id)}
