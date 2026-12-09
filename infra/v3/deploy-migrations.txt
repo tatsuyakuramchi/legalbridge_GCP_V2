@@ -20,3 +20,4 @@
 256_service_master_r4.sql
 257_individual_license_terms_v5_r4.sql
 258_individual_license_terms_v5_r5.sql
+259_sublicense_notice.sql

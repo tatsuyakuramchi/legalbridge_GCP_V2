@@ -245,6 +245,31 @@ const TARGETS = [
 --   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
 --              WHERE d.template_key = 'individual_license_terms_v5' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
   }
+  ,{
+    // 再許諾・他社販売（OEM）の通知書／承諾書。本文は 1 つで 2 つのひな形（server/documents/sublicense-notice.ts）。
+    no: "259", key: "sublicense_notice", label: "再許諾・他社販売の通知書",
+    body: "templates/sublicense_notice.html", mark: "<!-- sublicense_notice r1 -->",
+    prefix: "SLN",
+    // 分類は個別利用許諾条件書と同じ（その条件書の手続きの書面）。
+    categoryFrom: "individual_license_terms_v4",
+    out: "259_sublicense_notice.sql",
+    variables: [],
+    title: "再許諾・他社販売（OEM）の通知書・承諾書（sublicense_notice・sublicense_consent）の登録",
+    intro: `--   個別利用許諾条件書V5（r5）の 02「再許諾」「他社販売（OEM）」の行の手続きの書面。作品 › 権利とお金の流れ から作る。
+--   ・sublicense_notice（通知書・SLN）… 事前承諾が不要の取引モデル。事前に通知し、別紙3 に記載したものとする。メールで送る
+--   ・sublicense_consent（承諾書・SLC）… 事前承諾が要る取引モデル。末尾に許諾者の承諾欄。送るときの既定は CloudSign
+--   本文は 2 つで共用（項目はコードが持つ。variables は空）。合意（契約）には繋がない。`
+  }
+  ,{
+    no: "259", key: "sublicense_consent", label: "再許諾・他社販売の承諾書",
+    body: "templates/sublicense_notice.html", mark: "<!-- sublicense_notice r1 -->",
+    prefix: "SLC",
+    categoryFrom: "individual_license_terms_v4",
+    out: "259_sublicense_notice.sql",
+    variables: [],
+    title: "再許諾・他社販売（OEM）の通知書・承諾書（sublicense_notice・sublicense_consent）の登録",
+    intro: ""
+  }
 ];
 
 function build(t) {

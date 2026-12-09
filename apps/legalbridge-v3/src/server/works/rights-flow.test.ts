@@ -5,7 +5,7 @@ import { coversOf, flowRoutes, flowWarnings, type FlowIn, type FlowOut } from ".
 const inC = (id: number, partyId: number, usageType: string, over: Partial<FlowIn> = {}): FlowIn => ({
   id, conditionNo: `CI-${id}`, name: "", partyId, partyName: partyId === 1 ? "作者A" : "イラストB", workId: 1, workTitle: "ito",
   usageType, usageLabel: usageType === "oem" ? "自社製造・他社販売" : "再許諾", pricingModel: "revenue_rate",
-  ratePct: 5, unitAmount: null, timing: "periodic", targetPartyId: null, targetPartyName: null, inStatement: true, ...over
+  ratePct: 5, unitAmount: null, timing: "periodic", targetPartyId: null, targetPartyName: null, inStatement: true, consent: null, ...over
 });
 const outC = (id: number, partyId: number, usageType: string, workId: number): FlowOut => ({
   id, conditionNo: `CO-${id}`, name: "", partyId, partyName: partyId === 3 ? "Asmodee" : "Hobby Japan", workId, workTitle: null,

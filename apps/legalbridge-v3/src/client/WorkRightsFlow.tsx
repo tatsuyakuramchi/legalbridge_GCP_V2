@@ -22,6 +22,8 @@ interface FlowIn {
   ratePct: number | null; unitAmount: number | null; timing: "periodic" | "event";
   targetPartyId: number | null; targetPartyName: string | null;
   inStatement: boolean;
+  /** 再許諾・他社販売の事前承諾。covered=不要（通知書）/ required・空=要（承諾書）。 */
+  consent?: "covered" | "required" | null;
 }
 interface FlowOut {
   id: number; conditionNo: string | null; name: string; partyId: number; partyName: string;
@@ -67,12 +69,17 @@ export function rightsFlowAdd(workId: number, d: AddDraft) {
 }
 /** ボードゲームの取引モデル（許諾料の計算書のタブで扱う）。出版はこれまでどおり。 */
 const GAME_ROUTES = new Set(["in_house", "oem", "sublicense"]);
+/** 作者に通知・承諾を求める入り口（再許諾・他社販売）。事前承諾の要・不要で通知書／承諾書。 */
+const NOTICE_ROUTES = new Set(["oem", "sublicense"]);
+/** 作者の条件の事前承諾から、作る書面の名前。 */
+export const noticeKindOf = (c: { consent?: string | null }): { kind: "notice" | "consent"; label: string } =>
+  c.consent === "covered" ? { kind: "notice", label: "通知書" } : { kind: "consent", label: "承諾書" };
 const MOVE_LABEL: Record<string, string> = { conditions: "条件", events: "実績", editions: "刊行物", codes: "CID", credits: "クレジット", parts: "パート", matters: "案件", links: "案件の繋がり", lineage: "系譜" };
 
 const yen = (n: number) => `¥${Math.round(n).toLocaleString("ja-JP")}`;
 const rateOf = (c: FlowIn) => c.pricingModel === "unit_rate" && c.unitAmount !== null ? `単価 ${yen(c.unitAmount)}` : c.ratePct !== null ? `${c.ratePct}%` : "—";
 
-export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenCheck, onCompose, onOpenRoyalty, onChanged }: {
+export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenCheck, onCompose, onOpenRoyalty, onChanged, onOpenDocument }: {
   workId: number;
   onOpenCondition?: (id: number) => void;
   onOpenWork?: (id: number) => void;
@@ -84,6 +91,8 @@ export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenChec
   onOpenRoyalty?: () => void;
   /** 条件を足した・作品をまとめたあと（作品の画面の件数を引き直す）。 */
   onChanged?: () => void;
+  /** 作った下書き（通知書・承諾書）を文書の画面で開く。 */
+  onOpenDocument?: (id: number) => void;
 }) {
   const [tick, setTick] = useState(0);
   const [adding, setAdding] = useState<AddDraft | null>(null);
@@ -139,6 +148,16 @@ export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenChec
       if (fromId === workId) { onOpenWork?.(intoId); return; }
       setMsg(`「${p.from.title}」をこの作品にまとめました`);
       setTick((t) => t + 1);
+    } catch (e) { setMsg((e as ApiError).message); } finally { setBusy(false); }
+  }
+  /** 再許諾・他社販売の通知書／承諾書の下書きを作って開く（作者宛て。相手先は OUT 条件から。無ければ下書きで入れる）。 */
+  async function makeNotice(c: FlowIn, o: FlowOut | null) {
+    setBusy(true); setMsg(null);
+    try {
+      const made = await api.post<{ id: number; templateKey: string }>("/sublicense-notices",
+        { inConditionId: c.id, outConditionId: o?.id ?? null, kind: noticeKindOf(c).kind });
+      if (onOpenDocument) onOpenDocument(made.id);
+      else setMsg(`${c.partyName} 宛ての${noticeKindOf(c).label}の下書きを作りました（文書の画面で開けます）`);
     } catch (e) { setMsg((e as ApiError).message); } finally { setBusy(false); }
   }
   const coverText = (o: FlowOut) => {
@@ -212,6 +231,13 @@ export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenChec
                         ))}
                         {!ins.length && <span className="bad">作者の条件がありません</span>}
                         {r.key !== "none" && <button className="linky" onClick={() => openAdd(r.key, "in")}>＋ 作者の条件を足す</button>}
+                        {NOTICE_ROUTES.has(r.key) && ins.map((c) => (
+                          <button key={`n${c.id}`} className="linky small" disabled={busy}
+                                  title="相手先（再許諾先・販売者）は下書きで入れます。決まっていれば右の許諾先の行から作ると入ります"
+                                  onClick={() => void makeNotice(c, null)}>
+                            {c.partyName} への{noticeKindOf(c).label}を作る（相手先を手で入れる）
+                          </button>
+                        ))}
                       </div>
                     </td>
                     <td>
@@ -228,6 +254,14 @@ export function WorkRightsFlow({ workId, onOpenCondition, onOpenWork, onOpenChec
                               {o.usageMissing
                                 ? <span className="bad">利用区分が空です（条件明細で 再許諾／自社製造・他社販売 を入れる）</span>
                                 : <span className={o.covers.length ? "faint" : "bad"}>{coverText(o)}{m?.received ? `（直近 12 か月の入金 ${yen(m.received)}）` : ""}</span>}
+                              {NOTICE_ROUTES.has(r.key) && ins.filter((c) => o.covers.includes(c.id)).map((c) => (
+                                <span key={`n${c.id}`} className="row" style={{ gap: 6 }}>
+                                  <button className="btn btn-sm" disabled={busy} onClick={() => void makeNotice(c, o)}>
+                                    {c.partyName} への{noticeKindOf(c).label}を作る
+                                  </button>
+                                  <span className="faint small">事前承諾 {c.consent === "covered" ? "不要（通知）" : "要"}</span>
+                                </span>
+                              ))}
                             </div>
                           );
                         })}
