@@ -527,9 +527,15 @@ export function ConditionCreateForm(
         // 翻訳版の再許諾（A-033）。再許諾先ごとに別途合意が要るかを条件に持たせる。
         { name: "sublicenseConsent", label: "再許諾ごとの別途合意", type: "select",
           visibleWhen: (v) => isSublicensingUsage(v.usageType),
-          options: [{ value: "covered", label: "不要（本条件書で許諾済み）" },
+          options: [{ value: "covered", label: "不要（本条件書で許諾済み。事前に通知）" },
                     { value: "required", label: "要（再許諾先ごとに別途合意）" }],
-          hint: "出版条件書の翻訳版の欄と本文（第4条）に出る" },
+          hint: "出版条件書の翻訳版の欄と本文（第4条）、個別利用許諾条件書V5 の許諾範囲の表と「再許諾」の行に出る。空は「要」" },
+        // 自社製造・他社販売（OEM）の事前承諾。同じ列（sublicense_consent）に入る。
+        { name: "oemConsent", label: "他社販売（OEM）の事前承諾", type: "select",
+          visibleWhen: (v) => v.kind === "license" && v.direction === "in" && v.usageType === "oem",
+          options: [{ value: "covered", label: "不要（事前に通知して別紙3 に記載）" },
+                    { value: "required", label: "要（販売者ごとに事前の書面による承諾）" }],
+          hint: "個別利用許諾条件書V5 の許諾範囲の表（事前承諾）と「他社販売（OEM）」の行に出る。空は「要」" },
         // 許諾料の扱い（A-048）。受注者帰属の成果物を使う許諾で「報酬に含む」「無償」を選べる。
         { name: "licenseFeeBasis", label: "許諾料の扱い", type: "select",
           visibleWhen: (v) => v.kind === "license" && v.direction === "in",
@@ -619,7 +625,8 @@ export function ConditionCreateForm(
             ? { priceBasis: text(v.priceBasisSub) } : {}),
           ...(v.kind === "license" && v.direction === "in" && v.usageType === "oem" && text(v.priceBasisOem)
             ? { priceBasis: text(v.priceBasisOem) } : {}),
-          sublicenseConsent: isSublicensingUsage(v.usageType) ? text(v.sublicenseConsent) : undefined,
+          sublicenseConsent: isSublicensingUsage(v.usageType) ? text(v.sublicenseConsent)
+            : v.usageType === "oem" ? text(v.oemConsent) : undefined,
           sublicenseKind: isSublicensingUsage(v.usageType) ? text(v.sublicenseKind) : undefined,
           ...(ruled && isPubIn(v) && v.publisherSublicense === "1"
             ? { publisherSublicense: true, publisherSublicensee: text(v.publisherSublicensee) ?? null } : {}),

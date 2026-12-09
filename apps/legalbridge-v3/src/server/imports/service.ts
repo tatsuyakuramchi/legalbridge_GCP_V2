@@ -4,7 +4,7 @@ import { PartyWriteService } from "../parties/write-service.js";
 import { WorkWriteService, type WorkPatch } from "../works/write-service.js";
 import { ConditionWriteService, type EconomicsPatch, type LicenseSetRow } from "../conditions/write-service.js";
 import { conditionNameFor, parseUsageType, USAGE_NAME_LABEL } from "../conditions/naming.js";
-import { CONDITION_USAGE_TYPES, isSublicensingUsage,
+import { CONDITION_USAGE_TYPES, isSublicensingUsage, takesConsent,
          type ConditionUsageType } from "../core/condition-usage.js";
 import { parseLanguages, parseRegions } from "../core/rights-scope.js";
 import type { ConditionScope } from "../core/model.js";
@@ -865,7 +865,7 @@ export class ImportService {
         usageType, ratePct, exclusivity: exclText ? EXCLUSIVITY[exclText] : "non_exclusive",
         mgAmount: csvAmount(row["MG"]) ?? null, agAmount: csvAmount(row["AG"]) ?? null,
         sublicensee, purpose,
-        sublicenseConsent: isSublicensingUsage(usageType) && consentText ? CONSENT[consentText] : null,
+        sublicenseConsent: takesConsent(usageType) && consentText ? CONSENT[consentText] : null,
         licenseFeeBasis
       }
     };

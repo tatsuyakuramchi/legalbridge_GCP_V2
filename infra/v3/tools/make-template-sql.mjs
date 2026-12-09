@@ -100,7 +100,7 @@ const TARGETS = [
   },
   {
     no: "212", key: "individual_license_terms_v5", label: "個別利用許諾条件書V5（ボードゲーム）",
-    body: "templates/individual_license_terms_v5.html", mark: "<!-- individual_license_terms_v5 r4 -->",
+    body: "templates/individual_license_terms_v5.html", mark: "<!-- individual_license_terms_v5 r5 -->",
     prefix: "ILT",
     categoryFrom: "individual_license_terms_v4",
     out: "212_v5_license_templates.sql",
@@ -229,16 +229,18 @@ const TARGETS = [
   }
   ,{
     // 212 と同じ本文。212 は流し済み（deploy-migrations.txt の前）なので、直した版はこれが運ぶ。
-    no: "257", key: "individual_license_terms_v5", label: "個別利用許諾条件書V5（ボードゲーム）",
-    body: "templates/individual_license_terms_v5.html", mark: "<!-- individual_license_terms_v5 r4 -->",
+    no: "258", key: "individual_license_terms_v5", label: "個別利用許諾条件書V5（ボードゲーム）",
+    body: "templates/individual_license_terms_v5.html", mark: "<!-- individual_license_terms_v5 r5 -->",
     prefix: "ILT",
     categoryFrom: "individual_license_terms_v4",
-    out: "257_individual_license_terms_v5_r4.sql",
+    out: "258_individual_license_terms_v5_r5.sql",
     variables: [],
-    title: "個別利用許諾条件書V5・ボードゲーム（individual_license_terms_v5）r4：署名日の枠を高くする",
-    intro: `--   r4（212 の r3 を置き換える）
---   ・署名欄の署名日の枠の高さを 12pt から 18pt に。12pt では CloudSign の 12px の文字の入力欄が収まらなかった。
---     記名＋署名／押印の枠（17mm）・条文・差し込みは変えていない。
+    title: "個別利用許諾条件書V5・ボードゲーム（individual_license_terms_v5）r5：再許諾・他社販売（OEM）の事前承諾",
+    intro: `--   r5（257 の r4 を置き換える）
+--   ・取引モデル別の許諾範囲の表に「事前承諾」の列（再許諾・自社製造他社販売に 要／不要（事前に通知））。
+--   ・02 許諾条件に「他社販売（OEM）」の行（要：販売者ごとに事前の書面による承諾／不要：事前に通知して別紙3 に記載）。
+--   ・再許諾の「不要」の文に、事前の通知と別紙3 への記載を足した。再許諾の行は再許諾の取引モデルの設定で書き分ける。
+--   ・r4 の署名日の枠（18pt）はそのまま。
 --   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
 --   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
 --              WHERE d.template_key = 'individual_license_terms_v5' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
