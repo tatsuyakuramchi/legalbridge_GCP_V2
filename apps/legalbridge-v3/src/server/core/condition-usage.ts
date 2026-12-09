@@ -85,6 +85,12 @@ export const targetPartyLabel = (value: unknown): string =>
 export const isSublicensingUsage = (value: unknown): boolean =>
   conditionUsageSpec(value)?.sublicensing === true;
 
+/**
+ * 相手先ごとの事前承諾（conditions.sublicense_consent。covered=不要 / required=要）を持つ利用形態。
+ * 再許諾と、自社製造・他社販売（OEM。販売者ごと）。個別利用許諾条件書V5 の許諾範囲の表と条文に出る。
+ */
+export const takesConsent = (value: unknown): boolean => isSublicensingUsage(value) || value === "oem";
+
 export const conditionUsageSpec = (value: unknown): ConditionUsageSpec | null =>
   CONDITION_USAGE_TYPES.find((t) => t.value === value) ?? null;
 

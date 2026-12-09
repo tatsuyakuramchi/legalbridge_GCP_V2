@@ -16,7 +16,7 @@ import { DIGITAL_CYCLES, DIGITAL_CYCLE_DEFAULTS, PAY_DAYS, digitalPaymentTerms, 
 import { PAYMENT_TERMS_PRESETS_EN, PAYMENT_TERMS_PRESETS_JA } from "../server/conditions/payment-terms.js";
 import { minorUnitHint, SETTLEMENT_CYCLE_OPTIONS, SETTLEMENT_MODE_OPTIONS } from "./ConditionCreateForm.js";
 import { SETTLEMENT_GRACE_DAYS_DEFAULT } from "../server/conditions/settlement-mode.js";
-import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, isSublicensingUsage, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
+import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, isSublicensingUsage, takesConsent, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
 import { PublisherSelect } from "./PublisherSelect.js";
 import { conditionNameFor } from "../server/conditions/naming.js";
 import { hasRoyalty, type LumpInstallment } from "../server/documents/pub-lump.js";
@@ -1118,16 +1118,23 @@ export function ConditionEdit(
               </small>
             </label>
           )}
-          {isSublicensingUsage(v.usageType) && (
+          {takesConsent(v.usageType) && (
             <label className="field">
-              <span>再許諾ごとの別途合意</span>
+              <span>{v.usageType === "oem" ? "他社販売（OEM）の事前承諾" : "再許諾ごとの別途合意"}</span>
               <select value={v.sublicenseConsent}
                       onChange={(e) => set("sublicenseConsent", e.target.value)}>
-                <option value="">—</option>
-                <option value="covered">不要（本条件書で許諾済み）</option>
-                <option value="required">要（再許諾先ごとに別途合意）</option>
+                <option value="">—（未設定。条件書では「要」）</option>
+                {v.usageType === "oem" ? <>
+                  <option value="covered">不要（事前に通知して別紙3 に記載）</option>
+                  <option value="required">要（販売者ごとに事前の書面による承諾）</option>
+                </> : <>
+                  <option value="covered">不要（本条件書で許諾済み。事前に通知）</option>
+                  <option value="required">要（再許諾先ごとに別途合意）</option>
+                </>}
               </select>
-              <small className="faint">出版条件書の翻訳版の欄と本文（第4条）に出る</small>
+              <small className="faint">{v.usageType === "oem"
+                ? "個別利用許諾条件書V5 の許諾範囲の表（事前承諾）と 02 の「他社販売（OEM）」の行に出る"
+                : "出版条件書の翻訳版の欄と本文（第4条）、個別利用許諾条件書V5 の許諾範囲の表と 02 の「再許諾」の行に出る"}</small>
             </label>
           )}
           {kindNow === "license" && detail.direction === "in" && (
