@@ -221,7 +221,8 @@ export function ConditionEvents(
       // 中心で、そこには個数が無い（再許諾と同じ計算になる）。
       // 個数建ての契約もあるので、形そのものは選べるままにしてある。
       // 条件が算定の基礎を持っていれば（単価 × 数量）、その形を初期値にする。
-      basisKind: conditionPriceBasis === "list" && (value === "sublicense" || value === "oem") ? "per_unit" : "lump",
+      // 自社製造・自社販売は 基準価格 × 個数 が既定（販売サイトからの受領額で払う契約だけ受領額を選ぶ）。
+      basisKind: value === "in_house" || (conditionPriceBasis === "list" && (value === "sublicense" || value === "oem")) ? "per_unit" : "lump",
       paymentStage: "", taxIncluded: "",
       ratePct: v.ratePct || defaultRatePct
     };
@@ -824,13 +825,24 @@ export function ConditionEvents(
                     // 形を変えたら前の形の数字を消す。両方入った行は保存できない。
                     unitAmount: "", quantity: "", sampleQuantity: "", grossAmount: ""
                   })}>
-                  <option value="lump">受領額 × 料率（{sublicense ? "部数" : "個数"}は出さない）</option>
-                  {sublicense
-                    ? <option value="per_unit">（部数 − 非加算部数）× 基準価格</option>
-                    : <option value="per_unit">受領価格（1個あたり）× 製造個数</option>}
+                  {usage.value === "in_house" ? (
+                    <>
+                      <option value="per_unit">基準価格 × 個数</option>
+                      <option value="lump">販売サイトからの受領額 × 料率（BOOTH など）</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="lump">受領額 × 料率（{sublicense ? "部数" : "個数"}は出さない）</option>
+                      {sublicense
+                        ? <option value="per_unit">（部数 − 非加算部数）× 基準価格</option>
+                        : <option value="per_unit">受領価格（1個あたり）× 製造個数</option>}
+                    </>
+                  )}
                 </select>
                 <small className="faint">
-                  {sublicense
+                  {usage.value === "in_house"
+                    ? "ふつうは 基準価格 × 個数。販売サイト（販売の委託先）から受け取った額で払う契約のときだけ下を選ぶ"
+                    : sublicense
                     ? "相手（版元など）の報告が部数建てなら下を選ぶ。受け取った額で来るなら受領額のまま"
                     : "海外から売上が入ってくる取引は受領額のまま。個数建ての契約のときだけ下を選ぶ"}
                 </small>

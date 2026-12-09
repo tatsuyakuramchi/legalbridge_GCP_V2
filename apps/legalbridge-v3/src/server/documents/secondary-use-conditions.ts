@@ -120,7 +120,7 @@ export async function materializeSecondaryUseRows(
       scopes: scopes.length ? scopes : undefined,
       notes: [`二次利用（${use.category}）`,
               use.maker === "licensor" ? "許諾者が制作" : "",
-              use.countBasis === "sold" ? "販売数量で算定" : "",
+              use.countBasis === "sold" ? "販売数量で算定" : use.countBasis === "received" ? "販売サイトからの受領額で算定" : "",
               use.content, use.feeNote].filter(Boolean).join("／")
     }, actor);
     lineNo += 1;

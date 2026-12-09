@@ -151,7 +151,7 @@ const TARGETS = [
   },
   {
     no: "219", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r2 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r3 -->",
     prefix: "SUT",
     // 分類は出版の条件書と同じ（許諾の条件を定める紙）。
     categoryFrom: "pub_license_terms_v3",
@@ -273,7 +273,7 @@ const TARGETS = [
   ,{
     // 219 と同じ本文。219 は流し済みなので、直した版はこれが運ぶ。
     no: "260", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r2 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r3 -->",
     prefix: "SUT",
     categoryFrom: "pub_license_terms_v3",
     out: "260_secondary_use_terms_r2.sql",
@@ -291,6 +291,28 @@ const TARGETS = [
 --   その行が無い紙は r1 と同じ文面（見出しの英語の副題に「データ販売」を足しただけ）。
 --   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
 --   アプリ側は作る者・数量の欄を扱う版が先に出ていること（出ていないと、その欄が無いだけで r1 と同じ紙になる）。
+--   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
+--              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
+  }
+  ,{
+    // 219・260 と同じ本文。260 は流し済みなので、直した版はこれが運ぶ。
+    no: "261", key: "secondary_use_terms", label: "二次利用追加条件書",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r3 -->",
+    prefix: "SUT",
+    categoryFrom: "pub_license_terms_v3",
+    out: "261_secondary_use_terms_r3.sql",
+    variables: [],
+    title: "二次利用追加条件書（secondary_use_terms）r3：販売サイトからの受領額・再許諾しない紙・05 の主語",
+    intro: `--   r3（260 の r2 を置き換える）
+--   当社が BOOTH などの販売サイトで自ら売るデータ（PDF など）のために直した。販売サイトは販売の委託先で、再許諾先ではない。
+--   ・算定の基礎に「販売サイトからの受領額」：対価は「乙が販売サイトの運営者から当該販売の対価として現実に受領した金額（税抜）× 料率」、
+--     05 は「集計期間ごとに販売サイトの運営者から受領した金額について支払う」
+--   ・03 を「再許諾・委託」にして常に出す。再許諾の行が無ければ「再許諾しない」。自社の行は製造・流通・販売の委託
+--     （販売サイトの運営者への販売の委託を含む。V5 は基本契約第5条第1項）ができ、委託は再許諾にあたらない
+--   ・05 の各行に主語（乙／被許諾者）を付けた。支払時期の欄に文を丸ごと打っても「までに支払う。」が重ならない（アプリ側で整える）
+--   ・再許諾の行が無い紙には、05 の報告・07 の二次的著作物と著作権表示・08 の再許諾先の文を出さない
+--   ・利用区分に「その他（電子データ販売）」（アプリ側）
+--   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
 --   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
 --              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
   }

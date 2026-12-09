@@ -228,3 +228,16 @@ test("他社販売（OEM）の単価の名前は許諾先の算定の基礎（MS
   assert.equal(methodLabelOf(row), "自社製造・他社販売（受領価格 × 製造個数）");
   assert.throws(() => basisOf({ ...row, unitAmount: null, outPriceBasis: "list" }, "行"), /MSRP（1個あたり）/);
 });
+
+test("自社製造・自社販売：販売サイトからの受領額で払う契約（受領額だけの行）は 受領額 × 料率。両方は入れられない", () => {
+  assert.equal(basisKindOf({ usageType: "in_house", grossAmount: 123_456 }), "lump");
+  assert.equal(basisOf({ usageType: "in_house", grossAmount: 123_456 }, "行"), 123_456);
+  assert.equal(basisOf({ usageType: "in_house", grossAmount: 110_000, taxIncluded: true }, "行"), 100_000);
+  assert.equal(basisNoteOf({ usageType: "in_house", grossAmount: 123_456 }), "販売サイトからの受領額");
+  assert.equal(methodLabelOf({ usageType: "in_house", grossAmount: 123_456 }), "自社製造・自社販売（販売サイトからの受領額）");
+  assert.equal(methodLabelOf({ usageType: "in_house", unitAmount: 100, quantity: 10 }), "自社製造・自社販売（基準価格 × 個数）");
+  // 個数か単価が入っていれば、これまでどおり 基準価格 × 個数。
+  assert.equal(basisKindOf({ usageType: "in_house", quantity: 10 }), "per_unit");
+  assert.throws(() => basisOf({ usageType: "in_house", grossAmount: 1000, unitAmount: 100, quantity: 10 }, "行"), /個数 × 基準価格/);
+  assert.throws(() => basisOf({ usageType: "in_house" }, "行"), /基準価格を入れてください/);
+});

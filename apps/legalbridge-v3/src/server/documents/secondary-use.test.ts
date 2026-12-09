@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SECONDARY_USE_VARIABLES, SUT_USES_FIELD, secondaryUseFieldShown, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings, secondaryUses, useCode } from "./secondary-use.js";
+import { SECONDARY_USE_VARIABLES, SUT_USES_FIELD, payTiming, secondaryUseFieldShown, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings, secondaryUses, useCode } from "./secondary-use.js";
 import { secondaryUseBlocker, secondaryUseConditionName } from "./secondary-use-conditions.js";
 import { buildTemplateContext, lineFieldsFor, templateWarnings } from "./template-context.js";
 
@@ -186,4 +186,39 @@ test("許諾者（著者）が作ったデータを当社が売る行：作る�
   assert.equal(secondaryUseFieldShown("提供物の確認期限", [data]), true);
   // 決定の前の注意：制作の報酬は別（特約か発注書）。
   assert.ok(secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [data] }).some((w) => /作る者が許諾者の行/.test(w.message)));
+});
+
+test("当社が BOOTH などで売る PDF：自社・受領額。03 は「再許諾しない」＋販売の委託、05 は乙が主語で重複しない", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { renderDocumentHtml } = await import("./render.js");
+  const html = readFileSync(new URL("../../../../../infra/v3/templates/secondary_use_terms.html", import.meta.url), "utf8");
+  const pdf = { category: "その他（電子データ販売）", work_id: 1, work_title: "見本作品", actor: "own", maker: "licensor",
+    count_basis: "received", content: "許諾者が制作するシナリオ PDF の当社による販売", regions: "全世界", languages: "日本語", rate: "15" };
+  const [u] = secondaryUses({ [SUT_USES_FIELD]: [pdf] });
+  assert.equal(u!.countBasis, "received"); assert.equal(u!.base, "");
+
+  // 欄に文を丸ごと打っても「までに支払う。」は 1 回、主語は紙の呼び方。
+  assert.equal(payTiming("被許諾者は、翌月末日までに支払う。"), "翌月末日");
+  assert.equal(payTiming("当該集計期間の末日を含む月の翌月末日まで"), "当該集計期間の末日を含む月の翌月末日");
+  assert.equal(payTiming("翌々月末日"), "翌々月末日");
+
+  const v = secondaryUsePatch(context(true), { [SUT_USES_FIELD]: [pdf], "販売の支払時期": "被許諾者は、翌月末日までに支払う。" });
+  const use = (v.uses as any[])[0];
+  assert.equal(use.feeLabel, "その他（電子データ販売・自社）");
+  assert.equal(use.feeText, "乙が販売サイトの運営者から当該販売の対価として現実に受領した金額（税抜） × 15%。");
+  assert.equal(use.scope, "全世界／日本語");
+  const paper = renderDocumentHtml(html, v);
+  assert.match(paper, /乙は、本書による二次利用を第三者に再許諾しない。/);
+  assert.match(paper, /乙は、A の製造・流通・販売を第三者に委託することができる（販売サイトの運営者に販売を委託することを含む。基本契約第5条第1項）。委託は再許諾にあたらない。/);
+  assert.match(paper, /乙は、毎年1月1日〜3月31日、.*を集計期間とし、各集計期間に販売サイトの運営者から受領した金額について、翌月末日までに支払う。<\/td>/);
+  assert.ok(!/までに支払う。までに支払う/.test(paper));
+  assert.ok(!/被許諾者は/.test(paper.replace(/LICENSEE \/ 被許諾者/g, "")), "V5 の紙に「被許諾者は」が出ない");
+  assert.match(paper, /A　販売<\/td><td>終了日以後の新規の販売を停止する/);
+  assert.ok(!paper.replace(/<!--[\s\S]*?-->/g, "").includes("再許諾先"), "再許諾の行が無ければ再許諾先の話は出ない");
+
+  // 言語が空なら注意（全言語＝翻訳したものまで入ると読める）。
+  const noLang = secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [{ ...pdf, languages: "" }] });
+  assert.ok(noLang.some((w) => /言語が空なので「全言語」/.test(w.message)));
+  assert.ok(!secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [pdf] }).some((w) => /全言語/.test(w.message)));
+  assert.equal(secondaryUseFieldShown("販売の支払時期", [pdf]), true);
 });

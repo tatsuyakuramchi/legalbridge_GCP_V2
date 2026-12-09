@@ -80,9 +80,12 @@ export const USAGE_TYPES: UsageTypeSpec[] = [
     label: "自社製造・自社販売",
     methodLabel: "自社製造・自社販売（基準価格 × 個数）",
     needsOutCondition: false,
-    fields: ["unitAmount", "quantity", "sampleQuantity"],
-    hasStages: false, choosableBasis: false,
-    hint: "自社で作って自社で売る。相手への許諾が無いのでアウト条件は要らない"
+    // 個数 × 基準価格が主。販売サイト（BOOTH など。販売の委託先）から受け取った額で払う契約（二次利用追加条件書の
+    // 「販売サイトからの受領額」の行）は受領額。どちらで入れたかは数字から読み分ける（他社販売と同じ）。
+    fields: ["unitAmount", "quantity", "sampleQuantity", "grossAmount"],
+    hasStages: false, choosableBasis: true,
+    hint: "自社で作って自社で売る。相手への許諾が無いのでアウト条件は要らない。"
+        + "販売サイトから受け取った額で払う契約なら受領額"
   },
   {
     value: "sublicense",
@@ -208,7 +211,12 @@ export function netOfTax(amount: number, taxIncluded: boolean | null | undefined
  * あとからでも一意に決まる）。
  */
 export function basisKindOf(input: UsageBasisInput): "per_unit" | "lump" {
-  if (input.usageType === "in_house") return "per_unit";
+  if (input.usageType === "in_house") {
+    // 自社販売は 基準価格 × 個数 が主。受領額だけが入っている行（販売サイトからの受領額で払う契約）だけ受領額。
+    if (input.basisKind) return input.basisKind;
+    const perUnit = Number(input.unitAmount ?? 0) > 0 || Number(input.quantity ?? 0) > 0;
+    return Number(input.grossAmount ?? 0) > 0 && !perUnit ? "lump" : "per_unit";
+  }
   if (isMsrpRateBasis(input)) return "per_unit";
   // 画面が形を指定しているならそれに従う。数字はまだ揃っていないことがある。
   if (input.basisKind) return input.basisKind;
@@ -240,13 +248,13 @@ export function basisOf(input: UsageBasisInput, tag: string): number {
   if (sublicense && !(gross > 0) && !(Number(input.unitAmount ?? 0) > 0) && !(Number(input.quantity ?? 0) > 0)) {
     throw new DomainError("VALIDATION", `${tag}：再許諾は受領価格（または部数と基準価格）を入れてください`);
   }
-  if (input.usageType === "oem" || sublicense) {
+  if (input.usageType === "oem" || sublicense || input.usageType === "in_house") {
     // 個数×単価と受領額の両方が入っている行は、どちらで計算したのか決められない。
     // 片方を勝たせると、人が見ていない側の数字が紙に出ないまま残る。
     const hasPerUnit = Number(input.unitAmount ?? 0) > 0 || Number(input.quantity ?? 0) > 0;
     if (gross > 0 && hasPerUnit) {
       throw new DomainError("VALIDATION",
-        `${tag}：受領額と「${sublicense ? "部数 × 基準価格" : "個数 × 単価"}」の両方は入れられません。どちらかにしてください`);
+        `${tag}：受領額と「${sublicense ? "部数 × 基準価格" : input.usageType === "in_house" ? "個数 × 基準価格" : "個数 × 単価"}」の両方は入れられません。どちらかにしてください`);
     }
     if (gross > 0) return netOfTax(Math.round(gross), input.taxIncluded);
   }
@@ -282,7 +290,7 @@ export function basisNoteOf(input: UsageBasisInput, currency?: string | null): s
   const head = stage ? `${stage}　` : "";
   // 割り戻したときは、その式も出す。相手が検算できないと問い合わせになる。
   const tax = input.taxIncluded ? `（税込 ÷ ${1 + RECEIPT_TAX_RATE_PCT / 100}）` : "";
-  if (basisKindOf(input) === "lump") return `${head}受領価格${tax}`;
+  if (basisKindOf(input) === "lump") return `${head}${input.usageType === "in_house" ? "販売サイトからの受領額" : "受領価格"}${tax}`;
   const quantity = Number(input.quantity ?? 0);
   const sample = Number(input.sampleQuantity ?? 0);
   const billable = Math.max(0, quantity - sample);
@@ -323,6 +331,7 @@ export function methodLabelOf(input: UsageBasisInput): string {
       return isMsrpRateBasis(input) ? "再許諾（MSRP × 料率 × 個数）" : perUnit ? "再許諾（基準価格 × 部数）" : spec.methodLabel;
     }
     if (input.usageType === "oem") return perUnit ? `自社製造・他社販売（${oemPrice} × 製造個数）` : "自社製造・他社販売（受領価格）";
+    if (input.usageType === "in_house" && !perUnit) return "自社製造・自社販売（販売サイトからの受領額）";
     return spec.methodLabel;
   }
   const shape = !perUnit ? "受領価格"

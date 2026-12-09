@@ -26,7 +26,7 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- secondary_use_terms r2 -->
+  html constant text := $tpl$<!-- secondary_use_terms r3 -->
 <!--
   二次利用追加条件書（secondary_use_terms）。商品化・映像化・デジタルゲーム化その他の二次利用と、その再許諾の条件を定める。
   出版等許諾基本契約書（pub_master_*）では第4条第1項の「追加条件書」、著作物利用許諾基本契約書V5（license_master_v5）では
@@ -35,6 +35,9 @@ DECLARE
   体裁は個別利用許諾条件書V5 と同じ（CSS を共有）。差し込みは secondaryUsePatch（documents/secondary-use.ts）の値。
   r2：自社で行う行に「作る者（当社／許諾者）」と「数量（製造数量／販売数量）」。許諾者が作ってデータを当社が売る行のために、
       05 に販売数量の集計期間ごとの支払、06 に提供物の確認、07 に許諾者が作ったものの帰属、08 に販売の停止を足す（その行があるときだけ）。
+  r3：算定の基礎に「販売サイトからの受領額」（BOOTH などで当社が売る。サイトは販売の委託先で再許諾先ではない）。
+      03 を「再許諾・委託」にして常に出す（再許諾の行が無ければ「再許諾しない」。販売サイトへの販売の委託は再許諾にあたらない）。
+      05 の各行に主語（乙／被許諾者）を付けた。再許諾の行が無い紙には、05・07・08 の再許諾先の文を出さない。
 -->
 <!DOCTYPE html>
 <html lang="ja">
@@ -225,17 +228,20 @@ DECLARE
   </tbody>
 </table>
 
-{{#if hasSublicense}}
-<h2><span class="no">03</span>再許諾<span class="en">SUBLICENSE</span></h2>
+<h2><span class="no">03</span>再許諾・委託<span class="en">SUBLICENSE / OUTSOURCING</span></h2>
 <table class="kv">
+{{#if hasSublicense}}
   <tr><td class="k">再許諾の可否</td><td>{{partyB}}は、02 の {{subCodes}} について、下記の再許諾先に再許諾することができる（{{#if isV5}}基本契約第5条第1項{{else}}基本契約第4条第3項{{/if}}）。{{#if ownAllCodes}}{{ownAllCodes}} については、製造・流通の委託を除き、再許諾しない。{{/if}}</td></tr>
   <tr><td class="k">再許諾先</td><td>{{sublicensees}}</td></tr>
   {{#if mainTerms}}<tr><td class="k">主要条件</td><td>{{mainTerms}}</td></tr>{{/if}}
   <tr><td class="k">承諾</td><td>{{#if isV5}}本書は、上記の再許諾先および主要条件による再許諾について、基本契約第5条第1項に定める個別条件書の定め（甲の事前の書面承諾）とする。再許諾先、または主要条件のうち対価・地域・期間・媒体を変更するときは、乙は、あらためて甲の書面による承諾を得る。{{else}}本書の締結をもって、上記の再許諾先および主要条件について、基本契約第4条第4項に定める許諾者の書面による承諾があったものとする。再許諾先、または主要条件のうち対価・地域・期間・媒体を変更するときは、被許諾者は、あらためて同項の承諾を得る。{{/if}}</td></tr>
   <tr><td class="k">再許諾先の義務</td><td>{{#if isV5}}乙は、再許諾先に対し、基本契約と同等の義務（著作権表示の維持、生成AIの学習利用の制限を含む。）を課し、その行為について甲に対し責任を負う（基本契約第5条第2項）。{{else}}被許諾者は、再許諾先に対し、対象著作物の著作権および著作者人格権が許諾者に帰属する旨を契約書に明示し、著作権表示を維持する義務を課す（基本契約第4条第3項第1号・第2号）。再許諾先の行為について、被許諾者は許諾者に対し責任を負う（同条第6項）。{{/if}}</td></tr>
   <tr><td class="k">報告</td><td>{{partyB}}は、再許諾契約の締結後30日以内に、相手方・利用態様・条件の概要を{{partyA}}に書面（{{#if isV5}}電子メールを含む。{{else}}電磁的方法を含む。{{/if}}）で報告する{{#if isV5}}{{else}}（基本契約第4条第3項第3号）{{/if}}。</td></tr>
-</table>
+{{else}}
+  <tr><td class="k">再許諾</td><td>{{partyB}}は、本書による二次利用を第三者に再許諾しない。</td></tr>
 {{/if}}
+  {{#if ownAllCodes}}<tr><td class="k">委託</td><td>{{partyB}}は、{{ownAllCodes}} の製造・流通・販売を第三者に委託することができる（販売サイトの運営者に販売を委託することを含む。{{#if isV5}}基本契約第5条第1項{{/if}}）。委託は再許諾にあたらない。{{partyB}}は、委託先の行為について{{partyA}}に対し責任を負う。</td></tr>{{/if}}
+</table>
 
 <h2><span class="no">04</span>対価<span class="en">CONSIDERATION</span></h2>
 <table class="kv">
@@ -248,11 +254,12 @@ DECLARE
 
 <h2><span class="no">05</span>支払・報告<span class="en">PAYMENT / REPORT</span></h2>
 <table class="kv">
-  {{#if hasOwn}}<tr><td class="k">{{ownCodes}}　自社</td><td>製造のつど、{{payOwn}}までに支払う。</td></tr>{{/if}}
-  {{#if hasSold}}<tr><td class="k">{{soldCodes}}　自社（販売）</td><td>{{soldPeriod}}を集計期間とし、各集計期間の販売数量（返品・返金を除く。）について、{{paySold}}までに支払う。</td></tr>{{/if}}
-  {{#if hasSublicense}}<tr><td class="k">{{subCodes}}　再許諾</td><td>{{partyB}}が再許諾先から対価を受領した日を含む月の{{paySub}}までに支払う。</td></tr>{{/if}}
-  {{#if hasFlat}}<tr><td class="k">{{flatCodes}}　定額</td><td>{{payFlat}}までに支払う。</td></tr>{{/if}}
-  <tr><td class="k">報告・税</td><td>{{partyB}}は、支払のつど、利用区分ごとの数量・単価・受領額・料率を記載した明細を{{partyA}}に提出する。再許諾に係るものは、再許諾先から受領した報告の対象期間を併記する。消費税・源泉徴収・振込先・異議および監査は{{#if isV5}}基本契約第13条および第14条{{else}}基本契約第15条{{/if}}による。</td></tr>
+  {{#if hasOwn}}<tr><td class="k">{{ownCodes}}　自社</td><td>{{partyB}}は、製造のつど、{{payOwn}}までに支払う。</td></tr>{{/if}}
+  {{#if hasSold}}<tr><td class="k">{{soldCodes}}　自社（販売）</td><td>{{partyB}}は、{{soldPeriod}}を集計期間とし、各集計期間の販売数量（返品・返金を除く。）について、{{paySold}}までに支払う。</td></tr>{{/if}}
+  {{#if hasReceived}}<tr><td class="k">{{receivedCodes}}　自社（販売）</td><td>{{partyB}}は、{{soldPeriod}}を集計期間とし、各集計期間に販売サイトの運営者から受領した金額について、{{paySold}}までに支払う。</td></tr>{{/if}}
+  {{#if hasSublicense}}<tr><td class="k">{{subCodes}}　再許諾</td><td>{{partyB}}は、再許諾先から対価を受領した日を含む月の{{paySub}}までに支払う。</td></tr>{{/if}}
+  {{#if hasFlat}}<tr><td class="k">{{flatCodes}}　定額</td><td>{{partyB}}は、{{payFlat}}までに支払う。</td></tr>{{/if}}
+  <tr><td class="k">報告・税</td><td>{{partyB}}は、支払のつど、利用区分ごとの数量・単価・受領額・料率を記載した明細を{{partyA}}に提出する。{{#if hasSublicense}}再許諾に係るものは、再許諾先から受領した報告の対象期間を併記する。{{/if}}消費税・源泉徴収・振込先・異議および監査は{{#if isV5}}基本契約第13条および第14条{{else}}基本契約第15条{{/if}}による。</td></tr>
 </table>
 
 <h2><span class="no">06</span>監修・承認<span class="en">APPROVAL</span></h2>
@@ -267,20 +274,20 @@ DECLARE
 <table class="kv">
   <tr><td class="k">原著作物の権利</td><td>対象著作物の著作権（著作権法第27条および第28条の権利を含む。）は{{partyA}}に留保される。本書による許諾は、02 に記載した範囲に限る。</td></tr>
   {{#if hasLicensorMade}}<tr><td class="k">{{partyA}}が制作したもの</td><td>{{licensorCodes}} で{{partyA}}が制作して提供したものの著作権は{{partyA}}に留保され、対象著作物として 02 の範囲で{{partyB}}に利用を許諾する。{{partyA}}は、提供したものが第三者の権利を侵害しないことを保証する。</td></tr>{{/if}}
-  <tr><td class="k">二次的著作物</td><td>二次利用により{{partyB}}または再許諾先が新たに創作した部分（商品のデザイン、映像、脚本、音楽等）の権利は、その創作者または{{partyB}}・再許諾先間の契約の定める者に帰属する。ただし、対象著作物に係る{{partyA}}の権利を制限しない。</td></tr>
-  <tr><td class="k">著作権表示</td><td>{{partyB}}は、商品・映像その他の成果物および宣伝素材に、01 の著作権表示{{#if creditText}}および「{{creditText}}」の表示{{/if}}を行い、再許諾先にも行わせる（{{#if isV5}}基本契約第16条{{else}}基本契約第24条{{/if}}）。</td></tr>
+  <tr><td class="k">二次的著作物</td><td>{{#if hasSublicense}}二次利用により{{partyB}}または再許諾先が新たに創作した部分（商品のデザイン、映像、脚本、音楽等）の権利は、その創作者または{{partyB}}・再許諾先間の契約の定める者に帰属する。{{else}}二次利用により{{partyB}}（委託先を含む。）が新たに創作した部分（商品のデザイン、宣伝素材等）の権利は、その創作者または{{partyB}}と創作者との間の契約の定める者に帰属する。{{/if}}ただし、対象著作物に係る{{partyA}}の権利を制限しない。</td></tr>
+  <tr><td class="k">著作権表示</td><td>{{partyB}}は、商品・映像その他の成果物および宣伝素材に、01 の著作権表示{{#if creditText}}および「{{creditText}}」の表示{{/if}}を行い{{#if hasSublicense}}、再許諾先にも行わせる{{/if}}（{{#if isV5}}基本契約第16条{{else}}基本契約第24条{{/if}}）。</td></tr>
 </table>
 
 <h2><span class="no">08</span>終了時の取扱い<span class="en">TERMINATION</span></h2>
 <table class="kv">
   {{#if isV5}}
   <tr><td class="k">在庫・配信</td><td>基本契約または本書が期間満了により終了したときの取扱いは、基本契約第24条による（製造済みの商品は終了日から{{sellOffMonths}}か月間販売できる。終了日以後の新規の配信は停止し、終了日までの購入者の利用の維持は継続できる）。</td></tr>
-  {{#if hasSold}}<tr><td class="k">{{soldCodes}}　販売</td><td>終了日以後の新規の販売を停止する。終了日までの購入者による再ダウンロードおよび更新データの提供は継続できる。これらの対価は 04 による。</td></tr>{{/if}}
-  <tr><td class="k">再許諾先</td><td>乙は、終了を再許諾先に通知し、前行と同じ取扱いを求める（基本契約第24条第1項第3号）。</td></tr>
+  {{#if hasSales}}<tr><td class="k">{{salesCodes}}　販売</td><td>終了日以後の新規の販売を停止する。終了日までの購入者による再ダウンロードおよび更新データの提供は継続できる。これらの対価は 04 による。</td></tr>{{/if}}
+  {{#if hasSublicense}}<tr><td class="k">再許諾先</td><td>乙は、終了を再許諾先に通知し、前行と同じ取扱いを求める（基本契約第24条第1項第3号）。</td></tr>{{/if}}
   {{else}}
   <tr><td class="k">在庫・配信</td><td>基本契約または本書が期間満了により終了したときは、被許諾者は、終了日に製造済みの商品を終了日から{{sellOffMonths}}か月間販売することができる。終了日以後の新規の放送・配信は停止し、終了日までの購入者の利用の維持（再ダウンロード、更新データの提供等）は継続することができる。これらの対価は 04 による。被許諾者は、終了日から30日以内に在庫数を許諾者に報告する。</td></tr>
-  {{#if hasSold}}<tr><td class="k">{{soldCodes}}　販売</td><td>終了日以後の新規の販売を停止する。終了日までの購入者による再ダウンロードおよび更新データの提供は継続できる。これらの対価は 04 による。</td></tr>{{/if}}
-  <tr><td class="k">再許諾先</td><td>被許諾者は、再許諾先に速やかに許諾の終了を通知し、前行と同じ取扱いを求める（基本契約第4条第5項）。</td></tr>
+  {{#if hasSales}}<tr><td class="k">{{salesCodes}}　販売</td><td>終了日以後の新規の販売を停止する。終了日までの購入者による再ダウンロードおよび更新データの提供は継続できる。これらの対価は 04 による。</td></tr>{{/if}}
+  {{#if hasSublicense}}<tr><td class="k">再許諾先</td><td>被許諾者は、再許諾先に速やかに許諾の終了を通知し、前行と同じ取扱いを求める（基本契約第4条第5項）。</td></tr>{{/if}}
   {{/if}}
 </table>
 
@@ -354,7 +361,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- secondary_use_terms r2 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- secondary_use_terms r3 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'secondary_use_terms';
