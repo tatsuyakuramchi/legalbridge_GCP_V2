@@ -3,14 +3,16 @@ import { api, ApiError } from "./api.js";
 import type { RightsFlow } from "../server/works/rights-flow.js";
 import type { DocumentSummary } from "../server/documents/repository.js";
 import type { TimelineItem, TimelineKind } from "../server/works/timeline.js";
+import type { WorkBoard } from "../server/works/board.js";
 import { docGroupOf } from "./WorkBoard.js";
+import { WorkDeals } from "./WorkDeals.js";
 
 /**
  * 作品台帳の「概要」と「経過」。
- *   概要：権利とお金の流れの縮図・直近 12 か月のお金・支払・書類の状況・最近の経過。押すと詳しいタブへ。
+ *   概要：いま動いている取引と手順・権利とお金の流れの縮図・直近 12 か月のお金・支払・書類の状況・最近の経過。押すと詳しいタブへ。
  *   経過：この作品で起きたこと（条件・文書の決定と送付・署名・実績・支払・計算書）を新しい順に。
  */
-type Tab = "rights" | "documents" | "paydocs" | "timeline" | "conditions";
+type Tab = "rights" | "documents" | "paydocs" | "timeline" | "conditions" | "royaltyMap" | "work";
 const yen = (n: number) => `¥${Math.round(n).toLocaleString("ja-JP")}`;
 const message = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 const CONSENT_ROUTES = new Set(["oem", "sublicense"]);
@@ -61,11 +63,14 @@ export function WorkOverview({ workId, payments, onOpenTab, onOpenDocument, onOp
   const [flow, setFlow] = useState<RightsFlow | null>(null);
   const [docs, setDocs] = useState<DocumentSummary[] | null>(null);
   const [recent, setRecent] = useState<TimelineItem[] | null>(null);
+  const [board, setBoard] = useState<WorkBoard | null>(null);
+  const [boardError, setBoardError] = useState<string | null>(null);
   const [admin, setAdmin] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    setFlow(null); setDocs(null); setRecent(null); setError(null);
+    setFlow(null); setDocs(null); setRecent(null); setError(null); setBoard(null); setBoardError(null);
+    api.get<WorkBoard>(`/works/${workId}/board`).then((b) => { if (live) setBoard(b); }).catch((e) => { if (live) setBoardError(message(e)); });
     api.get<RightsFlow>(`/works/${workId}/rights-flow`).then((f) => { if (live) setFlow(f); }).catch((e) => { if (live) setError(message(e)); });
     api.get<{ documents: DocumentSummary[] }>(`/documents?workId=${workId}&limit=500`).then((r) => { if (live) setDocs(r.documents); }).catch(() => { if (live) setDocs([]); });
     api.get<{ items: TimelineItem[] }>(`/works/${workId}/timeline?limit=6`).then((r) => { if (live) setRecent(r.items); }).catch(() => { if (live) setRecent([]); });
@@ -81,6 +86,7 @@ export function WorkOverview({ workId, payments, onOpenTab, onOpenDocument, onOp
   return (
     <div className="stack">
       {error && <div className="alert">{error}</div>}
+      <WorkDeals deals={board?.deals ?? null} error={boardError} onOpenTab={onOpenTab} onOpenDocument={onOpenDocument} onOpenCondition={onOpenCondition} />
       <div className="overview-grid">
         {/* ---- 権利とお金の流れ（縮図） ---- */}
         <div className="panel">
