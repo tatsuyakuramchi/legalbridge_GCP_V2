@@ -143,3 +143,47 @@ test("入力欄は表の行に合わせて出す（再許諾・自社・定額�
   assert.equal(secondaryUseFieldShown("原作表示", []), true);
   assert.ok(!SECONDARY_USE_VARIABLES.some((v) => v.name === "再許諾先"), "再許諾先は表の行だけで入れる");
 });
+
+test("許諾者（著者）が作ったデータを当社が売る行：作る者・販売数量。05〜08 の文がその行のときだけ入る", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { renderDocumentHtml } = await import("./render.js");
+  const html = readFileSync(new URL("../../../../../infra/v3/templates/secondary_use_terms.html", import.meta.url), "utf8");
+  const data = { category: "その他", work_id: 1, work_title: "神我狩", actor: "own", maker: "licensor", count_basis: "sold",
+    content: "著者が制作するシナリオデータ（PDF）の当社による販売", rate: "30" };
+  const goods = { category: "商品化", work_id: 1, work_title: "神我狩", actor: "own", content: "アクリルスタンド", rate: "5" };
+
+  const uses = secondaryUses({ [SUT_USES_FIELD]: [goods, data] });
+  assert.deepEqual(uses.map((u) => [u.maker, u.countBasis, u.base]), [
+    ["licensee", "made", "商品の税抜希望小売価格 × 製造数量"],
+    ["licensor", "sold", "税抜販売価格 × 販売数量"]]);
+  // 再許諾・定額の行では、作る者・数量は読まない（当社・製造数量のまま）。
+  const odd = secondaryUses({ [SUT_USES_FIELD]: [
+    { ...data, actor: "sublicense" }, { ...data, fee_type: "flat", flat_amount: "100000" }] });
+  assert.deepEqual(odd.map((u) => [u.maker, u.countBasis]), [["licensee", "made"], ["licensor", "made"]]);
+
+  const v = secondaryUsePatch(context(true), { [SUT_USES_FIELD]: [goods, data] });
+  assert.equal(v.hasOwn, true); assert.equal(v.ownCodes, "A");
+  assert.equal(v.hasSold, true); assert.equal(v.soldCodes, "B");
+  assert.equal(v.hasLicensorMade, true); assert.equal(v.licensorCodes, "B");
+  assert.equal((v.uses as any[])[1].makerNote, "制作：甲");
+  assert.equal((v.uses as any[])[1].feeText, "税抜販売価格 × 販売数量 × 30%。");
+
+  const paper = renderDocumentHtml(html, v);
+  assert.match(paper, /制作：甲/);
+  assert.match(paper, /各集計期間の販売数量（返品・返金を除く。）について、当該集計期間の末日を含む月の翌月末日までに支払う/);
+  assert.match(paper, /B に用いるもの（データ等）は甲が制作し/);
+  assert.match(paper, /B で甲が制作して提供したものの著作権は甲に留保され/);
+  assert.match(paper, /終了日以後の新規の販売を停止する/);
+  // グッズだけの紙には入らない（r1 と同じ文面）。
+  const plain = renderDocumentHtml(html, secondaryUsePatch(context(false), { [SUT_USES_FIELD]: [goods] }));
+  for (const s of ["制作：", "集計期間とし", "が制作し", "が制作して提供した", "新規の販売を停止"]) assert.ok(!plain.includes(s), s);
+
+  // 入力欄：販売数量の行があるときだけ集計期間・支払時期、許諾者が作る行があるときだけ確認期限。
+  assert.equal(secondaryUseFieldShown("販売の集計期間", [goods]), false);
+  assert.equal(secondaryUseFieldShown("販売の支払時期", [data]), true);
+  assert.equal(secondaryUseFieldShown("自社の支払時期", [data]), false);
+  assert.equal(secondaryUseFieldShown("提供物の確認期限", [goods]), false);
+  assert.equal(secondaryUseFieldShown("提供物の確認期限", [data]), true);
+  // 決定の前の注意：制作の報酬は別（特約か発注書）。
+  assert.ok(secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [data] }).some((w) => /作る者が許諾者の行/.test(w.message)));
+});

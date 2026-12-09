@@ -14,6 +14,10 @@ import { contextMasterAgreement } from "./legacy-variables.js";
  *   ・決定のとき、行から条件明細（取得 IN の利用許諾）を作り、この紙に結び付ける
  *     （secondary-use-conditions.ts）。行に condition_id を書き戻すので、訂正版で二重には作らない。
  *   ・当事者の呼び方（甲乙／許諾者・被許諾者）と参照する条は、基本契約が V5 かどうかで出し分ける。
+ *   ・自社で行う行は、誰が作るか（当社／許諾者）と、何で数えるか（製造数量／販売数量）を選ぶ。
+ *     グッズのように当社が作って製造数で払うものも、許諾者（著者）が作ったデータを当社が売って販売数で払うものも、
+ *     同じ紙に並べられる（r2）。許諾者が作る行は 06 に提供と確認、07 に権利の帰属を足し、
+ *     販売数量で数える行は 05 に集計期間ごとの支払、08 に終了後の販売停止を足す。
  *
  * 本文は infra/v3/templates/secondary_use_terms.html（登録は infra/v3/219）。項目はコードが持つ。
  */
@@ -44,6 +48,16 @@ export const SUT_ACTORS = [
   { value: "own", label: "自社" },
   { value: "sublicense", label: "再許諾" }
 ] as const;
+/** 作る者（自社で行う行）。licensee＝当社が作る／licensor＝許諾者が作って当社に提供する。 */
+export const SUT_MAKERS = [
+  { value: "licensee", label: "当社" },
+  { value: "licensor", label: "許諾者（著者）" }
+] as const;
+/** 数量の数え方（自社・料率の行）。made＝製造数量（物品）／sold＝販売数量（データ・配信など）。 */
+export const SUT_COUNT_BASES = [
+  { value: "made", label: "製造数量" },
+  { value: "sold", label: "販売数量" }
+] as const;
 /** 対価の決め方。rate＝料率／flat＝定額（一括）。 */
 export const SUT_FEE_TYPES = [
   { value: "rate", label: "料率" },
@@ -61,7 +75,14 @@ export const SUT_DEFAULTS = {
   /** 終了後に製造済みの商品を売れる期間。基本契約V5 第24条第1項第1号と同じ 12 か月。 */
   sellOffMonths: "12",
   /** 自社で製造する商品の算定の基礎。 */
-  ownBase: "商品の税抜希望小売価格 × 製造数量"
+  ownBase: "商品の税抜希望小売価格 × 製造数量",
+  /** 販売数量で数える行（データ・配信など）の算定の基礎。 */
+  ownSoldBase: "税抜販売価格 × 販売数量",
+  /** 販売数量で数える行の集計期間と支払時期。出版の電子と同じ四半期の区切り。 */
+  soldPeriod: "毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日および10月1日〜12月31日",
+  paySold: "当該集計期間の末日を含む月の翌月末日",
+  /** 許諾者が作って提供したものを確かめる期限（営業日）。 */
+  checkDays: "10"
 } as const;
 
 export const SECONDARY_USE_VARIABLES: TemplateVariable[] = [
@@ -94,7 +115,11 @@ export const SECONDARY_USE_VARIABLES: TemplateVariable[] = [
   { name: "前払金", label: "前払金（04）", type: "textarea", group: "VI. 対価・支払", noGuess: true,
     helpText: "空なら「なし。」。例：金 500,000円（税別）を本書締結の翌月末日までに支払い、以後の対価に充当する。返還しない。" },
   { name: "自社の支払時期", label: "自社の支払時期（05）", group: "VI. 対価・支払", noGuess: true, default: SUT_DEFAULTS.payOwn,
-    helpText: "「製造のつど、◯◯までに支払う。」の◯◯" },
+    helpText: "製造数量で数える行があるときだけ出る。「製造のつど、◯◯までに支払う。」の◯◯" },
+  { name: "販売の集計期間", label: "販売数量の集計期間（05）", group: "VI. 対価・支払", noGuess: true, default: SUT_DEFAULTS.soldPeriod,
+    helpText: "販売数量で数える行があるときだけ出る。「◯◯を集計期間とし、…」の◯◯" },
+  { name: "販売の支払時期", label: "販売数量の支払時期（05）", group: "VI. 対価・支払", noGuess: true, default: SUT_DEFAULTS.paySold,
+    helpText: "販売数量で数える行があるときだけ出る。「各集計期間の販売数量について、◯◯までに支払う。」の◯◯" },
   { name: "再許諾の支払時期", label: "再許諾の支払時期（05）", group: "VI. 対価・支払", noGuess: true, default: SUT_DEFAULTS.paySub,
     helpText: "「再許諾先から対価を受領した日を含む月の◯◯までに支払う。」の◯◯" },
   { name: "定額の支払時期", label: "定額の支払時期（05）", group: "VI. 対価・支払", noGuess: true, default: SUT_DEFAULTS.payFlat,
@@ -102,6 +127,8 @@ export const SECONDARY_USE_VARIABLES: TemplateVariable[] = [
 
   { name: "監修の対象", label: "監修の対象（06）", type: "textarea", group: "VII. 監修・権利・終了", noGuess: true,
     default: SUT_DEFAULTS.approvalTargets },
+  { name: "提供物の確認期限", label: "許諾者が作ったものの確認期限（営業日。06）", group: "VII. 監修・権利・終了", noGuess: true,
+    default: SUT_DEFAULTS.checkDays, helpText: "作る者が許諾者の行があるときだけ出る。提供を受けてから販売に使えるかを回答するまで" },
   { name: "回答の期限", label: "回答の期限（営業日）", group: "VII. 監修・権利・終了", noGuess: true, default: SUT_DEFAULTS.approvalDays },
   { name: "回答がないとき", label: "回答がないとき", type: "select", options: ["承認とみなす", "協議する"],
     group: "VII. 監修・権利・終了", noGuess: true, default: SUT_DEFAULTS.approvalMode,
@@ -151,6 +178,10 @@ export interface SecondaryUse {
   termStart: string; termEnd: string;
   feeType: "rate" | "flat";
   ratePct: number | null; flatAmount: number | null;
+  /** 作る者。自社で行う行だけ意味がある（再許諾の行は licensee）。 */
+  maker: "licensee" | "licensor";
+  /** 数量の数え方。自社・料率の行だけ意味がある（それ以外は made）。 */
+  countBasis: "made" | "sold";
   /** 自社の算定の基礎（税抜希望小売価格 × 製造数量 など）。 */
   base: string;
   /** 対価の行に続ける文（非加算の定めなど）。 */
@@ -169,11 +200,16 @@ export function secondaryUseFieldShown(name: string, rows: unknown): boolean {
   switch (name) {
     case "主要条件":
     case "再許諾の支払時期": return uses.some((u) => u.actor === "sublicense");
-    case "自社の支払時期": return uses.some((u) => u.actor === "own" && u.feeType !== "flat");
+    case "自社の支払時期": return uses.some((u) => isOwnRate(u) && u.countBasis === "made");
+    case "販売の集計期間":
+    case "販売の支払時期": return uses.some((u) => isOwnRate(u) && u.countBasis === "sold");
+    case "提供物の確認期限": return uses.some((u) => u.maker === "licensor");
     case "定額の支払時期": return uses.some((u) => u.feeType === "flat");
     default: return true;
   }
 }
+
+const isOwnRate = (u: SecondaryUse): boolean => u.actor === "own" && u.feeType !== "flat";
 
 export function secondaryUses(manual: Data): SecondaryUse[] {
   const rows = rowsOf(manual[SUT_USES_FIELD]);
@@ -183,20 +219,25 @@ export function secondaryUses(manual: Data): SecondaryUse[] {
     const content = text(row.content);
     if (!category && !content && numberOf(row.rate) == null && numberOf(row.flat_amount) == null && !Number(row.work_id)) continue;
     const index = out.length;
+    const actor = text(row.actor) === "sublicense" ? "sublicense" : "own";
+    const feeType = text(row.fee_type) === "flat" ? "flat" : "rate";
+    const countBasis = actor === "own" && feeType === "rate" && text(row.count_basis) === "sold" ? "sold" : "made";
     out.push({
       index, code: useCode(index),
       category: category || "その他",
       content,
-      actor: text(row.actor) === "sublicense" ? "sublicense" : "own",
+      actor,
       sublicensee: text(row.sublicensee),
       workId: Number(row.work_id) > 0 ? Number(row.work_id) : null,
       workTitle: text(row.work_title),
       exclusivity: text(row.exclusivity) === "exclusive" ? "exclusive" : text(row.exclusivity) === "non_exclusive" ? "non_exclusive" : null,
       regions: text(row.regions), languages: text(row.languages),
       termStart: text(row.term_start), termEnd: text(row.term_end),
-      feeType: text(row.fee_type) === "flat" ? "flat" : "rate",
+      feeType,
       ratePct: numberOf(row.rate), flatAmount: numberOf(row.flat_amount),
-      base: text(row.base) || SUT_DEFAULTS.ownBase,
+      maker: actor === "own" && text(row.maker) === "licensor" ? "licensor" : "licensee",
+      countBasis,
+      base: text(row.base) || (countBasis === "sold" ? SUT_DEFAULTS.ownSoldBase : SUT_DEFAULTS.ownBase),
       feeNote: text(row.fee_note),
       conditionId: Number(row.condition_id) > 0 ? Number(row.condition_id) : null,
       row
@@ -281,7 +322,9 @@ export function secondaryUsePatch(context: Data, manual: Data = {}): Data {
   };
   const codesOf = (list: SecondaryUse[]) => list.map((u) => u.code).join("・");
   const subs = uses.filter((u) => u.actor === "sublicense");
-  const owns = uses.filter((u) => u.actor === "own" && u.feeType !== "flat");
+  const owns = uses.filter((u) => isOwnRate(u) && u.countBasis === "made");
+  const solds = uses.filter((u) => isOwnRate(u) && u.countBasis === "sold");
+  const licensorMade = uses.filter((u) => u.maker === "licensor");
   const flats = uses.filter((u) => u.feeType === "flat");
   // 再許諾先：表の行の再許諾先を符号つきで並べる（入力欄は置かない。表と二度聞かない）。
   const sublicensees = subs.filter((u) => u.sublicensee).map((u) => `${u.code}：${u.sublicensee}`).join("　／　")
@@ -320,6 +363,8 @@ export function secondaryUsePatch(context: Data, manual: Data = {}): Data {
       // 作品が 2 点以上あるとき、または二次利用の作品（原作つき）のとき、どの作品の利用かを行に書く。
       workRef: workRefOf(u),
       actor: u.actor === "sublicense" ? "再許諾先（03）" : `${partyB}（自社）`,
+      /** 作る者が許諾者の行は、実施する者の下に「制作：甲」。 */
+      makerNote: u.maker === "licensor" ? `制作：${partyA}` : "",
       exclusivity: u.exclusivity === "exclusive" ? "独占" : u.exclusivity === "non_exclusive" ? "非独占" : "—",
       scope: `${u.regions || "全世界"}／${u.languages || "全言語"}`,
       term: u.termStart || u.termEnd ? `${dotDate(u.termStart) || "—"}〜${dotDate(u.termEnd) || "定めなし"}` : "基本契約の有効期間中",
@@ -328,6 +373,13 @@ export function secondaryUsePatch(context: Data, manual: Data = {}): Data {
     })),
     hasSublicense: subs.length > 0,
     hasOwn: owns.length > 0,
+    hasSold: solds.length > 0,
+    soldCodes: codesOf(solds),
+    soldPeriod: pick("販売の集計期間") || SUT_DEFAULTS.soldPeriod,
+    paySold: pick("販売の支払時期") || SUT_DEFAULTS.paySold,
+    hasLicensorMade: licensorMade.length > 0,
+    licensorCodes: codesOf(licensorMade),
+    checkDays: pick("提供物の確認期限") || SUT_DEFAULTS.checkDays,
     hasFlat: flats.length > 0,
     subCodes: codesOf(subs.filter((u) => u.feeType !== "flat")) || codesOf(subs),
     ownCodes: codesOf(owns),
@@ -379,6 +431,11 @@ export function secondaryUseWarnings(context: Data, manual: Data = {}): Warning[
       out.push({ kind: "other", message: `${u.code}（${u.category}）：作品「${w.title}」に原作名（計算書の件名）がありません。`
         + `利用許諾料計算書の件名に原作 ${w.sources.length} 点の題名が並ぶので、作品の画面で原作名（例：シリーズ名）を入れてください` });
     }
+  }
+  const licensorMade = uses.filter((u) => u.maker === "licensor");
+  if (licensorMade.length) {
+    out.push({ kind: "other", message: `${licensorMade.map((u) => u.code).join("・")}：作る者が許諾者の行です。この紙の対価は販売に対する分（料率・定額）だけです。`
+      + "作ってもらう報酬を別に払うときは、特約事項に書くか、発注書を出してください" });
   }
   const pending = uses.filter((u) => !u.conditionId).length;
   if (pending) {
