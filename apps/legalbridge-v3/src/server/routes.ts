@@ -92,6 +92,7 @@ import { RoyaltyReceiptService } from "./royalty/receipts.js";
 import { ReceiptSettleService } from "./royalty/receipt-settle.js";
 import { RoyaltyMapService } from "./royalty/map-service.js";
 import { WorkRightsFlowService } from "./works/rights-flow.js";
+import { WorkBoardService } from "./works/board.js";
 import { WorkRightsMatrixService } from "./works/rights-matrix.js";
 import { RightsOverviewService } from "./works/rights-matrix-overview.js";
 import { fileSafe, RightsMatrixReportService } from "./works/rights-matrix-report.js";
@@ -4166,6 +4167,15 @@ export function createRoutes(database: Transactable) {
   router.get("/works/:id/rights-flow", asyncRoute(async (req, res) => {
     res.json(await new WorkRightsFlowService(database, royaltyReceipts).forWork(Number(req.params.id)));
   }));
+  // 作品台帳の帯と「この作品の作業」（works/board.ts）。権利の流れ・文書・支払文書から、やることだけを集める。
+  router.get("/works/:id/board", asyncRoute(async (req, res) => {
+    const flows = new WorkRightsFlowService(database, royaltyReceipts);
+    res.json(await new WorkBoardService(database, {
+      flow: (id) => flows.forWork(id),
+      documents: (q) => documents.list({ ...q, limit: 500 }),
+      pay: async (id) => (await paydocs.countsByWork([id])).get(id) ?? null
+    }).forWork(Number(req.params.id)));
+  }));
   // 作品 › 権利とお金の流れ：再許諾・他社販売（OEM）の通知書／承諾書の下書きを作る（作者宛て。sublicense-notice.ts）。
   // 作者の条件の事前承諾が「不要」なら通知書、それ以外は承諾書。kind で選び直せる。
   router.post("/sublicense-notices", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
@@ -5098,7 +5108,9 @@ export function createRoutes(database: Transactable) {
         .find((p) => p === String(req.query.phase ?? "")),
       batchId: req.query.batchId ? Number(req.query.batchId) : undefined,
       partyId: req.query.partyId ? Number(req.query.partyId) : undefined,
-      relatedTo: Number(req.query.relatedTo) > 0 ? Number(req.query.relatedTo) : undefined
+      relatedTo: Number(req.query.relatedTo) > 0 ? Number(req.query.relatedTo) : undefined,
+      workId: Number(req.query.workId) > 0 ? Number(req.query.workId) : undefined,
+      limit: Number(req.query.limit) > 0 ? Number(req.query.limit) : undefined
     }) });
   }));
 

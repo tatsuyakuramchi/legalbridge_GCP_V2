@@ -1474,3 +1474,7 @@ tr.pl-last>td{background:#FFF8DC}
 .pl-toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#1F2733;color:#fff;border-radius:8px;
   padding:10px 16px;display:flex;gap:14px;align-items:center;z-index:70;box-shadow:0 6px 18px rgba(0,0,0,.2);max-width:calc(100vw - 32px)}
 .pl-toast .linky{color:#9CC7FF}
+
+/* 作品台帳「この作品の作業」の行（WorkBoard.tsx） */
+.board-task:hover{background:var(--sunken)}
+@media (max-width: 640px){.board-go{display:none}}
