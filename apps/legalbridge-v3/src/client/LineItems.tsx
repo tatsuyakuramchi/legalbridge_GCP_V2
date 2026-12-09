@@ -320,12 +320,20 @@ const foldedSubtitle = (row: Row): string =>
  */
 export const SUT_USE_COLUMNS: Column[] = [
   { name: "category", label: "利用区分", type: "select",
-    options: ["商品化", "映像化", "デジタルゲーム化", "翻訳・翻案", "その他"].map((v) => ({ value: v, label: v })) },
+    options: ["商品化", "映像化", "デジタルゲーム化", "翻訳・翻案", "その他"].map((v) => ({ value: v, label: v })),
+    helpText: "データ（PDF・素材データなど）の販売は「商品化」か「その他」" },
   { name: "work_id", label: "対象著作物", type: "work",
     helpText: "台帳の作品から選ぶ。条件明細はこの作品に付く。シリーズ全体なら「二次利用の作品」を選ぶ（01 に配下の原作が並ぶ）" },
   { name: "actor", label: "実施する者", type: "select",
-    options: [{ value: "own", label: "自社（当社が製造・販売する）" }, { value: "sublicense", label: "再許諾（第三者に行わせる）" }],
+    options: [{ value: "own", label: "自社（当社が販売する）" }, { value: "sublicense", label: "再許諾（第三者に行わせる）" }],
     helpText: "自社＝単価 × 数量 × 料率。再許諾＝再許諾先から受領した額 × 料率" },
+  { name: "maker", label: "作る者", type: "select", showWhen: { field: "actor", anyOf: ["", "own"] },
+    options: [{ value: "licensee", label: "当社（グッズのデザイン・製造など）" }, { value: "licensor", label: "許諾者（著者が作ったデータを当社が売る など）" }],
+    helpText: "空なら当社。許諾者にすると、06 に提供と確認、07 に許諾者が作ったものの権利の帰属が入る" },
+  { name: "count_basis", label: "数量", type: "select",
+    showWhen: [{ field: "actor", anyOf: ["", "own"] }, { field: "fee_type", anyOf: ["", "rate"] }],
+    options: [{ value: "made", label: "製造数量（物品）" }, { value: "sold", label: "販売数量（データ・配信など）" }],
+    helpText: "空なら製造数量。販売数量にすると、05 が集計期間ごとの支払、08 に終了後の販売停止が入る" },
   { name: "sublicensee", label: "再許諾先", showWhen: { field: "actor", anyOf: ["sublicense"] },
     helpText: "未定なら空（決まったら通知して承諾を得る）" },
   { name: "content", label: "利用の内容（企画・商品）", type: "textarea",
@@ -341,7 +349,7 @@ export const SUT_USE_COLUMNS: Column[] = [
   { name: "rate", label: "料率（%）", showWhen: { field: "fee_type", anyOf: ["", "rate"] },
     helpText: "既定値はありません。契約どおりに入れる" },
   { name: "base", label: "算定の基礎（自社）", showWhen: [{ field: "actor", anyOf: ["", "own"] }, { field: "fee_type", anyOf: ["", "rate"] }],
-    helpText: "空なら「商品の税抜希望小売価格 × 製造数量」" },
+    helpText: "空なら「商品の税抜希望小売価格 × 製造数量」（数量が販売数量なら「税抜販売価格 × 販売数量」）" },
   { name: "flat_amount", label: "金額（税別・円）", type: "number", showWhen: { field: "fee_type", anyOf: ["flat"] } },
   { name: "fee_note", label: "対価の補足", helpText: "例：見本・販促用の無償頒布分（製造数量の3%まで）は対象としない" },
   { name: "copyright", label: "著作権表示（01）", helpText: "作品に登録した表示が入る。違えば直す" },
@@ -350,6 +358,8 @@ export const SUT_USE_COLUMNS: Column[] = [
 
 const sutUseSubtitle = (row: Row): string =>
   [show(row.work_title), row.actor === "sublicense" ? "再許諾" : "自社",
+   row.actor !== "sublicense" && row.maker === "licensor" ? "制作：許諾者" : "",
+   row.actor !== "sublicense" && row.fee_type !== "flat" && row.count_basis === "sold" ? "販売数量" : "",
    row.fee_type === "flat" ? (show(row.flat_amount) ? `定額 ${show(row.flat_amount)}円` : "定額") : (show(row.rate) ? `${show(row.rate)}%` : "料率 未入力"),
    Number(row.condition_id) > 0 ? "条件明細あり" : "決定のときに条件明細を作る"].filter(Boolean).join("・");
 
@@ -382,7 +392,8 @@ export const LINE_SECTIONS: Record<string, {
            hint: "選んだ条件明細から、作品1点が1行。紙・電子の料率と独占区分は条件明細の写しで、"
                + "ここでは直せない（直すなら条件を直す）。著作権表示・共同著作・備考はここで入れる" },
   sut_uses: { title: "許諾する二次利用（決定のときに条件明細になる）", columns: SUT_USE_COLUMNS, subtitle: sutUseSubtitle,
-           hint: "「行を足す」で、利用（商品化・映像化など）を 1 行ずつ入れる。自社で行う分と再許諾する分は行を分ける。"
+           hint: "「行を足す」で、利用（商品化・映像化・データ販売など）を 1 行ずつ入れる。自社で行う分と再許諾する分は行を分ける。"
+               + "自社の行は、作る者（当社／許諾者）と数量（製造数量／販売数量）を選ぶ。"
                + "決定すると、行ごとに条件明細（自社＝自社製造・自社販売、再許諾＝再許諾）ができて、この紙に結び付く" },
   items: { title: "発注明細", columns: ITEM_COLUMNS, intl: INTL_ITEM_COLUMNS, subtitle: foldedSubtitle,
            hint: "予定明細（無ければ条件の総額）から組んだ行。帰属先・支払方法・納期・支払日はここで入れる。"

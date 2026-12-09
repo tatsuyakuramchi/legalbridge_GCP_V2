@@ -151,7 +151,7 @@ const TARGETS = [
   },
   {
     no: "219", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r1 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r2 -->",
     prefix: "SUT",
     // 分類は出版の条件書と同じ（許諾の条件を定める紙）。
     categoryFrom: "pub_license_terms_v3",
@@ -269,6 +269,30 @@ const TARGETS = [
     variables: [],
     title: "再許諾・他社販売（OEM）の通知書・承諾書（sublicense_notice・sublicense_consent）の登録",
     intro: ""
+  }
+  ,{
+    // 219 と同じ本文。219 は流し済みなので、直した版はこれが運ぶ。
+    no: "260", key: "secondary_use_terms", label: "二次利用追加条件書",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r2 -->",
+    prefix: "SUT",
+    categoryFrom: "pub_license_terms_v3",
+    out: "260_secondary_use_terms_r2.sql",
+    variables: [],
+    title: "二次利用追加条件書（secondary_use_terms）r2：許諾者が作る・販売数量で数える行",
+    intro: `--   r2（219 の r1 を置き換える）
+--   グッズ（当社が作って製造数で払う）と、許諾者（著者）が作ったデータを当社が売って販売数で払うものを、同じ紙に並べられるようにした。
+--   自社で行う行に「作る者（当社／許諾者）」と「数量（製造数量／販売数量）」を選ぶ欄がある（documents/secondary-use.ts）。
+--   ・02 実施する者：作る者が許諾者の行は「制作：甲（許諾者）」を添える
+--   ・05 支払・報告：販売数量の行は「集計期間（既定は四半期）ごとの販売数量（返品・返金を除く）について、翌月末日までに支払う」
+--   ・06 監修・承認：許諾者が作る行は「許諾者が制作して提供し、被許諾者は提供から n 営業日以内に販売に使えるかを回答する。
+--     形式の変換・見本・宣伝素材などの軽微な調整はでき、それを超える変更は承諾を得る」
+--   ・07 権利の帰属：許諾者が作ったものの著作権は許諾者に残り、対象著作物として 02 の範囲で許諾する。第三者の権利を侵害しない保証
+--   ・08 終了時：販売数量の行は「終了日以後の新規の販売を停止。購入者の再ダウンロード・更新データの提供は続けられる」
+--   その行が無い紙は r1 と同じ文面（見出しの英語の副題に「データ販売」を足しただけ）。
+--   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
+--   アプリ側は作る者・数量の欄を扱う版が先に出ていること（出ていないと、その欄が無いだけで r1 と同じ紙になる）。
+--   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
+--              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
   }
 ];
 
