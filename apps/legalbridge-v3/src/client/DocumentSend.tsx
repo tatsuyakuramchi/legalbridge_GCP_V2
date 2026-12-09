@@ -30,6 +30,8 @@ interface Timeline {
   steps: Step[]; current: Step | null;
   events: Array<{ at: string; action: string; actor: string; detail: Record<string, unknown> }>;
   hasAgreement?: boolean; needsExecution: boolean;
+  /** 相手の署名が要る文書（承諾書）。送るときの既定を CloudSign にする。 */
+  preferSign?: boolean;
 }
 interface DocRecipients {
   counterparty: { id: number | null; name: string; email: string | null } | null;
@@ -191,7 +193,7 @@ export function DocumentSend(
     const t = await api.get<Timeline>(`/documents/${documentId}/sends`);
     setTl(t);
     setOpen((prev) => prev ?? t.current?.key ?? "send");
-    setSendWay((prev) => prev ?? (t.needsExecution ? "cloudsign" : "mail"));
+    setSendWay((prev) => prev ?? (t.needsExecution || t.preferSign ? "cloudsign" : "mail"));
   }
   useEffect(() => {
     setError(null);

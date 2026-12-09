@@ -27,6 +27,8 @@ export interface FlowIn {
   targetPartyId: number | null; targetPartyName: string | null;
   /** 許諾料の計算書に載る条件か（料率・単価）。定額などは行に出すが、払いの計算には入らない。 */
   inStatement: boolean;
+  /** 再許諾・他社販売の事前承諾（conditions.sublicense_consent）。covered=不要（通知書）/ required・空=要（承諾書）。 */
+  consent: "covered" | "required" | null;
 }
 export interface FlowOut {
   id: number; conditionNo: string | null; name: string;
@@ -195,7 +197,7 @@ export class WorkRightsFlowService {
       const inRows = (await q.query(
         `SELECT c.id, c.condition_no, c.name, c.counterparty_id, p.name AS party_name, c.work_id, w.title AS work_title,
                 c.usage_type, c.pricing_model, c.rate_ppm, c.unit_amount, c.statement_timing, c.settlement_mode,
-                c.target_party_id, tp.name AS target_party_name
+                c.target_party_id, tp.name AS target_party_name, c.sublicense_consent
            FROM conditions c
            LEFT JOIN parties p ON p.id = c.counterparty_id
            LEFT JOIN parties tp ON tp.id = c.target_party_id
@@ -211,7 +213,8 @@ export class WorkRightsFlowService {
         ratePct: c.rate_ppm === null ? null : ppmToPct(Number(c.rate_ppm)), unitAmount: int(c.unit_amount),
         timing: timingOf(c.statement_timing, c.usage_type, c.settlement_mode),
         targetPartyId: int(c.target_party_id), targetPartyName: str(c.target_party_name),
-        inStatement: c.pricing_model === "revenue_rate" || c.pricing_model === "unit_rate"
+        inStatement: c.pricing_model === "revenue_rate" || c.pricing_model === "unit_rate",
+        consent: c.sublicense_consent === "covered" ? "covered" : c.sublicense_consent === "required" ? "required" : null
       }));
       // 払いの計算（どの入金がどの作者の払いになるか）は料率・単価の条件だけ。台帳・入金と同じ。
       const payIns = ins.filter((c) => c.inStatement);

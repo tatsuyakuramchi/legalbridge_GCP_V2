@@ -135,6 +135,7 @@ import {
 } from "./exports/accounting.js";
 import { buildXlsx } from "./exports/xlsx.js";
 import { buildAccountingBundle, combinedAccountingSheets } from "./exports/accounting-bundle.js";
+import { draftSublicenseNotice } from "./documents/sublicense-notice.js";
 import { XLS_MIME, toXls, withXlsBom, xlsFilename } from "./exports/xls.js";
 import { PaymentReportRepository } from "./exports/payment-report.js";
 import { PaymentReportDocService } from "./paydocs/payment-report-service.js";
@@ -4164,6 +4165,17 @@ export function createRoutes(database: Transactable) {
   }));
   router.get("/works/:id/rights-flow", asyncRoute(async (req, res) => {
     res.json(await new WorkRightsFlowService(database, royaltyReceipts).forWork(Number(req.params.id)));
+  }));
+  // 作品 › 権利とお金の流れ：再許諾・他社販売（OEM）の通知書／承諾書の下書きを作る（作者宛て。sublicense-notice.ts）。
+  // 作者の条件の事前承諾が「不要」なら通知書、それ以外は承諾書。kind で選び直せる。
+  router.post("/sublicense-notices", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({
+      inConditionId: z.coerce.number().int().positive(),
+      outConditionId: z.coerce.number().int().positive().nullable().optional(),
+      kind: z.enum(["notice", "consent"]).nullable().optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await draftSublicenseNotice(database, issues,
+      { inConditionId: input.inConditionId, outConditionId: input.outConditionId ?? null, kind: input.kind ?? null }, actor(res)));
   }));
   // 作品 › 許諾地域×許諾言語の表。行＝地域・列＝言語・マス＝許諾（OUT）と、作者から取った範囲との照合。
   // 作品をまたぐ 許諾地域 × 許諾言語 の一覧。行＝作品・列＝言語、地域は選ぶ（選ばなければ全地域を畳む）。

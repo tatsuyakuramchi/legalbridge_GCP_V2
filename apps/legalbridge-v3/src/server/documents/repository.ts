@@ -10,6 +10,7 @@ import { PUB_TERMS_MULTI_EXTRA_VARIABLES, PUB_TERMS_VARIABLES, isPubTermsMulti, 
 import { LICENSE_MASTER_V5_VARIABLES, isLicenseMasterV5Template } from "./license-master-v5.js";
 import { SERVICE_MASTER_VARIABLES, isServiceMasterTemplate } from "./service-master.js";
 import { SECONDARY_USE_VARIABLES, isSecondaryUseTemplate } from "./secondary-use.js";
+import { isSublicenseNoticeTemplate, sublicenseNoticeVariables } from "./sublicense-notice.js";
 import { printedDocumentNumber, showRevisionOf } from "./numbering.js";
 import { DEFAULT_TAX_ROUNDING, TAX_ROUNDING_INPUT, TAX_ROUNDING_LABEL } from "../core/rounding.js";
 
@@ -244,6 +245,8 @@ function variablesFor(templateKey: string, declared: TemplateVariable[]): Templa
   // 業務委託基本契約書 r2 は項目をコードが持つ（版の variables が空）。項目を持つ旧版は上で旧版の項目を返す。
   if (isServiceMasterTemplate(templateKey)) return SERVICE_MASTER_VARIABLES;
   if (isSecondaryUseTemplate(templateKey)) return SECONDARY_USE_VARIABLES;
+  // 再許諾・他社販売（OEM）の通知書／承諾書（sublicense-notice.ts）。
+  if (isSublicenseNoticeTemplate(templateKey)) return sublicenseNoticeVariables(templateKey);
   return declared;
 }
 

@@ -877,6 +877,7 @@ export function WorksWorkspace(
             <WorkRightsFlow workId={work.id} onOpenCondition={onOpenCondition} onOpenWork={(id) => setSelected(id)}
                             onOpenCheck={onOpenCheck}
                             onOpenRoyalty={() => setPane("royaltyMap")}
+                            onOpenDocument={onOpenDocument}
                             onChanged={() => { void reloadWork(); void reloadTree(); }} />
           )}
           {work && pane === "matrix" && (
