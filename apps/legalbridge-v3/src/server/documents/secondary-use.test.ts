@@ -170,8 +170,8 @@ test("許諾者（著者）が作ったデータを当社が売る行：作る�
 
   const paper = renderDocumentHtml(html, v);
   assert.match(paper, /制作：甲/);
-  assert.match(paper, /各集計期間の販売数量（返品・返金を除く。）について、当該集計期間の末日を含む月の翌月末日までに支払う/);
-  assert.match(paper, /B に用いるもの（データ等）は甲が制作し/);
+  assert.match(paper, /各集計期間の販売数量（返品・返金を除く。）について、当該集計期間の翌四半期の末日までに支払う/);
+  assert.match(paper, /B に用いるもの（データ等。以下「提供物」という。）は、甲が自らの判断で制作し、乙に提供する。甲による提供物の制作は、基本契約第12条の委託業務に当たらず/);
   assert.match(paper, /B で甲が制作して提供したものの著作権は甲に留保され/);
   assert.match(paper, /終了日以後の新規の販売を停止する/);
   // グッズだけの紙には入らない（r1 と同じ文面）。
@@ -185,7 +185,7 @@ test("許諾者（著者）が作ったデータを当社が売る行：作る�
   assert.equal(secondaryUseFieldShown("提供物の確認期限", [goods]), false);
   assert.equal(secondaryUseFieldShown("提供物の確認期限", [data]), true);
   // 決定の前の注意：制作の報酬は別（特約か発注書）。
-  assert.ok(secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [data] }).some((w) => /作る者が許諾者の行/.test(w.message)));
+  assert.ok(secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [data] }).some((w) => /許諾者（自ら提供）」の行/.test(w.message)));
 });
 
 test("当社が BOOTH などで売る PDF：自社・受領額。03 は「再許諾しない」＋販売の委託、05 は乙が主語で重複しない", async () => {
@@ -221,4 +221,41 @@ test("当社が BOOTH などで売る PDF：自社・受領額。03 は「再許
   assert.ok(noLang.some((w) => /言語が空なので「全言語」/.test(w.message)));
   assert.ok(!secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [pdf] }).some((w) => /全言語/.test(w.message)));
   assert.equal(secondaryUseFieldShown("販売の支払時期", [pdf]), true);
+});
+
+test("許諾者が作る PDF（r4）：自ら提供／発注書で依頼、02 の既定の文、04 の二重の料率と「当社」の注意、07 の著作権表示、許諾期間、監修の行", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { renderDocumentHtml } = await import("./render.js");
+  const html = readFileSync(new URL("../../../../../infra/v3/templates/secondary_use_terms.html", import.meta.url), "utf8");
+  const pdf = { category: "その他（電子データ販売）", work_id: 1, work_title: "見本作品", terms_no: "ARC-PUBT-2026-9020", actor: "own",
+    maker: "licensor", count_basis: "received", regions: "全世界", languages: "日本語", rate: "50", term_follow: "pub",
+    term_start: "2026-09-16", term_end: "2031-09-15" };
+  const v = secondaryUsePatch(context(true), { [SUT_USES_FIELD]: [pdf] });
+  const use = (v.uses as any[])[0];
+  // 02：利用の内容が空なら既定の文（甲が作って提供した本PDF を、販売サイトで売れる。複製・アップロード・再ダウンロードを含む）。
+  assert.match(use.content, /^乙は、甲が対象著作物をもとに制作して乙に提供したPDFその他の電子ファイル（以下「本PDF」という。）を、販売サイトで購入者に有償でダウンロード提供することができる。/);
+  assert.match(use.content, /送信可能化を含む。）、購入者によるダウンロードおよび再ダウンロードを含む。$/);
+  // 04：受領額 × 50%（料率は 1 回だけ）。
+  assert.equal(use.feeText, "乙が販売サイトの運営者から当該販売の対価として現実に受領した金額（税抜） × 50%。");
+  // 許諾期間：出版の個別条件書にそろえる（日付の欄より優先）。
+  assert.equal(use.term, "ARC-PUBT-2026-9020の許諾期間と同じ（更新を含む）"); assert.equal(use.termIsDates, false);
+  const paper = renderDocumentHtml(html, v);
+  // 07：著作権表示の文が「表示を行う（基本契約第16条）。」で終わる（再許諾の行が無い紙）。
+  assert.match(paper, /01 の著作権表示を行う（基本契約第16条）。/);
+  assert.ok(!paper.replace(/<!--[\s\S]*?-->/g, "").includes("を行い（"), "本文に切れた文が無い（コメントは除く）");
+  // 06：許諾者が自ら提供する行だけなら、監修（甲が見る）の行は出さない。回答は販売するかどうかに限る。
+  assert.ok(!paper.includes("監修の対象")); assert.ok(!paper.includes("回答の期限")); assert.ok(!paper.includes("監修で承認した内容"));
+  assert.match(paper, /回答は販売するかどうかに限り、乙は提供物の修正を求めない。/);
+  assert.equal(secondaryUseFieldShown("監修の対象", [pdf]), false);
+  assert.equal(secondaryUseFieldShown("監修の対象", [pdf, { category: "商品化", actor: "own", rate: "5" }]), true);
+  // 発注書で依頼する行：制作は発注書（第12条）、報酬は別。
+  const ordered = renderDocumentHtml(html, secondaryUsePatch(context(true), { [SUT_USES_FIELD]: [{ ...pdf, maker: "licensor_ordered" }] }));
+  assert.match(ordered, /乙が基本契約第12条に基づき発行する発注書により甲に制作を委託し、甲が制作して乙に納入する。仕様・納期・報酬・検収および修正の範囲は、発注書による。/);
+  assert.ok(!ordered.includes("委託業務に当たらず"));
+  // 注意：算定の基礎に料率（二重に掛かる）、「当社」（定義していない）、発注書。
+  const warn = (row: Record<string, unknown>) => secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [row] }).map((w) => w.message).join("\n");
+  assert.match(warn({ ...pdf, base: "当社受領金額×料率" }), /算定の基礎に料率が入っています/);
+  assert.match(warn({ ...pdf, base: "当社受領金額×料率" }), /「当社」はこの紙で定義していません。乙と書いてください/);
+  assert.match(warn({ ...pdf, maker: "licensor_ordered" }), /発注書を出してください/);
+  assert.ok(!/利用の内容が入っていません|利用の内容/.test(warn(pdf).split("\n").filter((m) => m.startsWith("A（")).join("")), "電子データ販売は既定の文があるので利用の内容の注意は出ない");
 });

@@ -23,3 +23,4 @@
 259_sublicense_notice.sql
 260_secondary_use_terms_r2.sql
 261_secondary_use_terms_r3.sql
+262_secondary_use_terms_r4.sql
