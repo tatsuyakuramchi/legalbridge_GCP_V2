@@ -53,3 +53,24 @@ test("版元・再許諾先を替えたときの条件名：規則どおりの�
   assert.equal(nameWithTarget("カルト紙出版（初版）", "pub_print", null, "株式会社KADOKAWA"), "カルト紙出版（初版）");
   assert.equal(nameWithTarget("なにか", null, null, "X"), "なにか");
 });
+
+test("まとめて直す：電子書籍の集計のしかた（支払条件の文と決済の型を一緒に。読めない文は断る）", async () => {
+  const { matrixPaymentTermsPatch } = await import("./matrix.js");
+  const { digitalPaymentTerms, DIGITAL_CYCLE_DEFAULTS } = await import("../conditions/pub-digital-cycle.js");
+  const year = digitalPaymentTerms(DIGITAL_CYCLE_DEFAULTS.year);
+  const quarter = digitalPaymentTerms(DIGITAL_CYCLE_DEFAULTS.quarter);
+  assert.equal(year, "毎年7月1日〜翌年6月30日を集計期間とし、10月末日までに支払う。");
+  // 年 1 回 → 年 4 回：文と決済の型（期間で決まる・四半期）。
+  assert.deepEqual(matrixPaymentTermsPatch("pub_digital", year, quarter),
+    { paymentTerms: quarter, settlementMode: "term_bound", settlementCycle: "quarter" });
+  assert.deepEqual(matrixPaymentTermsPatch("pub_digital", quarter, year),
+    { paymentTerms: year, settlementMode: "term_bound", settlementCycle: "year" });
+  // 今と同じなら何もしない。
+  assert.deepEqual(matrixPaymentTermsPatch("pub_digital", year, ` ${year} `), {});
+  // 電子書籍で集計のしかたとして読めない文・空は断る。
+  assert.throws(() => matrixPaymentTermsPatch("pub_digital", year, "別途協議"), /集計のしかた/);
+  assert.throws(() => matrixPaymentTermsPatch("pub_digital", year, null), /集計のしかた/);
+  // ほかの取引モデルは文だけ（決済の型は触らない）。
+  assert.deepEqual(matrixPaymentTermsPatch("pub_print", null, "都度払い（刊行日を含む月の翌月末日払い）"),
+    { paymentTerms: "都度払い（刊行日を含む月の翌月末日払い）" });
+});

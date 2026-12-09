@@ -10,6 +10,8 @@ import type { ShareImpact } from "../server/royalty/share-impact.js";
 import { roundToMillion, sharePpmFromEffective } from "../server/works/share-math.js";
 import { WorkDupMerge } from "./WorkDupMerge.js";
 import { buildFlow, inPubLabel, inSources, PUB_MEDIA_LABEL, type FlowEdition } from "../server/works/pub-flow.js";
+import { DIGITAL_CYCLES, DIGITAL_CYCLE_DEFAULTS, PAY_DAYS, cycleLabel, digitalPaymentTerms, payDayLabel, payScheduleText, readDigitalCycle,
+         type DigitalCycle, type DigitalCycleInput, type PayDay } from "../server/conditions/pub-digital-cycle.js";
 
 /**
  * 作品の条件をまとめて直す（作品の画面の「まとめて直す」）。サーバは works/matrix.ts。
@@ -37,9 +39,11 @@ interface CondEdit {
   autoRenew?: boolean; renewMonths?: number | null;
   /** 版元からさらに再許諾している（241）と再許諾先（手入力）。出版（紙・電子）の作者の条件だけ。その場で直る。 */
   publisherSublicense?: boolean; publisherSublicensee?: string | null;
+  /** 支払条件（文）。電子書籍は集計のしかた（年 1 回・年 2 回・年 4 回）から作る。料率と同じく改訂・訂正に従う。 */
+  paymentTerms?: string | null;
 }
-type EconKey = "flatAmount" | "unitAmount" | "mgAmount" | "agAmount" | "termStart" | "termEnd" | "exclusivity";
-const ECON_KEYS: EconKey[] = ["flatAmount", "unitAmount", "mgAmount", "agAmount", "termStart", "termEnd", "exclusivity"];
+type EconKey = "flatAmount" | "unitAmount" | "mgAmount" | "agAmount" | "termStart" | "termEnd" | "exclusivity" | "paymentTerms";
+const ECON_KEYS: EconKey[] = ["flatAmount", "unitAmount", "mgAmount", "agAmount", "termStart", "termEnd", "exclusivity", "paymentTerms"];
 const EXCL_LABEL: Record<string, string> = { exclusive: "独占", non_exclusive: "非独占" };
 /** 最小通貨単位 ⇔ 画面の数（円はそのまま、ドルなどは 1/100）。 */
 const minorOf = (currency: string) => (["JPY", "KRW", "VND"].includes(currency) ? 1 : 100);
@@ -94,7 +98,7 @@ export function addPayload(d: AddDraft) {
   };
 }
 type Cell = { kind: "work"; id: number; field: "copyrightNotice" | "thirdPartyRights" }
-  | { kind: "cond"; id: number; field: "name" | "ratePpm" | "shares" | "amount" | "mgag" | "term" | "excl" | "target" | "renew" | "via" };
+  | { kind: "cond"; id: number; field: "name" | "ratePpm" | "shares" | "amount" | "mgag" | "term" | "excl" | "target" | "renew" | "via" | "cycle" };
 
 /** 出版（紙・電子）の作者の条件か（版元を選ぶ・独占性が必須・版元からの再許諾を持てる）。 */
 const isPubIn = (c: { direction: string; usageType?: string | null }) =>
@@ -102,6 +106,13 @@ const isPubIn = (c: { direction: string; usageType?: string | null }) =>
 /** 版元からの再許諾の欄の書き方。 */
 export const viaText = (on: boolean, to: string | null | undefined): string =>
   on ? `版元から再許諾：${(to ?? "").trim() || "あり"}` : "版元から再許諾：なし";
+
+/** 電子書籍の集計のしかたの欄の書き方（「年 4 回（1〜3月分は5月末日、…）」）。読めなければ支払条件の文のまま。 */
+export const cycleText = (terms: string | null | undefined): string => {
+  const c = readDigitalCycle(terms);
+  if (c) return `集計：${cycleLabel(c.cycle)}（${payScheduleText(c)}）`;
+  return `集計：${String(terms ?? "").trim() ? `読めない支払条件「${String(terms).trim()}」` : "支払条件なし"}`;
+};
 
 /** 更新の単位の呼び名（12 → 1年、18 → 1年6か月、6 → 6か月）。空は 1 年。 */
 export const renewUnitText = (months: number | null | undefined): string => {
@@ -528,7 +539,17 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                                     onDone={(v, ids) => { if (v) for (const id of ids) setCond(id, v); setCell(null); }} />
                                 });
                               })() : <span className="faint">—</span>}</td>
-                              <td className="faint">{BASIS_LABEL[c.priceBasis ?? ""] ?? "—"}</td>
+                              <td><span className="faint">{BASIS_LABEL[c.priceBasis ?? ""] ?? "—"}</span>
+                                {c.usageType === "pub_digital" && <div>{shown({
+                                  open: isOpen({ kind: "cond", id: c.id, field: "cycle" }),
+                                  changed: e.paymentTerms !== undefined && (e.paymentTerms ?? null) !== (c.paymentTerms ?? null),
+                                  old: cycleText(c.paymentTerms), now: cycleText(e.paymentTerms !== undefined ? e.paymentTerms : c.paymentTerms),
+                                  onOpen: () => setCell({ kind: "cond", id: c.id, field: "cycle" }),
+                                  onUndo: () => undoCond(c.id, "paymentTerms"),
+                                  editor: () => <CycleEditor cond={c} conds={conds}
+                                    initial={e.paymentTerms !== undefined ? e.paymentTerms : (c.paymentTerms ?? null)}
+                                    onDone={(terms, ids) => { if (terms) for (const id of ids) setCond(id, { paymentTerms: terms }); setCell(null); }} />
+                                })}</div>}</td>
                               <td className="num">{shown({
                                 open: isOpen({ kind: "cond", id: c.id, field: "mgag" }), mono: true,
                                 changed: (e.mgAmount !== undefined && e.mgAmount !== c.mgAmount) || (e.agAmount !== undefined && e.agAmount !== c.agAmount),
@@ -674,7 +695,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
       {works.length > 0 && (
         <div className="mx-bar">
           <b>変更 {total} か所</b>
-          <span className="faint">（料率 {counts.rate}・単価／定額／MG・AG／期間／独占 {counts.other}・取り分と分配 {counts.shares}・版元／自動更新 {counts.meta}・取引モデル名 {counts.name}・クレジット {counts.credit}・追加 {adds.length}・削除 {removes.size}）</span>
+          <span className="faint">（料率 {counts.rate}・単価／定額／MG・AG／期間／独占／集計のしかた {counts.other}・取り分と分配 {counts.shares}・版元／自動更新 {counts.meta}・取引モデル名 {counts.name}・クレジット {counts.credit}・追加 {adds.length}・削除 {removes.size}）</span>
           {touchesEconomics && (
             <label className="row" style={{ gap: 6 }}>条件の値の当て方
               <select value={mode} onChange={(e) => { setMode(e.target.value as "revise" | "correct"); setPreview(null); }} aria-label="当て方">
@@ -1141,6 +1162,53 @@ function ViaEditor({ cond, conds, initialOn, initialTo, onDone }: {
       <span className="faint" style={{ maxWidth: 360 }}>お金は版元から受け取ります。条件書の作品の行の備考に「版元から再許諾：◯◯」と出ます。翻訳版・グッズ等は別の条件明細（再許諾）で持ちます。版を立てずにその場で直ります</span>
       <span><button className="btn btn-sm primary"
                     onClick={() => onDone({ publisherSublicense: on, publisherSublicensee: on ? (to.trim() || null) : null }, spreadIds(cond, conds, spread, ok))}>入れる</button>
+        <button className="btn btn-sm" onClick={() => onDone(null, [])}>やめる</button></span>
+    </span>
+  );
+}
+
+/**
+ * 電子書籍の集計のしかた（年 1 回・年 2 回・年 4 回）と支払月・支払日（条件明細の画面の「集計のしかた」と同じ）。
+ * 支払条件の文と決済の型（期間で決まる・周期）をまとめて直す。計算書の回と出版条件書の 05 支払時期がこの文を読む。
+ * 料率と同じく「改訂」（適用日から新しい版）か「訂正」（その場で）に従う。
+ */
+function CycleEditor({ cond, conds, initial, onDone }: {
+  cond: MatrixCondition; conds: MatrixCondition[]; initial: string | null;
+  onDone: (terms: string | null, ids: number[]) => void;
+}) {
+  const read = readDigitalCycle(initial);
+  const [cyc, setCyc] = useState<DigitalCycleInput>(read ?? DIGITAL_CYCLE_DEFAULTS.year);
+  const [spread, setSpread] = useState<Spread>("one");
+  const ok = (c: MatrixCondition) => c.usageType === "pub_digital";
+  const terms = digitalPaymentTerms(cyc);
+  return (
+    <span className="mx-edit mx-pop">
+      <b>電子書籍の集計のしかた</b>
+      <span className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+        <select value={cyc.cycle} aria-label="集計のしかた"
+                onChange={(e) => setCyc({ ...DIGITAL_CYCLE_DEFAULTS[e.target.value as DigitalCycle] })}>
+          {DIGITAL_CYCLES.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
+        </select>
+        <select value={cyc.startMonth} aria-label="最初の集計期間の開始月" onChange={(e) => setCyc({ ...cyc, startMonth: Number(e.target.value) })}>
+          {Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} 月始まり</option>)}
+        </select>
+        <select value={cyc.payMonth} aria-label="支払月" onChange={(e) => setCyc({ ...cyc, payMonth: Number(e.target.value) })}>
+          {Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} 月払い</option>)}
+        </select>
+        <select value={String(cyc.payDay ?? "end")} aria-label="支払日"
+                onChange={(e) => setCyc({ ...cyc, payDay: (e.target.value === "end" ? "end" : Number(e.target.value)) as PayDay })}>
+          {PAY_DAYS.map((d) => <option key={String(d)} value={String(d)}>{payDayLabel(d)}</option>)}
+        </select>
+      </span>
+      <span className="faint" style={{ maxWidth: 420 }}>{payScheduleText(cyc)}</span>
+      <span style={{ maxWidth: 420 }}>支払条件：{terms}</span>
+      <SpreadSelect cond={cond} conds={conds} spread={spread} setSpread={setSpread} ok={ok} />
+      <span className="faint" style={{ maxWidth: 420 }}>
+        {read ? `いまは「${cycleLabel(read.cycle)}」。` : "いまの支払条件は集計のしかたとして読めません。"}
+        支払条件の文と決済の型（期間で決まる・周期）が入れ替わります。計算書の回と出版条件書の 05 支払時期がこの文に連動します。
+        料率と同じく「改訂」なら適用日から新しい版、「訂正」ならその場で直ります
+      </span>
+      <span><button className="btn btn-sm primary" onClick={() => onDone(terms, spreadIds(cond, conds, spread, ok))}>入れる</button>
         <button className="btn btn-sm" onClick={() => onDone(null, [])}>やめる</button></span>
     </span>
   );

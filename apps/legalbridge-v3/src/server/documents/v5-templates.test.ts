@@ -350,6 +350,61 @@ test("条件書V5（出版）：紙・電子が再許諾を含む（再許諾の
   assert.ok(!pubTermsWarnings(receipts, "pub_license_terms_v5").some((w) => /算定の基礎が未設定/.test(w.message)));
 });
 
+test("条件書V5（出版）r12：05 の紙・電子の行は条件明細の支払条件から（年 1 回・年 4 回）。読めなければ既定の文。263 が本番の版に差し込む", () => {
+  const withTerms = (print: string | null, digital: string[]) => ({
+    ...pubContext,
+    conditions: [
+      { ...pubContext.conditions[0], paymentTerms: print },
+      ...digital.map((terms, i) => ({ ...pubContext.conditions[1], id: 2 + i, conditionNo: `CL-${2 + i}`, paymentTerms: terms }))
+    ]
+  });
+  const art5Of = (ctx: Record<string, any>, html: string) => {
+    const rows = pubTitleSeeds(ctx).map((r: Record<string, unknown>) => ({ ...r, copyright: "© 甲", third_party: "なし" }));
+    const m = { pub_titles: rows };
+    const values = { taxRate: 10, BANK_INFO: "", ...m, ...pubTermsPatch(ctx, m, { v5: true }) };
+    assert.deepEqual(blankPlaceholders(html, values, PUB_TERMS_VARIABLES.map((v) => v.name)).filter((n) => !PUB_ROW_NAMES.has(n)), []);
+    const out = renderDocumentHtml(html, values);
+    return out.slice(out.indexOf("05</span>支払時期・方法"), out.indexOf("06</span>"));
+  };
+  const YEAR = "毎年7月1日〜翌年6月30日を集計期間とし、10月末日までに支払う。";
+  const QUARTER = "毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、各集計期間の末日の翌々月末日までに支払う。";
+  for (const html of [PUB, PUB_ANNEX]) {
+    assert.ok(html.includes("<!-- pub_v5_pay_terms -->"), "印");
+    // 年 1 回の条件明細なら、紙面も年 1 回（これまでは固定の年 4 回で出ていた）。
+    const year = art5Of(withTerms("都度払い（刊行日を含む月の翌月末日払い）", [YEAR]), html);
+    assert.ok(year.includes("毎年7月1日〜翌年6月30日を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、10月末日までに支払う。"));
+    assert.ok(!year.includes("翌四半期"));
+    assert.ok(year.includes("刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。"));
+    // 年 4 回。紙の支払時期も条件明細から。
+    const quarter = art5Of(withTerms("刊行日を含む月の翌々月末日払い", [QUARTER]), html);
+    assert.ok(quarter.includes("毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、各集計期間の末日の翌々月末日までに支払う。"));
+    assert.ok(quarter.includes("刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌々月末日までに支払う。"));
+    // 支払条件が無い・読めないときは V5 の既定の文（画面の欄の既定＝V3 の年 1 回は使わない）。
+    const none = art5Of(withTerms(null, ["別途協議"]), html);
+    assert.ok(none.includes("当該集計期間の翌四半期の末日までに支払う。"));
+    assert.ok(none.includes("刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。"));
+  }
+  // 条件明細ごとに違えば多いほう（同数なら先の条件）で出し、決定の前に知らせる。
+  const mixed = withTerms(null, [YEAR, QUARTER, YEAR]);
+  assert.ok(art5Of(mixed, PUB).includes("10月末日までに支払う。"));
+  assert.ok(pubTermsWarnings(mixed, "pub_license_terms_v5").some((w) => /電子の集計期間が条件明細ごとに違います/.test(w.message)));
+  assert.ok(pubTermsWarnings(withTerms(null, ["別途協議"]), "pub_license_terms_v5")
+    .some((w) => /読めません：CL-2（別途協議）。紙面は既定の文/.test(w.message)));
+
+  // 263：本番のいまの版（一括払いの行などが入っている）に、05 の 2 行だけを差し込む。差し込んだ後の文は templates と同じ。
+  const sql = infra("263_pub_terms_v5_pay_from_conditions.sql");
+  assert.ok(infra("deploy-migrations.txt").includes("263_pub_terms_v5_pay_from_conditions.sql"), "デプロイで 1 回流す");
+  const literals = [...sql.matchAll(/'(\{\{#if has(?:Print|Digital)Media\}\}[^']*)'/g)].map((m) => m[1]);
+  assert.equal(literals.length, 4, "置き換える前の文 2 つと後の文 2 つ");
+  const [oldPrint, oldDigital, newPrint, newDigital] = literals;
+  for (const html of [PUB, PUB_ANNEX]) {
+    assert.ok(html.includes(newPrint) && html.includes(newDigital), "差し込む文は templates と同じ");
+    assert.ok(!html.includes(oldPrint) && !html.includes(oldDigital));
+    const before = html.replace(newPrint, oldPrint).replace(newDigital, oldDigital);
+    assert.equal(before.replace(oldPrint, newPrint).replace(oldDigital, newDigital), html);
+  }
+});
+
 test("基本契約V5：有効期間は 5年（既定）／3年を選べ、基本条件と第23条に出る。特約事項の節。タイトル下の副題は無い", () => {
   const five = renderMaster(masterContext("corporate")).out;
   assert.match(five, /締結日から5年間。満了3か月前までに書面で申入れがなければ5年ごとに自動更新。.*?2年未満なら満了日からさらに5年（第23条）/);
