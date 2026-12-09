@@ -41,8 +41,10 @@ export interface SecondaryWork {
   sources: Array<{ id: number; title: string; copyright: string | null; termsNo: string | null }>;
 }
 
+/** 利用区分。データの販売は「その他（電子データ販売）」（旧基本契約 第4条第1項の「その他」の内訳）。 */
+export const SUT_DATA_CATEGORY = "その他（電子データ販売）";
 /** 利用区分。基本契約（旧）第4条第1項の並びに合わせる。 */
-export const SUT_CATEGORIES = ["商品化", "映像化", "デジタルゲーム化", "翻訳・翻案", "その他"] as const;
+export const SUT_CATEGORIES = ["商品化", "映像化", "デジタルゲーム化", "翻訳・翻案", "その他", SUT_DATA_CATEGORY] as const;
 /** 実施する者。own＝当社が自ら行う／sublicense＝第三者に再許諾して行わせる。 */
 export const SUT_ACTORS = [
   { value: "own", label: "自社" },
@@ -53,10 +55,14 @@ export const SUT_MAKERS = [
   { value: "licensee", label: "当社" },
   { value: "licensor", label: "許諾者（著者）" }
 ] as const;
-/** 数量の数え方（自社・料率の行）。made＝製造数量（物品）／sold＝販売数量（データ・配信など）。 */
+/**
+ * 算定の基礎（自社・料率の行）。made＝製造数量（物品）／sold＝販売数量（データ・配信など）／
+ * received＝販売サイトの運営者から受け取った額（BOOTH などで当社が売る。サイトは販売の委託先で、再許諾先ではない）。
+ */
 export const SUT_COUNT_BASES = [
   { value: "made", label: "製造数量" },
-  { value: "sold", label: "販売数量" }
+  { value: "sold", label: "販売数量" },
+  { value: "received", label: "販売サイトからの受領額" }
 ] as const;
 /** 対価の決め方。rate＝料率／flat＝定額（一括）。 */
 export const SUT_FEE_TYPES = [
@@ -180,9 +186,9 @@ export interface SecondaryUse {
   ratePct: number | null; flatAmount: number | null;
   /** 作る者。自社で行う行だけ意味がある（再許諾の行は licensee）。 */
   maker: "licensee" | "licensor";
-  /** 数量の数え方。自社・料率の行だけ意味がある（それ以外は made）。 */
-  countBasis: "made" | "sold";
-  /** 自社の算定の基礎（税抜希望小売価格 × 製造数量 など）。 */
+  /** 算定の基礎の種類。自社・料率の行だけ意味がある（それ以外は made）。 */
+  countBasis: "made" | "sold" | "received";
+  /** 自社の算定の基礎（税抜希望小売価格 × 製造数量 など）。受領額の行で空なら紙で組む（被許諾者の呼び方が要る）。 */
   base: string;
   /** 対価の行に続ける文（非加算の定めなど）。 */
   feeNote: string;
@@ -202,7 +208,7 @@ export function secondaryUseFieldShown(name: string, rows: unknown): boolean {
     case "再許諾の支払時期": return uses.some((u) => u.actor === "sublicense");
     case "自社の支払時期": return uses.some((u) => isOwnRate(u) && u.countBasis === "made");
     case "販売の集計期間":
-    case "販売の支払時期": return uses.some((u) => isOwnRate(u) && u.countBasis === "sold");
+    case "販売の支払時期": return uses.some(isSalesRow);
     case "提供物の確認期限": return uses.some((u) => u.maker === "licensor");
     case "定額の支払時期": return uses.some((u) => u.feeType === "flat");
     default: return true;
@@ -210,7 +216,18 @@ export function secondaryUseFieldShown(name: string, rows: unknown): boolean {
 }
 
 const isOwnRate = (u: SecondaryUse): boolean => u.actor === "own" && u.feeType !== "flat";
-
+/** 販売の実績（販売数量・受領額）で払う行。集計期間ごとに払い、終了後は新規の販売を止める。 */
+const isSalesRow = (u: SecondaryUse): boolean => isOwnRate(u) && (u.countBasis === "sold" || u.countBasis === "received");
+/**
+ * 支払時期の欄の値を「◯◯までに支払う。」の◯◯に寄せる。文を丸ごと打った値（「乙は、翌月末日までに支払う。」）を
+ * そのまま差し込むと「…までに支払う。までに支払う。」になり、主語も紙とずれる。主語と末尾を落とす。
+ */
+export const payTiming = (value: string): string =>
+  value.trim()
+    .replace(/^(甲|乙|許諾者|被許諾者)(は|が)、?/, "")
+    .replace(/(までに)?(これを)?(支払う|支払います|支払うものとする)。?$/, "")
+    .replace(/(までに|まで)$/, "")
+    .trim();
 export function secondaryUses(manual: Data): SecondaryUse[] {
   const rows = rowsOf(manual[SUT_USES_FIELD]);
   const out: SecondaryUse[] = [];
@@ -221,7 +238,8 @@ export function secondaryUses(manual: Data): SecondaryUse[] {
     const index = out.length;
     const actor = text(row.actor) === "sublicense" ? "sublicense" : "own";
     const feeType = text(row.fee_type) === "flat" ? "flat" : "rate";
-    const countBasis = actor === "own" && feeType === "rate" && text(row.count_basis) === "sold" ? "sold" : "made";
+    const basisPick = text(row.count_basis);
+    const countBasis = actor === "own" && feeType === "rate" && (basisPick === "sold" || basisPick === "received") ? basisPick : "made";
     out.push({
       index, code: useCode(index),
       category: category || "その他",
@@ -237,7 +255,7 @@ export function secondaryUses(manual: Data): SecondaryUse[] {
       ratePct: numberOf(row.rate), flatAmount: numberOf(row.flat_amount),
       maker: actor === "own" && text(row.maker) === "licensor" ? "licensor" : "licensee",
       countBasis,
-      base: text(row.base) || (countBasis === "sold" ? SUT_DEFAULTS.ownSoldBase : SUT_DEFAULTS.ownBase),
+      base: text(row.base) || (countBasis === "sold" ? SUT_DEFAULTS.ownSoldBase : countBasis === "received" ? "" : SUT_DEFAULTS.ownBase),
       feeNote: text(row.fee_note),
       conditionId: Number(row.condition_id) > 0 ? Number(row.condition_id) : null,
       row
@@ -250,13 +268,17 @@ const pctText = (n: number | null): string => (n == null ? "" : `${Number.isInte
 const yenText = (n: number | null): string => (n == null ? "" : `金 ${Math.round(n).toLocaleString("ja-JP")}円（税別）`);
 
 /** 対価の 1 文。料率・金額が空の行は空（決定の前の注意に出す）。 */
+/** 対価の行の見出し。「商品化（自社）」。区分が括弧つき（その他（電子データ販売））なら「その他（電子データ販売・自社）」。 */
+const feeLabelOf = (category: string, kind: string): string =>
+  category.endsWith("）") ? `${category.slice(0, -1)}・${kind}）` : `${category}（${kind}）`;
+
 export function useFeeText(use: SecondaryUse, partyB: string): string {
   const tail = use.feeNote ? `${use.feeNote.replace(/。$/, "")}。` : "";
   if (use.feeType === "flat") return use.flatAmount == null ? "" : `${yenText(use.flatAmount)}（一括）。${tail}`;
   if (use.ratePct == null) return "";
-  return use.actor === "sublicense"
-    ? `${partyB}が再許諾先から現実に受領した金額 × ${pctText(use.ratePct)}。${tail}`
-    : `${use.base} × ${pctText(use.ratePct)}。${tail}`;
+  if (use.actor === "sublicense") return `${partyB}が再許諾先から現実に受領した金額 × ${pctText(use.ratePct)}。${tail}`;
+  const base = use.base || `${partyB}が販売サイトの運営者から当該販売の対価として現実に受領した金額（税抜）`;
+  return `${base} × ${pctText(use.ratePct)}。${tail}`;
 }
 
 /** 基本契約が V5 か。欄で選んでいればそれ、「自動」なら基本契約の文書から。 */
@@ -324,6 +346,8 @@ export function secondaryUsePatch(context: Data, manual: Data = {}): Data {
   const subs = uses.filter((u) => u.actor === "sublicense");
   const owns = uses.filter((u) => isOwnRate(u) && u.countBasis === "made");
   const solds = uses.filter((u) => isOwnRate(u) && u.countBasis === "sold");
+  const receiveds = uses.filter((u) => isOwnRate(u) && u.countBasis === "received");
+  const sales = uses.filter(isSalesRow);
   const licensorMade = uses.filter((u) => u.maker === "licensor");
   const flats = uses.filter((u) => u.feeType === "flat");
   // 再許諾先：表の行の再許諾先を符号つきで並べる（入力欄は置かない。表と二度聞かない）。
@@ -368,15 +392,20 @@ export function secondaryUsePatch(context: Data, manual: Data = {}): Data {
       exclusivity: u.exclusivity === "exclusive" ? "独占" : u.exclusivity === "non_exclusive" ? "非独占" : "—",
       scope: `${u.regions || "全世界"}／${u.languages || "全言語"}`,
       term: u.termStart || u.termEnd ? `${dotDate(u.termStart) || "—"}〜${dotDate(u.termEnd) || "定めなし"}` : "基本契約の有効期間中",
-      feeLabel: `${u.category}（${u.feeType === "flat" ? "定額" : u.actor === "sublicense" ? "再許諾" : "自社"}）`,
+      feeLabel: feeLabelOf(u.category, u.feeType === "flat" ? "定額" : u.actor === "sublicense" ? "再許諾" : "自社"),
       feeText: useFeeText(u, partyB) || "（未入力）"
     })),
     hasSublicense: subs.length > 0,
     hasOwn: owns.length > 0,
     hasSold: solds.length > 0,
     soldCodes: codesOf(solds),
+    hasReceived: receiveds.length > 0,
+    receivedCodes: codesOf(receiveds),
+    /** 販売の実績で払う行（販売数量・受領額）。08 の新規の販売の停止。 */
+    hasSales: sales.length > 0,
+    salesCodes: codesOf(sales),
     soldPeriod: pick("販売の集計期間") || SUT_DEFAULTS.soldPeriod,
-    paySold: pick("販売の支払時期") || SUT_DEFAULTS.paySold,
+    paySold: payTiming(pick("販売の支払時期")) || SUT_DEFAULTS.paySold,
     hasLicensorMade: licensorMade.length > 0,
     licensorCodes: codesOf(licensorMade),
     checkDays: pick("提供物の確認期限") || SUT_DEFAULTS.checkDays,
@@ -389,9 +418,9 @@ export function secondaryUsePatch(context: Data, manual: Data = {}): Data {
     sublicensees,
     mainTerms: pick("主要条件"),
     advanceText: pick("前払金"),
-    payOwn: pick("自社の支払時期") || SUT_DEFAULTS.payOwn,
-    paySub: pick("再許諾の支払時期") || SUT_DEFAULTS.paySub,
-    payFlat: pick("定額の支払時期") || SUT_DEFAULTS.payFlat,
+    payOwn: payTiming(pick("自社の支払時期")) || SUT_DEFAULTS.payOwn,
+    paySub: payTiming(pick("再許諾の支払時期")) || SUT_DEFAULTS.paySub,
+    payFlat: payTiming(pick("定額の支払時期")) || SUT_DEFAULTS.payFlat,
     approvalTargets: pick("監修の対象") || SUT_DEFAULTS.approvalTargets,
     approvalDays: pick("回答の期限") || SUT_DEFAULTS.approvalDays,
     approvalDeemed,
@@ -431,6 +460,12 @@ export function secondaryUseWarnings(context: Data, manual: Data = {}): Warning[
       out.push({ kind: "other", message: `${u.code}（${u.category}）：作品「${w.title}」に原作名（計算書の件名）がありません。`
         + `利用許諾料計算書の件名に原作 ${w.sources.length} 点の題名が並ぶので、作品の画面で原作名（例：シリーズ名）を入れてください` });
     }
+  }
+  // 言語が空だと「全言語」。データの販売・許諾者が作る行でそれだと、翻訳したものまで許諾に入ると読める。
+  const allLanguages = uses.filter((u) => !u.languages && u.actor === "own" && (u.maker === "licensor" || u.countBasis !== "made"));
+  if (allLanguages.length) {
+    out.push({ kind: "other", message: `${allLanguages.map((u) => u.code).join("・")}：言語が空なので「全言語」になります。`
+      + "翻訳したものまで許諾の範囲に入ると読めるので、売るものの言語（例：日本語）を入れてください" });
   }
   const licensorMade = uses.filter((u) => u.maker === "licensor");
   if (licensorMade.length) {

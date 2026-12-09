@@ -37,7 +37,7 @@ export const STATEMENT_MODELS: StatementModelRule[] = [
   {
     usageType: "in_house", label: spec("in_house").label,
     calcType: "manufacturing", dateLabel: "製造完了日",
-    basisLabel: "基準価格 × 個数（見本を除く）",
+    basisLabel: "基準価格 × 個数（見本を除く。販売サイトからの受領額のこともある）",
     quantityRows: true, summaryPattern: "{自社}版"
   },
   {
