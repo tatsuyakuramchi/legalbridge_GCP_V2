@@ -92,6 +92,8 @@ import { RoyaltyReceiptService } from "./royalty/receipts.js";
 import { ReceiptSettleService } from "./royalty/receipt-settle.js";
 import { RoyaltyMapService } from "./royalty/map-service.js";
 import { WorkRightsFlowService } from "./works/rights-flow.js";
+import { WorkBoardService } from "./works/board.js";
+import { WorkTimelineService } from "./works/timeline.js";
 import { WorkRightsMatrixService } from "./works/rights-matrix.js";
 import { RightsOverviewService } from "./works/rights-matrix-overview.js";
 import { fileSafe, RightsMatrixReportService } from "./works/rights-matrix-report.js";
@@ -135,6 +137,7 @@ import {
 } from "./exports/accounting.js";
 import { buildXlsx } from "./exports/xlsx.js";
 import { buildAccountingBundle, combinedAccountingSheets } from "./exports/accounting-bundle.js";
+import { draftSublicenseNotice } from "./documents/sublicense-notice.js";
 import { XLS_MIME, toXls, withXlsBom, xlsFilename } from "./exports/xls.js";
 import { PaymentReportRepository } from "./exports/payment-report.js";
 import { PaymentReportDocService } from "./paydocs/payment-report-service.js";
@@ -4165,6 +4168,36 @@ export function createRoutes(database: Transactable) {
   router.get("/works/:id/rights-flow", asyncRoute(async (req, res) => {
     res.json(await new WorkRightsFlowService(database, royaltyReceipts).forWork(Number(req.params.id)));
   }));
+  // 作品台帳の「経過」（works/timeline.ts）。監査記録から、この作品・条件・文書・支払・計算書の出来事を新しい順に。
+  router.get("/works/:id/timeline", asyncRoute(async (req, res) => {
+    const q = z.object({
+      before: z.coerce.number().int().positive().optional(),
+      limit: z.coerce.number().int().positive().max(300).optional(),
+      kind: z.enum(["work", "condition", "document", "payment", "statement"]).optional()
+    }).parse(req.query ?? {});
+    res.json(await new WorkTimelineService(database).forWork(Number(req.params.id),
+      { before: q.before ?? null, limit: q.limit, kind: q.kind ?? null }));
+  }));
+  // 作品台帳の帯と「この作品の作業」（works/board.ts）。権利の流れ・文書・支払文書から、やることだけを集める。
+  router.get("/works/:id/board", asyncRoute(async (req, res) => {
+    const flows = new WorkRightsFlowService(database, royaltyReceipts);
+    res.json(await new WorkBoardService(database, {
+      flow: (id) => flows.forWork(id),
+      documents: (q) => documents.list({ ...q, limit: 500 }),
+      pay: async (id) => (await paydocs.countsByWork([id])).get(id) ?? null
+    }).forWork(Number(req.params.id)));
+  }));
+  // 作品 › 権利とお金の流れ：再許諾・他社販売（OEM）の通知書／承諾書の下書きを作る（作者宛て。sublicense-notice.ts）。
+  // 作者の条件の事前承諾が「不要」なら通知書、それ以外は承諾書。kind で選び直せる。
+  router.post("/sublicense-notices", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({
+      inConditionId: z.coerce.number().int().positive(),
+      outConditionId: z.coerce.number().int().positive().nullable().optional(),
+      kind: z.enum(["notice", "consent"]).nullable().optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await draftSublicenseNotice(database, issues,
+      { inConditionId: input.inConditionId, outConditionId: input.outConditionId ?? null, kind: input.kind ?? null }, actor(res)));
+  }));
   // 作品 › 許諾地域×許諾言語の表。行＝地域・列＝言語・マス＝許諾（OUT）と、作者から取った範囲との照合。
   // 作品をまたぐ 許諾地域 × 許諾言語 の一覧。行＝作品・列＝言語、地域は選ぶ（選ばなければ全地域を畳む）。
   router.get("/works-rights-matrix", asyncRoute(async (req, res) => {
@@ -4695,7 +4728,9 @@ export function createRoutes(database: Transactable) {
       renewMonths: z.coerce.number().int().min(1).max(120).nullable().optional(),
       // 版元からさらに再許諾している（241）と再許諾先（手入力）。出版（紙・電子）の作者の条件だけ。
       publisherSublicense: z.boolean().optional(),
-      publisherSublicensee: z.string().trim().max(200).nullable().optional()
+      publisherSublicensee: z.string().trim().max(200).nullable().optional(),
+      // 支払条件（文）。電子書籍は集計のしかた（年 1 回・年 2 回・年 4 回）として読める文だけ（works/matrix.ts が確かめる）。
+      paymentTerms: z.string().trim().max(500).nullable().optional()
     })).max(500),
     works: z.array(z.object({
       id: z.coerce.number().int().positive(),
@@ -5086,7 +5121,9 @@ export function createRoutes(database: Transactable) {
         .find((p) => p === String(req.query.phase ?? "")),
       batchId: req.query.batchId ? Number(req.query.batchId) : undefined,
       partyId: req.query.partyId ? Number(req.query.partyId) : undefined,
-      relatedTo: Number(req.query.relatedTo) > 0 ? Number(req.query.relatedTo) : undefined
+      relatedTo: Number(req.query.relatedTo) > 0 ? Number(req.query.relatedTo) : undefined,
+      workId: Number(req.query.workId) > 0 ? Number(req.query.workId) : undefined,
+      limit: Number(req.query.limit) > 0 ? Number(req.query.limit) : undefined
     }) });
   }));
 
@@ -6283,7 +6320,9 @@ export function createRoutes(database: Transactable) {
     const input = z.object({
       entries: z.array(z.object({
         conditionId: z.coerce.number().int().positive(),
-        eventIds: z.array(z.coerce.number().int().positive()).min(1).max(MAX_DOC_EVENTS)
+        eventIds: z.array(z.coerce.number().int().positive()).min(1).max(MAX_DOC_EVENTS),
+        // 共著の取り分のある条件の受取人（A-068）。受取人ごとに 1 枚。
+        payeePartyId: z.coerce.number().int().positive().nullable().optional()
       })).min(1).max(50),
       payOn: z.string().date().nullable().optional()
     }).parse(req.body ?? {});

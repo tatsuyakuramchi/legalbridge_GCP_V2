@@ -109,6 +109,16 @@ export function PubTitlesTable({ rows, seed, pending, onClose, onApply, onLedger
   const condById = useMemo(() => new Map(conds.map((c) => [c.id, c])), [conds]);
   const baseByK = useMemo(() => new Map(base.map((r) => [Number(r.__k), r])), [base]);
   const usedLedger = LEDGER_COLS.filter((c) => base.some((r) => idOf(r[c.key])));
+  /**
+   * 条件に繋がった行の原著作物名は、本文ではいつも今の作品名（server の pub-terms.ts）。ここでも作品名（自動の行の名前）を
+   * 出して直させない（行で直しても紙に出ないため）。作品名を直すのは作品の画面。
+   */
+  const ledgerTitleOf = (r: Row): string | null => {
+    const ids = new Set(LEDGER_COLS.map((c) => idOf(r[c.key])).filter((v): v is number => v !== null));
+    if (!ids.size) return null;
+    const hit = seed.find((x) => LEDGER_COLS.some((c) => { const v = idOf(x[c.key]); return v !== null && ids.has(v); }));
+    return hit ? s(hit.title ?? hit.item_name) : null;
+  };
 
   // 直したところ
   const docChanged = (r: Row, col: DocCol) => s(r[col]) !== s(baseByK.get(Number(r.__k))?.[col] ?? seedValue(r, col));
@@ -311,6 +321,10 @@ export function PubTitlesTable({ rows, seed, pending, onClose, onApply, onLedger
                 const k = Number(r.__k);
                 const no = work.findIndex((x) => Number(x.__k) === k) + 1;
                 const docCell = (c: typeof DOC_COLS[number]) => {
+                  const fixed = c.key === "title" ? ledgerTitleOf(r) : null;
+                  if (fixed !== null) {
+                    return <td key={c.key} title="条件に繋がった作品の原著作物名は作品名です。直すときは作品の画面で作品名を直します">{fixed}</td>;
+                  }
                   const open = editing !== null && "col" in editing && editing.k === k && editing.col === c.key;
                   const value = s(r[c.key] ?? (c.key === "published_on" ? seedValue(r, c.key) : ""));
                   const changed = docChanged(r, c.key);

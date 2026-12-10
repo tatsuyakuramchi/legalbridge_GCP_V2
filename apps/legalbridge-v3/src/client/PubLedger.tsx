@@ -17,7 +17,10 @@ export interface LedgerRow {
   amount: number | null; reportAmount: number | null; payOn: string | null; payBasis: string | null; state: State;
   occurredOn: string | null; eventId: number | null; scheduleId: number | null;
   documentId: number | null; documentNo: string | null; paymentId: number | null; paymentNo: string | null;
+  /** 共著の取り分（当社が各人に払う）で計算書が要る受取人。受取人ごとに 1 枚。取り分の無い条件は空。 */
+  payees?: Payee[];
 }
+export interface Payee { partyId: number; name: string; issued: boolean }
 export interface LedgerGroup {
   conditionId: number; conditionNo: string | null; media: "print" | "digital"; mediaLabel: string;
   partyId: number; partyName: string; individual: boolean; mode: "royalty" | "lump" | "lump_advance" | "lump_separate";
@@ -28,7 +31,13 @@ export interface LedgerGroup {
 interface Ledger { work: { id: number; title: string }; ready: boolean; groups: LedgerGroup[] }
 interface Line { conditionName?: string; basisNote?: string; salesJpy: number; ratePct: number; paymentJpy: number; media?: string; period?: string | null }
 interface Totals { netExTax: number; tax: number; totalIncTax: number; withholdingTax: number; netTransfer: number }
-interface Draft { documentId: number; totals: Totals; lines: Line[]; payOn: string | null; keys: string[]; partyName: string }
+interface Draft {
+  documentId: number; totals: Totals; lines: Line[]; payOn: string | null; keys: string[]; partyName: string;
+  /** 共著の受取人（取り分のある行だけのとき）。 */
+  payee: { partyId: number; name: string } | null;
+}
+/** 共著者ごとにまとめて作るときの、残りの受取人（引き出しで 1 人ずつ見て決める）。 */
+interface Queue { keys: string[]; rest: Array<{ partyId: number; name: string }>; total: number; done: string[] }
 interface Toast { text: string; undo?: () => Promise<void> }
 
 export const STATE_LABEL: Record<State, string> = {
@@ -52,9 +61,12 @@ export const selectable = (r: Pick<LedgerRow, "state">) => r.state === "recorded
  * 選んだ行で計算書を作れるか。作れなければ理由。同じ条件で一括の回と報告は混ぜない（サーバも止める）。
  * 支払日が違う行は作れるが、紙の支払予定日はいちばん遅い日になる（注意だけ）。
  */
-export function selectionProblem(picked: Array<{ row: Pick<LedgerRow, "kind" | "conditionId">; group: Pick<LedgerGroup, "partyId"> }>): string | null {
+export function selectionProblem(picked: Array<{ row: Pick<LedgerRow, "kind" | "conditionId" | "payees">; group: Pick<LedgerGroup, "partyId"> }>): string | null {
   if (!picked.length) return null;
   if (new Set(picked.map((p) => p.group.partyId)).size > 1) return "作者の違う行は 1 枚の計算書にできません。作者ごとに選んでください";
+  if (new Set(picked.map((p) => needsPayee(p.row))).size > 1) {
+    return "共著の取り分のある行と無い行は、別々の計算書にしてください（取り分のある行は受取人ごとに 1 枚）";
+  }
   const byCondition = new Map<number, Set<string>>();
   for (const p of picked) {
     const s = byCondition.get(p.row.conditionId) ?? new Set<string>();
@@ -65,6 +77,35 @@ export function selectionProblem(picked: Array<{ row: Pick<LedgerRow, "kind" | "
     return "同じ条件の一括の回と報告は、別々の計算書にしてください（前払いの差し引きは報告の計算書で効きます）";
   }
   return null;
+}
+
+/** 共著の取り分で、まだ計算書の無い受取人がいる行か。 */
+export const needsPayee = (r: Pick<LedgerRow, "payees">): boolean => (r.payees ?? []).some((p) => !p.issued);
+
+/** 選んだ行で、まだ計算書の無い受取人（出てきた順。1 人につき 1 回）。rows はその人の分が要る行の数。 */
+export function pendingPayees(rows: Array<Pick<LedgerRow, "payees">>): Array<{ partyId: number; name: string; rows: number }> {
+  const out: Array<{ partyId: number; name: string; rows: number }> = [];
+  for (const r of rows) {
+    for (const p of r.payees ?? []) {
+      if (p.issued) continue;
+      const hit = out.find((x) => x.partyId === p.partyId);
+      if (hit) hit.rows += 1; else out.push({ partyId: p.partyId, name: p.name, rows: 1 });
+    }
+  }
+  return out;
+}
+
+/**
+ * 計算書の下書きに渡す束（条件ごと）。受取人を選んだら、その人の計算書がまだ無い行だけを、受取人つきで束ねる。
+ */
+export function entriesFor(rows: Array<Pick<LedgerRow, "conditionId" | "eventId" | "payees">>, payeePartyId: number | null) {
+  const use = payeePartyId === null ? rows
+    : rows.filter((r) => (r.payees ?? []).some((p) => p.partyId === payeePartyId && !p.issued));
+  return [...new Set(use.map((r) => r.conditionId))].map((conditionId) => ({
+    conditionId,
+    eventIds: use.filter((r) => r.conditionId === conditionId).map((r) => r.eventId!).filter(Boolean),
+    ...(payeePartyId === null ? {} : { payeePartyId })
+  }));
 }
 
 /** 紙に出す支払予定日の初め（選んだ行の支払日のいちばん遅い日）。 */
@@ -78,7 +119,22 @@ export const royaltyOf = (base: number | null, ratePct: number | null): number |
 /** 報告の入力（行の中）。 */
 interface ReportDraft { label: string; on: string; gross: string; copies: string; price: string }
 
-export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenCondition?: (id: number) => void }) {
+/**
+ * 受取人の計算書がまだの行（共著の取り分）。支払文書・作品の作業から「○○の計算書を作る」で来たときに選んでおく行。
+ * 同じ条件の行があればそれだけ、無ければ（改訂で条件の版が変わったなど）その受取人のまだの行すべて。純粋関数。
+ */
+export function focusRows(rows: Array<Pick<LedgerRow, "key" | "conditionId" | "payees" | "state">>,
+                          focus: { conditionId: number | null; payeePartyId: number }): string[] {
+  const pending = rows.filter((r) => selectable(r) && (r.payees ?? []).some((p) => p.partyId === focus.payeePartyId && !p.issued));
+  const same = focus.conditionId ? pending.filter((r) => r.conditionId === focus.conditionId) : [];
+  return (same.length ? same : pending).map((r) => r.key);
+}
+
+export function PubLedger({ workId, onOpenCondition, focus = null }: {
+  workId: number; onOpenCondition?: (id: number) => void;
+  /** 選んでおく受取人と条件（共著者の計算書がまだの回から来たとき）。 */
+  focus?: { conditionId: number | null; payeePartyId: number; nonce: number } | null;
+}) {
   const readOnly = useReadOnly();
   const [data, setData] = useState<Ledger | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +147,13 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
   const [drawer, setDrawer] = useState<Draft | null>(null);
   const [drawerError, setDrawerError] = useState<string | null>(null);
   const [drawerPayOn, setDrawerPayOn] = useState("");
+  const [payee, setPayee] = useState<number | null>(null);
+  const [queue, setQueue] = useState<Queue | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
+  /** 受取人を選んでおいたときの案内（見つからなかったときも知らせる）。 */
+  const [focusNote, setFocusNote] = useState<{ text: string; warn: boolean } | null>(null);
+  const appliedFocus = useRef<number | null>(null);
 
   const load = () => api.get<Ledger>(`/works/${workId}/pub-ledger`).then((d) => { setData(d); setError(null); })
     .catch((e: ApiError) => setError(e.message));
@@ -108,9 +170,28 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
   };
 
   const all = useMemo(() => (data?.groups ?? []).flatMap((g) => g.rows.map((row) => ({ row, group: g }))), [data]);
+  // 支払文書・作品の作業から「○○の計算書を作る」で来たら、その人の計算書がまだの行を選び、受取人を選んでおく。
+  useEffect(() => {
+    if (!data || !focus || appliedFocus.current === focus.nonce) return;
+    appliedFocus.current = focus.nonce;
+    const keys = focusRows(all.map((x) => x.row), focus);
+    const name = all.flatMap((x) => x.row.payees ?? []).find((p) => p.partyId === focus.payeePartyId)?.name ?? "受取人";
+    if (!keys.length) {
+      setFocusNote({ text: `${name} の計算書がまだの行は見つかりませんでした（もう作ってあるか、実績が入っていません）`, warn: true });
+      return;
+    }
+    setPicked(new Set(keys));
+    setPayee(focus.payeePartyId);
+    setFocusNote({ text: `${name} の計算書がまだの ${keys.length} 行を選びました。下の「${name} の計算書を作る」で作ります`, warn: false });
+    window.setTimeout(() => actionsRef.current?.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
+  }, [data, focus?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
   const chosen = all.filter((x) => picked.has(x.row.key));
   const problem = selectionProblem(chosen);
   const payDates = [...new Set(chosen.map((x) => x.row.payOn ?? ""))];
+  // 共著の取り分の行を選んだら、受取人を選ぶ（受取人ごとに 1 枚）。
+  const payees = pendingPayees(chosen.map((x) => x.row));
+  const pickedPayee = payees.find((p) => p.partyId === payee) ?? (payees.length === 1 ? payees[0] : null);
+  const skipped = pickedPayee ? chosen.length - pickedPayee.rows : 0;
 
   const voidEvent = async (row: LedgerRow, reason: string) => {
     await api.post(`/conditions/${row.conditionId}/events/${row.eventId}/void`, { reason });
@@ -187,16 +268,27 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
     });
   });
 
-  const makeDraft = (payOn: string | null, keys: string[]) => run(async () => {
+  /** 下書きを作って引き出しに出す（run の中で呼ぶ）。受取人を選んだら、その人の分がまだの行だけ。 */
+  const draftFor = async (payOn: string | null, keys: string[], to: { partyId: number; name: string } | null) => {
     setDrawerError(null); setToast(null);
     const rows = all.filter((x) => keys.includes(x.row.key));
-    const entries = [...new Set(rows.map((x) => x.row.conditionId))].map((conditionId) => ({
-      conditionId, eventIds: rows.filter((x) => x.row.conditionId === conditionId).map((x) => x.row.eventId!).filter(Boolean)
-    }));
+    const entries = entriesFor(rows.map((x) => x.row), to?.partyId ?? null);
+    if (!entries.length) throw new ApiError(400, `${to?.name ?? ""} の計算書が要る行がありません`);
+    const used = rows.filter((x) => entries.some((e) => e.conditionId === x.row.conditionId && e.eventIds.includes(x.row.eventId!)));
     const made = await api.post<{ documentId: number; totals: Totals; lines: Line[]; payOn: string | null }>(
-      "/pub-ledger/statements", { entries, payOn });
-    setDrawer({ ...made, keys, partyName: rows[0]?.group.partyName ?? "" });
+      "/pub-ledger/statements", { entries, payOn: payOn ?? payOnOf(used.map((x) => x.row)) });
+    setDrawer({ ...made, keys, partyName: rows[0]?.group.partyName ?? "", payee: to });
     setDrawerPayOn(made.payOn ?? "");
+  };
+  const makeDraft = (payOn: string | null, keys: string[], to: { partyId: number; name: string } | null) => run(async () => {
+    setQueue(null);
+    await draftFor(payOn, keys, to);
+  });
+  /** 共著者ごとにまとめて作る：1 人目の下書きを出し、決めるたびに次の人の下書きを出す。 */
+  const makeEach = (keys: string[], list: Array<{ partyId: number; name: string }>) => run(async () => {
+    if (!list.length) return;
+    setQueue({ keys, rest: list.slice(1), total: list.length, done: [] });
+    await draftFor(null, keys, list[0]!);
   });
   const discardDraft = async (d: Draft) => {
     await api.post(`/documents/${d.documentId}/void`, { reason: "出版の台帳で作るのをやめた" }).catch(() => undefined);
@@ -204,23 +296,46 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
   const closeDrawer = () => run(async () => {
     if (drawer) await discardDraft(drawer);
     setDrawer(null);
+    if (queue?.done.length) {
+      await load();
+      say({ text: `決めた計算書：${queue.done.join("・")}。残りの受取人は作っていません` });
+    }
+    setQueue(null);
   });
   const redoDraft = () => drawer && run(async () => {
     await discardDraft(drawer);
-    const keys = drawer.keys;
+    const { keys, payee: to } = drawer;
     setDrawer(null);
-    await makeDraft(drawerPayOn || null, keys);
+    await draftFor(drawerPayOn || null, keys, to);
   });
   const decide = () => drawer && run(async () => {
     setDrawerError(null);
     const r = await api.post<{ documentNo: string | null; payment: { paymentNo: string | null } | null; paymentError: string | null }>(
       `/pub-ledger/statements/${drawer.documentId}/decide`, {});
     const keys = drawer.keys;
+    const text = r.paymentError ?? `計算書 ${r.documentNo ?? ""}${drawer.payee ? `（${drawer.payee.name}）` : ""} を決めて、支払 ${r.payment?.paymentNo ?? ""}（予定）を立てました`;
     setDrawer(null);
+    // 共著者ごとにまとめて作っているときは、次の人の下書きへ。
+    if (queue && queue.rest.length) {
+      const [next, ...rest] = queue.rest;
+      setQueue({ ...queue, rest, done: [...queue.done, `${r.documentNo ?? ""}（${drawer.payee?.name ?? ""}）`] });
+      try {
+        await draftFor(null, keys, next!);
+      } catch (error) {
+        setQueue(null);
+        await load();
+        throw error;
+      } finally {
+        say({ text: `${text}。続けて ${next!.name} の分を作ります` });
+      }
+      return;
+    }
+    setQueue(null);
     setPicked(new Set());
+    setPayee(null);
     await load();
     setLast(new Set(keys));
-    say({ text: r.paymentError ?? `計算書 ${r.documentNo ?? ""} を決めて、支払 ${r.payment?.paymentNo ?? ""}（予定）を立てました` });
+    say({ text: queue ? `${text}。共著者 ${queue.total} 人分の計算書がそろいました` : text });
   });
 
   if (error && !data) return <div className="panel"><div className="panel-bd"><div className="alert">{error}</div></div></div>;
@@ -316,15 +431,33 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
       </div>
 
       {canWrite && (
-        <div className="pl-actions">
-          <button className="btn primary" disabled={busy || !chosen.length || Boolean(problem)}
-                  onClick={() => makeDraft(payOnOf(chosen.map((x) => x.row)), chosen.map((x) => x.row.key))}>
-            選んだ行で計算書を作る
+        <div className="pl-actions" ref={actionsRef}>
+          {focusNote && <span className={`note${focusNote.warn ? " warn" : ""}`} style={{ flexBasis: "100%" }}>{focusNote.text}</span>}
+          {!problem && payees.length > 0 && (
+            <label className="row" style={{ gap: 6 }}>受取人（共著の取り分）
+              <select aria-label="受取人" value={pickedPayee?.partyId ?? ""}
+                      onChange={(e) => setPayee(e.target.value ? Number(e.target.value) : null)}>
+                {payees.length > 1 && <option value="">選んでください</option>}
+                {payees.map((p) => <option key={p.partyId} value={p.partyId}>{p.name}</option>)}
+              </select>
+            </label>
+          )}
+          <button className="btn primary" disabled={busy || !chosen.length || Boolean(problem) || (payees.length > 0 && !pickedPayee)}
+                  onClick={() => makeDraft(null, chosen.map((x) => x.row.key),
+                                           pickedPayee ? { partyId: pickedPayee.partyId, name: pickedPayee.name } : null)}>
+            {pickedPayee ? `${pickedPayee.name} の計算書を作る` : "選んだ行で計算書を作る"}
           </button>
+          {!problem && payees.length > 1 && (
+            <button className="btn" disabled={busy} onClick={() => makeEach(chosen.map((x) => x.row.key), payees)}>
+              共著者ごとにまとめて作る（{payees.length} 人）
+            </button>
+          )}
           <span className="faint">
             {chosen.length ? `${chosen.length} 行・支払日 ${payDates.filter(Boolean).join("・") || "未定"}` : "実績のある行にチェックを入れてください"}
           </span>
           {problem && <span className="note warn">{problem}</span>}
+          {!problem && payees.length > 1 && !pickedPayee && <span className="note warn">共著の取り分のある行です。受取人を選ぶか、共著者ごとにまとめて作ってください</span>}
+          {!problem && pickedPayee && skipped > 0 && <span className="note">{pickedPayee.name} の計算書がもうある {skipped} 行は載せません</span>}
           {!problem && payDates.length > 1 && <span className="note warn">支払日の違う行が混ざっています。紙の支払予定日はいちばん遅い日になります</span>}
         </div>
       )}
@@ -333,7 +466,8 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
         <div className="pl-drawer" role="dialog" aria-label="利用許諾料計算書">
           <div className="pl-drawer-hd">
             <b>利用許諾料計算書</b><span className="tag pin">下書き</span>
-            <span className="faint">{drawer.partyName}</span>
+            <span className="faint">{drawer.partyName}{drawer.payee && drawer.payee.name !== drawer.partyName ? ` › 受取人 ${drawer.payee.name}` : ""}</span>
+            {queue && <span className="tag">共著者 {queue.total - queue.rest.length} / {queue.total} 人目</span>}
             <button className="linky" style={{ marginLeft: "auto" }} disabled={busy} onClick={closeDrawer}>閉じる ×</button>
           </div>
           <div className="pl-drawer-bd">
@@ -362,7 +496,7 @@ export function PubLedger({ workId, onOpenCondition }: { workId: number; onOpenC
           </div>
           <div className="pl-drawer-ft">
             <button className="btn primary" disabled={busy || drawerPayOn !== (drawer.payOn ?? "")} onClick={decide}>決めて支払を立てる</button>
-            <button className="btn" disabled={busy} onClick={closeDrawer}>やめる</button>
+            <button className="btn" disabled={busy} onClick={closeDrawer}>{queue?.rest.length ? `やめる（残り ${queue.rest.length} 人分も作りません）` : "やめる"}</button>
             <span className="faint">決めると計算書番号が付き、支払（予定）が立ちます。台帳はこのまま</span>
           </div>
         </div>
@@ -406,6 +540,12 @@ function PubRow({ g, r, canWrite, busy, picked, last, onPick, onRecord, onUndo, 
             ? <span className="row" style={{ gap: 6 }}><span className="code">{r.documentNo}</span><DocPeek id={r.documentId} documentNo={r.documentNo} /></span>
             : <span className="faint">—</span>}
           {r.paymentNo && <div className="small"><span className="code">{r.paymentNo}</span> {r.state === "paid" ? "支払済み" : "予定"}</div>}
+          {(r.payees ?? []).length > 0 && r.eventId && (
+            <div className="small" title="共著の取り分。受取人ごとに計算書を 1 枚ずつ出します">
+              {r.payees!.map((p) => <span key={p.partyId} className={p.issued ? "" : "faint"} style={{ marginRight: 8 }}>
+                {p.name} {p.issued ? "済" : "未"}</span>)}
+            </div>
+          )}
         </td>
         <td className="pl-act">{canWrite && (
           r.kind === "lump" && r.state === "planned" ? <button className="btn btn-sm primary" disabled={busy} onClick={onRecord}>実績にする</button>

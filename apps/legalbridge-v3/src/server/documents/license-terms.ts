@@ -54,6 +54,19 @@ export const FIXED_DEALS: Data[] = [
     basePrice: "供給価格 × 数量", qty: "数量", ag: "0", mg: "0", cur: "JPY" }
 ];
 
+/**
+ * 取引モデルごとの事前承諾（再許諾・自社製造他社販売）。条件明細の「別途合意」（conditions.sublicense_consent）が種。
+ *   required … 相手先（再許諾先・販売者）ごとに許諾者の事前の書面による承諾が要る（空もこちら。安全な側）
+ *   covered  … 本条件書の範囲内なら承諾は要らない。ただし事前に通知し、別紙3 に記載する
+ * 自社製造・自社販売は相手がいないので持たない。
+ */
+export type DealConsent = "required" | "covered";
+/** 事前承諾を持つ取引モデル（2=権利許諾（サブライセンス）、3=自社製造・他社販売）。 */
+export const takesDealConsent = (deal: Data): boolean => [2, 3].includes(Number(deal?.id));
+export const readDealConsent = (value: unknown): DealConsent | null =>
+  value === "covered" ? "covered" : value === "required" ? "required" : null;
+export const DEAL_CONSENT_LABEL: Record<DealConsent, string> = { required: "要", covered: "不要（事前に通知）" };
+
 export const CALC_MODEL_LABEL: Record<string, string> = {
   BASE_QTY_RATE: "基準価格×個数×料率", BASE_RATE: "実効料率", FIXED: "固定額",
   SUBSCRIPTION: "サブスク", SUPPLY_QTY: "供給価格×個数×料率"
@@ -305,7 +318,9 @@ export function dealSeeds(context: Data): Data[] {
       excl: text(match.exclusivityLabel ?? ""),
       lang: joined(match.scopes?.language) || String(deal.maxLang),
       ag: text(match.agAmount ?? 0), mg: text(match.mgAmount ?? 0),
-      cur: match.currency ?? deal.cur
+      cur: match.currency ?? deal.cur,
+      // 事前承諾（再許諾・他社販売だけ）。条件明細で「不要」でなければ「要」。
+      ...(takesDealConsent(deal) ? { consent: readDealConsent(match.sublicenseConsent) ?? "required" } : {})
     };
   });
 }
@@ -660,6 +675,11 @@ export function licenseTermsPatch(context: Data, manual: Data = {}): Data {
   const all = list(manual.v3_conds).length ? list(manual.v3_conds) : seeds.v3_conds;
   // 載せない形態は表からも料率の列からも消す。値は消さないので、載せ直せば戻る。
   const deals = all.filter(dealInUse);
+  // 事前承諾。前に保存した表（consent の無い行）は条件明細の種から、それも無ければ「要」。
+  const consentOf = (deal: Data): DealConsent | null => !takesDealConsent(deal) ? null
+    : readDealConsent(deal.consent)
+      ?? readDealConsent(seeds.v3_conds.find((d: Data) => Number(d.id) === Number(deal.id))?.consent)
+      ?? "required";
   // コアロジック（許諾の対象）を先に、サブコンポーネント（追加許諾料）を後に。
   // 紙の読み順がそうなっている。並べ替えだけで、行は落とさない。
   const materials = (list(manual.v3_lcs).length ? list(manual.v3_lcs) : seeds.v3_lcs)
@@ -717,7 +737,11 @@ export function licenseTermsPatch(context: Data, manual: Data = {}): Data {
     /** 許諾料の条に書く、その取引モデルが当たる場面。 */
     condDesc: DEAL_DESCRIPTION[text(deal.name)] ?? "",
     /** AG・MG は 0 なら紙に書かない（「AG 0 JPY」を並べない）。 */
-    hasGuarantee: (number(deal.ag) ?? 0) > 0 || (number(deal.mg) ?? 0) > 0
+    hasGuarantee: (number(deal.ag) ?? 0) > 0 || (number(deal.mg) ?? 0) > 0,
+    /** 事前承諾（required / covered）。自社製造・自社販売は空。 */
+    condConsent: consentOf(deal) ?? "",
+    /** 許諾範囲の表の「事前承諾」欄。自社製造・自社販売は「—」。 */
+    condConsentLabel: consentOf(deal) ? DEAL_CONSENT_LABEL[consentOf(deal)!] : "—"
   }));
 
   const addons = deals.map((deal, index) => ({ deal, index })).filter(({ deal }) => Boolean(deal.addon));
@@ -786,9 +810,23 @@ export function licenseTermsPatch(context: Data, manual: Data = {}): Data {
     sublicenseMode: (() => {
       const condition = context.condition ?? {};
       if (condition.sublicensable === false) return "none";
+      // 再許諾の取引モデルを載せていれば、その行の事前承諾で書く（先頭の条件の値で書くと、取引モデルごとの
+      // 条件の設定とずれる）。
+      const sub = deals.find((deal) => Number(deal.id) === 2);
+      if (sub) return consentOf(sub) === "covered" ? "covered" : "consent";
       if (condition.sublicensable === true) return condition.sublicenseConsent === "covered" ? "covered" : "consent";
       return deals.some((deal) => !deal.addon) ? "consent" : "";
     })(),
+    /**
+     * 自社製造・他社販売（OEM）の書き方。consent=販売者ごとに事前の書面承諾 / covered=範囲内なら承諾不要（事前に通知）。
+     * その取引モデルを載せていなければ空（条文を出さない）。
+     */
+    oemMode: (() => {
+      const oem = deals.find((deal) => Number(deal.id) === 3);
+      return !oem ? "" : consentOf(oem) === "covered" ? "covered" : "consent";
+    })(),
+    /** 許諾範囲の表に「事前承諾」の列を出すか（再許諾か他社販売を載せているとき）。 */
+    showConsent: deals.some((deal) => takesDealConsent(deal)),
     /** 報告・支払の1文（V4）。期日は許諾者の種別で決まる。 */
     reportSentence: reportSentence(context, manual),
     scopeVaries: new Set(conds.map((c) => `${scopeKey(c.condRegion)}|${scopeKey(c.condLang)}`)).size > 1,

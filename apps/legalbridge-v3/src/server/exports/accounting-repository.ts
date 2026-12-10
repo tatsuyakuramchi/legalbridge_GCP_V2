@@ -128,18 +128,31 @@ const PAYMENTS_SQL = `
  * 支払は実績から起こすので、割当の実績を辿ればその実績を載せた書類に着く。
  * V1・V2 は経理の「支払内容」を書類の明細から出していたので、そこを合わせる。
  * 1つの支払が複数の書類にまたがるときは、どれとも決められないので使わない。
+ *
+ * 共著の取り分（A-068）は 1 つの報告から受取人ごとに計算書が出るが、報告（condition_events.document_id）は
+ * 最初の 1 枚しか指さない。2 人目以降の支払がその 1 枚に着くと、PDF が同じ書類として落ち、支払内容も他人の
+ * 計算書から出ていた。受取人が支払先と同じ計算書（statements.payee_party_id）が明細でその報告に繋がって
+ * いれば、そちらを書類にする。
  */
 const DOCUMENT_SQL = `
-  SELECT al.payment_id, count(DISTINCT e.document_id) AS documents,
-         min(e.document_id) AS document_id,
+  SELECT al.payment_id, count(DISTINCT d.id) AS documents,
+         min(d.id) AS document_id,
          (array_agg(d.rendered_values ORDER BY d.id))[1] AS rendered_values,
          (array_agg(d.document_no ORDER BY d.id))[1] AS document_no,
          (array_agg(t.template_key ORDER BY d.id))[1] AS template_key,
          (array_agg(${DOCUMENT_OWNER_SQL} ORDER BY d.id))[1] AS owner_staff_id,
          (array_agg(${ACCOUNT_OWNER_SQL} ORDER BY d.id))[1] AS account_owner_staff_id
     FROM payment_allocations al
+    JOIN payments y ON y.id = al.payment_id
     JOIN condition_events e ON e.id = al.event_id
-    JOIN documents d ON d.id = e.document_id AND d.status = 'issued'
+    LEFT JOIN LATERAL (
+      SELECT s.document_id
+        FROM statement_lines l
+        JOIN statements s ON s.id = l.statement_id
+        JOIN documents sd ON sd.id = s.document_id AND sd.status = 'issued'
+       WHERE l.event_id = e.id AND s.payee_party_id = y.party_id
+       ORDER BY s.document_id DESC LIMIT 1) pd ON true
+    JOIN documents d ON d.id = COALESCE(pd.document_id, e.document_id) AND d.status = 'issued'
     LEFT JOIN document_template_versions tv ON tv.id = d.template_version_id
     LEFT JOIN document_templates t ON t.id = tv.template_id
     LEFT JOIN matters dm ON dm.id = d.matter_id

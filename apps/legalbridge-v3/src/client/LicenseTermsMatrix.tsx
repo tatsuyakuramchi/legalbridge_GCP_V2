@@ -202,6 +202,17 @@ export function LicenseTermsMatrix(
                     <input list="v3-lang-presets" value={text(deal.lang)}
                            onChange={(e) => setDeal(index, { lang: e.target.value })} />
                   </label>
+                  {/* 再許諾・他社販売（OEM）の事前承諾。種は条件明細の「別途合意」、空は「要」。 */}
+                  {[2, 3].includes(Number(deal.id)) && (
+                    <label className="field" title="許諾範囲の表の「事前承諾」と、02 の「再許諾」「他社販売（OEM）」の行に出ます">
+                      <span>事前承諾</span>
+                      <select aria-label={`${text(deal.name)}の事前承諾`} value={text(deal.consent) === "covered" ? "covered" : "required"}
+                              onChange={(e) => setDeal(index, { consent: e.target.value })}>
+                        <option value="required">{Number(deal.id) === 3 ? "要（販売者ごとに承諾）" : "要（再許諾先ごとに承諾）"}</option>
+                        <option value="covered">不要（事前に通知）</option>
+                      </select>
+                    </label>
+                  )}
                   <label className="field">
                     <span>数量</span>
                     <input value={text(deal.qty)}

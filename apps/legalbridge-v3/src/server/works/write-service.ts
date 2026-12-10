@@ -1,4 +1,5 @@
 import { inTransaction, type Queryable, type Transactable } from "../core/db.js";
+import { syncWorkTitle } from "./title-sync.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { upsertCredit } from "./credits.js";
@@ -196,7 +197,7 @@ export class WorkWriteService {
     }
     try {
       return await inTransaction(this.database, async (client) => {
-        await this.requireWork(client, id);
+        const before = await this.requireWork(client, id);
         const sets = entries.map((e, i) => `${e.column} = $${i + 2}`).join(", ");
         await client.query(
           `UPDATE works SET ${sets}, updated_at = now() WHERE id = $1`,
@@ -204,6 +205,10 @@ export class WorkWriteService {
         await recordAudit(client, {
           actor, action: "work.update", targetType: "work", targetId: id, detail: { patch }
         });
+        // 作品名を変えたら、作品名を写して持っている条件名（作品名｜取引モデル）と下書きの条件書の一覧も揃える。
+        if (patch.title !== undefined && String(patch.title).trim() !== String(before.title ?? "").trim()) {
+          await syncWorkTitle(client, id, String(before.title ?? ""), String(patch.title), actor);
+        }
         // 著作権表示・第三者権利を直したら、今日から効く行として履歴（A-031）にも残す。
         // 列だけ直すと履歴と食い違い、次の同期で古い表記に戻る。
         if (patch.copyrightNotice !== undefined || patch.thirdPartyRights !== undefined) {

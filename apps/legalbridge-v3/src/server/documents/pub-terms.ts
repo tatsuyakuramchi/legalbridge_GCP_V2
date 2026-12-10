@@ -244,6 +244,28 @@ export function readPubPaymentTerms(terms: unknown, media: "print" | "digital" |
   return m ? { pay: `${m[1]}${m[2]}` } : null;
 }
 
+/** V5 の 05 支払時期の既定の文（条件明細の支払条件が読めないとき）。 */
+export const V5_PRINT_PAY_DEFAULT = "刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。";
+export const V5_DIGITAL_PAY_DEFAULT = "毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、"
+  + "乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、当該集計期間の翌四半期の末日までに支払う。";
+
+/** V5 の 05「紙媒体出版」の行。pay は条件明細の支払条件から読んだ語（「翌月末日」など）。 */
+export function v5PrintPayText(pay?: string | null): string {
+  const p = text(pay);
+  if (!p) return V5_PRINT_PAY_DEFAULT;
+  return /^(翌|当月)/.test(p) ? `刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の${p}までに支払う。` : `刷ごとに、${p}までに支払う。`;
+}
+
+/**
+ * V5 の 05「電子書籍配信」の行。period・pay は条件明細の支払条件から読んだ語
+ * （年 1 回「7月1日〜翌年6月30日」「10月末日」、年 4 回「1月1日〜3月31日、…」「各集計期間の末日の翌々月末日」）。
+ */
+export function v5DigitalPayText(period?: string | null, pay?: string | null): string {
+  const a = text(period), b = text(pay);
+  if (!a || !b) return V5_DIGITAL_PAY_DEFAULT;
+  return `毎年${a}を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、${b}までに支払う。`;
+}
+
 /**
  * 載っている条件の支払条件から、紙・電子・翻訳版それぞれの語を 1 つに決める。
  * 同じ媒体で読めた語が食い違えば、いちばん多いもの（同数なら先の条件）を使い、食い違いを返す。
@@ -763,7 +785,7 @@ export function pubTermsWarnings(context: Data, templateKey: string = PUB_TERMS_
   // 支払の表は条件明細の支払条件から写す。読めない書き方・食い違いは紙面の前に知らせる。
   const payment = pubPaymentFromConditions(conditions);
   for (const u of payment.unreadable) {
-    out.push({ kind: "other", message: `条件明細の支払条件から支払の表の語を読めません：${u}。紙面は画面の欄（空なら既定）で出ます。条件明細の支払条件を「毎年7月1日〜翌年6月30日を集計期間とし、10月末日までに支払う。」の形にすると連動します` });
+    out.push({ kind: "other", message: `条件明細の支払条件から支払の表の語を読めません：${u}。紙面は${isPubTermsV5(templateKey) ? "既定の文（紙は刷ごと翌月末日、電子は年 4 回・翌四半期の末日）" : "画面の欄（空なら既定）"}で出ます。条件明細の支払条件を「毎年7月1日〜翌年6月30日を集計期間とし、10月末日までに支払う。」の形にすると連動します` });
   }
   for (const c of payment.conflicts) out.push({ kind: "other", message: c });
   // V5：電子の算定の基礎（配信価格 × ダウンロード数／受領額）は条件明細ごとに選ぶ。未設定は配信価格の式で出るので名指しする。
@@ -1285,7 +1307,9 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     return {
       no: index + 1,
       termsNo,
-      title: text(row.title) || text(row.item_name),
+      // 原著作物名。条件に繋がった行はいつも今の作品名（行に書いてある名前は使わない）。作品名を直せば訂正版にも
+      // 新しい名前が出る（引き継いだ行に古い名前が残っていても）。版の違いなどは対象出版物名の欄で書く。手で足した行は書いてある文字。
+      title: (fromLedger ? text(termHead?.work?.title) : "") || text(row.title) || text(row.item_name),
       // 対象出版物名の欄。条件から出た行は、版元（紙・電子の条件の対象の許諾先）を「◯◯ 版」で添える
       // （条件が正。行に同じ名前がもう書いてあれば重ねない）。手で足した行は書いてある文字のまま。再許諾先は備考に出す。
       edition: (() => {
@@ -1450,6 +1474,10 @@ function pubTermsPatchBody(context: Data, manual: Data, options: PubTermsOptions
     // 電子の条件が 1 本も無ければ「—」（配信が無いのに集計期間と支払時期が出ていた。A-107）。欄に書いてあればそれ。
     digitalPeriod: payment.digitalPeriod ?? (pick("電子の集計期間") || (hasDigitalMedia ? "7月1日〜翌年6月30日" : "—")),
     payDigital: payment.payDigital ?? (pick("電子の支払時期") || (hasDigitalMedia ? "10月末日" : "—")),
+    // V5 の 05 の紙・電子の行（条件明細の支払条件から。年 1 回・年 2 回・年 4 回）。画面の欄の既定（年 1 回）は V3 の紙面のものなので使わず、
+    // 読めなければ V5 の既定の文（紙は刷ごと翌月末日、電子は年 4 回・翌四半期の末日）。
+    v5PrintPayText: v5PrintPayText(payment.payPrint),
+    v5DigitalPayText: v5DigitalPayText(payment.digitalPeriod, payment.payDigital),
     payTranslation: payment.payTranslation ?? (pick("翻訳版の支払時期") || (translationShare != null || transTitles.length > 0 ? "翌々月末日" : "—")),
     // 同じ値を欄の名前でも返す。画面の欄が「計算（条件明細から）」になり、手入力で上書きされない。
     ...(payment.payPrint ? { "紙の支払時期": payment.payPrint } : {}),

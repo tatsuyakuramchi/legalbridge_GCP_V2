@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { renderDocumentHtml } from "./render.js";
 import { blankPlaceholders } from "./preflight.js";
 import { LICENSE_MASTER_V5_VARIABLES, licenseMasterV5Patch } from "./license-master-v5.js";
-import { LICENSE_TERMS_VARIABLES, licenseTermsPatch } from "./license-terms.js";
+import { LICENSE_TERMS_VARIABLES, licenseTermsPatch, licenseTermsSeeds } from "./license-terms.js";
 import { PUB_TERMS_VARIABLES, pubTermsPatch, pubTitleSeeds, pubTermsWarnings } from "./pub-terms.js";
 import { bankInfoLine, termsVersionWarnings } from "./template-context.js";
 import { context as gameContext, manual as gameManual } from "./license-terms.fixture.js";
@@ -14,7 +14,7 @@ import { orderMainDocs, MAIN_DOCS, MASTER_DOC } from "../workbench/catalog.js";
 
 /**
  * V5（著作物利用許諾基本契約書V5 と、その個別利用許諾条件書V5 の 3 本）。本文は infra/v3/templates、
- * 本番へは infra/v3/212 が運ぶ（make-template-sql.mjs が本文から組む）。
+ * 本番へは infra/v3/212 が運ぶ（make-template-sql.mjs が本文から組む。個別利用許諾条件書V5 の r4 は 257、r5 は 258）。
  * 見張るのは：SQL が本文と同じこと、差し込みの名前がいまの計算ブロックからすべて出ること、
  * 事業別条項の位置と条の参照、条件書と基本契約の版の組み合わせの警告。
  */
@@ -36,6 +36,17 @@ test("V5：212 の SQL は templates の本文 4 本をそのまま運ぶ", () =
   assert.match(sql, /VALUES \('license_master_v5', '著作物利用許諾基本契約書V5', base_category, 'LIC', true\)/);
   assert.match(sql, /VALUES \('individual_license_terms_v5', '[^']+', base_category, 'ILT', true\)/);
   assert.match(sql, /VALUES \('pub_license_terms_v5_annex', '[^']+', base_category, 'PUBT', true\)/);
+});
+
+test("個別利用許諾条件書V5 r5：258 の SQL が本文を運び、署名日の枠は 18pt（r4。CloudSign の 12px の文字が入る）", () => {
+  const sql = infra("258_individual_license_terms_v5_r5.sql");
+  assert.ok(sql.includes(`$tpl$${GAME.trimEnd()}\n$tpl$`), "258 の本文が templates と同じ");
+  assert.ok(GAME.includes("<!-- individual_license_terms_v5 r5 -->"));
+  assert.match(GAME, /\.field \.box \{[^}]*height: 18pt;/);
+  // 記名＋署名／押印の枠は高さを変えない（.sign-box が後から上書き）。
+  assert.match(GAME, /\.field \.sign-box \{[^}]*height: 17mm;/);
+  assert.ok(infra("deploy-migrations.txt").includes("257_individual_license_terms_v5_r4.sql"), "デプロイで 1 回流す");
+  assert.ok(infra("deploy-migrations.txt").includes("258_individual_license_terms_v5_r5.sql"), "r5 もデプロイで 1 回流す");
 });
 
 // ---------------------------------------------------------------- 基本契約V5
@@ -95,7 +106,7 @@ test("条件書V5（ボードゲーム）：V4 と同じ差し込みで描け、
   const rowNames = new Set(["condName", "condNameEn", "condExclusivity", "condRegion", "condLang", "appliedRate",
     "condFormulaRated", "hasGuarantee", "ag", "mg", "currency", "lcName", "lcRole", "lcHolder", "lcNote",
     "lcSourceDoc", "dealRates", "edition", "trigger", "note", "seId", "seText",
-    "slPartner", "slCond", "slRegion", "slLang", "slRate", "slDate", "slNote"]);
+    "slPartner", "slCond", "slRegion", "slLang", "slRate", "slDate", "slNote", "condConsentLabel"]);
   assert.deepEqual(blankPlaceholders(GAME, values, LICENSE_TERMS_VARIABLES.map((v) => v.name)).filter((n) => !rowNames.has(n)), []);
   const out = renderDocumentHtml(GAME, values);
   assert.ok(!out.includes("{{"));
@@ -105,6 +116,43 @@ test("条件書V5（ボードゲーム）：V4 と同じ差し込みで描け、
   assert.ok(out.indexOf("04</span>ボードゲームに関する定め") < out.indexOf("05</span>通知先"));
   assert.match(out, /基本契約第3条第5項に定める事業別条項（ボードゲーム）/);
   assert.match(out, /ARC-LICENSE \/ INDIVIDUAL TERMS \/ BOARD GAME/);
+});
+
+test("条件書V5（ボードゲーム）r5：再許諾・他社販売（OEM）の事前承諾を取引モデルごとに書き分ける", () => {
+  const draw = (manual: Record<string, unknown>, context: Record<string, any> = gameContext) =>
+    renderDocumentHtml(GAME, { ...manual, ...licenseTermsPatch(context, manual) });
+  // 条件明細に別途合意が無ければ、どちらも「要」（安全な側）。
+  const base = draw(gameManual);
+  assert.match(base, /<th>事前承諾<\/th>/);
+  assert.match(base, /<td>自社製造・自社販売<\/td>(?:<td>[^<]*<\/td>){3}<td>—<\/td>/);
+  assert.match(base, /許諾者の事前の書面による承諾を得た場合に限り、第三者に対して対象著作物の利用を再許諾/);
+  assert.match(base, /他社販売（OEM）<\/td><td>被許諾者は、許諾者の事前の書面による承諾を得た場合に限り、自ら製造した対象製品を/);
+  assert.match(base, /他社販売（OEM）の販売者は、取引モデルを「自社製造・他社販売」として本別紙に記載する/);
+
+  // 条件明細の「不要」が種になる（他社販売だけ不要）。
+  const oemFree = { ...gameContext, conditions: gameContext.conditions.map((c: any) =>
+    /他社販売/.test(String(c.notes)) ? { ...c, sublicenseConsent: "covered" } : c) };
+  const seeded = draw(gameManual, oemFree);
+  assert.match(seeded, /<td>自社製造・他社販売<\/td>(?:<td>[^<]*<\/td>){3}<td>不要（事前に通知）<\/td>/);
+  assert.match(seeded, /<td>権利許諾（サブライセンス）<\/td>(?:<td>[^<]*<\/td>){3}<td>要<\/td>/);
+  assert.match(seeded, /許諾者の個別の承諾を要することなく、自ら製造した対象製品を[^<]*販売の開始に先立ち、販売者、販売名義及び販売地域を許諾者に通知/);
+
+  // 文書の欄（v3_conds の consent）で直せる。再許諾の行は再許諾の取引モデルの設定で書く（先頭の条件の値ではない）。
+  const deals = (licenseTermsSeeds(gameContext).v3_conds as any[])
+    .map((d) => (Number(d.id) === 2 ? { ...d, consent: "covered" } : d));
+  const edited = draw({ ...gameManual, v3_conds: deals });
+  assert.match(edited, /本条件書に定める範囲内で、許諾者の個別の承諾を要することなく、第三者に対して対象著作物の利用を再許諾[^<]*再許諾に先立ち/);
+  assert.match(edited, /他社販売（OEM）<\/td><td>被許諾者は、許諾者の事前の書面による承諾を得た場合に限り/);
+
+  // 前に保存した表（consent の無い行）は条件明細の種から。
+  const old = (licenseTermsSeeds(oemFree).v3_conds as any[]).map(({ consent, ...d }) => d);
+  assert.match(draw({ ...gameManual, v3_conds: old }, oemFree), /<td>自社製造・他社販売<\/td>(?:<td>[^<]*<\/td>){3}<td>不要（事前に通知）<\/td>/);
+
+  // 再許諾も他社販売も載せなければ、列も OEM の行も出さない。
+  const ownOnly = (licenseTermsSeeds(gameContext).v3_conds as any[]).map((d) => ({ ...d, use: Number(d.id) === 1 }));
+  const own = draw({ ...gameManual, v3_conds: ownOnly });
+  assert.ok(!own.includes("<th>事前承諾</th>"));
+  assert.ok(!own.includes("他社販売（OEM）</td>"));
 });
 
 // ---------------------------------------------------------------- 個別条件書V5（出版）
@@ -300,6 +348,61 @@ test("条件書V5（出版）：紙・電子が再許諾を含む（再許諾の
   const receipts = { ...pubContext, conditions: pubContext.conditions.map((c: any) => c.id === 2 ? { ...c, priceBasis: "receipts" } : c) };
   // 算定の基礎が入っていれば警告しない（受領額でも配信価格でも）。
   assert.ok(!pubTermsWarnings(receipts, "pub_license_terms_v5").some((w) => /算定の基礎が未設定/.test(w.message)));
+});
+
+test("条件書V5（出版）r12：05 の紙・電子の行は条件明細の支払条件から（年 1 回・年 4 回）。読めなければ既定の文。263 が本番の版に差し込む", () => {
+  const withTerms = (print: string | null, digital: string[]) => ({
+    ...pubContext,
+    conditions: [
+      { ...pubContext.conditions[0], paymentTerms: print },
+      ...digital.map((terms, i) => ({ ...pubContext.conditions[1], id: 2 + i, conditionNo: `CL-${2 + i}`, paymentTerms: terms }))
+    ]
+  });
+  const art5Of = (ctx: Record<string, any>, html: string) => {
+    const rows = pubTitleSeeds(ctx).map((r: Record<string, unknown>) => ({ ...r, copyright: "© 甲", third_party: "なし" }));
+    const m = { pub_titles: rows };
+    const values = { taxRate: 10, BANK_INFO: "", ...m, ...pubTermsPatch(ctx, m, { v5: true }) };
+    assert.deepEqual(blankPlaceholders(html, values, PUB_TERMS_VARIABLES.map((v) => v.name)).filter((n) => !PUB_ROW_NAMES.has(n)), []);
+    const out = renderDocumentHtml(html, values);
+    return out.slice(out.indexOf("05</span>支払時期・方法"), out.indexOf("06</span>"));
+  };
+  const YEAR = "毎年7月1日〜翌年6月30日を集計期間とし、10月末日までに支払う。";
+  const QUARTER = "毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、各集計期間の末日の翌々月末日までに支払う。";
+  for (const html of [PUB, PUB_ANNEX]) {
+    assert.ok(html.includes("<!-- pub_v5_pay_terms -->"), "印");
+    // 年 1 回の条件明細なら、紙面も年 1 回（これまでは固定の年 4 回で出ていた）。
+    const year = art5Of(withTerms("都度払い（刊行日を含む月の翌月末日払い）", [YEAR]), html);
+    assert.ok(year.includes("毎年7月1日〜翌年6月30日を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、10月末日までに支払う。"));
+    assert.ok(!year.includes("翌四半期"));
+    assert.ok(year.includes("刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。"));
+    // 年 4 回。紙の支払時期も条件明細から。
+    const quarter = art5Of(withTerms("刊行日を含む月の翌々月末日払い", [QUARTER]), html);
+    assert.ok(quarter.includes("毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、各集計期間の末日の翌々月末日までに支払う。"));
+    assert.ok(quarter.includes("刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌々月末日までに支払う。"));
+    // 支払条件が無い・読めないときは V5 の既定の文（画面の欄の既定＝V3 の年 1 回は使わない）。
+    const none = art5Of(withTerms(null, ["別途協議"]), html);
+    assert.ok(none.includes("当該集計期間の翌四半期の末日までに支払う。"));
+    assert.ok(none.includes("刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。"));
+  }
+  // 条件明細ごとに違えば多いほう（同数なら先の条件）で出し、決定の前に知らせる。
+  const mixed = withTerms(null, [YEAR, QUARTER, YEAR]);
+  assert.ok(art5Of(mixed, PUB).includes("10月末日までに支払う。"));
+  assert.ok(pubTermsWarnings(mixed, "pub_license_terms_v5").some((w) => /電子の集計期間が条件明細ごとに違います/.test(w.message)));
+  assert.ok(pubTermsWarnings(withTerms(null, ["別途協議"]), "pub_license_terms_v5")
+    .some((w) => /読めません：CL-2（別途協議）。紙面は既定の文/.test(w.message)));
+
+  // 263：本番のいまの版（一括払いの行などが入っている）に、05 の 2 行だけを差し込む。差し込んだ後の文は templates と同じ。
+  const sql = infra("263_pub_terms_v5_pay_from_conditions.sql");
+  assert.ok(infra("deploy-migrations.txt").includes("263_pub_terms_v5_pay_from_conditions.sql"), "デプロイで 1 回流す");
+  const literals = [...sql.matchAll(/'(\{\{#if has(?:Print|Digital)Media\}\}[^']*)'/g)].map((m) => m[1]);
+  assert.equal(literals.length, 4, "置き換える前の文 2 つと後の文 2 つ");
+  const [oldPrint, oldDigital, newPrint, newDigital] = literals;
+  for (const html of [PUB, PUB_ANNEX]) {
+    assert.ok(html.includes(newPrint) && html.includes(newDigital), "差し込む文は templates と同じ");
+    assert.ok(!html.includes(oldPrint) && !html.includes(oldDigital));
+    const before = html.replace(newPrint, oldPrint).replace(newDigital, oldDigital);
+    assert.equal(before.replace(oldPrint, newPrint).replace(oldDigital, newDigital), html);
+  }
 });
 
 test("基本契約V5：有効期間は 5年（既定）／3年を選べ、基本条件と第23条に出る。特約事項の節。タイトル下の副題は無い", () => {

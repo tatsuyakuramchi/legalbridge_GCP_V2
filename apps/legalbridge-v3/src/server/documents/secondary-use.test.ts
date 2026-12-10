@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SECONDARY_USE_VARIABLES, SUT_USES_FIELD, secondaryUseFieldShown, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings, secondaryUses, useCode } from "./secondary-use.js";
+import { SECONDARY_USE_VARIABLES, SUT_USES_FIELD, payTiming, secondaryUseFieldShown, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings, secondaryUses, useCode } from "./secondary-use.js";
 import { secondaryUseBlocker, secondaryUseConditionName } from "./secondary-use-conditions.js";
 import { buildTemplateContext, lineFieldsFor, templateWarnings } from "./template-context.js";
 
@@ -142,4 +142,120 @@ test("入力欄は表の行に合わせて出す（再許諾・自社・定額�
   assert.equal(secondaryUseFieldShown("自社の支払時期", flat), false);
   assert.equal(secondaryUseFieldShown("原作表示", []), true);
   assert.ok(!SECONDARY_USE_VARIABLES.some((v) => v.name === "再許諾先"), "再許諾先は表の行だけで入れる");
+});
+
+test("許諾者（著者）が作ったデータを当社が売る行：作る者・販売数量。05〜08 の文がその行のときだけ入る", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { renderDocumentHtml } = await import("./render.js");
+  const html = readFileSync(new URL("../../../../../infra/v3/templates/secondary_use_terms.html", import.meta.url), "utf8");
+  const data = { category: "その他", work_id: 1, work_title: "神我狩", actor: "own", maker: "licensor", count_basis: "sold",
+    content: "著者が制作するシナリオデータ（PDF）の当社による販売", rate: "30" };
+  const goods = { category: "商品化", work_id: 1, work_title: "神我狩", actor: "own", content: "アクリルスタンド", rate: "5" };
+
+  const uses = secondaryUses({ [SUT_USES_FIELD]: [goods, data] });
+  assert.deepEqual(uses.map((u) => [u.maker, u.countBasis, u.base]), [
+    ["licensee", "made", "商品の税抜希望小売価格 × 製造数量"],
+    ["licensor", "sold", "税抜販売価格 × 販売数量"]]);
+  // 再許諾・定額の行では、作る者・数量は読まない（当社・製造数量のまま）。
+  const odd = secondaryUses({ [SUT_USES_FIELD]: [
+    { ...data, actor: "sublicense" }, { ...data, fee_type: "flat", flat_amount: "100000" }] });
+  assert.deepEqual(odd.map((u) => [u.maker, u.countBasis]), [["licensee", "made"], ["licensor", "made"]]);
+
+  const v = secondaryUsePatch(context(true), { [SUT_USES_FIELD]: [goods, data] });
+  assert.equal(v.hasOwn, true); assert.equal(v.ownCodes, "A");
+  assert.equal(v.hasSold, true); assert.equal(v.soldCodes, "B");
+  assert.equal(v.hasLicensorMade, true); assert.equal(v.licensorCodes, "B");
+  assert.equal((v.uses as any[])[1].makerNote, "制作：甲");
+  assert.equal((v.uses as any[])[1].feeText, "税抜販売価格 × 販売数量 × 30%。");
+
+  const paper = renderDocumentHtml(html, v);
+  assert.match(paper, /制作：甲/);
+  assert.match(paper, /各集計期間の販売数量（返品・返金を除く。）について、当該集計期間の翌四半期の末日までに支払う/);
+  assert.match(paper, /B に用いるもの（データ等。以下「提供物」という。）は、甲が自らの判断で制作し、乙に提供する。甲による提供物の制作は、基本契約第12条の委託業務に当たらず/);
+  assert.match(paper, /B で甲が制作して提供したものの著作権は甲に留保され/);
+  assert.match(paper, /終了日以後の新規の販売を停止する/);
+  // グッズだけの紙には入らない（r1 と同じ文面）。
+  const plain = renderDocumentHtml(html, secondaryUsePatch(context(false), { [SUT_USES_FIELD]: [goods] }));
+  for (const s of ["制作：", "集計期間とし", "が制作し", "が制作して提供した", "新規の販売を停止"]) assert.ok(!plain.includes(s), s);
+
+  // 入力欄：販売数量の行があるときだけ集計期間・支払時期、許諾者が作る行があるときだけ確認期限。
+  assert.equal(secondaryUseFieldShown("販売の集計期間", [goods]), false);
+  assert.equal(secondaryUseFieldShown("販売の支払時期", [data]), true);
+  assert.equal(secondaryUseFieldShown("自社の支払時期", [data]), false);
+  assert.equal(secondaryUseFieldShown("提供物の確認期限", [goods]), false);
+  assert.equal(secondaryUseFieldShown("提供物の確認期限", [data]), true);
+  // 決定の前の注意：制作の報酬は別（特約か発注書）。
+  assert.ok(secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [data] }).some((w) => /許諾者（自ら提供）」の行/.test(w.message)));
+});
+
+test("当社が BOOTH などで売る PDF：自社・受領額。03 は「再許諾しない」＋販売の委託、05 は乙が主語で重複しない", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { renderDocumentHtml } = await import("./render.js");
+  const html = readFileSync(new URL("../../../../../infra/v3/templates/secondary_use_terms.html", import.meta.url), "utf8");
+  const pdf = { category: "その他（電子データ販売）", work_id: 1, work_title: "見本作品", actor: "own", maker: "licensor",
+    count_basis: "received", content: "許諾者が制作するシナリオ PDF の当社による販売", regions: "全世界", languages: "日本語", rate: "15" };
+  const [u] = secondaryUses({ [SUT_USES_FIELD]: [pdf] });
+  assert.equal(u!.countBasis, "received"); assert.equal(u!.base, "");
+
+  // 欄に文を丸ごと打っても「までに支払う。」は 1 回、主語は紙の呼び方。
+  assert.equal(payTiming("被許諾者は、翌月末日までに支払う。"), "翌月末日");
+  assert.equal(payTiming("当該集計期間の末日を含む月の翌月末日まで"), "当該集計期間の末日を含む月の翌月末日");
+  assert.equal(payTiming("翌々月末日"), "翌々月末日");
+
+  const v = secondaryUsePatch(context(true), { [SUT_USES_FIELD]: [pdf], "販売の支払時期": "被許諾者は、翌月末日までに支払う。" });
+  const use = (v.uses as any[])[0];
+  assert.equal(use.feeLabel, "その他（電子データ販売・自社）");
+  assert.equal(use.feeText, "乙が販売サイトの運営者から当該販売の対価として現実に受領した金額（税抜） × 15%。");
+  assert.equal(use.scope, "全世界／日本語");
+  const paper = renderDocumentHtml(html, v);
+  assert.match(paper, /乙は、本書による二次利用を第三者に再許諾しない。/);
+  assert.match(paper, /乙は、A の製造・流通・販売を第三者に委託することができる（販売サイトの運営者に販売を委託することを含む。基本契約第5条第1項）。委託は再許諾にあたらない。/);
+  assert.match(paper, /乙は、毎年1月1日〜3月31日、.*を集計期間とし、各集計期間に販売サイトの運営者から受領した金額について、翌月末日までに支払う。<\/td>/);
+  assert.ok(!/までに支払う。までに支払う/.test(paper));
+  assert.ok(!/被許諾者は/.test(paper.replace(/LICENSEE \/ 被許諾者/g, "")), "V5 の紙に「被許諾者は」が出ない");
+  assert.match(paper, /A　販売<\/td><td>終了日以後の新規の販売を停止する/);
+  assert.ok(!paper.replace(/<!--[\s\S]*?-->/g, "").includes("再許諾先"), "再許諾の行が無ければ再許諾先の話は出ない");
+
+  // 言語が空なら注意（全言語＝翻訳したものまで入ると読める）。
+  const noLang = secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [{ ...pdf, languages: "" }] });
+  assert.ok(noLang.some((w) => /言語が空なので「全言語」/.test(w.message)));
+  assert.ok(!secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [pdf] }).some((w) => /全言語/.test(w.message)));
+  assert.equal(secondaryUseFieldShown("販売の支払時期", [pdf]), true);
+});
+
+test("許諾者が作る PDF（r4）：自ら提供／発注書で依頼、02 の既定の文、04 の二重の料率と「当社」の注意、07 の著作権表示、許諾期間、監修の行", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { renderDocumentHtml } = await import("./render.js");
+  const html = readFileSync(new URL("../../../../../infra/v3/templates/secondary_use_terms.html", import.meta.url), "utf8");
+  const pdf = { category: "その他（電子データ販売）", work_id: 1, work_title: "見本作品", terms_no: "ARC-PUBT-2026-9020", actor: "own",
+    maker: "licensor", count_basis: "received", regions: "全世界", languages: "日本語", rate: "50", term_follow: "pub",
+    term_start: "2026-09-16", term_end: "2031-09-15" };
+  const v = secondaryUsePatch(context(true), { [SUT_USES_FIELD]: [pdf] });
+  const use = (v.uses as any[])[0];
+  // 02：利用の内容が空なら既定の文（甲が作って提供した本PDF を、販売サイトで売れる。複製・アップロード・再ダウンロードを含む）。
+  assert.match(use.content, /^乙は、甲が対象著作物をもとに制作して乙に提供したPDFその他の電子ファイル（以下「本PDF」という。）を、販売サイトで購入者に有償でダウンロード提供することができる。/);
+  assert.match(use.content, /送信可能化を含む。）、購入者によるダウンロードおよび再ダウンロードを含む。$/);
+  // 04：受領額 × 50%（料率は 1 回だけ）。
+  assert.equal(use.feeText, "乙が販売サイトの運営者から当該販売の対価として現実に受領した金額（税抜） × 50%。");
+  // 許諾期間：出版の個別条件書にそろえる（日付の欄より優先）。
+  assert.equal(use.term, "ARC-PUBT-2026-9020の許諾期間と同じ（更新を含む）"); assert.equal(use.termIsDates, false);
+  const paper = renderDocumentHtml(html, v);
+  // 07：著作権表示の文が「表示を行う（基本契約第16条）。」で終わる（再許諾の行が無い紙）。
+  assert.match(paper, /01 の著作権表示を行う（基本契約第16条）。/);
+  assert.ok(!paper.replace(/<!--[\s\S]*?-->/g, "").includes("を行い（"), "本文に切れた文が無い（コメントは除く）");
+  // 06：許諾者が自ら提供する行だけなら、監修（甲が見る）の行は出さない。回答は販売するかどうかに限る。
+  assert.ok(!paper.includes("監修の対象")); assert.ok(!paper.includes("回答の期限")); assert.ok(!paper.includes("監修で承認した内容"));
+  assert.match(paper, /回答は販売するかどうかに限り、乙は提供物の修正を求めない。/);
+  assert.equal(secondaryUseFieldShown("監修の対象", [pdf]), false);
+  assert.equal(secondaryUseFieldShown("監修の対象", [pdf, { category: "商品化", actor: "own", rate: "5" }]), true);
+  // 発注書で依頼する行：制作は発注書（第12条）、報酬は別。
+  const ordered = renderDocumentHtml(html, secondaryUsePatch(context(true), { [SUT_USES_FIELD]: [{ ...pdf, maker: "licensor_ordered" }] }));
+  assert.match(ordered, /乙が基本契約第12条に基づき発行する発注書により甲に制作を委託し、甲が制作して乙に納入する。仕様・納期・報酬・検収および修正の範囲は、発注書による。/);
+  assert.ok(!ordered.includes("委託業務に当たらず"));
+  // 注意：算定の基礎に料率（二重に掛かる）、「当社」（定義していない）、発注書。
+  const warn = (row: Record<string, unknown>) => secondaryUseWarnings(context(true), { [SUT_USES_FIELD]: [row] }).map((w) => w.message).join("\n");
+  assert.match(warn({ ...pdf, base: "当社受領金額×料率" }), /算定の基礎に料率が入っています/);
+  assert.match(warn({ ...pdf, base: "当社受領金額×料率" }), /「当社」はこの紙で定義していません。乙と書いてください/);
+  assert.match(warn({ ...pdf, maker: "licensor_ordered" }), /発注書を出してください/);
+  assert.ok(!/利用の内容が入っていません|利用の内容/.test(warn(pdf).split("\n").filter((m) => m.startsWith("A（")).join("")), "電子データ販売は既定の文があるので利用の内容の注意は出ない");
 });

@@ -2,6 +2,7 @@ import { inTransaction, int, str, type Transactable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { MULTI_TERMS_TEMPLATE_KEY, TERMS_TEMPLATE_KEYS, applyToWorkAgreements } from "../agreements/auto.js";
 import { recordAudit } from "../core/audit.js";
+import { prefersSignature } from "./sublicense-notice.js";
 import { recordCommunication } from "../matters/communication-service.js";
 
 /**
@@ -56,6 +57,8 @@ export interface SendTimeline {
   hasAgreement: boolean;
   /** 締結まで要る文書か（条件書・合意に繋いだ文書）。 */
   needsExecution: boolean;
+  /** 相手の署名が要る文書か（承諾書）。締結の段は持たないが、送るときの既定を CloudSign にする。 */
+  preferSign: boolean;
 }
 
 export class DocumentSendService {
@@ -174,7 +177,8 @@ export class DocumentSendService {
         : steps.find((s, i) => i > lastDone && !s.done && !s.skipped && required(s)) ?? null;
       const frontier = pendingIdx >= 0 ? pendingIdx : lastDone;
       for (const [i, s] of steps.entries()) if (i < frontier && !s.done && !s.skipped && required(s)) s.passed = true;
-      return { steps, current, events, hasAgreement: Boolean(doc.agreement_id), needsExecution };
+      return { steps, current, events, hasAgreement: Boolean(doc.agreement_id), needsExecution,
+               preferSign: prefersSignature(String(doc.template_key ?? "")) };
     } catch (error) { throw translate(error); }
   }
 

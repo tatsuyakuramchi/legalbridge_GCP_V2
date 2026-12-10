@@ -8,6 +8,7 @@
  * （発注書の手数料・経費の行と同じ作り。settlement-conditions.ts）。
  *
  *   自社で行う利用   → 自社製造・自社販売（in_house）。単価 × 数量 × 料率
+ *                      （数量は製造数量か販売数量。許諾者が作ってデータを当社が売る行も、ここ。備考に書き分ける）
  *   再許諾する利用   → 再許諾（sublicense）。再許諾先から受領した額 × 料率
  *   定額（一括）     → 同じ利用形態で、計算方式は定額
  *
@@ -114,10 +115,14 @@ export async function materializeSecondaryUseRows(
       currency: "JPY",
       taxCategory: "taxable",
       exclusivity: use.exclusivity,
-      termStart: use.termStart || null, termEnd: use.termEnd || null,
+      // 出版の個別条件書にそろえる行は、条件明細に日付を持たせない（更新で伸びる。紙の文が正）。
+      termStart: use.termFollow ? null : use.termStart || null, termEnd: use.termFollow ? null : use.termEnd || null,
       sublicensee: use.actor === "sublicense" ? use.sublicensee || null : null,
       scopes: scopes.length ? scopes : undefined,
-      notes: [`二次利用（${use.category}）`, use.content, use.feeNote].filter(Boolean).join("／")
+      notes: [`二次利用（${use.category}）`,
+              use.maker === "licensor" ? "許諾者が制作（自ら提供）" : use.maker === "licensor_ordered" ? "許諾者が制作（発注書）" : "",
+              use.countBasis === "sold" ? "販売数量で算定" : use.countBasis === "received" ? "販売サイトからの受領額で算定" : "",
+              use.content, use.feeNote].filter(Boolean).join("／")
     }, actor);
     lineNo += 1;
     await client.query(

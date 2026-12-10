@@ -182,7 +182,12 @@ test("個人の相手先：代表者の欄は、ひな形・欄の名前・宣�
   for (const [templateKey, name, dbField] of [
     ["license_master", "VENDOR_REP", "vendor.vendor_rep"],
     ["individual_license_terms_v4", "Licensor_代表者名", "vendor.vendor_rep_line"],
-    ["service_master", "受託者代表者", "vendor.vendor_rep"]] as const) {
+    ["service_master", "受託者代表者", "vendor.vendor_rep"],
+    // V5（基本契約書・出版の条件書・二次利用条件書）と業務委託基本契約書 r2 以降。
+    ["license_master_v5", "許諾者代表者名", "vendor.vendor_rep_line"],
+    ["pub_license_terms_v5", "許諾者代表者名", "vendor.vendor_rep_line"],
+    ["secondary_use_terms", "許諾者代表者名", "vendor.vendor_rep_line"],
+    ["service_master", "受注者代表者名", "vendor.vendor_rep_line"]] as const) {
     const variables = parseVariables([{ name, label: "代表者", required: true, dbField }]);
     const bound = bindVariables(variables, person, {}, { templateKey });
     assert.deepEqual(bound.missing, [], `${templateKey}：必須で止めない`);

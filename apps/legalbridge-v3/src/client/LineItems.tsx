@@ -320,28 +320,47 @@ const foldedSubtitle = (row: Row): string =>
  */
 export const SUT_USE_COLUMNS: Column[] = [
   { name: "category", label: "利用区分", type: "select",
-    options: ["商品化", "映像化", "デジタルゲーム化", "翻訳・翻案", "その他"].map((v) => ({ value: v, label: v })) },
+    options: ["商品化", "映像化", "デジタルゲーム化", "翻訳・翻案", "その他", "その他（電子データ販売）"].map((v) => ({ value: v, label: v })),
+    helpText: "PDF・素材データなどを当社が売るときは「その他（電子データ販売）」" },
   { name: "work_id", label: "対象著作物", type: "work",
     helpText: "台帳の作品から選ぶ。条件明細はこの作品に付く。シリーズ全体なら「二次利用の作品」を選ぶ（01 に配下の原作が並ぶ）" },
   { name: "actor", label: "実施する者", type: "select",
-    options: [{ value: "own", label: "自社（当社が製造・販売する）" }, { value: "sublicense", label: "再許諾（第三者に行わせる）" }],
+    options: [{ value: "own", label: "自社（当社が販売する）" }, { value: "sublicense", label: "再許諾（第三者に行わせる）" }],
     helpText: "自社＝単価 × 数量 × 料率。再許諾＝再許諾先から受領した額 × 料率" },
+  { name: "maker", label: "作る者", type: "select", showWhen: { field: "actor", anyOf: ["", "own"] },
+    options: [{ value: "licensee", label: "当社（グッズのデザイン・製造など）" },
+              { value: "licensor", label: "許諾者（自ら作って提供する。委託ではない）" },
+              { value: "licensor_ordered", label: "許諾者（当社が発注書で制作を頼む）" }],
+    helpText: "空なら当社。許諾者（自ら提供）＝06 に「委託業務に当たらない。当社の回答は販売するかどうかに限る」。"
+      + "許諾者（発注書で依頼）＝06 に「制作は発注書による」（報酬・納期・検収は発注書）。どちらも 07 に許諾者が作ったものの権利の帰属が入る" },
+  { name: "count_basis", label: "数量", type: "select",
+    showWhen: [{ field: "actor", anyOf: ["", "own"] }, { field: "fee_type", anyOf: ["", "rate"] }],
+    options: [{ value: "made", label: "製造数量（物品）" }, { value: "sold", label: "販売数量（データ・配信など）" },
+              { value: "received", label: "販売サイトからの受領額（BOOTH などで当社が売る）" }],
+    helpText: "空なら製造数量。販売数量・受領額にすると、05 が集計期間ごとの支払、08 に終了後の販売停止が入る。"
+      + "BOOTH などの販売サイトは販売の委託先で、再許諾先ではない（実施する者は「自社」のまま）" },
   { name: "sublicensee", label: "再許諾先", showWhen: { field: "actor", anyOf: ["sublicense"] },
     helpText: "未定なら空（決まったら通知して承諾を得る）" },
   { name: "content", label: "利用の内容（企画・商品）", type: "textarea",
-    helpText: "例：キャラクターおよび図版を用いた商品（アクリルスタンド、クリアファイル）の製造・販売" },
+    helpText: "例：キャラクターおよび図版を用いた商品（アクリルスタンド、クリアファイル）の製造・販売。"
+      + "「その他（電子データ販売）」で空なら、誰が作った PDF を、販売サイトでどこまでの行為（複製・アップロード・再ダウンロード）で売れるかの既定の文が入る" },
   { name: "exclusivity", label: "独占区分", type: "select",
     options: [{ value: "exclusive", label: "独占" }, { value: "non_exclusive", label: "非独占" }] },
   { name: "regions", label: "地域", suggestions: ["全世界", "日本", "日本を除く全世界"], helpText: "空なら全世界" },
   { name: "languages", label: "言語", suggestions: ["全言語", "日本語", "英語"], helpText: "空なら全言語" },
-  { name: "term_start", label: "許諾開始", type: "date" },
-  { name: "term_end", label: "許諾終了", type: "date", helpText: "開始・終了とも空なら「基本契約の有効期間中」" },
+  { name: "term_follow", label: "許諾期間の決め方", type: "select",
+    options: [{ value: "", label: "日付で決める" }, { value: "pub", label: "出版の個別条件書と同じ（更新を含む）" }].filter((o) => o.value),
+    helpText: "出版とそろえるなら「出版の個別条件書と同じ」。紙は「（番号）の許諾期間と同じ（更新を含む）」になり、日付の欄は使わない" },
+  { name: "term_start", label: "許諾開始", type: "date", showWhen: { field: "term_follow", anyOf: [""] } },
+  { name: "term_end", label: "許諾終了", type: "date", showWhen: { field: "term_follow", anyOf: [""] },
+    helpText: "開始・終了とも空なら「基本契約の有効期間中」" },
   { name: "fee_type", label: "対価の決め方", type: "select",
     options: [{ value: "rate", label: "料率" }, { value: "flat", label: "定額（一括）" }], helpText: "空なら料率" },
   { name: "rate", label: "料率（%）", showWhen: { field: "fee_type", anyOf: ["", "rate"] },
     helpText: "既定値はありません。契約どおりに入れる" },
   { name: "base", label: "算定の基礎（自社）", showWhen: [{ field: "actor", anyOf: ["", "own"] }, { field: "fee_type", anyOf: ["", "rate"] }],
-    helpText: "空なら「商品の税抜希望小売価格 × 製造数量」" },
+    helpText: "空なら「商品の税抜希望小売価格 × 製造数量」（販売数量なら「税抜販売価格 × 販売数量」、"
+      + "受領額なら「乙が販売サイトの運営者から当該販売の対価として現実に受領した金額（税抜）」）" },
   { name: "flat_amount", label: "金額（税別・円）", type: "number", showWhen: { field: "fee_type", anyOf: ["flat"] } },
   { name: "fee_note", label: "対価の補足", helpText: "例：見本・販促用の無償頒布分（製造数量の3%まで）は対象としない" },
   { name: "copyright", label: "著作権表示（01）", helpText: "作品に登録した表示が入る。違えば直す" },
@@ -350,6 +369,10 @@ export const SUT_USE_COLUMNS: Column[] = [
 
 const sutUseSubtitle = (row: Row): string =>
   [show(row.work_title), row.actor === "sublicense" ? "再許諾" : "自社",
+   row.actor !== "sublicense" && row.maker === "licensor" ? "制作：許諾者（自ら提供）"
+     : row.actor !== "sublicense" && row.maker === "licensor_ordered" ? "制作：許諾者（発注書）" : "",
+   row.actor !== "sublicense" && row.fee_type !== "flat" && row.count_basis === "sold" ? "販売数量"
+     : row.actor !== "sublicense" && row.fee_type !== "flat" && row.count_basis === "received" ? "受領額" : "",
    row.fee_type === "flat" ? (show(row.flat_amount) ? `定額 ${show(row.flat_amount)}円` : "定額") : (show(row.rate) ? `${show(row.rate)}%` : "料率 未入力"),
    Number(row.condition_id) > 0 ? "条件明細あり" : "決定のときに条件明細を作る"].filter(Boolean).join("・");
 
@@ -382,7 +405,8 @@ export const LINE_SECTIONS: Record<string, {
            hint: "選んだ条件明細から、作品1点が1行。紙・電子の料率と独占区分は条件明細の写しで、"
                + "ここでは直せない（直すなら条件を直す）。著作権表示・共同著作・備考はここで入れる" },
   sut_uses: { title: "許諾する二次利用（決定のときに条件明細になる）", columns: SUT_USE_COLUMNS, subtitle: sutUseSubtitle,
-           hint: "「行を足す」で、利用（商品化・映像化など）を 1 行ずつ入れる。自社で行う分と再許諾する分は行を分ける。"
+           hint: "「行を足す」で、利用（商品化・映像化・データ販売など）を 1 行ずつ入れる。自社で行う分と再許諾する分は行を分ける。"
+               + "自社の行は、作る者（当社／許諾者）と数量（製造数量／販売数量）を選ぶ。"
                + "決定すると、行ごとに条件明細（自社＝自社製造・自社販売、再許諾＝再許諾）ができて、この紙に結び付く" },
   items: { title: "発注明細", columns: ITEM_COLUMNS, intl: INTL_ITEM_COLUMNS, subtitle: foldedSubtitle,
            hint: "予定明細（無ければ条件の総額）から組んだ行。帰属先・支払方法・納期・支払日はここで入れる。"

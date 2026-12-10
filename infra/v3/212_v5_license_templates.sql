@@ -315,13 +315,15 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- individual_license_terms_v5 r3 -->
+  html constant text := $tpl$<!-- individual_license_terms_v5 r5 -->
 <!--
   個別利用許諾条件書V5・ボードゲーム（individual_license_terms_v5）。著作物利用許諾基本契約書V5（license_master_v5）の
-  個別条件書。本番へは infra/v3/212 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
+  個別条件書。本番へは infra/v3/257 が運ぶ（r3 までは 212。infra/v3/tools/make-template-sql.mjs で本文から作る）。
   V4（individual_license_terms_v4）の体裁・差し込み（licenseTermsPatch）をそのまま使い、
   04 に事業別条項（ボードゲーム。基本契約V5 第3条第5項）を足した。通知先は 05。
   本文は 01〜05 ＋署名欄、可変長の一覧は改ページして別紙1〜3（V4 と同じ）。
+  r5：再許諾・自社製造他社販売（OEM）の事前承諾（要／不要）を取引モデルごとに。許諾範囲の表に「事前承諾」の列、
+      02 に他社販売（OEM）の行。「不要」は事前に通知して別紙3 に記載する（licenseTermsPatch の condConsent・oemMode）。
 -->
 <!DOCTYPE html>
 <html lang="ja">
@@ -404,10 +406,11 @@ DECLARE
   /* 印の枠。 */
   .stamp { width: 15mm; height: 15mm; border: .5px dashed #888; border-radius: 50%;
            display: flex; align-items: center; justify-content: center; color: #aaa; font-size: 8pt; }
-  /* 署名日・署名の枠。高さは 12pt 固定（CloudSign の入力欄をこの枠に合わせる）。 */
+  /* 署名日・署名の枠（CloudSign の入力欄をこの枠に合わせる）。署名日の枠は高さ 18pt 固定（r4。12pt では
+     CloudSign の 12px の文字の入力欄が収まらなかった）。記名＋署名／押印の枠は下の .sign-box の高さ。 */
   .field { display: flex; align-items: center; gap: 2mm; margin-top: 1.2mm; }
   .field .lbl { width: 10mm; color: #555; }
-  .field .box { flex: 1; height: 12pt; box-sizing: border-box; border: .5px solid #999; }
+  .field .box { flex: 1; height: 18pt; box-sizing: border-box; border: .5px solid #999; }
   /* 記名＋署名／押印の枠（ハイブリッド）。名称・代表者を左に刷り、右に印の丸。署名はこの枠に重ねる。 */
   .field.seal-row { align-items: stretch; }
   .sign .field .lbl { width: 14mm; }
@@ -471,8 +474,10 @@ DECLARE
   <tr><td class="k">利用の範囲</td><td>被許諾者は、第1条に定める対象著作物を対象製品に利用し、対象製品を企画、開発、製造及び販売（販売店その他の第三者を通じた販売を含む。）し、並びに対象製品の広告、宣伝その他販売促進のために必要な範囲で対象著作物を利用することができる。これら以外の利用については、許諾者及び被許諾者が別途書面により合意するものとする。</td></tr>
   <tr><td class="k">許諾期間</td><td>本許諾の開始日は{{formatDate startDate}}とする。本許諾の終了、更新その他の有効期間に関する事項は、{{#if masterAgreement}}{{masterAgreement}}{{else}}基本契約{{/if}}の定めに従う。</td></tr>
   {{#if (eq sublicenseMode "consent")}}<tr><td class="k">再許諾</td><td>被許諾者は、許諾者の事前の書面による承諾を得た場合に限り、第三者に対して対象著作物の利用を再許諾することができる。再許諾に関する条件及び再許諾先は、第3条及び別紙3「再許諾先一覧」に定める。</td></tr>{{/if}}
-  {{#if (eq sublicenseMode "covered")}}<tr><td class="k">再許諾</td><td>被許諾者は、本条件書に定める範囲内で、第三者に対して対象著作物の利用を再許諾することができる。再許諾に関する条件及び再許諾先は、第3条及び別紙3「再許諾先一覧」に定める。</td></tr>{{/if}}
+  {{#if (eq sublicenseMode "covered")}}<tr><td class="k">再許諾</td><td>被許諾者は、本条件書に定める範囲内で、許諾者の個別の承諾を要することなく、第三者に対して対象著作物の利用を再許諾することができる。ただし、被許諾者は、再許諾に先立ち、再許諾先、地域及び言語その他の事項を許諾者に通知し、別紙3「再許諾先一覧」に記載するものとする。再許諾に関する条件は、第3条及び別紙3に定める。</td></tr>{{/if}}
   {{#if (eq sublicenseMode "none")}}<tr><td class="k">再許諾</td><td>被許諾者は、第三者に対して対象著作物の利用を再許諾することができない。</td></tr>{{/if}}
+  {{#if (eq oemMode "consent")}}<tr><td class="k">他社販売（OEM）</td><td>被許諾者は、許諾者の事前の書面による承諾を得た場合に限り、自ら製造した対象製品を、第三者の名義又は商標により当該第三者に販売させること（以下「他社販売」という。）ができる。承諾は販売者ごとに求めるものとし、被許諾者は、販売者、販売名義、販売地域その他許諾者が求める事項を示す。承諾を得た販売者は、別紙3「再許諾先一覧」に記載する。</td></tr>{{/if}}
+  {{#if (eq oemMode "covered")}}<tr><td class="k">他社販売（OEM）</td><td>被許諾者は、本条件書に定める範囲内で、許諾者の個別の承諾を要することなく、自ら製造した対象製品を、第三者の名義又は商標により当該第三者に販売させること（以下「他社販売」という。）ができる。ただし、被許諾者は、販売の開始に先立ち、販売者、販売名義及び販売地域を許諾者に通知し、別紙3「再許諾先一覧」に記載するものとする。</td></tr>{{/if}}
   {{#if supervisor}}<tr><td class="k">監修</td><td>被許諾者は、対象製品の内容について、許諾者が指定する監修者（{{supervisor}}）による監修を受けるものとする。</td></tr>{{/if}}
   <tr><td class="k">特約事項</td><td>{{#if specialExtras.length}}本条件書に関する個別の追加条件、例外その他の特約事項は、別紙1「特約事項」に定める。別紙1は本条件書の一部を構成し、本条件書の本文と一体として適用される。{{else}}なし{{/if}}</td></tr>
 </table>
@@ -480,10 +485,10 @@ DECLARE
 <p style="margin-top:2mm">各取引モデルにおける独占性、許諾地域及び許諾言語は、次のとおりとする。</p>
 <h3>取引モデル別の許諾範囲 <span class="en">/ LICENSE SCOPE BY MODEL</span></h3>
 <table class="grid">
-  <thead><tr><th>取引モデル</th><th>独占性</th><th>許諾地域</th><th>許諾言語</th></tr></thead>
+  <thead><tr><th>取引モデル</th><th>独占性</th><th>許諾地域</th><th>許諾言語</th>{{#if showConsent}}<th>事前承諾</th>{{/if}}</tr></thead>
   <tbody>
   {{#each conds}}
-    <tr><td>{{condName}}</td><td>{{condExclusivity}}</td><td>{{condRegion}}</td><td>{{condLang}}</td></tr>
+    <tr><td>{{condName}}</td><td>{{condExclusivity}}</td><td>{{condRegion}}</td><td>{{condLang}}</td>{{#if ../showConsent}}<td>{{condConsentLabel}}</td>{{/if}}</tr>
   {{/each}}
   </tbody>
 </table>
@@ -598,7 +603,7 @@ DECLARE
 
 <div class="part">
 <h2><span class="no">別紙3</span>再許諾先一覧<span class="en">SUBLICENSE REGISTER</span></h2>
-<p class="lead">一覧の1行が再許諾1件。再許諾先を追加したときは、その都度本別紙に行を加える。料率は、当該再許諾について被許諾者が許諾者に支払う許諾料の料率を示す。</p>
+<p class="lead">一覧の1行が再許諾1件。再許諾先を追加したときは、その都度本別紙に行を加える。料率は、当該再許諾について被許諾者が許諾者に支払う許諾料の料率を示す。{{#if oemMode}}他社販売（OEM）の販売者は、取引モデルを「自社製造・他社販売」として本別紙に記載する。{{/if}}</p>
 <table class="grid">
   <thead>
     <tr><th class="c" style="width:7mm">No.</th><th>再許諾先</th><th>取引モデル</th><th>地域 / 言語</th><th class="c" style="width:14mm">料率</th><th class="c" style="width:20mm">開始日</th></tr>
@@ -659,7 +664,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- individual_license_terms_v5 r3 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- individual_license_terms_v5 r5 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'individual_license_terms_v5';
@@ -688,7 +693,8 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- pub_license_terms_v5 r11 -->
+  html constant text := $tpl$<!-- pub_license_terms_v5 r12 -->
+<!-- pub_v5_pay_terms -->
 <!--
   個別利用許諾条件書V5・出版（pub_license_terms_v5）。少数作品用（一覧を01に載せる。別紙なし）。著作物利用許諾基本契約書V5（license_master_v5）の個別条件書。
   本番へは infra/v3/212 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
@@ -902,8 +908,8 @@ DECLARE
 
 <h2><span class="no">05</span>支払時期・方法<span class="en">PAYMENT</span></h2>
 <table class="kv">
-  <tr><td class="k">紙媒体出版</td><td>{{#if hasPrintMedia}}刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。{{else}}—{{/if}}</td></tr>
-  <tr><td class="k">電子書籍配信</td><td>{{#if hasDigitalMedia}}毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、当該集計期間の翌四半期の末日までに支払う。{{else}}—{{/if}}</td></tr>
+  <tr><td class="k">紙媒体出版</td><td>{{#if hasPrintMedia}}{{#if v5PrintPayText}}{{v5PrintPayText}}{{else}}刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。{{/if}}{{else}}—{{/if}}</td></tr>
+  <tr><td class="k">電子書籍配信</td><td>{{#if hasDigitalMedia}}{{#if v5DigitalPayText}}{{v5DigitalPayText}}{{else}}毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、当該集計期間の翌四半期の末日までに支払う。{{/if}}{{else}}—{{/if}}</td></tr>
   {{#if v5Translation}}<tr><td class="k">翻訳版</td><td>乙が翻訳版の再許諾先から対価を受領した日を含む月の{{payTranslation}}までに支払う。</td></tr>{{/if}}
   <tr><td class="k">消費税・源泉</td><td>上記金額は税抜とし、消費税（{{taxRate}}%）を別途加算する。{{#if withholding}}乙は法令に基づき所得税及び復興特別所得税を源泉徴収し、その残額を支払う。{{else}}甲が法人であるため源泉徴収は行わない。{{/if}}</td></tr>
   <tr><td class="k">報告</td><td>乙は支払の際、作品ごとの刷部数・定価・ダウンロード数・配信価格（受領した金額を基準とする作品はその額）を記載した明細を甲に提出する。再許諾先が行うものは、再許諾先ごとに、受領した報告の対象期間を併記する。{{#if v5Translation}}翻訳版については、再許諾先から受領した報告の対象期間、部数（ダウンロード数）および受領額を明細に記載する。{{/if}}</td></tr>
@@ -1002,7 +1008,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- pub_license_terms_v5 r11 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- pub_license_terms_v5 r12 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'pub_license_terms_v5';
@@ -1031,7 +1037,8 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- pub_license_terms_v5_annex r11 -->
+  html constant text := $tpl$<!-- pub_license_terms_v5_annex r12 -->
+<!-- pub_v5_pay_terms -->
 <!--
   個別利用許諾条件書V5・出版（pub_license_terms_v5_annex）。多数作品用（一覧を別紙1に載せる。特約事項は本文の09）。著作物利用許諾基本契約書V5（license_master_v5）の個別条件書。
   本番へは infra/v3/212 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
@@ -1212,8 +1219,8 @@ DECLARE
 
 <h2><span class="no">05</span>支払時期・方法<span class="en">PAYMENT</span></h2>
 <table class="kv">
-  <tr><td class="k">紙媒体出版</td><td>{{#if hasPrintMedia}}刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。{{else}}—{{/if}}</td></tr>
-  <tr><td class="k">電子書籍配信</td><td>{{#if hasDigitalMedia}}毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、当該集計期間の翌四半期の末日までに支払う。{{else}}—{{/if}}</td></tr>
+  <tr><td class="k">紙媒体出版</td><td>{{#if hasPrintMedia}}{{#if v5PrintPayText}}{{v5PrintPayText}}{{else}}刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。{{/if}}{{else}}—{{/if}}</td></tr>
+  <tr><td class="k">電子書籍配信</td><td>{{#if hasDigitalMedia}}{{#if v5DigitalPayText}}{{v5DigitalPayText}}{{else}}毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、当該集計期間の翌四半期の末日までに支払う。{{/if}}{{else}}—{{/if}}</td></tr>
   {{#if v5Translation}}<tr><td class="k">翻訳版</td><td>乙が翻訳版の再許諾先から対価を受領した日を含む月の{{payTranslation}}までに支払う。</td></tr>{{/if}}
   <tr><td class="k">消費税・源泉</td><td>上記金額は税抜とし、消費税（{{taxRate}}%）を別途加算する。{{#if withholding}}乙は法令に基づき所得税及び復興特別所得税を源泉徴収し、その残額を支払う。{{else}}甲が法人であるため源泉徴収は行わない。{{/if}}</td></tr>
   <tr><td class="k">報告</td><td>乙は支払の際、作品ごとの刷部数・定価・ダウンロード数・配信価格（受領した金額を基準とする作品はその額）を記載した明細を甲に提出する。再許諾先が行うものは、再許諾先ごとに、受領した報告の対象期間を併記する。{{#if v5Translation}}翻訳版については、再許諾先から受領した報告の対象期間、部数（ダウンロード数）および受領額を明細に記載する。{{/if}}</td></tr>
@@ -1351,7 +1358,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- pub_license_terms_v5_annex r11 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- pub_license_terms_v5_annex r12 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'pub_license_terms_v5_annex';

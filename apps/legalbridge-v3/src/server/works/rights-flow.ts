@@ -2,6 +2,7 @@ import { int, str, type Queryable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { conditionUsageLabel } from "../core/condition-usage.js";
 import { publicationOuts, usageCovers, type PublicationMedia } from "./editions.js";
+import type { RenewalTerms } from "../conditions/renewal.js";
 import { timingOf, type Timing } from "../royalty/ledger-service.js";
 import { ppmToPct } from "../royalty/economics.js";
 import { isBroadRegionLabel } from "../core/rights-scope.js";
@@ -27,6 +28,14 @@ export interface FlowIn {
   targetPartyId: number | null; targetPartyName: string | null;
   /** 許諾料の計算書に載る条件か（料率・単価）。定額などは行に出すが、払いの計算には入らない。 */
   inStatement: boolean;
+  /** 再許諾・他社販売の事前承諾（conditions.sublicense_consent）。covered=不要（通知書）/ required・空=要（承諾書）。 */
+  consent: "covered" | "required" | null;
+  /** 有効（active）／開始前（scheduled）。作品台帳の「取引」が使う。 */
+  status?: string;
+  /** 許諾期間と自動更新（conditions/renewal.ts）。 */
+  term?: RenewalTerms;
+  /** 作者との契約の番号（基本契約。無ければ個別・単体の契約）。 */
+  agreementNo?: string | null;
 }
 export interface FlowOut {
   id: number; conditionNo: string | null; name: string;
@@ -37,6 +46,8 @@ export interface FlowOut {
   covers: number[];
   /** 利用区分が空（再許諾・他社販売のどちらか決まっていない）。払いの計算に乗らない。 */
   usageMissing: boolean;
+  status?: string;
+  term?: RenewalTerms;
 }
 
 /** 題名が同じ別の作品（重複の候補）。条件が分かれていると、見ている作品によって「条件なし」と出る。 */
@@ -75,6 +86,13 @@ export interface RightsFlow {
   routes: FlowRoute[];
   duplicates: FlowDuplicate[];
 }
+
+/** 条件の状態と許諾期間（作品台帳の「取引」が使う）。 */
+const TERM_COLUMNS = "c.status, c.term_start::text AS term_start, c.term_end::text AS term_end, c.auto_renew, c.renew_months, c.renew_stopped_on::text AS renew_stopped_on";
+const termOf = (c: Record<string, any>): RenewalTerms => ({
+  termStart: str(c.term_start), termEnd: str(c.term_end), autoRenew: c.auto_renew === null || c.auto_renew === undefined ? null : Boolean(c.auto_renew),
+  renewMonths: int(c.renew_months), renewStoppedOn: str(c.renew_stopped_on)
+});
 
 const ROUTE_DEFS: Array<Omit<FlowRoute, "ins" | "outs">> = [
   { key: "in_house", label: "自社製造・自社販売", note: "当社の販売報告から", needsOut: false, statementTemplate: "royalty_statement" },
@@ -195,11 +213,14 @@ export class WorkRightsFlowService {
       const inRows = (await q.query(
         `SELECT c.id, c.condition_no, c.name, c.counterparty_id, p.name AS party_name, c.work_id, w.title AS work_title,
                 c.usage_type, c.pricing_model, c.rate_ppm, c.unit_amount, c.statement_timing, c.settlement_mode,
-                c.target_party_id, tp.name AS target_party_name
+                c.target_party_id, tp.name AS target_party_name, c.sublicense_consent,
+                ${TERM_COLUMNS}, COALESCE(m.agreement_no, m_d.agreement_no) AS agreement_no
            FROM conditions c
            LEFT JOIN parties p ON p.id = c.counterparty_id
            LEFT JOIN parties tp ON tp.id = c.target_party_id
            LEFT JOIN works w ON w.id = c.work_id
+           LEFT JOIN agreements m_d ON m_d.id = c.agreement_id
+           LEFT JOIN agreements m ON m.id = CASE WHEN m_d.kind IN ('supplement', 'termination') THEN m_d.parent_id ELSE m_d.id END
           WHERE c.direction = 'in' AND c.kind = 'license' AND c.status IN ('active', 'scheduled')
             AND c.work_id = ANY($1::bigint[])
           ORDER BY p.name, c.condition_no NULLS LAST, c.id`, [upIds])).rows as Array<Record<string, any>>;
@@ -211,14 +232,16 @@ export class WorkRightsFlowService {
         ratePct: c.rate_ppm === null ? null : ppmToPct(Number(c.rate_ppm)), unitAmount: int(c.unit_amount),
         timing: timingOf(c.statement_timing, c.usage_type, c.settlement_mode),
         targetPartyId: int(c.target_party_id), targetPartyName: str(c.target_party_name),
-        inStatement: c.pricing_model === "revenue_rate" || c.pricing_model === "unit_rate"
+        inStatement: c.pricing_model === "revenue_rate" || c.pricing_model === "unit_rate",
+        consent: c.sublicense_consent === "covered" ? "covered" : c.sublicense_consent === "required" ? "required" : null,
+        status: String(c.status), term: termOf(c), agreementNo: str(c.agreement_no)
       }));
       // 払いの計算（どの入金がどの作者の払いになるか）は料率・単価の条件だけ。台帳・入金と同じ。
       const payIns = ins.filter((c) => c.inStatement);
 
       const outRows = (await q.query(
         `SELECT c.id, c.condition_no, c.name, c.counterparty_id, p.name AS party_name, c.work_id, w.title AS work_title,
-                c.usage_type, COALESCE(m.agreement_no, m_d.agreement_no) AS agreement_no,
+                c.usage_type, COALESCE(m.agreement_no, m_d.agreement_no) AS agreement_no, ${TERM_COLUMNS},
                 (SELECT array_agg(sc.label ORDER BY sc.sort_order, sc.label) FROM condition_scopes sc
                   WHERE sc.condition_id = c.id AND sc.scope_type = 'language') AS languages,
                 (SELECT array_agg(sc.label ORDER BY sc.sort_order, sc.label) FROM condition_scopes sc
@@ -257,7 +280,8 @@ export class WorkRightsFlowService {
           partyId: Number(o.counterparty_id), partyName: String(o.party_name ?? ""),
           workId: int(o.work_id), workTitle: str(o.work_title),
           usageType: str(o.usage_type), usageLabel: conditionUsageLabel(o.usage_type),
-          languages: strip(o.languages, "全言語"), regions: strip(o.regions, "全世界"), agreementNo: str(o.agreement_no)
+          languages: strip(o.languages, "全言語"), regions: strip(o.regions, "全世界"), agreementNo: str(o.agreement_no),
+          status: String(o.status), term: termOf(o)
         };
         const usageMissing = base.usageType === null;
         return { ...base, usageMissing, covers: usageMissing ? [] : coversOf(base, payIns, lineageOf, pubOuts) };

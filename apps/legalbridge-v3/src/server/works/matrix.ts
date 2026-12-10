@@ -24,6 +24,8 @@ import { PinnedDatabase } from "../core/pinned-db.js";
 import { ConditionWriteService, pubExclusivityProblem } from "../conditions/write-service.js";
 import { conditionNameFor, NAME_SEPARATOR, USAGE_NAME_LABEL } from "../conditions/naming.js";
 import { readSublicenseKind, takesTargetParty, type ConditionUsageType } from "../core/condition-usage.js";
+import { readDigitalCycle, settlementCycleOf } from "../conditions/pub-digital-cycle.js";
+import type { SettlementCycle } from "../conditions/settlement-mode.js";
 import { upsertCredit } from "./credits.js";
 import { editionsOfWorks, publicationOuts } from "./editions.js";
 import type { FlowEdition, PubMedia } from "./pub-flow.js";
@@ -46,6 +48,8 @@ export interface MatrixCondition {
   autoRenew: boolean;
   /** 更新の単位（月）。空なら 1 年。 */
   renewMonths?: number | null;
+  /** 支払条件（文）。電子書籍（pub_digital）は集計のしかた（年 1 回・年 2 回・年 4 回）をここから読む。 */
+  paymentTerms?: string | null;
   status: string; effectiveFrom: string | null; termStart: string | null; termEnd: string | null;
   counterpartyId: number | null; counterpartyName: string | null;
   /** 対象の許諾先（再許諾先・版元）。空は一律（その作品の許諾先すべて）。 */
@@ -98,6 +102,11 @@ export interface MatrixConditionChange {
   /** 版元からの再許諾の印と再許諾先（手入力。241）。金額に関わらないので、その場で直す。 */
   publisherSublicense?: boolean;
   publisherSublicensee?: string | null;
+  /**
+   * 支払条件（文）。電子書籍（pub_digital）は集計のしかたとして読める文だけ（pub-digital-cycle.ts の digitalPaymentTerms）。
+   * そのときは決済の型も「期間で決まる・その周期」にそろえる。料率と同じく改訂・訂正の別に従う（支払の回が変わるため）。
+   */
+  paymentTerms?: string | null;
 }
 export interface MatrixWorkChange { id: number; copyrightNotice?: string; thirdPartyRights?: string | null }
 
@@ -186,6 +195,23 @@ export function matrixSuggestedName(
   const keep = /^[（(].*[）)]$/.test(tail) ? tail.replace(/^\(/, "（").replace(/\)$/, "）") : "";
   const next = `${rule}${keep}`;
   return next === cur ? null : next;
+}
+
+/**
+ * 支払条件を直すときの条件の値（純粋関数）。今と同じなら空。
+ * 電子書籍（pub_digital）は集計のしかた（年 1 回・年 2 回・年 4 回）として読める文だけを受け、決済の型も
+ * 「期間で決まる・その周期」にそろえる（条件明細の画面の「集計のしかた」と同じ。計算書の回と出版条件書の 05 がこの文を読む）。
+ */
+export function matrixPaymentTermsPatch(
+  usageType: string | null, current: string | null, next: string | null
+): { paymentTerms?: string | null; settlementMode?: "term_bound"; settlementCycle?: SettlementCycle } {
+  const terms = String(next ?? "").trim() || null;
+  const cycle = usageType === "pub_digital" ? readDigitalCycle(terms) : null;
+  if (usageType === "pub_digital" && !cycle) {
+    throw new DomainError("VALIDATION", "電子書籍の支払条件は、集計のしかた（年 1 回・年 2 回・年 4 回）として読める文にしてください");
+  }
+  if (terms === (String(current ?? "").trim() || null)) return {};
+  return { paymentTerms: terms, ...(cycle ? { settlementMode: "term_bound" as const, settlementCycle: settlementCycleOf(cycle.cycle) } : {}) };
 }
 
 /**
@@ -450,7 +476,7 @@ export class WorkMatrixService {
     const head = (await db.query(
       `SELECT c.id, c.condition_no, c.name, c.status, c.rate_ppm, c.pricing_model, c.distribution,
               c.flat_amount, c.unit_amount, c.mg_amount, c.ag_amount, c.term_start, c.term_end, c.exclusivity, c.auto_renew,
-              c.renew_months, c.direction, c.kind, c.usage_type, c.work_id, c.work_part_id, c.counterparty_id, c.target_party_id,
+              c.renew_months, c.payment_terms, c.direction, c.kind, c.usage_type, c.work_id, c.work_part_id, c.counterparty_id, c.target_party_id,
               (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
               (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name
          FROM conditions c WHERE c.id = $1`, [c.id])).rows[0] as any;
@@ -463,6 +489,7 @@ export class WorkMatrixService {
     if (c.mgAmount !== undefined || c.agAmount !== undefined) what.push("MG・AG");
     if (c.termStart !== undefined || c.termEnd !== undefined) what.push("期間");
     if (c.exclusivity !== undefined) what.push("独占性");
+    if (c.paymentTerms !== undefined) what.push(head?.usage_type === "pub_digital" ? "集計のしかた（支払条件）" : "支払条件");
     if (c.shares !== undefined) what.push("取り分");
     if (c.distribution !== undefined) what.push("分配方法");
     if (c.targetPartyId !== undefined) what.push(head?.usage_type === "pub_print" || head?.usage_type === "pub_digital" ? "版元" : "対象の許諾先");
@@ -511,6 +538,8 @@ export class WorkMatrixService {
           exclusivity: c.exclusivity !== undefined ? c.exclusivity : head.exclusivity });
         if (exclusive) throw new DomainError("VALIDATION", exclusive);
       }
+      // 電子書籍の支払条件は集計のしかたとして読める文だけ（計算書の回・出版条件書の 05 がこの文を読む）。
+      const payPatch = c.paymentTerms !== undefined ? matrixPaymentTermsPatch(str(head.usage_type), str(head.payment_terms), c.paymentTerms) : {};
       const pubIn = head.direction === "in" && head.kind === "license" && (head.usage_type === "pub_print" || head.usage_type === "pub_digital");
       if ((c.publisherSublicense !== undefined || c.publisherSublicensee !== undefined) && !pubIn) {
         throw new DomainError("VALIDATION", "版元からの再許諾は、出版（紙・電子）の作者の条件だけに付けられます");
@@ -575,6 +604,7 @@ export class WorkMatrixService {
         if (c.termStart !== undefined && c.termStart !== dateStr(head.term_start)) econ.termStart = c.termStart;
         if (c.termEnd !== undefined && c.termEnd !== dateStr(head.term_end)) econ.termEnd = c.termEnd;
         if (c.exclusivity !== undefined && c.exclusivity !== (str(head.exclusivity) ?? null)) econ.exclusivity = c.exclusivity;
+        Object.assign(econ, payPatch);
         const changesEcon = Object.keys(econ).length > 0;
         if (changesEcon || touchesShares || c.ratePpm !== undefined) {
           // 取り分だけでも、改訂なら版を立てる（料率は今の値のまま渡す。updateEconomics が版の要否を決める）。
@@ -681,7 +711,7 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
     const conds = (await db.query(
       `SELECT c.id, c.condition_no, c.name, c.work_id, c.direction, c.kind, c.usage_type, c.pricing_model, c.rate_ppm,
               c.flat_amount, c.price_basis, c.currency, c.status, c.effective_from, c.term_start, c.term_end,
-              c.unit_amount, c.mg_amount, c.ag_amount, c.exclusivity, c.auto_renew, c.renew_months,
+              c.unit_amount, c.mg_amount, c.ag_amount, c.exclusivity, c.auto_renew, c.renew_months, c.payment_terms,
               (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
               c.counterparty_id, p.name AS counterparty_name, c.distribution, c.sublicense_kind, wp.name AS part_name,
               c.target_party_id, (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name,
@@ -723,6 +753,7 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
           exclusivity: str(c.exclusivity) === "exclusive" ? "exclusive" : str(c.exclusivity) === "non_exclusive" ? "non_exclusive" : null,
           publisherSublicense: c.publisher_sublicense === "true" || c.publisher_sublicense === true, publisherSublicensee: str(c.publisher_sublicensee),
           autoRenew: c.auto_renew === true, renewMonths: c.renew_months === null || c.renew_months === undefined ? null : Number(c.renew_months),
+          paymentTerms: str(c.payment_terms),
           status: String(c.status), effectiveFrom: dateStr(c.effective_from), termStart: dateStr(c.term_start), termEnd: dateStr(c.term_end),
           counterpartyId: int(c.counterparty_id), counterpartyName: str(c.counterparty_name),
           ...(c.target_party_id ? { targetPartyId: int(c.target_party_id), targetPartyName: str(c.target_party_name) } : {}),

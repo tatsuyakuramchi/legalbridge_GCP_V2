@@ -100,7 +100,7 @@ const TARGETS = [
   },
   {
     no: "212", key: "individual_license_terms_v5", label: "個別利用許諾条件書V5（ボードゲーム）",
-    body: "templates/individual_license_terms_v5.html", mark: "<!-- individual_license_terms_v5 r3 -->",
+    body: "templates/individual_license_terms_v5.html", mark: "<!-- individual_license_terms_v5 r5 -->",
     prefix: "ILT",
     categoryFrom: "individual_license_terms_v4",
     out: "212_v5_license_templates.sql",
@@ -117,7 +117,7 @@ const TARGETS = [
   },
   {
     no: "212", key: "pub_license_terms_v5", label: "個別利用許諾条件書V5（出版・一覧形式）",
-    body: "templates/pub_license_terms_v5.html", mark: "<!-- pub_license_terms_v5 r11 -->",
+    body: "templates/pub_license_terms_v5.html", mark: "<!-- pub_license_terms_v5 r12 -->",
     prefix: "PUBT",
     categoryFrom: "pub_license_terms_v3",
     out: "212_v5_license_templates.sql",
@@ -134,7 +134,7 @@ const TARGETS = [
   },
   {
     no: "212", key: "pub_license_terms_v5_annex", label: "個別利用許諾条件書V5（出版・別紙形式）",
-    body: "templates/pub_license_terms_v5_annex.html", mark: "<!-- pub_license_terms_v5_annex r11 -->",
+    body: "templates/pub_license_terms_v5_annex.html", mark: "<!-- pub_license_terms_v5_annex r12 -->",
     prefix: "PUBT",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "212_v5_license_templates.sql",
@@ -151,7 +151,7 @@ const TARGETS = [
   },
   {
     no: "219", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r1 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
     prefix: "SUT",
     // 分類は出版の条件書と同じ（許諾の条件を定める紙）。
     categoryFrom: "pub_license_terms_v3",
@@ -226,6 +226,118 @@ const TARGETS = [
 --   ・アプリ側は service-master.ts を含む版が先に出ていること（出ていないと、この版の入力欄が空で出る）。
 --   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
 --              WHERE d.template_key = 'service_master' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
+  }
+  ,{
+    // 212 と同じ本文。212 は流し済み（deploy-migrations.txt の前）なので、直した版はこれが運ぶ。
+    no: "258", key: "individual_license_terms_v5", label: "個別利用許諾条件書V5（ボードゲーム）",
+    body: "templates/individual_license_terms_v5.html", mark: "<!-- individual_license_terms_v5 r5 -->",
+    prefix: "ILT",
+    categoryFrom: "individual_license_terms_v4",
+    out: "258_individual_license_terms_v5_r5.sql",
+    variables: [],
+    title: "個別利用許諾条件書V5・ボードゲーム（individual_license_terms_v5）r5：再許諾・他社販売（OEM）の事前承諾",
+    intro: `--   r5（257 の r4 を置き換える）
+--   ・取引モデル別の許諾範囲の表に「事前承諾」の列（再許諾・自社製造他社販売に 要／不要（事前に通知））。
+--   ・02 許諾条件に「他社販売（OEM）」の行（要：販売者ごとに事前の書面による承諾／不要：事前に通知して別紙3 に記載）。
+--   ・再許諾の「不要」の文に、事前の通知と別紙3 への記載を足した。再許諾の行は再許諾の取引モデルの設定で書き分ける。
+--   ・r4 の署名日の枠（18pt）はそのまま。
+--   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
+--   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
+--              WHERE d.template_key = 'individual_license_terms_v5' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
+  }
+  ,{
+    // 再許諾・他社販売（OEM）の通知書／承諾書。本文は 1 つで 2 つのひな形（server/documents/sublicense-notice.ts）。
+    no: "259", key: "sublicense_notice", label: "再許諾・他社販売の通知書",
+    body: "templates/sublicense_notice.html", mark: "<!-- sublicense_notice r1 -->",
+    prefix: "SLN",
+    // 分類は個別利用許諾条件書と同じ（その条件書の手続きの書面）。
+    categoryFrom: "individual_license_terms_v4",
+    out: "259_sublicense_notice.sql",
+    variables: [],
+    title: "再許諾・他社販売（OEM）の通知書・承諾書（sublicense_notice・sublicense_consent）の登録",
+    intro: `--   個別利用許諾条件書V5（r5）の 02「再許諾」「他社販売（OEM）」の行の手続きの書面。作品 › 権利とお金の流れ から作る。
+--   ・sublicense_notice（通知書・SLN）… 事前承諾が不要の取引モデル。事前に通知し、別紙3 に記載したものとする。メールで送る
+--   ・sublicense_consent（承諾書・SLC）… 事前承諾が要る取引モデル。末尾に許諾者の承諾欄。送るときの既定は CloudSign
+--   本文は 2 つで共用（項目はコードが持つ。variables は空）。合意（契約）には繋がない。`
+  }
+  ,{
+    no: "259", key: "sublicense_consent", label: "再許諾・他社販売の承諾書",
+    body: "templates/sublicense_notice.html", mark: "<!-- sublicense_notice r1 -->",
+    prefix: "SLC",
+    categoryFrom: "individual_license_terms_v4",
+    out: "259_sublicense_notice.sql",
+    variables: [],
+    title: "再許諾・他社販売（OEM）の通知書・承諾書（sublicense_notice・sublicense_consent）の登録",
+    intro: ""
+  }
+  ,{
+    // 219 と同じ本文。219 は流し済みなので、直した版はこれが運ぶ。
+    no: "260", key: "secondary_use_terms", label: "二次利用追加条件書",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    prefix: "SUT",
+    categoryFrom: "pub_license_terms_v3",
+    out: "260_secondary_use_terms_r2.sql",
+    variables: [],
+    title: "二次利用追加条件書（secondary_use_terms）r2：許諾者が作る・販売数量で数える行",
+    intro: `--   r2（219 の r1 を置き換える）
+--   グッズ（当社が作って製造数で払う）と、許諾者（著者）が作ったデータを当社が売って販売数で払うものを、同じ紙に並べられるようにした。
+--   自社で行う行に「作る者（当社／許諾者）」と「数量（製造数量／販売数量）」を選ぶ欄がある（documents/secondary-use.ts）。
+--   ・02 実施する者：作る者が許諾者の行は「制作：甲（許諾者）」を添える
+--   ・05 支払・報告：販売数量の行は「集計期間（既定は四半期）ごとの販売数量（返品・返金を除く）について、翌月末日までに支払う」
+--   ・06 監修・承認：許諾者が作る行は「許諾者が制作して提供し、被許諾者は提供から n 営業日以内に販売に使えるかを回答する。
+--     形式の変換・見本・宣伝素材などの軽微な調整はでき、それを超える変更は承諾を得る」
+--   ・07 権利の帰属：許諾者が作ったものの著作権は許諾者に残り、対象著作物として 02 の範囲で許諾する。第三者の権利を侵害しない保証
+--   ・08 終了時：販売数量の行は「終了日以後の新規の販売を停止。購入者の再ダウンロード・更新データの提供は続けられる」
+--   その行が無い紙は r1 と同じ文面（見出しの英語の副題に「データ販売」を足しただけ）。
+--   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
+--   アプリ側は作る者・数量の欄を扱う版が先に出ていること（出ていないと、その欄が無いだけで r1 と同じ紙になる）。
+--   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
+--              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
+  }
+  ,{
+    // 219・260 と同じ本文。260 は流し済みなので、直した版はこれが運ぶ。
+    no: "261", key: "secondary_use_terms", label: "二次利用追加条件書",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    prefix: "SUT",
+    categoryFrom: "pub_license_terms_v3",
+    out: "261_secondary_use_terms_r3.sql",
+    variables: [],
+    title: "二次利用追加条件書（secondary_use_terms）r3：販売サイトからの受領額・再許諾しない紙・05 の主語",
+    intro: `--   r3（260 の r2 を置き換える）
+--   当社が BOOTH などの販売サイトで自ら売るデータ（PDF など）のために直した。販売サイトは販売の委託先で、再許諾先ではない。
+--   ・算定の基礎に「販売サイトからの受領額」：対価は「乙が販売サイトの運営者から当該販売の対価として現実に受領した金額（税抜）× 料率」、
+--     05 は「集計期間ごとに販売サイトの運営者から受領した金額について支払う」
+--   ・03 を「再許諾・委託」にして常に出す。再許諾の行が無ければ「再許諾しない」。自社の行は製造・流通・販売の委託
+--     （販売サイトの運営者への販売の委託を含む。V5 は基本契約第5条第1項）ができ、委託は再許諾にあたらない
+--   ・05 の各行に主語（乙／被許諾者）を付けた。支払時期の欄に文を丸ごと打っても「までに支払う。」が重ならない（アプリ側で整える）
+--   ・再許諾の行が無い紙には、05 の報告・07 の二次的著作物と著作権表示・08 の再許諾先の文を出さない
+--   ・利用区分に「その他（電子データ販売）」（アプリ側）
+--   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
+--   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
+--              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
+  }
+  ,{
+    // 219・260・261 と同じ本文。261 は流し済みなので、直した版はこれが運ぶ。
+    no: "262", key: "secondary_use_terms", label: "二次利用追加条件書",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    prefix: "SUT",
+    categoryFrom: "pub_license_terms_v3",
+    out: "262_secondary_use_terms_r4.sql",
+    variables: [],
+    title: "二次利用追加条件書（secondary_use_terms）r4：許諾者が作るものの位置づけ・07 の著作権表示・許諾期間・監修の行",
+    intro: `--   r4（261 の r3 を置き換える）
+--   ・作る者が許諾者の行を 2 つに分けた（06）
+--       自ら提供：許諾者が自らの判断で作って提供する。基本契約第12条の委託業務に当たらず、制作の報酬は払わない。
+--                 乙の回答は販売するかどうかに限り、修正は求めない（報酬の無い委託・修正の繰り返しと読まれないように）
+--       発注書で依頼：乙が第12条の発注書で制作を委託する。仕様・納期・報酬・検収・修正の範囲は発注書。利用の対価（04）は別
+--   ・06 の監修の対象・回答の期限（甲が乙の制作物を見る）と「監修で承認した改変」の一文は、当社・再許諾先が作る行があるときだけ出す
+--   ・07 の著作権表示：再許諾の行が無い紙で「表示を行い（基本契約第16条）。」と切れていたのを「表示を行う（…）。」に直した
+--   ・02 の許諾期間を「（出版の個別条件書の番号）の許諾期間と同じ（更新を含む）」にできる（アプリ側。文のときは折り返す）
+--   ・アプリ側：電子データ販売の行で利用の内容が空なら既定の文、販売の支払時期の既定を「当該集計期間の翌四半期の末日」、
+--     算定の基礎に料率や「当社」が入っていたら決定の前に注意
+--   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
+--   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
+--              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
   }
 ];
 
