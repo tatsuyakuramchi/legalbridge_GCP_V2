@@ -189,7 +189,7 @@ export const F = {
   bankEn: "受取口座（英語）", bankJa: "受取口座（日本語）", remit: "支払通貨",
   fxSourceEn: "換算レートの公表元（英語）", fxSourceJa: "換算レートの公表元（日本語）", fxRate: "換算レート",
   withholdingPct: "源泉税率（%）",
-  pdfExchange: "署名済み PDF の交換で締結", dispute: "紛争解決", localCourt: "相手国の裁判所での金銭請求", arbitration: "相手国の仲裁機関", arbitrationEn: "仲裁機関と規則（手入力・英語）",
+  pdfExchange: "署名済み PDF の交換で締結", signedOn: "作品追加覚書の締結完了日", dispute: "紛争解決", localCourt: "相手国の裁判所での金銭請求", arbitration: "相手国の仲裁機関", arbitrationEn: "仲裁機関と規則（手入力・英語）",
   arbitrationSeatEn: "仲裁地（手入力・英語）", arbitrationJa: "仲裁機関と規則（手入力・日本語）", arbitrationSeatJa: "仲裁地（手入力・日本語）",
   promo: "販売促進ツール", promoInitialRate: "販促ツール 初回生産の料率（%）", promoAdditionalRate: "販促ツール 追加生産の料率（%）",
   crowdfunding: "クラウドファンディング", cfRate: "クラウドファンディング 拠出金の料率（%）",
@@ -368,7 +368,9 @@ export const INTL_LICENSE_INVOICE_VARIABLES: TemplateVariable[] = [
   { name: F.docNo, label: "請求書番号", group: G.base, dbField: "auto.docNumber", noGuess: true },
   { name: F.issueDate, label: "発行日", type: "date", group: G.base, required: true, dbField: "auto.today", noGuess: true },
   { name: F.dueDate, label: "支払期限（日本時間）", type: "date", group: G.base, noGuess: true,
-    helpText: "空なら作品追加覚書の追加日から初刷定額の支払期限（既定 30 日）。覚書が無ければ発行日から 30 日" },
+    helpText: "空なら、作品追加覚書の追加日と締結完了日の遅い日から初刷定額の支払期限（既定 30 日）。覚書が無ければ発行日から 30 日" },
+  { name: F.signedOn, label: "作品追加覚書の締結完了日", type: "date", group: G.base, noGuess: true,
+    helpText: "両当事者の電子署名が完了した日。追加日より後なら、支払期限はこの日から数える（第6条第1項(a)）" },
   outputVar,
   txt(F.invoiceAddendumNo, "対象の作品追加覚書の番号", G.base, { helpText: "空なら載せた条件明細の覚書。台帳にあれば品目を覚書から組む" }),
   txt(F.masterNo, "基本契約の番号", G.base, { helpText: "空なら台帳の基本契約" }),
@@ -518,7 +520,7 @@ export interface IntlTermsRecord {
   languageEn: string | null; languageJa: string | null; territoryEn: string | null; territoryJa: string | null;
   currency: string | null; printRatePct: number | null; digitalRatePct: number | null; mgCopies: number | null;
   termYears: number | null; renewYears: number | null; noticeMonths: number | null; firstFeeDays: number | null;
-  withholdingPct: number | null; includesDigital: boolean | null; payCurrency: string | null; fxSourceEn?: string | null; fxSourceJa?: string | null; bankEn: string | null; bankJa: string | null;
+  withholdingPct: number | null; includesDigital: boolean | null; payCurrency: string | null; interestPct?: number | null; fxSourceEn?: string | null; fxSourceJa?: string | null; bankEn: string | null; bankJa: string | null;
 }
 const termsOf = (context: Data): Partial<IntlTermsRecord> => (context.intlTerms && typeof context.intlTerms === "object" ? context.intlTerms : {});
 
@@ -897,10 +899,12 @@ export interface AddendumWork {
   firstPrintFee: number | null;
   noteEn: string; noteJa: string;
   printConditionId: number | null; digitalConditionId: number | null;
+  /** この作品に電子版を許諾するか（基本契約で電子版を含め、行で「含めない」にしていないとき）。 */
+  digital: boolean;
   row: Row;
 }
 
-export function addendumWorks(manual: Data, defaults: { printRatePct: number; digitalRatePct: number; mgCopies: number; currency: string }): AddendumWork[] {
+export function addendumWorks(manual: Data, defaults: { printRatePct: number; digitalRatePct: number; mgCopies: number; currency: string; includesDigital?: boolean }): AddendumWork[] {
   const out: AddendumWork[] = [];
   for (const row of rowsOf(manual[ILA_WORKS_FIELD])) {
     const title = text(row.original_title) || text(row.work_title);
@@ -914,7 +918,8 @@ export function addendumWorks(manual: Data, defaults: { printRatePct: number; di
       digitalRatePct: numberOf(row.digital_rate) ?? defaults.digitalRatePct, mgCopies,
       firstPrintFee: printPrice !== null && mgCopies !== null ? roundCurrency(printPrice * printRatePct / 100 * mgCopies, defaults.currency) : null,
       noteEn: text(row.note_en), noteJa: text(row.note_ja),
-      printConditionId: numberOf(row.print_condition_id), digitalConditionId: numberOf(row.digital_condition_id), row
+      printConditionId: numberOf(row.print_condition_id), digitalConditionId: numberOf(row.digital_condition_id),
+      digital: (defaults.includesDigital ?? true) && text(row.digital) !== OFF, row
     });
   }
   return out;
@@ -967,8 +972,9 @@ function addendumPatch(context: Data, manual: Data): Data {
       digitalPrice: w.digitalPrice !== null ? money(w.digitalPrice, s.currency) : `${s.currency} [●]`,
       mgCopies: w.mgCopies !== null ? w.mgCopies.toLocaleString("en-US") : "[●]",
       firstPrintFee: w.firstPrintFee !== null ? money(w.firstPrintFee, s.currency) : `${s.currency} [●]`,
-      noteEn: w.noteEn, noteJa: w.noteJa
+      noteEn: w.noteEn, noteJa: w.noteJa, digital: w.digital
     })),
+    printOnly: s.includesDigital && works.some((w) => !w.digital),
     multiple: works.length > 1,
     specialEn: pick(F.specialEn) || "None", specialJa: pick(F.specialJa) || "なし"
   };
@@ -1013,7 +1019,9 @@ export function invoiceSettings(context: Data, manual: Data) {
     || (cond.currency && cond.currency !== "JPY" ? text(cond.currency) : "") || countryOf(manual, context).preset?.currency || "";
   const issue = isoDay(pick(F.issueDate)) ?? isoDay(context.document?.issuedOn) ?? fmt(new Date());
   const addition = works.map((w) => isoDay(w.additionDate)).find(Boolean) ?? null;
-  const due = isoDay(pick(F.dueDate)) ?? addDays(addition ?? issue, rec.firstFeeDays ?? 30);
+  const signed = isoDay(pick(F.signedOn));
+  const start = [addition ?? issue, signed].filter((d): d is string => !!d).sort().at(-1) ?? issue;
+  const due = isoDay(pick(F.dueDate)) ?? addDays(start, rec.firstFeeDays ?? 30);
   const whPick = numberOf(manual[F.withholdingPct]);
   const withholdingPct = pick(F.withholdingMode) === "源泉なし（総額）" ? 0 : (whPick ?? rec.withholdingPct ?? null);
   return {
@@ -1022,6 +1030,7 @@ export function invoiceSettings(context: Data, manual: Data) {
     masterNo: pick(F.masterNo) || text(rec.agreementNo) || text(context.masterAgreement?.no),
     payCurrency: payCurrencyOf(pick(F.remit) || rec.payCurrency),
     fxSourceEn: text(rec.fxSourceEn), fxSourceJa: text(rec.fxSourceJa), fxRate: numberOf(manual[F.fxRate]),
+    interestPct: rec.interestPct ?? 6,
     bankEn: pick(F.bankEn) || text(rec.bankEn), bankJa: pick(F.bankJa) || text(rec.bankJa) || pick(F.bankEn) || text(rec.bankEn)
   };
 }
@@ -1077,6 +1086,7 @@ function invoicePatch(context: Data, manual: Data): Data {
     netAmount: money(roundCurrency(total - whAmount, s.currency), s.currency),
     ...payValues(s.currency, s.payCurrency, { en: s.fxSourceEn, ja: s.fxSourceJa }), bankEn: s.bankEn, bankJa: s.bankJa,
     ...invoiceConverted(s, total, whAmount),
+    interestPct: pct(s.interestPct),
     remarksEn: pick(F.remarksEn), remarksJa: pick(F.remarksJa)
   };
 }

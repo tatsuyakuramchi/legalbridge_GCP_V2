@@ -169,7 +169,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 
 <div class="chap">Chapter 3 License Fees and Reports</div>
 <p class="art"><b>Article 6 (License Fees)</b> Licensee shall pay to Licensor the following license fees:
-<span class="i">(a)&nbsp;Fee A (print): for each Licensed Work, (i) a fixed fee equal to Retail Price × Print Royalty Rate × Minimum Guarantee Copies, as set out in the relevant Work Addendum (the "First Print Fee"), payable in advance within {{firstFeeDaysWords}} days after the Addition Date; and (ii) a royalty equal to Retail Price × Print Royalty Rate × the number of copies of the print Localized Edition sold in excess of the Minimum Guarantee Copies, counted cumulatively from the first sale and regardless of whether those copies are from the first print run or any reprint. The First Print Fee is non-refundable and is not adjusted by the number of copies actually printed or sold.</span>
+<span class="i">(a)&nbsp;Fee A (print): for each Licensed Work, (i) a fixed fee equal to Retail Price × Print Royalty Rate × Minimum Guarantee Copies, as set out in the relevant Work Addendum (the "First Print Fee"), payable in advance within {{firstFeeDaysWords}} days after the later of the Addition Date and the date on which both Parties complete the execution of the relevant Work Addendum; and (ii) a royalty equal to Retail Price × Print Royalty Rate × the number of copies of the print Localized Edition sold in excess of the Minimum Guarantee Copies, counted cumulatively from the first sale and regardless of whether those copies are from the first print run or any reprint. The First Print Fee is non-refundable and is not adjusted by the number of copies actually printed or sold.</span>
 {{#if digital}}<span class="i">({{item.digital}})&nbsp;Fee {{fee.digital}} (electronic): Retail Price × Electronic Royalty Rate × the number of electronic copies sold.</span>{{/if}}
 {{#if promo}}<span class="i">({{item.promo}})&nbsp;Fee {{fee.promo}} (Promotional Goods): for the initial production run, retail price of the Promotional Goods × {{promoInitial}} × the quantity produced; and for any additional production, retail price × {{promoAdditional}} × the quantity sold. Promotional Goods distributed free of charge or included in a set are valued at the retail price of the same or comparable goods, or at such value as Licensor approves. Fee {{fee.promo}} is calculated quarterly and paid within one (1) month after the end of each calendar quarter.</span>{{/if}}
 {{#if crowdfunding}}<span class="i">({{item.cfContrib}})&nbsp;Fee {{fee.cfContrib}} (crowdfunding contributions): if Licensee raises funds for a Localized Edition by crowdfunding, {{cfRateWords}} of all funds contributed for purposes other than the purchase of Localized Editions{{#if promo}} or Promotional Goods{{/if}}, payable within one (1) month after the end of the campaign, in addition to Fees A to {{basicLast}}.</span>
@@ -443,7 +443,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 
 <div class="chap">第 3 章　許諾料及び報告</div>
 <p class="art"><b>第 6 条（許諾料）</b> ライセンシーは、ライセンサーに対し、次の許諾料を支払う。
-<span class="i">(a)&nbsp;許諾料 A（紙版）：各許諾作品について、(i)該当する作品追加覚書に定める「販売定価×紙版印税率×最低保証部数」で計算される定額（以下「初刷定額」という。）を追加日から {{firstFeeDays}} 日以内に前払いし、(ii)ローカライズ版紙版の累計販売部数（最初の販売から通算し、初刷か増刷かを問わない。）のうち最低保証部数を超える部分について、「販売定価×紙版印税率×当該超過部数」で計算される許諾料を支払う。初刷定額は返還されず、実際の印刷部数又は販売部数による調整を行わない。</span>
+<span class="i">(a)&nbsp;許諾料 A（紙版）：各許諾作品について、(i)該当する作品追加覚書に定める「販売定価×紙版印税率×最低保証部数」で計算される定額（以下「初刷定額」という。）を追加日と両当事者による該当する作品追加覚書の締結が完了した日のいずれか遅い日から {{firstFeeDays}} 日以内に前払いし、(ii)ローカライズ版紙版の累計販売部数（最初の販売から通算し、初刷か増刷かを問わない。）のうち最低保証部数を超える部分について、「販売定価×紙版印税率×当該超過部数」で計算される許諾料を支払う。初刷定額は返還されず、実際の印刷部数又は販売部数による調整を行わない。</span>
 {{#if digital}}<span class="i">({{item.digital}})&nbsp;許諾料 {{fee.digital}}（電子版）：販売定価×電子版印税率×電子版の販売部数。</span>{{/if}}
 {{#if promo}}<span class="i">({{item.promo}})&nbsp;許諾料 {{fee.promo}}（販売促進ツール）：初回生産分は「販売促進ツールの販売定価×{{promoInitial}}×生産数」、追加生産分は「販売定価×{{promoAdditional}}×販売数」。無償配布又はセットに含まれる販売促進ツールは、同一若しくは類似商品の販売定価又はライセンサーが承認した評価額で評価する。許諾料 {{fee.promo}} は四半期ごとに計算し、各四半期末日から 1 か月以内に支払う。</span>{{/if}}
 {{#if crowdfunding}}<span class="i">({{item.cfContrib}})&nbsp;許諾料 {{fee.cfContrib}}（クラウドファンディング拠出金）：ライセンシーがローカライズ版のためにクラウドファンディングで資金を募る場合、許諾料 A〜{{basicLast}} に加えて、ローカライズ版{{#if promo}}又は販売促進ツール{{/if}}の購入以外の目的で拠出された資金の {{cfRate}} を、募集終了後 1 か月以内に支払う。</span>
@@ -799,9 +799,9 @@ DECLARE
 <h2>03 License Fees</h2>
 <table class="t">
   <tr><th>Licensed Work</th><th>Royalty Rate</th><th>Retail Price</th><th>Minimum Guarantee Copies</th><th>First Print Fee</th></tr>
-  {{#each works}}<tr><td>{{title}}</td><td>Print (Fee A): {{printRate}}{{#if ../digital}}<br>Electronic (Fee B): {{digitalRate}}{{/if}}</td><td>Print: {{printPrice}}{{#if ../digital}}<br>Electronic: {{digitalPrice}}{{/if}}</td><td>{{mgCopies}}</td><td>{{firstPrintFee}}</td></tr>{{#if noteEn}}<tr><td colspan="5" class="note">{{noteEn}}</td></tr>{{/if}}{{/each}}
+  {{#each works}}<tr><td>{{title}}</td><td>Print (Fee A): {{printRate}}{{#if ../digital}}<br>Electronic (Fee B): {{#if digital}}{{digitalRate}}{{else}}not licensed{{/if}}{{/if}}</td><td>Print: {{printPrice}}{{#if ../digital}}{{#if digital}}<br>Electronic: {{digitalPrice}}{{/if}}{{/if}}</td><td>{{mgCopies}}</td><td>{{firstPrintFee}}</td></tr>{{#if noteEn}}<tr><td colspan="5" class="note">{{noteEn}}</td></tr>{{/if}}{{/each}}
 </table>
-<div class="note">First Print Fee = Retail Price × Print Royalty Rate × Minimum Guarantee Copies. It is a fixed, non-refundable fee payable in advance within {{firstFeeDaysWords}} days after the Addition Date, and a royalty is payable on the cumulative number of print copies sold in excess of the Minimum Guarantee Copies (Article 6.1(a)). Licensor shall issue an invoice substantially in the form of Exhibit A-1 upon execution of this Work Addendum.</div>
+<div class="note">First Print Fee = Retail Price × Print Royalty Rate × Minimum Guarantee Copies. It is a fixed, non-refundable fee payable in advance within {{firstFeeDaysWords}} days after the later of the Addition Date and the date on which both Parties complete the execution of the relevant Work Addendum, and a royalty is payable on the cumulative number of print copies sold in excess of the Minimum Guarantee Copies (Article 6.1(a)). Licensor shall issue an invoice substantially in the form of Exhibit A-1 upon execution of this Work Addendum.{{#if printOnly}} For any Licensed Work marked "not licensed" for the electronic edition, only the print Localized Edition is licensed, notwithstanding Article 2.1 of the License Agreement, and Fee B does not apply.{{/if}}</div>
 
 <h2>04 Special Terms</h2>
 <div class="special">{{specialEn}}</div>
@@ -865,9 +865,9 @@ DECLARE
 <h2>03 許諾料</h2>
 <table class="t">
   <tr><th>許諾作品</th><th>印税率</th><th>販売定価</th><th>最低保証部数</th><th>初刷定額</th></tr>
-  {{#each works}}<tr><td>{{title}}</td><td>紙版（許諾料 A）：{{printRate}}{{#if ../digital}}<br>電子版（許諾料 B）：{{digitalRate}}{{/if}}</td><td>紙版：{{printPrice}}{{#if ../digital}}<br>電子版：{{digitalPrice}}{{/if}}</td><td>{{mgCopies}} 部</td><td>{{firstPrintFee}}</td></tr>{{#if noteJa}}<tr><td colspan="5" class="note">{{noteJa}}</td></tr>{{/if}}{{/each}}
+  {{#each works}}<tr><td>{{title}}</td><td>紙版（許諾料 A）：{{printRate}}{{#if ../digital}}<br>電子版（許諾料 B）：{{#if digital}}{{digitalRate}}{{else}}許諾しない{{/if}}{{/if}}</td><td>紙版：{{printPrice}}{{#if ../digital}}{{#if digital}}<br>電子版：{{digitalPrice}}{{/if}}{{/if}}</td><td>{{mgCopies}} 部</td><td>{{firstPrintFee}}</td></tr>{{#if noteJa}}<tr><td colspan="5" class="note">{{noteJa}}</td></tr>{{/if}}{{/each}}
 </table>
-<div class="note">初刷定額＝販売定価×紙版印税率×最低保証部数。返還しない定額とし、追加日から {{firstFeeDays}} 日以内に前払い。紙版の累計販売部数のうち最低保証部数を超える部数には印税を支払う（第 6 条第 1 項(a)）。ライセンサーは、本覚書の締結時に別紙 A-1 の書式による請求書を発行する。</div>
+<div class="note">初刷定額＝販売定価×紙版印税率×最低保証部数。返還しない定額とし、追加日と両当事者による該当する作品追加覚書の締結が完了した日のいずれか遅い日から {{firstFeeDays}} 日以内に前払い。紙版の累計販売部数のうち最低保証部数を超える部数には印税を支払う（第 6 条第 1 項(a)）。ライセンサーは、本覚書の締結時に別紙 A-1 の書式による請求書を発行する。{{#if printOnly}}電子版を「許諾しない」とした許諾作品については、本契約第 2 条第 1 項にかかわらず、ローカライズ版紙版のみを許諾し、許諾料 B は適用しない。{{/if}}</div>
 
 <h2>04 特約</h2>
 <div class="special">{{specialJa}}</div>
@@ -1058,9 +1058,11 @@ Registration No.: {{leeRegNo}}{{/if}}</div>
   <tr><th>Description</th><th class="num">Quantity</th><th class="num">Unit Price ({{currencyCode}})</th><th class="num">Amount ({{currencyCode}})</th></tr>
   {{#each items}}<tr><td>{{descriptionEn}}</td><td class="num">{{quantity}}</td><td class="num">{{unitPrice}}</td><td class="num">{{amount}}</td></tr>{{/each}}
   <tr class="total"><td colspan="3">Total</td><td class="num">{{total}}</td></tr>
+<tr><td colspan="4" class="note">Japanese consumption tax: exempt (export transaction under Article 7 of the Consumption Tax Act of Japan).</td></tr>
 </table>
 {{#if fxFixed}}<div class="note">Converted into {{payCode}} at 1 {{currencyCode}} = {{fxRate}} {{payCode}} ({{fxSourceEn}} on {{fxDateEn}}, Article 6.3): {{totalPay}}.</div>{{/if}}
 {{#if withholding}}<div class="note">* Please remit {{#if fxFixed}}{{netPay}}, after deducting withholding tax ({{withholdingPct}}) of {{withholdingPay}}{{else}}{{netAmount}}, after deducting withholding tax ({{withholdingPct}}) of {{withholdingAmount}}{{/if}}, and send us the official tax receipt within sixty (60) days (Article 6.4).</div>{{else}}<div class="note">* Please remit {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} without deduction.</div>{{/if}}
+<div class="note">Any amount not paid by the due date bears late payment interest at {{interestPct}} per annum from the due date until the date of actual payment (Article 6.5 of the License Agreement).</div>
 {{#if staffEn}}<div class="note">Contact: {{staffEn}}</div>{{/if}}
 <h2>Bank Account</h2>
 <div class="kv"><div class="k">Account</div><div class="v">{{#if bankEn}}{{bankEn}}{{else}}[●]{{/if}}</div>
@@ -1097,9 +1099,11 @@ E-mail：{{billToEmail}}{{/if}}{{#if leeRegNo}}
   <tr><th>品目</th><th class="num">数量</th><th class="num">単価（{{currencyCode}}）</th><th class="num">小計（{{currencyCode}}）</th></tr>
   {{#each items}}<tr><td>{{descriptionJa}}</td><td class="num">{{quantity}}</td><td class="num">{{unitPrice}}</td><td class="num">{{amount}}</td></tr>{{/each}}
   <tr class="total"><td colspan="3">合計</td><td class="num">{{total}}</td></tr>
+<tr><td colspan="4" class="note">消費税：免税（消費税法第 7 条の輸出取引等）</td></tr>
 </table>
 {{#if fxFixed}}<div class="note">{{fxDateJa}}の{{fxSourceJa}}（1 {{currencyCode}} = {{fxRate}} {{payCode}}）による{{payCode}}換算額：{{totalPay}}（第 6 条第 3 項）</div>{{/if}}
 {{#if withholding}}<div class="note">※源泉税（{{withholdingPct}}）{{#if fxFixed}}{{withholdingPay}} を控除した {{netPay}}{{else}}{{withholdingAmount}} を控除した {{netAmount}}{{/if}} をお振込みください。納税証明は支払後 60 日以内にお送りください（第 6 条第 4 項）。</div>{{else}}<div class="note">※ {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} を控除なくお振込みください。</div>{{/if}}
+<div class="note">支払期限までにお支払いのない金額には、支払期限から実際の支払日まで年 {{interestPct}} の遅延損害金が発生します（ライセンス契約第 6 条第 5 項）。</div>
 {{#if staffJa}}<div class="note">{{staffJa}}</div>{{/if}}
 <h2>振込先</h2>
 <div class="kv"><div class="k">口座</div><div class="v">{{#if bankJa}}{{bankJa}}{{else}}[●]{{/if}}</div>

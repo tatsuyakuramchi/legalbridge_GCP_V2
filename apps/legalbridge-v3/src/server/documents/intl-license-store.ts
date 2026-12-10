@@ -126,6 +126,7 @@ function rowToTerms(r: Data, agreement: AgreementRow | null): IntlTermsRecord {
     firstFeeDays: num(r.first_fee_days), withholdingPct: num(r.withholding_pct),
     includesDigital: r.includes_digital === null || r.includes_digital === undefined ? null : Boolean(r.includes_digital),
     payCurrency: str(r.pay_currency)?.trim() ?? null,
+    interestPct: r.options?.interestPct == null ? null : Number(r.options.interestPct),
     fxSourceEn: str(r.options?.fxSourceEn), fxSourceJa: str(r.options?.fxSourceJa), bankEn: str(r.bank_en), bankJa: str(r.bank_ja)
   };
 }
@@ -321,7 +322,7 @@ async function materializeAddendum(
       w.printConditionId = made.id;
       created.push({ id: made.id, conditionNo: made.conditionNo, name });
     }
-    if (s.includesDigital && !w.digitalConditionId) {
+    if (w.digital && !w.digitalConditionId) {
       const name = `${w.title}｜${s.language.ja}版（電子）`;
       const made = await writes.createWithin(client, {
         ...base, name, workId: w.workId, usageType: "pub_sub_digital", ratePpm: pctToPpm(w.digitalRatePct),
@@ -494,8 +495,8 @@ async function recordAddendum(
          digital_rate_pct = EXCLUDED.digital_rate_pct, mg_copies = EXCLUDED.mg_copies, first_print_fee = EXCLUDED.first_print_fee,
          addition_date = EXCLUDED.addition_date, term_end = EXCLUDED.term_end, status = 'active', updated_at = now()`,
       [input.documentId, w.index + 1, master?.id ?? null, docAgreementId, w.workId, w.title || "(untitled)", w.authors || null,
-       w.copyright || null, s.language.en, s.language.ja, s.currency, w.printConditionId, s.includesDigital ? w.digitalConditionId : null,
-       w.printPrice, s.includesDigital ? w.digitalPrice : null, w.printRatePct, s.includesDigital ? w.digitalRatePct : null,
+       w.copyright || null, s.language.en, s.language.ja, s.currency, w.printConditionId, w.digital ? w.digitalConditionId : null,
+       w.printPrice, w.digital ? w.digitalPrice : null, w.printRatePct, w.digital ? w.digitalRatePct : null,
        w.mgCopies, w.firstPrintFee, addition, termEnd, actor]);
   }
   // 行を減らして決定し直したときの残り。

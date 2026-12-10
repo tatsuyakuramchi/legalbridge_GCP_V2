@@ -289,3 +289,32 @@ test("第15条〜第21条：電子署名が原則（PDF 交換は当社承認時
   const pdf = strip(renderDocumentHtml(ADDENDUM, { ...ctx, ...intlLicensePatch(INTL_LICENSE_ADDENDUM_KEY, ctx, { [F.pdfExchange]: "含める" }) }));
   assert.match(pdf, /by exchange of signed PDF copies, as approved by Licensor/);
 });
+
+test("覚書・請求書：作品ごとの電子版、支払期限は追加日と締結完了日の遅い日から、消費税免税・遅延損害金の表示", () => {
+  const ctx = { ...context, intlTerms: { currency: "KRW", languageEn: "Korean", languageJa: "韓国語", includesDigital: true } };
+  const manual = { [ILA_WORKS_FIELD]: [
+    { work_id: 1, original_title: "Book A", print_price: "20000", digital_price: "15000" },
+    { work_id: 2, original_title: "Book B", print_price: "20000", digital: "含めない" }] };
+  const works = addendumWorks(manual, { printRatePct: 7, digitalRatePct: 7, mgCopies: 1000, currency: "KRW", includesDigital: true });
+  assert.deepEqual(works.map((w) => w.digital), [true, false]);
+  const p = intlLicensePatch(INTL_LICENSE_ADDENDUM_KEY, ctx, manual);
+  assert.equal(p.printOnly, true);
+  const html = strip(renderDocumentHtml(ADDENDUM, { ...ctx, ...p }));
+  assert.match(html, /Electronic \(Fee B\): not licensed/);
+  assert.match(html, /電子版（許諾料 B）：許諾しない/);
+  assert.match(html, /only the print Localized Edition is licensed/);
+  assert.match(html, /the later of the Addition Date and the date on which both Parties complete the execution/);
+  const master = strip(renderDocumentHtml(MASTER, { ...context, ...intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, baseManual) }));
+  assert.match(master, /いずれか遅い日から 30 日以内に前払い/);
+
+  const ictx = { ...context, intlTerms: { currency: "KRW", payCurrency: "JPY", firstFeeDays: 30, interestPct: 6 },
+    intlWorks: [{ title: "x", currency: "KRW", additionDate: "2026-09-01", mgCopies: 1000, printPrice: 25000, printRatePct: 7, firstPrintFee: 1750000 }] };
+  const late = intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ictx, { [F.issueDate]: "2026-09-01", [F.signedOn]: "2026-09-10" });
+  assert.equal(late.dueEn, dateEn("2026-10-10"));
+  const early = intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ictx, { [F.issueDate]: "2026-09-01" });
+  assert.equal(early.dueEn, dateEn("2026-10-01"));
+  const inv = strip(renderDocumentHtml(INVOICE, { ...ictx, ...late }));
+  assert.match(inv, /consumption tax: exempt \(export transaction/);
+  assert.match(inv, /消費税：免税/);
+  assert.match(inv, /late payment interest at 6% per annum/);
+});

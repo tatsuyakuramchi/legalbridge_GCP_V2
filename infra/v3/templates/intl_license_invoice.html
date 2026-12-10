@@ -96,9 +96,11 @@ Registration No.: {{leeRegNo}}{{/if}}</div>
   <tr><th>Description</th><th class="num">Quantity</th><th class="num">Unit Price ({{currencyCode}})</th><th class="num">Amount ({{currencyCode}})</th></tr>
   {{#each items}}<tr><td>{{descriptionEn}}</td><td class="num">{{quantity}}</td><td class="num">{{unitPrice}}</td><td class="num">{{amount}}</td></tr>{{/each}}
   <tr class="total"><td colspan="3">Total</td><td class="num">{{total}}</td></tr>
+<tr><td colspan="4" class="note">Japanese consumption tax: exempt (export transaction under Article 7 of the Consumption Tax Act of Japan).</td></tr>
 </table>
 {{#if fxFixed}}<div class="note">Converted into {{payCode}} at 1 {{currencyCode}} = {{fxRate}} {{payCode}} ({{fxSourceEn}} on {{fxDateEn}}, Article 6.3): {{totalPay}}.</div>{{/if}}
 {{#if withholding}}<div class="note">* Please remit {{#if fxFixed}}{{netPay}}, after deducting withholding tax ({{withholdingPct}}) of {{withholdingPay}}{{else}}{{netAmount}}, after deducting withholding tax ({{withholdingPct}}) of {{withholdingAmount}}{{/if}}, and send us the official tax receipt within sixty (60) days (Article 6.4).</div>{{else}}<div class="note">* Please remit {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} without deduction.</div>{{/if}}
+<div class="note">Any amount not paid by the due date bears late payment interest at {{interestPct}} per annum from the due date until the date of actual payment (Article 6.5 of the License Agreement).</div>
 {{#if staffEn}}<div class="note">Contact: {{staffEn}}</div>{{/if}}
 <h2>Bank Account</h2>
 <div class="kv"><div class="k">Account</div><div class="v">{{#if bankEn}}{{bankEn}}{{else}}[●]{{/if}}</div>
@@ -135,9 +137,11 @@ E-mail：{{billToEmail}}{{/if}}{{#if leeRegNo}}
   <tr><th>品目</th><th class="num">数量</th><th class="num">単価（{{currencyCode}}）</th><th class="num">小計（{{currencyCode}}）</th></tr>
   {{#each items}}<tr><td>{{descriptionJa}}</td><td class="num">{{quantity}}</td><td class="num">{{unitPrice}}</td><td class="num">{{amount}}</td></tr>{{/each}}
   <tr class="total"><td colspan="3">合計</td><td class="num">{{total}}</td></tr>
+<tr><td colspan="4" class="note">消費税：免税（消費税法第 7 条の輸出取引等）</td></tr>
 </table>
 {{#if fxFixed}}<div class="note">{{fxDateJa}}の{{fxSourceJa}}（1 {{currencyCode}} = {{fxRate}} {{payCode}}）による{{payCode}}換算額：{{totalPay}}（第 6 条第 3 項）</div>{{/if}}
 {{#if withholding}}<div class="note">※源泉税（{{withholdingPct}}）{{#if fxFixed}}{{withholdingPay}} を控除した {{netPay}}{{else}}{{withholdingAmount}} を控除した {{netAmount}}{{/if}} をお振込みください。納税証明は支払後 60 日以内にお送りください（第 6 条第 4 項）。</div>{{else}}<div class="note">※ {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} を控除なくお振込みください。</div>{{/if}}
+<div class="note">支払期限までにお支払いのない金額には、支払期限から実際の支払日まで年 {{interestPct}} の遅延損害金が発生します（ライセンス契約第 6 条第 5 項）。</div>
 {{#if staffJa}}<div class="note">{{staffJa}}</div>{{/if}}
 <h2>振込先</h2>
 <div class="kv"><div class="k">口座</div><div class="v">{{#if bankJa}}{{bankJa}}{{else}}[●]{{/if}}</div>
