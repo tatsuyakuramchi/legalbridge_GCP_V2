@@ -303,7 +303,15 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
               setFields={(fields) => run(() => api.post(`/orders/${id}/fields/batch`, { fields }))}
               onSetLegacy={(documentNo, issuedOn) => run(() => api.put(`/orders/${id}/legacy-document`, { documentNo, issuedOn }),
                 documentNo ? "旧文書を結びました" : "旧文書を外しました")}
-              onUpdate={(body) => run(() => api.patch(`/orders/${id}`, body), "保存しました")} />}
+              onUpdate={(body) => run(() => api.patch(`/orders/${id}`, body), "保存しました")}
+              onRename={(partyId, reason) => run(async () => {
+                const r = await api.post<{ from: string | null; to: string; voided: Array<{ documentNo: string | null }> }>(
+                  `/orders/${id}/rename`, { partyId, reason });
+                const nos = r.voided.map((v) => v.documentNo ?? "").filter(Boolean).join("・");
+                return { warning: `名義を ${r.from ?? "（未設定）"} から ${r.to} に変えました。${nos ? `${nos} は無効にしました。` : ""}`
+                  + "右のプレビューで宛名・敬称・源泉徴収・登録番号を確かめて「発行する」で出し直してください"
+                  + "（前の版を CloudSign で送っていたら、CloudSign の画面で取り消してください）" };
+              })} />}
             {tab === "lines" && <LinesTab order={order} outlook={outlook} locked={locked} busy={busy}
               onReload={() => void load()} onOpenCondition={links.onOpenCondition}
               onSaveAll={async (fields, basis) => {
@@ -502,8 +510,53 @@ interface PartyContact { id: number; roles: string[]; name: string | null; email
 const CONTACT_ROLE: Record<string, string> = { primary: "主担当", signer: "署名者", billing: "請求先" };
 const contactName = (c: PartyContact) => [c.department, c.name].filter(Boolean).join("　") || c.email || `#${c.id}`;
 
-function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetLegacy, autoSpecialTerms, onComposeMaster }: {
+/**
+ * 名義（受注者）を変える。締結の前だけ。発行した版を無効にして、新しい名義で全文の発注書を出し直す（orders/service.ts の rename）。
+ */
+function RenameBox({ order, papers, busy, onRename, onCancel }: {
+  order: OrderDetail; papers: OrderDetail["revisionList"]; busy: boolean;
+  onRename: (partyId: number, reason: string) => Promise<void>; onCancel: () => void;
+}) {
+  const [partyId, setPartyId] = useState("");
+  const [partyName, setPartyName] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const nos = papers.map((p) => p.documentNo ?? `#${p.documentId}`).join("・");
+  const ready = Boolean(partyId) && Number(partyId) !== order.counterparty?.id && reason.trim().length > 0;
+  return (
+    <div className="card stack" style={{ gap: 8, padding: 12, borderColor: "var(--warn, #c80)" }}>
+      <b>名義（受注者）を変える</b>
+      <div className="faint">
+        発行した発注書がまだ締結されていないときだけ変えられます。明細の条件・台帳・発注書の契約の相手先を新しい名義にし、
+        受注者の担当者は新しい名義の主担当（個人なら本人）にします。発行した版（{nos}）は無効にし、次の「発行する」で
+        新しい名義の発注書を全文で出し直します（紙に「{papers[0]?.documentNo ?? "前の版"} に代わるもの」と書きます）。
+      </div>
+      <label className="stack">新しい名義
+        <SearchSelect value={partyId} valueLabel={partyName} search={searchParties} placeholder="取引先を探す（個人・法人）" emptyLabel="選んでいない"
+          onChange={(v, option) => { setPartyId(v); setPartyName(option?.label ?? null); }} />
+      </label>
+      <label className="stack">理由（台帳の経過と、無効にする版の理由に残ります）
+        <input value={reason} placeholder="例：受注者の申出により法人名義から個人名義に変更" onChange={(e) => setReason(e.target.value)} />
+      </label>
+      <ul className="faint" style={{ margin: 0, paddingLeft: 18 }}>
+        <li>法人から個人に変えると、敬称（御中 → 様）・源泉徴収・登録番号は新しい名義の取引先の設定で出ます。発行の前にプレビューで確かめてください</li>
+        <li>前の版を CloudSign で送っていたら、CloudSign の画面で取り消してください（アプリからは取り消しません）</li>
+        <li>前の版の実績に支払が立っていると変えられません（先に支払を取り消す）</li>
+      </ul>
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn primary" disabled={busy || !ready} onClick={() => {
+          if (!window.confirm(`${order.counterparty?.name ?? "（未設定）"} → ${partyName ?? "新しい名義"} に変え、${nos} を無効にします。よろしいですか？`)) return;
+          void onRename(Number(partyId), reason.trim());
+        }}>名義を変えて、版を無効にする</button>
+        <button className="btn" disabled={busy} onClick={onCancel}>やめる</button>
+      </div>
+    </div>
+  );
+}
+
+function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetLegacy, autoSpecialTerms, onComposeMaster, onRename }: {
   order: OrderDetail; locked: boolean; busy: boolean; setField: SetField;
+  /** 発行した版の名義（受注者）を変える（締結の前だけ。版を無効にして出し直す）。 */
+  onRename?: (partyId: number, reason: string) => Promise<void>;
   /** 基本契約書を作る（文書の画面へ。戻る先はこの台帳）。 */
   onComposeMaster?: () => void;
   /** 発注書に自動で入る特約（初版の利用許諾料の発注）。台帳の「本件業務の特約」はこの後に続く。 */
@@ -540,6 +593,10 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
   };
   const [title, setTitle] = useState(order.title);
   const [partyId, setPartyId] = useState(order.counterparty ? String(order.counterparty.id) : "");
+  // 発行した生きている版。あれば相手先はここでは変えず、「名義を変える」で版ごと出し直す。
+  const livePapers = order.revisionList.filter((r) => r.status === "issued");
+  const [renaming, setRenaming] = useState(false);
+  useEffect(() => { setPartyId(order.counterparty ? String(order.counterparty.id) : ""); }, [order.counterparty?.id]);
   const [matterId, setMatterId] = useState(order.matter ? String(order.matter.id) : "");
   const [staff, setStaff] = useState<StaffOption[]>([]);
   useEffect(() => {
@@ -577,16 +634,26 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
       <div className="row" style={{ alignItems: "end" }}>
         <label className="stack" style={{ flex: 2 }}>件名<input value={title} disabled={locked} onChange={(e) => setTitle(e.target.value)} /></label>
         <label className="stack" style={{ flex: 2 }}>相手先（受注者）
-          <SearchSelect value={partyId} valueLabel={order.counterparty?.name ?? null} disabled={locked}
+          <SearchSelect value={partyId} valueLabel={order.counterparty?.name ?? null} disabled={locked || livePapers.length > 0}
             onChange={(v) => setPartyId(v)} search={searchParties} placeholder="取引先を探す" emptyLabel="未設定" />
+          {livePapers.length > 0 && !locked && onRename && (
+            <button type="button" className="btn btn-sm" style={{ alignSelf: "flex-start" }} disabled={busy}
+                    onClick={() => setRenaming((v) => !v)}>{renaming ? "名義の変更をやめる" : "名義を変える…"}</button>
+          )}
         </label>
         <label className="stack" style={{ flex: 2 }}>案件
           <SearchSelect value={matterId} valueLabel={order.matter ? `${order.matter.matterNo ?? ""} ${order.matter.title}`.trim() : null}
             disabled={locked} onChange={(v) => setMatterId(v)} search={searchMatters([])} placeholder="案件を探す" emptyLabel="案件なし" />
         </label>
         {!locked && <button className="btn btn-sm" disabled={busy} onClick={() => void onUpdate({
-          title, counterpartyId: partyId ? Number(partyId) : null, matterId: matterId ? Number(matterId) : null })}>保存</button>}
+          title, ...(livePapers.length ? {} : { counterpartyId: partyId ? Number(partyId) : null }),
+          matterId: matterId ? Number(matterId) : null })}>保存</button>}
       </div>
+      {renaming && onRename && (
+        <RenameBox order={order} papers={livePapers} busy={busy}
+                   onCancel={() => setRenaming(false)}
+                   onRename={async (pid, reason) => { await onRename(pid, reason); setRenaming(false); }} />
+      )}
       <div className="row">
         <label className="row" style={{ gap: 6 }}>発注の種類
           <select value={order.kind ?? "standard"} disabled={locked || busy}
@@ -1329,7 +1396,8 @@ function eventText(e: OrderDetail["events"][number]): string {
     const extra = [d.stage ? String(d.stage) : "", e.via === "mail" ? `メールから${d.from ? `（${String(d.from)}）` : ""}` : ""].filter(Boolean).join("・");
     return `${String(d.note ?? "")}${extra ? `（${extra}）` : ""}`;
   }
-  return String(d.note ?? "");
+  // 台帳が自分で残す記録（名義の変更・旧文書の付け外し）は text に文を持つ。
+  return String(d.note ?? d.text ?? "");
 }
 
 /**

@@ -299,3 +299,22 @@ test("発注台帳の紙の特約：自動の特約（初版の利用許諾料�
   assert.equal(autoSpecialTermsOf("台帳の特約", "台帳の特約"), "", "自動の特約が無ければ空");
   assert.equal(autoSpecialTermsOf(undefined, undefined), "");
 });
+
+test("名義の変更：理由が要る。締結済みの版があれば変えない。同じ名義なら何もしない", async () => {
+  const order = { id: 1, state: "active", counterparty: { id: 2, name: "テスト社" }, lines: [{ conditionId: 64 }] };
+  const make = (rows: (t: string) => Array<Record<string, unknown>> | undefined) => {
+    const db = new FakeDatabase((t) => rows(t));
+    const s = new OrdersService(db, noDocs);
+    (s as unknown as { get: () => Promise<unknown> }).get = async () => order;
+    return { s, db };
+  };
+  const party = (t: string) => t.includes("FROM parties WHERE id = $1") ? [{ id: 8, name: "渥見 風", kind: "individual" }] : undefined;
+  await assert.rejects(make(party).s.rename(1, { partyId: 8, reason: " " }, "a"), /理由/);
+  const executed = make((t) => party(t)
+    ?? (t.includes("WHERE d.order_id = $1 AND d.status = 'issued'") ? [{ id: 50, document_no: "ARC-PO-2026-0024", agreement_status: "executed" }] : undefined));
+  await assert.rejects(executed.s.rename(1, { partyId: 8, reason: "個人名義に" }, "a"), /締結済み/);
+  assert.equal(executed.db.find("UPDATE conditions"), undefined, "何も書かない");
+  const same = make((t) => (t.includes("FROM parties WHERE id = $1") ? [{ id: 2, name: "テスト社", kind: "corporate" }]
+    : t.includes("counterparty_id IS DISTINCT FROM $2") && t.includes("count(*)") ? [{ n: 0 }] : undefined));
+  await assert.rejects(same.s.rename(1, { partyId: 2, reason: "x" }, "a"), /もう テスト社 の名義/);
+});

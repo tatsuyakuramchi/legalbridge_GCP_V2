@@ -3,6 +3,7 @@ import { isAutoInLieuTerms } from "../conditions/royalty-in-lieu.js";
 import { type Queryable, type Transactable, inTransaction, int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
+import { blockingPayments } from "../payments/blocking.js";
 import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix } from "../documents/numbering.js";
 import type { DocumentIssueService, DraftInput, IssuedDocument } from "../documents/issue-service.js";
 import { ConditionEventService } from "../conditions/event-service.js";
@@ -1213,6 +1214,132 @@ export class OrdersService {
     } catch (error) { throw translate(error); }
   }
 
+  /**
+   * 発注書の名義（受注者）を変える。締結の前だけ（2026-12-10）。
+   *
+   * 発行した版がまだ締結されていなければ、受注者を取り違えた紙として扱い、全文の発注書を出し直す：
+   *   1. 明細の条件の相手先・台帳の相手先・発注書の器（個別契約）の相手先を新しい名義にする
+   *   2. 受注者の担当者（通知先）を新しい名義の主担当にする（いなければ空にする。前の名義の人を残さない）
+   *   3. 生きている版をすべて無効にする（理由に名義の変更を残す）
+   *   4. 次の発行は当初の発注（全文）になり、紙に「…付け発注書（発注番号 …）の内容を改めて明示し、これに代わるもの」と書く
+   * 発行は人が台帳のプレビューを確かめてから押す（敬称・源泉徴収・登録番号が名義に合わせて変わるため）。
+   * 締結済みの版があれば断る（受注者が承諾した契約の当事者は、台帳からは変えない）。
+   */
+  async rename(id: number, input: { partyId: number; reason: string }, actor: string): Promise<{
+    id: number; from: string | null; to: string; voided: Array<{ id: number; documentNo: string | null }>; conditions: number;
+  }> {
+    const reason = String(input.reason ?? "").trim();
+    if (!reason) throw new DomainError("VALIDATION", "名義を変える理由を入れてください（例：受注者からの申出により個人名義に変更）");
+    const order = await this.get(id);
+    if (order.state === "void" || order.state === "closed") throw new DomainError("CONFLICT", "この台帳は名義を変えられません");
+    const party = (await this.database.query(
+      "SELECT id, name, kind, email, phone FROM parties WHERE id = $1", [input.partyId])).rows[0] as Row | undefined;
+    if (!party) throw new DomainError("NOT_FOUND", `取引先 ${input.partyId} が見つかりません`);
+    const live = (await this.database.query(
+      `SELECT d.id, d.document_no, d.revision_no, (d.issued_at AT TIME ZONE 'Asia/Tokyo')::date::text AS issued_on,
+              a.status AS agreement_status
+         FROM documents d LEFT JOIN agreements a ON a.id = d.agreement_id
+        WHERE d.order_id = $1 AND d.status = 'issued'
+        ORDER BY d.revision_no, d.id`, [id])).rows as Row[];
+    const executed = live.filter((d) => String(d.agreement_status ?? "") === "executed");
+    if (executed.length) {
+      throw new DomainError("CONFLICT", `${executed.map((d) => str(d.document_no) ?? `#${d.id}`).join("・")} は締結済みです。`
+        + "締結した発注の受注者は台帳からは変えられません（受注者との合意で解約し、新しい名義で発注し直してください）");
+    }
+    const lineIds = order.lines.map((l) => l.conditionId);
+    const others = lineIds.length ? Number(((await this.database.query(
+      "SELECT count(*)::int AS n FROM conditions WHERE id = ANY($1::bigint[]) AND counterparty_id IS DISTINCT FROM $2",
+      [lineIds, Number(party.id)])).rows[0] as Row).n) : 0;
+    if (order.counterparty?.id === Number(party.id) && !others) {
+      throw new DomainError("VALIDATION", `この台帳はもう ${str(party.name) ?? ""} の名義です`);
+    }
+    // 版に支払が立っていれば、無効にする前に止める（途中まで無効にして止まらないように）。
+    for (const d of live) {
+      const onDoc = await this.database.query(
+        "SELECT id FROM condition_events WHERE document_id = $1 AND status = 'active'", [Number(d.id)]);
+      const eventIds = (onDoc.rows as Row[]).map((e) => Number(e.id));
+      const blocking = eventIds.length ? await blockingPayments(this.database, { eventIds }) : [];
+      if (blocking.length) {
+        throw new DomainError("CONFLICT", `${str(d.document_no) ?? `#${d.id}`} の実績には支払 ${blocking.map((x) => x.paymentNo ?? `#${x.id}`).join("・")} が立っています。`
+          + "名義を変えるなら、先にその支払を取り消してください");
+      }
+    }
+    const fromName = order.counterparty?.name ?? null;
+    const toName = String(party.name ?? "");
+    const contact = (await this.database.query(
+      `SELECT name, email, phone FROM party_contacts
+        WHERE party_id = $1 AND (role = 'primary' OR 'primary' = ANY(COALESCE(roles, ARRAY[]::text[])))
+        ORDER BY id LIMIT 1`, [Number(party.id)]).catch(() => ({ rows: [] as Row[] }))).rows[0] as Row | undefined;
+    const isIndividual = String(party.kind ?? "") === "individual";
+    const vendorContact = contact
+      ? { name: str(contact.name) ?? "", email: str(contact.email) ?? "", phone: str(contact.phone) ?? "" }
+      : isIndividual ? { name: toName, email: str(party.email) ?? "", phone: str(party.phone) ?? "" }
+      : { name: "", email: "", phone: "" };
+    // 新しい紙に引く「代わる」元。いちばん前の生きている版（補充・変更はそれと一体）。
+    const base = live[0] ? { documentId: Number(live[0].id), documentNo: str(live[0].document_no), issuedOn: str(live[0].issued_on) } : null;
+    try {
+      await inTransaction(this.database, async (client) => {
+        const locked = await this.lockOrder(client, id);
+        if (lineIds.length) {
+          const changed = await client.query(
+            `UPDATE conditions SET counterparty_id = $2, updated_at = now()
+              WHERE id = ANY($1::bigint[]) AND counterparty_id IS DISTINCT FROM $2
+              RETURNING id, condition_no`, [lineIds, Number(party.id)]);
+          for (const c of changed.rows as Row[]) {
+            await recordAudit(client, { actor, action: "condition.change_counterparty", targetType: "condition", targetId: Number(c.id),
+              detail: { to: Number(party.id), name: toName, via: "order.rename", orderId: id } });
+          }
+        }
+        await client.query("UPDATE orders SET counterparty_id = $2, updated_at = now() WHERE id = $1", [id, Number(party.id)]);
+        // 発注書の器（個別契約）の相手先も新しい名義に（文書の相手先・送る相手が器から引かれるため）。
+        await client.query(
+          `UPDATE agreements a SET counterparty_id = $2, updated_at = now()
+             FROM documents d
+            WHERE d.order_id = $1 AND a.order_document_id = d.id AND a.counterparty_id IS DISTINCT FROM $2`,
+          [id, Number(party.id)]);
+        // 受注者の担当者（通知先）は新しい名義の人に。前の名義の人を紙と通知に残さない。
+        for (const [key, value] of [["VENDOR_CONTACT_NAME", vendorContact.name], ["VENDOR_EMAIL", vendorContact.email],
+                                    ["VENDOR_CONTACT_PHONE", vendorContact.phone]] as const) {
+          await this.applyField(client, id, locked, { conditionId: null, key, state: value ? "set" : "blank", value: value || null,
+                                                       basis: "名義の変更" }, actor);
+        }
+        await client.query(
+          `INSERT INTO order_events (order_id, event_type, occurred_on, actor_email, via, detail)
+           VALUES ($1, 'note', (now() AT TIME ZONE 'Asia/Tokyo')::date, $2, 'legal', $3::jsonb)`,
+          [id, actor, JSON.stringify({ kind: "rename", text: `名義を ${fromName ?? "（未設定）"} から ${toName} に変更（${reason}）`,
+                                       fromPartyId: order.counterparty?.id ?? null, toPartyId: Number(party.id), reason,
+                                       ...(base ? { replaces: base } : {}) })]);
+        await recordAudit(client, { actor, action: "order.rename", targetType: "order", targetId: id,
+          detail: { from: order.counterparty?.id ?? null, to: Number(party.id), name: toName, reason,
+                    documents: live.map((d) => Number(d.id)) } });
+      });
+    } catch (error) { throw translate(error); }
+    // 版を無効にする（新しいものから）。名義を直したあとなので、途中で止まっても台帳は新しい名義のまま出し直せる。
+    const voided: Array<{ id: number; documentNo: string | null }> = [];
+    for (const d of [...live].reverse()) {
+      await this.documents.void(Number(d.id), `名義変更のため出し直し（${fromName ?? "（未設定）"} → ${toName}）：${reason}`, actor);
+      voided.push({ id: Number(d.id), documentNo: str(d.document_no) });
+    }
+    return { id, from: fromName, to: toName, voided, conditions: lineIds.length };
+  }
+
+  /**
+   * 名義を変えたときの「代わる」元（rename が台帳の記録に残したもの）。そのあとに発行していなければ、次の当初の発注に引く。
+   */
+  private async renameReplaces(id: number): Promise<OrderDetail["supersedes"]> {
+    const r = await this.database.query(
+      `SELECT e.detail -> 'replaces' AS replaces
+         FROM order_events e
+        WHERE e.order_id = $1 AND e.status = 'active' AND e.event_type = 'note' AND e.detail ->> 'kind' = 'rename'
+          AND e.detail ? 'replaces'
+          AND NOT EXISTS (SELECT 1 FROM order_events i WHERE i.order_id = e.order_id AND i.event_type = 'issue'
+                           AND i.status = 'active' AND i.id > e.id)
+        ORDER BY e.id DESC LIMIT 1`, [id]);
+    const x = (r.rows[0] as Row | undefined)?.replaces as Row | undefined;
+    if (!x || !str(x.documentNo)) return null;
+    return { documentId: x.documentId == null ? null : Number(x.documentId), documentNo: str(x.documentNo), issuedOn: str(x.issuedOn) };
+  }
+
   /** 台帳のいまから文書の下書きの入力を組む（明細は条件の種に台帳を重ね、前回の版と比べた印を付ける）。 */
   private async compose(id: number, change: ChangeInput = {}, opts: { supplementOnly?: boolean; paperKind?: PaperKind } = {}) {
     const order = await this.get(id);
@@ -1243,6 +1370,8 @@ export class OrdersService {
       "SELECT COALESCE(max(revision_no), 0)::int AS n FROM documents WHERE order_id = $1", [id]);
     // 当初の発注（生きている発行済みの版がまだ無い）か。第 1 版を無効にして出し直すときも当初の発注。
     const isFirstIssue = !prevRow;
+    // 名義を変えて出し直すとき（rename）は、無効にした前の名義の版に「代わる」と書く。既存の発注書から起こした台帳の引用より先。
+    const replaces = isFirstIssue ? await this.renameReplaces(id) : null;
     const nextRevisionNo = Number((maxR.rows[0] as Row | undefined)?.n ?? 0) + 1;
     // _orderLedger：明細を条件そのもので組む（受領で立てた予定の回から組まない。documents/issue-service.ts の chosenRefs）。
     // 発注者の担当者（社員）は _ownerStaffId で渡す（文書の担当者の選び方と同じ。STAFF_* に出る）。
@@ -1265,7 +1394,8 @@ export class OrdersService {
                                               // 外部ディレクターへの発注（紙の題と業務の範囲の節）。
                                               ...(order.kind === "director" ? { _director: true } : {}),
                                               // 差し替え元（既存の発注書から起こした台帳の第 1 版だけ）。
-                                              ...(order.supersedes && isFirstIssue ? { _supersedes: order.supersedes } : {}) };
+                                              ...(replaces ? { _supersedes: replaces }
+                                                : order.supersedes && isFirstIssue ? { _supersedes: order.supersedes } : {}) };
     const base: DraftInput = {
       templateKey: "purchase_order", conditionIds,
       matterId: order.matterId, agreementId: order.agreementId, manualInputs: inputs
