@@ -210,7 +210,7 @@ export class OrdersService {
     try { return await this.pageFit.firstPage(html); } catch { return null; }
   }
 
-  async list(filter: { state?: OrderState | "open" | null; q?: string | null } = {}): Promise<OrderSummary[]> {
+  async list(filter: { state?: OrderState | "open" | null; q?: string | null; partyId?: number | null } = {}): Promise<OrderSummary[]> {
     const r = await this.database.query(
       `SELECT o.id, o.order_no, o.title, o.style, o.state, o.matter_id, o.updated_at,
               p.id AS party_id, p.name AS party_name,
@@ -223,8 +223,9 @@ export class OrdersService {
         WHERE ($1::text IS NULL OR ($1 = 'open' AND o.state IN ('drafting', 'active')) OR o.state = $1)
           AND ($2::text IS NULL OR o.order_no ILIKE '%' || $2 || '%' OR o.title ILIKE '%' || $2 || '%'
                OR p.name ILIKE '%' || $2 || '%')
+          AND ($3::bigint IS NULL OR o.counterparty_id = $3)
         ORDER BY o.updated_at DESC, o.id DESC
-        LIMIT 300`, [filter.state ?? null, str(filter.q)]);
+        LIMIT 300`, [filter.state ?? null, str(filter.q), filter.partyId ?? null]);
     return r.rows.map((row) => this.summary(row as Row));
   }
 

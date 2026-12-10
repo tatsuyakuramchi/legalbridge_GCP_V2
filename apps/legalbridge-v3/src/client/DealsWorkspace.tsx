@@ -60,9 +60,13 @@ export function composeGroups(rows: Array<Pick<DealRow, "eventId" | "conditionId
 }
 
 export function DealsWorkspace(
-  { scope, onOpenCondition, onOpenDocument, onIssueDocument, onComposeDocument, onOpenMatter }: {
+  { scope, onOpenCondition, onOpenDocument, onIssueDocument, onComposeDocument, onOpenMatter, rowTag }: {
+    /** 行の条件名の横に添える印（発注台帳の検収・支払タブで、どの台帳の行かを出す）。 */
+    rowTag?: (conditionId: number) => string | null;
     /** 案件・相手先・作品に絞って埋め込むとき。 */
-    scope?: { partyId?: number; matterId?: number; workId?: number; conditionId?: number; orderId?: number };
+    scope?: { partyId?: number; matterId?: number; workId?: number; conditionId?: number; orderId?: number;
+      /** 一緒に並べるほかの発注台帳（発注台帳の検収・支払タブで、同じ相手先の台帳をまとめるとき）。 */
+      orderIds?: number[] };
     onOpenCondition: (id: number) => void;
     onOpenDocument: (id: number) => void;
     /** 決済文書を作る：作業テーブルへ（この回を渡す）。 */
@@ -105,11 +109,12 @@ export function DealsWorkspace(
     if (scope?.workId) p.set("workId", String(scope.workId));
     if (scope?.conditionId) p.set("conditionId", String(scope.conditionId));
     if (scope?.orderId) p.set("orderId", String(scope.orderId));
+    if (scope?.orderIds?.length) p.set("orderIds", scope.orderIds.join(","));
     if (kind) p.set("kind", kind);
     if (q.trim()) p.set("q", q.trim());
     try { setData(await api.get<DealsList>(`/deals?${p}`)); setError(null); }
     catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
-  }, [view, partyId, scope?.matterId, scope?.workId, scope?.conditionId, scope?.orderId, kind, q]);
+  }, [view, partyId, scope?.matterId, scope?.workId, scope?.conditionId, scope?.orderId, scope?.orderIds?.join(","), kind, q]);
   useEffect(() => { void load(); }, [load]);
 
   const rowKey = (r: DealRow) => r.scheduleId ? `s${r.scheduleId}` : r.eventId ? `e${r.eventId}` : `c${r.conditionId}`;
@@ -430,7 +435,8 @@ export function DealsWorkspace(
                     <td>{canSel && <input type="checkbox" checked={sel} aria-label={`${r.conditionName} を選ぶ`}
                                           onChange={() => setSelected((x) => { const n = new Set(x); if (sel) n.delete(r.scheduleId!); else n.add(r.scheduleId!); return n; })} />}</td>
                     <td>
-                      <div><button className="linky" style={{ fontWeight: 700 }} onClick={() => onOpenCondition(r.conditionId)}>{r.conditionName}</button></div>
+                      <div><button className="linky" style={{ fontWeight: 700 }} onClick={() => onOpenCondition(r.conditionId)}>{r.conditionName}</button>
+                        {rowTag?.(r.conditionId) && <span className="tag code" style={{ marginLeft: 6 }}>{rowTag(r.conditionId)}</span>}</div>
                       <div className="faint">
                         {r.party?.name ?? "—"} ・ <span className={`tag ${r.direction === "in" ? "in" : "out"}`}>{r.direction === "in" ? "IN 払う（取得）" : "OUT 受け取る（許諾）"}</span>
                         ・ {r.kind === "service" || r.kind === "expense" || r.kind === "fee" ? "業務委託" : "ライセンス"}
