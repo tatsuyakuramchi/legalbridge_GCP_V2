@@ -305,10 +305,11 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
                 documentNo ? "旧文書を結びました" : "旧文書を外しました")}
               onUpdate={(body) => run(() => api.patch(`/orders/${id}`, body), "保存しました")}
               onRename={(partyId, reason) => run(async () => {
-                const r = await api.post<{ from: string | null; to: string; voided: Array<{ documentNo: string | null }> }>(
+                const r = await api.post<{ from: string | null; to: string; voided: Array<{ documentNo: string | null }>; masterReleased?: string | null }>(
                   `/orders/${id}/rename`, { partyId, reason });
                 const nos = r.voided.map((v) => v.documentNo ?? "").filter(Boolean).join("・");
                 return { warning: `名義を ${r.from ?? "（未設定）"} から ${r.to} に変えました。${nos ? `${nos} は無効にしました。` : ""}`
+                  + (r.masterReleased ? `前の名義の基本契約 ${r.masterReleased} は外しました（新しい名義の基本契約があれば内容タブで選んでください）。` : "")
                   + "右のプレビューで宛名・敬称・源泉徴収・登録番号を確かめて「発行する」で出し直してください"
                   + "（前の版を CloudSign で送っていたら、CloudSign の画面で取り消してください）" };
               })} />}

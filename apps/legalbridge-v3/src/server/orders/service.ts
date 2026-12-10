@@ -1227,6 +1227,7 @@ export class OrdersService {
    */
   async rename(id: number, input: { partyId: number; reason: string }, actor: string): Promise<{
     id: number; from: string | null; to: string; voided: Array<{ id: number; documentNo: string | null }>; conditions: number;
+    masterReleased: string | null;
   }> {
     const reason = String(input.reason ?? "").trim();
     if (!reason) throw new DomainError("VALIDATION", "名義を変える理由を入れてください（例：受注者からの申出により個人名義に変更）");
@@ -1277,6 +1278,7 @@ export class OrdersService {
       : { name: "", email: "", phone: "" };
     // 新しい紙に引く「代わる」元。いちばん前の生きている版（補充・変更はそれと一体）。
     const base = live[0] ? { documentId: Number(live[0].id), documentNo: str(live[0].document_no), issuedOn: str(live[0].issued_on) } : null;
+    let masterReleased: string | null = null;
     try {
       await inTransaction(this.database, async (client) => {
         const locked = await this.lockOrder(client, id);
@@ -1291,6 +1293,26 @@ export class OrdersService {
           }
         }
         await client.query("UPDATE orders SET counterparty_id = $2, updated_at = now() WHERE id = $1", [id, Number(party.id)]);
+        // 前の名義と結んだ基本契約は新しい名義には効かない。台帳の基本契約と、条件明細が直接指す基本契約を外す
+        // （新しい名義の基本契約は台帳の内容タブで選び直す。外さないと発行で「基本契約と条件明細の相手先が違います」になる）。
+        const masterOff = (await client.query(
+          `UPDATE orders o SET agreement_id = NULL, updated_at = now()
+             FROM agreements a
+            WHERE o.id = $1 AND a.id = o.agreement_id
+              AND (SELECT resolved_id FROM v_party_resolved WHERE party_id = a.counterparty_id)
+                  IS DISTINCT FROM (SELECT resolved_id FROM v_party_resolved WHERE party_id = $2)
+            RETURNING a.agreement_no`, [id, Number(party.id)])).rows[0] as Row | undefined;
+        if (lineIds.length) {
+          await client.query(
+            `UPDATE conditions c SET agreement_id = NULL, updated_at = now()
+               FROM agreements a
+              WHERE c.id = ANY($1::bigint[]) AND a.id = c.agreement_id AND COALESCE(a.kind, 'master') = 'master'
+                AND a.order_document_id IS NULL
+                AND (SELECT resolved_id FROM v_party_resolved WHERE party_id = a.counterparty_id)
+                    IS DISTINCT FROM (SELECT resolved_id FROM v_party_resolved WHERE party_id = $2)`,
+            [lineIds, Number(party.id)]);
+        }
+        masterReleased = masterOff ? str(masterOff.agreement_no) ?? "（番号なし）" : null;
         // 発注書の器（個別契約）の相手先も新しい名義に（文書の相手先・送る相手が器から引かれるため）。
         await client.query(
           `UPDATE agreements a SET counterparty_id = $2, updated_at = now()
@@ -1320,7 +1342,7 @@ export class OrdersService {
       await this.documents.void(Number(d.id), `名義変更のため出し直し（${fromName ?? "（未設定）"} → ${toName}）：${reason}`, actor);
       voided.push({ id: Number(d.id), documentNo: str(d.document_no) });
     }
-    return { id, from: fromName, to: toName, voided, conditions: lineIds.length };
+    return { id, from: fromName, to: toName, voided, conditions: lineIds.length, masterReleased };
   }
 
   /**

@@ -93,3 +93,20 @@ test("訂正版は前の版の器を引き継ぐ：新しく立てず、器を�
   assert.deepEqual(d.find("SET order_document_id = $2")!.params, [77, 98], "器を新しい版に付け替える");
   assert.match(d.find("JOIN agreements a ON a.order_document_id = c.id")!.text, /supersedes_id/, "差し替え元を辿る");
 });
+
+test("名義を変えたあと：条件の根から引いた基本契約が別の相手先なら引き継がず単体契約に。人が選んだものなら断る", async () => {
+  // 器（親＝前の名義の基本契約 3）に載る条件。名義は 8 に変わった。
+  const conds = [cond(501, { counterparty_id: 8, agreement_id: 900, agreement_kind: "supplement", agreement_parent: 3, agreement_order: 98 })];
+  const existing = [{ id: 900, agreement_no: "ARC-PO-2026-0098", parent_id: 3, counterparty_id: 8, direction: "in", order_document_id: 98 }];
+  const other = [{ ...master(3, "ARC-SVC-2026-9000"), resolved_id: 5 }];
+  const mk = () => new FakeDatabase((t) => {
+    if (t.includes("AS agreement_order")) return conds;
+    if (t.includes("JOIN agreements a ON a.order_document_id = c.id")) return existing;
+    if (t.includes("a.terminated_on, r.resolved_id")) return other;
+    if (t.includes("SELECT resolved_id FROM v_party_resolved")) return [{ resolved_id: 8 }];
+    return [];
+  });
+  const r = await ensureAgreementForOrder(mk(), input, "k");
+  assert.equal(r?.kind, "standalone"); assert.equal(r?.masterId, null);
+  await assert.rejects(ensureAgreementForOrder(mk(), { ...input, masterId: 3 }, "k"), /ARC-SVC-2026-9000 と条件明細の相手先が違います/);
+});
