@@ -253,7 +253,7 @@ test("第6条〜第9条：最低保証部数超の累計販売に印税、間接
   assert.doesNotMatch(offHtml, /make the electronic Localized Edition|商品ページ及びメタデータ/);
 });
 
-test("第10条〜第14条：責任制限の例外、支払不能、支配権の変動、相手国の裁判所での金銭請求（オプション）", () => {
+test("第10条〜第14条：責任制限の例外、支払不能、相手国の裁判所での金銭請求（オプション）", () => {
   const p = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, baseManual);
   assert.equal(p.localCourt, true);
   const html = strip(renderDocumentHtml(MASTER, { ...context, ...p }));
@@ -261,8 +261,9 @@ test("第10条〜第14条：責任制限の例外、支払不能、支配権の�
   assert.match(html, /故意若しくは重過失による責任を制限しない/);
   assert.match(html, /becomes unable to pay its debts as they fall due/);
   assert.match(html, /支払不能若しくは支払停止となったとき/);
-  assert.match(html, /any change of control of Licensee/);
-  assert.match(html, /支配権の変動/);
+  // 支配権の変動は第 19 条第 3 項に一本化（第 12 条には置かない）。
+  assert.doesNotMatch(html, /any change of control of Licensee/);
+  assert.match(html, /change of the person controlling Licensee/);
   assert.match(html, /9&nbsp;&nbsp;Notwithstanding Article 14\.3, for any claim for payment/);
   assert.match(html, /courts of the Republic of Korea at the place where Licensee has its principal place of business or residence/);
   assert.match(html, /大韓民国の裁判所に訴えを提起することができる/);
