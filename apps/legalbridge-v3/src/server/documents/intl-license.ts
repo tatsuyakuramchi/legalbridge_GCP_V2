@@ -144,6 +144,9 @@ export const PAY_JPY = "日本円（JPY）";
 export const PAY_USD = "米ドル（USD）";
 export const PAY_CURRENCIES = [PAY_JPY, PAY_USD];
 export type PayCurrency = "JPY" | "USD";
+/** 換算レートの既定：報告期間の末日（初刷定額は請求日）に公表された三菱UFJ銀行の TTM。 */
+export const FX_SOURCE_EN = "the telegraphic transfer middle rate (TTM) published by MUFG Bank, Ltd.";
+export const FX_SOURCE_JA = "株式会社三菱UFJ銀行が公表する対顧客電信売買相場の仲値（TTM）";
 /** 欄・台帳の値を JPY／USD に寄せる（それ以外は JPY）。 */
 export const payCurrencyOf = (v: unknown): PayCurrency => (/USD|米ドル|ドル/.test(String(v ?? "")) ? "USD" : "JPY");
 
@@ -184,6 +187,7 @@ export const F = {
   payDays: "支払期限（報告後の日数）", interestPct: "遅延損害金（年%）", auditPct: "監査で費用負担が移る過少払い（%）",
   freeCopies: "見本の部数", materialsEn: "提供する素材（英語）", materialsJa: "提供する素材（日本語）",
   bankEn: "受取口座（英語）", bankJa: "受取口座（日本語）", remit: "支払通貨",
+  fxSourceEn: "換算レートの公表元（英語）", fxSourceJa: "換算レートの公表元（日本語）", fxRate: "換算レート",
   withholdingPct: "源泉税率（%）",
   dispute: "紛争解決", arbitration: "相手国の仲裁機関", arbitrationEn: "仲裁機関と規則（手入力・英語）",
   arbitrationSeatEn: "仲裁地（手入力・英語）", arbitrationJa: "仲裁機関と規則（手入力・日本語）", arbitrationSeatJa: "仲裁地（手入力・日本語）",
@@ -291,7 +295,9 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
   txt(F.auditPct, "監査費用が移る過少払い（%超）", G.fee, { default: INTL_DEFAULTS.auditPct }),
   txt(F.freeCopies, "出版時の見本（部）", G.fee, { default: INTL_DEFAULTS.freeCopies }),
   opt(F.remit, "支払通貨", G.fee, PAY_CURRENCIES, PAY_JPY,
-    "日本円か米ドルのみ。算定通貨と違えば、ライセンシーが送金日に送金銀行のレートで両替して送る（両替の費用はライセンシー負担）"),
+    "日本円か米ドルのみ。算定通貨と違えば、報告期間の末日（初刷定額は請求日）の公表レートで換算した額を支払額とする（両替の費用はライセンシー負担）"),
+  txt(F.fxSourceEn, "換算レートの公表元（英語）", G.fee, { default: FX_SOURCE_EN, helpText: "既定は三菱UFJ銀行の TTM。米ドル払いで算定通貨が円以外なら円を介したクロスレート" }),
+  txt(F.fxSourceJa, "換算レートの公表元（日本語）", G.fee, { default: FX_SOURCE_JA }),
   txt(F.bankEn, "受取口座（英語）", G.fee, { type: "textarea", required: true,
     helpText: "例：MUFG Bank, Ltd. / Kanda-Ekimae Branch (010) / Account No. 0964874 / SWIFT: BOTKJPJT / Account name: Arclight Inc." }),
   txt(F.bankJa, "受取口座（日本語）", G.fee, { type: "textarea", helpText: "空なら英語と同じ" }),
@@ -376,6 +382,7 @@ export const INTL_LICENSE_INVOICE_VARIABLES: TemplateVariable[] = [
   opt(F.withholdingMode, "源泉税の扱い", G.fee, ["控除後の額の振込を求める", "源泉なし（総額）"], "控除後の額の振込を求める"),
   txt(F.withholdingPct, "源泉税率（%）", G.fee, { helpText: "空なら基本契約の税率" }),
   opt(F.remit, "支払通貨", G.fee, ["", ...PAY_CURRENCIES], "", "空なら基本契約の支払通貨"),
+  txt(F.fxRate, "換算レート（算定通貨 1 単位あたりの支払通貨）", G.fee, { helpText: "請求日の公表レート（例：KRW→JPY の TTM が 100 ウォン 10.68 円なら 0.1068）。入れると支払通貨での請求額を出す。空なら先方が請求日のレートで換算" }),
   txt(F.bankEn, "振込先（英語）", G.fee, { type: "textarea", helpText: "空なら基本契約の受取口座" }),
   txt(F.bankJa, "振込先（日本語）", G.fee, { type: "textarea" }),
   { name: ILI_ITEMS_FIELD, label: "品目", type: "array", group: "IV. 品目" },
@@ -473,9 +480,13 @@ export const currencyCode = (v: unknown): string => {
   return m ? m[1]! : "";
 };
 /** 支払通貨の差し込み。算定通貨と違えば convert（第 6 条第 3 項の両替の定め）を出す。 */
-export function payValues(calcCode: string, pay: PayCurrency) {
+export function payValues(calcCode: string, pay: PayCurrency, fx: { en?: string | null; ja?: string | null } = {}) {
   const p = currencyOf(pay);
-  return { payCode: p.code, payEn: `${p.en} (${p.code})`, payJa: `${p.ja}（${p.code}）`, convert: !!calcCode && calcCode !== BLANK && calcCode !== pay };
+  const convert = !!calcCode && calcCode !== BLANK && calcCode !== pay;
+  return { payCode: p.code, payEn: `${p.en} (${p.code})`, payJa: `${p.ja}（${p.code}）`, convert,
+    // 米ドル払いで算定通貨が円以外：TTM は対円の相場なので円を介したクロスレート。
+    crossViaJpy: convert && pay === "USD" && calcCode !== "JPY",
+    fxSourceEn: text(fx.en) || FX_SOURCE_EN, fxSourceJa: text(fx.ja) || FX_SOURCE_JA };
 }
 
 /** KRW 1,750,000 ／ USD 1,234.50。 */
@@ -503,7 +514,7 @@ export interface IntlTermsRecord {
   languageEn: string | null; languageJa: string | null; territoryEn: string | null; territoryJa: string | null;
   currency: string | null; printRatePct: number | null; digitalRatePct: number | null; mgCopies: number | null;
   termYears: number | null; renewYears: number | null; noticeMonths: number | null; firstFeeDays: number | null;
-  withholdingPct: number | null; includesDigital: boolean | null; payCurrency: string | null; bankEn: string | null; bankJa: string | null;
+  withholdingPct: number | null; includesDigital: boolean | null; payCurrency: string | null; fxSourceEn?: string | null; fxSourceJa?: string | null; bankEn: string | null; bankJa: string | null;
 }
 const termsOf = (context: Data): Partial<IntlTermsRecord> => (context.intlTerms && typeof context.intlTerms === "object" ? context.intlTerms : {});
 
@@ -807,7 +818,7 @@ function masterPatch(context: Data, manual: Data): Data {
     auditPct: pct(numberOf(pick(F.auditPct)) ?? 5), auditWords: pctWords(numberOf(pick(F.auditPct)) ?? 5),
     printRate: pct(t.printRatePct), digitalRate: pct(t.digitalRatePct), mgCopiesText: t.mgCopies.toLocaleString("en-US"),
     currencyEn: `${cur.en} (${cur.code})`, currencyJa: `${cur.ja}（${cur.code}）`, currencyCode: cur.code,
-    ...payValues(cur.code, t.payCurrency),
+    ...payValues(cur.code, t.payCurrency, { en: pick(F.fxSourceEn), ja: pick(F.fxSourceJa) }),
     bankEn: pick(F.bankEn), bankJa: pick(F.bankJa) || pick(F.bankEn),
     withholding: wh !== null && wh > 0, withholdingZero: wh === 0, withholdingPct: wh === null ? "" : pct(wh),
     withholdingWords: wh === null ? "[●]" : pctWords(wh),
@@ -1000,7 +1011,22 @@ export function invoiceSettings(context: Data, manual: Data) {
     addendumNo: pick(F.invoiceAddendumNo) || works.map((w) => w.addendumNo).find(Boolean) || "",
     masterNo: pick(F.masterNo) || text(rec.agreementNo) || text(context.masterAgreement?.no),
     payCurrency: payCurrencyOf(pick(F.remit) || rec.payCurrency),
+    fxSourceEn: text(rec.fxSourceEn), fxSourceJa: text(rec.fxSourceJa), fxRate: numberOf(manual[F.fxRate]),
     bankEn: pick(F.bankEn) || text(rec.bankEn), bankJa: pick(F.bankJa) || text(rec.bankJa) || pick(F.bankEn) || text(rec.bankEn)
+  };
+}
+
+/** 請求日のレートを欄で入れたとき、支払通貨での請求額（第 6 条第 3 項：請求日の公表レートで確定）。 */
+function invoiceConverted(s: ReturnType<typeof invoiceSettings>, total: number, whAmount: number): Data {
+  const rate = s.fxRate;
+  if (!rate || rate <= 0 || s.currency === s.payCurrency || !s.currency) return { fxFixed: false };
+  const conv = (v: number) => roundCurrency(v * rate, s.payCurrency);
+  const totalPay = conv(total);
+  const whPay = whAmount > 0 ? conv(whAmount) : 0;
+  return {
+    fxFixed: true, fxRate: String(rate), fxDateEn: dateEn(s.issue), fxDateJa: dateJa(s.issue),
+    totalPay: money(totalPay, s.payCurrency), withholdingPay: money(whPay, s.payCurrency),
+    netPay: money(roundCurrency(totalPay - whPay, s.payCurrency), s.payCurrency)
   };
 }
 
@@ -1039,7 +1065,8 @@ function invoicePatch(context: Data, manual: Data): Data {
     total: money(total, s.currency), totalNumber: total,
     withholding: whAmount > 0, withholdingPct: wh !== null ? pct(wh) : "", withholdingAmount: money(whAmount, s.currency),
     netAmount: money(roundCurrency(total - whAmount, s.currency), s.currency),
-    ...payValues(s.currency, s.payCurrency), bankEn: s.bankEn, bankJa: s.bankJa,
+    ...payValues(s.currency, s.payCurrency, { en: s.fxSourceEn, ja: s.fxSourceJa }), bankEn: s.bankEn, bankJa: s.bankJa,
+    ...invoiceConverted(s, total, whAmount),
     remarksEn: pick(F.remarksEn), remarksJa: pick(F.remarksJa)
   };
 }

@@ -125,7 +125,8 @@ function rowToTerms(r: Data, agreement: AgreementRow | null): IntlTermsRecord {
     mgCopies: num(r.mg_copies), termYears: num(r.term_years), renewYears: num(r.renew_years), noticeMonths: num(r.notice_months),
     firstFeeDays: num(r.first_fee_days), withholdingPct: num(r.withholding_pct),
     includesDigital: r.includes_digital === null || r.includes_digital === undefined ? null : Boolean(r.includes_digital),
-    payCurrency: str(r.pay_currency)?.trim() ?? null, bankEn: str(r.bank_en), bankJa: str(r.bank_ja)
+    payCurrency: str(r.pay_currency)?.trim() ?? null,
+    fxSourceEn: str(r.options?.fxSourceEn), fxSourceJa: str(r.options?.fxSourceJa), bankEn: str(r.bank_en), bankJa: str(r.bank_ja)
   };
 }
 
@@ -134,7 +135,7 @@ async function termsFor(client: Queryable, master: AgreementRow | null): Promise
   const r = await client.query(
     `SELECT agreement_id, language_en, language_ja, territory_en, territory_ja, currency, print_rate_pct, digital_rate_pct,
             mg_copies, term_years, renew_years, notice_months, first_fee_days, withholding_pct, includes_digital, pay_currency,
-            bank_en, bank_ja, executed_on::text AS executed_on
+            bank_en, bank_ja, options, executed_on::text AS executed_on
        FROM intl_license_terms WHERE agreement_id = $1`, [master.id]);
   const row = r.rows[0] as Data | undefined;
   return row ? rowToTerms(row, master) : null;
@@ -436,7 +437,8 @@ async function recordMaster(
     sellOffMonths: t.sellOffMonths, reportDeadlineMonths: t.reportDeadlineMonths,
     interestPct: numberOf(m[F.interestPct]), auditPct: numberOf(m[F.auditPct]), freeCopies: numberOf(m[F.freeCopies]),
     leeKind: text(m[F.leeKind]) || null, leeTrade: text(m[F.leeTrade]) || null, leeRegNo: text(m[F.leeRegNo]) || null,
-    output: text(m[F.output]) || null
+    output: text(m[F.output]) || null,
+    fxSourceEn: text(m[F.fxSourceEn]) || null, fxSourceJa: text(m[F.fxSourceJa]) || null
   };
   await client.query(
     `INSERT INTO intl_license_terms (agreement_id, document_id, language_en, language_ja, territory_en, territory_ja, country_en, country_ja,

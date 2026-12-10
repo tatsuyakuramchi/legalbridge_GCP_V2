@@ -97,11 +97,12 @@ Registration No.: {{leeRegNo}}{{/if}}</div>
   {{#each items}}<tr><td>{{descriptionEn}}</td><td class="num">{{quantity}}</td><td class="num">{{unitPrice}}</td><td class="num">{{amount}}</td></tr>{{/each}}
   <tr class="total"><td colspan="3">Total</td><td class="num">{{total}}</td></tr>
 </table>
-{{#if withholding}}<div class="note">* Please remit {{netAmount}}, after deducting withholding tax ({{withholdingPct}}) of {{withholdingAmount}}, and send us the official tax receipt within sixty (60) days (Article 6.4).</div>{{else}}<div class="note">* Please remit {{total}} without deduction.</div>{{/if}}
+{{#if fxFixed}}<div class="note">Converted into {{payCode}} at 1 {{currencyCode}} = {{fxRate}} {{payCode}} ({{fxSourceEn}} on {{fxDateEn}}, Article 6.3): {{totalPay}}.</div>{{/if}}
+{{#if withholding}}<div class="note">* Please remit {{#if fxFixed}}{{netPay}}, after deducting withholding tax ({{withholdingPct}}) of {{withholdingPay}}{{else}}{{netAmount}}, after deducting withholding tax ({{withholdingPct}}) of {{withholdingAmount}}{{/if}}, and send us the official tax receipt within sixty (60) days (Article 6.4).</div>{{else}}<div class="note">* Please remit {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} without deduction.</div>{{/if}}
 {{#if staffEn}}<div class="note">Contact: {{staffEn}}</div>{{/if}}
 <h2>Bank Account</h2>
 <div class="kv"><div class="k">Account</div><div class="v">{{#if bankEn}}{{bankEn}}{{else}}[●]{{/if}}</div>
-<div class="k">Payment Currency</div><div class="v">{{payEn}}{{#if convert}} — please convert the {{currencyCode}} amount above into {{payCode}} at your remitting bank's exchange rate on the remittance date, and state that rate and the {{payCode}} amount in your remittance advice. Conversion costs are borne by the payer (Article 6.3){{/if}}</div></div>
+<div class="k">Payment Currency</div><div class="v">{{payEn}}{{#if convert}}{{#unless fxFixed}} — please convert the {{currencyCode}} amount above into {{payCode}} at {{fxSourceEn}}{{#if crossViaJpy}} (cross rate through Japanese Yen){{/if}} on the invoice date ({{issueEn}}), and state that rate and the {{payCode}} amount in your remittance advice{{/unless}}. Conversion costs are borne by the payer (Article 6.3){{/if}}</div></div>
 <div class="note">Quantity = Minimum Guarantee Copies; Unit Price = Retail Price × Print Royalty Rate, as set out in the Work Addendum. All remittance and intermediary bank charges are borne by the payer (Article 6.3).{{#if remarksEn}}
 {{remarksEn}}{{/if}}</div>
 </section>
@@ -135,11 +136,12 @@ E-mail：{{billToEmail}}{{/if}}{{#if leeRegNo}}
   {{#each items}}<tr><td>{{descriptionJa}}</td><td class="num">{{quantity}}</td><td class="num">{{unitPrice}}</td><td class="num">{{amount}}</td></tr>{{/each}}
   <tr class="total"><td colspan="3">合計</td><td class="num">{{total}}</td></tr>
 </table>
-{{#if withholding}}<div class="note">※源泉税（{{withholdingPct}}）{{withholdingAmount}} を控除した {{netAmount}} をお振込みください。納税証明は支払後 60 日以内にお送りください（第 6 条第 4 項）。</div>{{else}}<div class="note">※ {{total}} を控除なくお振込みください。</div>{{/if}}
+{{#if fxFixed}}<div class="note">{{fxDateJa}}の{{fxSourceJa}}（1 {{currencyCode}} = {{fxRate}} {{payCode}}）による{{payCode}}換算額：{{totalPay}}（第 6 条第 3 項）</div>{{/if}}
+{{#if withholding}}<div class="note">※源泉税（{{withholdingPct}}）{{#if fxFixed}}{{withholdingPay}} を控除した {{netPay}}{{else}}{{withholdingAmount}} を控除した {{netAmount}}{{/if}} をお振込みください。納税証明は支払後 60 日以内にお送りください（第 6 条第 4 項）。</div>{{else}}<div class="note">※ {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} を控除なくお振込みください。</div>{{/if}}
 {{#if staffJa}}<div class="note">{{staffJa}}</div>{{/if}}
 <h2>振込先</h2>
 <div class="kv"><div class="k">口座</div><div class="v">{{#if bankJa}}{{bankJa}}{{else}}[●]{{/if}}</div>
-<div class="k">送金通貨</div><div class="v">{{payJa}}{{#if convert}}（上記の {{currencyCode}} 建ての金額を、送金日に貴社の送金銀行が適用する為替レートで {{payCode}} に換算してお振込みください。適用レートと換算後の金額を送金通知にご記載ください。換算費用は支払者の負担です。第 6 条第 3 項）{{/if}}</div></div>
+<div class="k">送金通貨</div><div class="v">{{payJa}}{{#if convert}}（{{#unless fxFixed}}上記の {{currencyCode}} 建ての金額を、請求日（{{issueJa}}）の{{fxSourceJa}}{{#if crossViaJpy}}（日本円を介したクロスレート）{{/if}}で {{payCode}} に換算してお振込みください。適用レートと換算後の金額を送金通知にご記載ください。{{/unless}}換算費用は支払者の負担です。第 6 条第 3 項）{{/if}}</div></div>
 <div class="note">数量＝最低保証部数、単価＝販売定価×紙版印税率（作品追加覚書の記載による）。送金手数料及び中継銀行手数料は支払者の負担とする（第 6 条第 3 項）。{{#if remarksJa}}
 {{remarksJa}}{{/if}}</div>
 </section>

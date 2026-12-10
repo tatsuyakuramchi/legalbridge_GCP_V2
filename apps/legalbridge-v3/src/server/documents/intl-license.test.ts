@@ -176,18 +176,43 @@ test("国・言語・通貨・仲裁機関を決めていないときは韓国�
   assert.match(kinds, /通貨/);
 });
 
-test("支払通貨は JPY／USD のみ。算定通貨と違えばライセンシーが送金時に両替する定めを出す", () => {
+test("支払通貨は JPY／USD のみ。算定通貨と違えば報告期間の末日（初刷定額は請求日）の公表レートで換算して確定する", () => {
   const usd = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.remit]: "米ドル（USD）" });
   assert.equal(usd.payCode, "USD");
   assert.equal(usd.convert, true);
   const html = strip(renderDocumentHtml(MASTER, { ...context, ...usd }));
   assert.match(html, /shall be paid in United States Dollars \(USD\)/);
-  assert.match(html, /from KRW into USD at the exchange rate applied by Licensee's remitting bank on the date of remittance/);
-  assert.match(html, /KRWからUSDに換算して送金/);
-  assert.doesNotMatch(html, /without converting/);
+  assert.match(html, /from KRW into USD at the telegraphic transfer middle rate \(TTM\) published by MUFG Bank, Ltd\. \(calculated as a cross rate through Japanese Yen\)/);
+  assert.match(html, /the last day of the Reporting Period concerned/);
+  assert.match(html, /no adjustment shall be made for any change in exchange rates/);
+  assert.match(html, /株式会社三菱UFJ銀行が公表する対顧客電信売買相場の仲値（TTM）（日本円を介したクロスレートにより算出する。）により、KRWからUSDに換算/);
+  assert.doesNotMatch(html, /remitting bank|without converting/);
+  // 円払いはクロスレートの断りを出さない。
+  const jpyPay = strip(renderDocumentHtml(MASTER, { ...context, ...intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, baseManual) }));
+  assert.match(jpyPay, /from KRW into JPY at the telegraphic transfer middle rate/);
+  assert.doesNotMatch(jpyPay, /cross rate/);
   // 欄が空・想定外の値は JPY。算定通貨も JPY なら両替の定めは出さない。
   assert.equal(intlMasterTerms(context, { ...baseManual, [F.remit]: "EUR" }).payCurrency, "JPY");
   const jpy = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.currency]: "JPY（日本円）" });
   assert.equal(jpy.convert, false);
   assert.doesNotMatch(strip(renderDocumentHtml(MASTER, { ...context, ...jpy })), /remitting bank on the date of remittance/);
+});
+
+test("請求書：換算レートを入れると支払通貨での請求額・源泉控除後の額を出す", () => {
+  const ctx = { ...context, document: { number: "ARC-LIV-2026-0001" },
+    intlTerms: { withholdingPct: 10, firstFeeDays: 30, bankEn: "SAMPLE BANK", currency: "KRW", payCurrency: "JPY", agreementNo: "ARC-LIC-2026-0001" } };
+  const manual = { [F.issueDate]: "2026-09-01", [F.fxRate]: "0.1068",
+    [ILI_ITEMS_FIELD]: [{ description_en: "First Print Fee", quantity: "1000", unit_price: "1750" }] };
+  const p = intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ctx, manual);
+  assert.equal(p.fxFixed, true);
+  assert.equal(p.totalPay, "JPY 186,900");
+  assert.equal(p.withholdingPay, "JPY 18,690");
+  assert.equal(p.netPay, "JPY 168,210");
+  const html = strip(renderDocumentHtml(INVOICE, { ...ctx, ...p }));
+  assert.match(html, /1 KRW = 0\.1068 JPY/);
+  assert.match(html, /Please remit JPY 168,210/);
+  // レートが空なら請求日の公表レートで換算するよう案内する。
+  const open = intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ctx, { ...manual, [F.fxRate]: "" });
+  assert.equal(open.fxFixed, false);
+  assert.match(strip(renderDocumentHtml(INVOICE, { ...ctx, ...open })), /on the invoice date \(1 September 2026\)/);
 });
