@@ -40,7 +40,7 @@ const MASTER_ROW = { id: 7, agreement_no: "ARC-LIC-2026-0001", counterparty_id: 
                      executed_on: "2026-07-31", effective_on: "2026-07-31" };
 const TERMS_ROW = { agreement_id: 7, language_en: "Korean", language_ja: "韓国語", territory_en: "Worldwide", territory_ja: "全世界（韓国語版に限る）",
                     currency: "KRW", print_rate_pct: "7", digital_rate_pct: "7", mg_copies: 1000, term_years: 3, renew_years: 1, notice_months: 3,
-                    first_fee_days: 30, withholding_pct: "10", includes_digital: true, remit: "local_to_jpy", bank_en: "BANK", bank_ja: null, executed_on: "2026-07-31" };
+                    first_fee_days: 30, withholding_pct: "10", includes_digital: true, pay_currency: "JPY", bank_en: "BANK", bank_ja: null, executed_on: "2026-07-31" };
 
 test("作品追加覚書：作品ごとに紙・電子の OUT 条件を作り、初刷定額を前払（最小通貨単位）に入れて行に書き戻す", async () => {
   const { client, calls } = fakeClient([

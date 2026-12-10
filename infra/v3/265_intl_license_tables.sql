@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS v3.intl_license_terms (
   report_cycle       text CHECK (report_cycle IS NULL OR report_cycle IN ('half', 'quarter')),
   pay_days           integer,
   withholding_pct    numeric(7,4),
-  remit              text CHECK (remit IS NULL OR remit IN ('local_to_jpy', 'same')),
+  pay_currency       char(3) NOT NULL DEFAULT 'JPY' CHECK (pay_currency IN ('JPY', 'USD')),
   dispute            text CHECK (dispute IS NULL OR dispute IN ('cross', 'jcaa', 'court')),
   bank_en            text,
   bank_ja            text,

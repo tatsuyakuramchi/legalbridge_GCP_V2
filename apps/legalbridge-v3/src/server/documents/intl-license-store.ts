@@ -125,7 +125,7 @@ function rowToTerms(r: Data, agreement: AgreementRow | null): IntlTermsRecord {
     mgCopies: num(r.mg_copies), termYears: num(r.term_years), renewYears: num(r.renew_years), noticeMonths: num(r.notice_months),
     firstFeeDays: num(r.first_fee_days), withholdingPct: num(r.withholding_pct),
     includesDigital: r.includes_digital === null || r.includes_digital === undefined ? null : Boolean(r.includes_digital),
-    remit: str(r.remit), bankEn: str(r.bank_en), bankJa: str(r.bank_ja)
+    payCurrency: str(r.pay_currency)?.trim() ?? null, bankEn: str(r.bank_en), bankJa: str(r.bank_ja)
   };
 }
 
@@ -133,7 +133,7 @@ async function termsFor(client: Queryable, master: AgreementRow | null): Promise
   if (!master) return null;
   const r = await client.query(
     `SELECT agreement_id, language_en, language_ja, territory_en, territory_ja, currency, print_rate_pct, digital_rate_pct,
-            mg_copies, term_years, renew_years, notice_months, first_fee_days, withholding_pct, includes_digital, remit,
+            mg_copies, term_years, renew_years, notice_months, first_fee_days, withholding_pct, includes_digital, pay_currency,
             bank_en, bank_ja, executed_on::text AS executed_on
        FROM intl_license_terms WHERE agreement_id = $1`, [master.id]);
   const row = r.rows[0] as Data | undefined;
@@ -442,7 +442,7 @@ async function recordMaster(
     `INSERT INTO intl_license_terms (agreement_id, document_id, language_en, language_ja, territory_en, territory_ja, country_en, country_ja,
                                      currency, exclusive, includes_digital, print_rate_pct, digital_rate_pct, mg_copies, term_years,
                                      renew_years, notice_months, publish_years, first_fee_days, report_cycle, pay_days, withholding_pct,
-                                     remit, dispute, bank_en, bank_ja, options, executed_on, created_by)
+                                     pay_currency, dispute, bank_en, bank_ja, options, executed_on, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
              $27::jsonb, $28::date, $29)
      ON CONFLICT (agreement_id) DO UPDATE SET
@@ -453,13 +453,13 @@ async function recordMaster(
        mg_copies = EXCLUDED.mg_copies, term_years = EXCLUDED.term_years, renew_years = EXCLUDED.renew_years,
        notice_months = EXCLUDED.notice_months, publish_years = EXCLUDED.publish_years, first_fee_days = EXCLUDED.first_fee_days,
        report_cycle = EXCLUDED.report_cycle, pay_days = EXCLUDED.pay_days, withholding_pct = EXCLUDED.withholding_pct,
-       remit = EXCLUDED.remit, dispute = EXCLUDED.dispute, bank_en = EXCLUDED.bank_en, bank_ja = EXCLUDED.bank_ja,
+       pay_currency = EXCLUDED.pay_currency, dispute = EXCLUDED.dispute, bank_en = EXCLUDED.bank_en, bank_ja = EXCLUDED.bank_ja,
        options = EXCLUDED.options, executed_on = EXCLUDED.executed_on, updated_at = now()`,
     [masterId, input.documentId, t.languageEn, t.languageJa, t.territoryEn, t.territoryJa,
      text(m[F.leeCountryEn]) || null, text(m[F.leeCountry]) || text(m[F.leeCountryJa]) || null,
      t.currency, t.exclusive, t.digital, t.printRatePct, t.digital ? t.digitalRatePct : null, t.mgCopies, t.termYears,
      t.renewYears, t.noticeMonths, t.publishYears, t.firstFeeDays, t.quarterly ? "quarter" : "half", t.payDays, t.withholdingPct,
-     t.remit, t.dispute, text(m[F.bankEn]) || null, text(m[F.bankJa]) || null, JSON.stringify(options), effective, actor]);
+     t.payCurrency, t.dispute, text(m[F.bankEn]) || null, text(m[F.bankJa]) || null, JSON.stringify(options), effective, actor]);
   return { masterAgreementId: masterId, masterCreated: created, termsSaved: true };
 }
 

@@ -101,7 +101,7 @@ Registration No.: {{leeRegNo}}{{/if}}</div>
 {{#if staffEn}}<div class="note">Contact: {{staffEn}}</div>{{/if}}
 <h2>Bank Account</h2>
 <div class="kv"><div class="k">Account</div><div class="v">{{#if bankEn}}{{bankEn}}{{else}}[●]{{/if}}</div>
-<div class="k">Currency</div><div class="v">{{currencyEn}} ({{currencyCode}}){{#if remitLocal}} — please remit in {{currencyCode}} without converting into Japanese Yen (Article 6.3){{/if}}</div></div>
+<div class="k">Payment Currency</div><div class="v">{{payEn}}{{#if convert}} — please convert the {{currencyCode}} amount above into {{payCode}} at your remitting bank's exchange rate on the remittance date, and state that rate and the {{payCode}} amount in your remittance advice. Conversion costs are borne by the payer (Article 6.3){{/if}}</div></div>
 <div class="note">Quantity = Minimum Guarantee Copies; Unit Price = Retail Price × Print Royalty Rate, as set out in the Work Addendum. All remittance and intermediary bank charges are borne by the payer (Article 6.3).{{#if remarksEn}}
 {{remarksEn}}{{/if}}</div>
 </section>
@@ -139,7 +139,7 @@ E-mail：{{billToEmail}}{{/if}}{{#if leeRegNo}}
 {{#if staffJa}}<div class="note">{{staffJa}}</div>{{/if}}
 <h2>振込先</h2>
 <div class="kv"><div class="k">口座</div><div class="v">{{#if bankJa}}{{bankJa}}{{else}}[●]{{/if}}</div>
-<div class="k">送金通貨</div><div class="v">{{currencyJa}}（{{currencyCode}}）{{#if remitLocal}}（日本円に換算せず{{currencyJa}}のまま送金してください。第 6 条第 3 項）{{/if}}</div></div>
+<div class="k">送金通貨</div><div class="v">{{payJa}}{{#if convert}}（上記の {{currencyCode}} 建ての金額を、送金日に貴社の送金銀行が適用する為替レートで {{payCode}} に換算してお振込みください。適用レートと換算後の金額を送金通知にご記載ください。換算費用は支払者の負担です。第 6 条第 3 項）{{/if}}</div></div>
 <div class="note">数量＝最低保証部数、単価＝販売定価×紙版印税率（作品追加覚書の記載による）。送金手数料及び中継銀行手数料は支払者の負担とする（第 6 条第 3 項）。{{#if remarksJa}}
 {{remarksJa}}{{/if}}</div>
 </section>

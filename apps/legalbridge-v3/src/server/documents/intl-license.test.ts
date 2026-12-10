@@ -175,3 +175,19 @@ test("国・言語・通貨・仲裁機関を決めていないときは韓国�
   assert.match(kinds, /言語/);
   assert.match(kinds, /通貨/);
 });
+
+test("支払通貨は JPY／USD のみ。算定通貨と違えばライセンシーが送金時に両替する定めを出す", () => {
+  const usd = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.remit]: "米ドル（USD）" });
+  assert.equal(usd.payCode, "USD");
+  assert.equal(usd.convert, true);
+  const html = strip(renderDocumentHtml(MASTER, { ...context, ...usd }));
+  assert.match(html, /shall be paid in United States Dollars \(USD\)/);
+  assert.match(html, /from KRW into USD at the exchange rate applied by Licensee's remitting bank on the date of remittance/);
+  assert.match(html, /KRWからUSDに換算して送金/);
+  assert.doesNotMatch(html, /without converting/);
+  // 欄が空・想定外の値は JPY。算定通貨も JPY なら両替の定めは出さない。
+  assert.equal(intlMasterTerms(context, { ...baseManual, [F.remit]: "EUR" }).payCurrency, "JPY");
+  const jpy = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.currency]: "JPY（日本円）" });
+  assert.equal(jpy.convert, false);
+  assert.doesNotMatch(strip(renderDocumentHtml(MASTER, { ...context, ...jpy })), /remitting bank on the date of remittance/);
+});

@@ -139,8 +139,13 @@ export const TERRITORY_WORLD = "全世界（許諾言語版に限る）";
 export const TERRITORY_COUNTRY = "相手方の所在国";
 export const REPORT_HALF = "半期（6月30日・12月31日締め）";
 export const REPORT_QUARTER = "四半期（3・6・9・12月末締め）";
-export const REMIT_LOCAL_TO_JPY = "現地通貨のまま送金（円建て口座で受け取る）";
-export const REMIT_SAME = "契約通貨の口座へ送金";
+/** 支払通貨は日本円か米ドルに限る。算定通貨と違えば、ライセンシーが送金時に両替して送る。 */
+export const PAY_JPY = "日本円（JPY）";
+export const PAY_USD = "米ドル（USD）";
+export const PAY_CURRENCIES = [PAY_JPY, PAY_USD];
+export type PayCurrency = "JPY" | "USD";
+/** 欄・台帳の値を JPY／USD に寄せる（それ以外は JPY）。 */
+export const payCurrencyOf = (v: unknown): PayCurrency => (/USD|米ドル|ドル/.test(String(v ?? "")) ? "USD" : "JPY");
 
 export const INTL_DEFAULTS = {
   categoryEn: "Publications", categoryJa: "出版物",
@@ -178,7 +183,7 @@ export const F = {
   firstFeeDays: "初刷定額の支払期限（日）", reportCycle: "報告期間", reportDeadlineMonths: "報告期限（期末からか月）",
   payDays: "支払期限（報告後の日数）", interestPct: "遅延損害金（年%）", auditPct: "監査で費用負担が移る過少払い（%）",
   freeCopies: "見本の部数", materialsEn: "提供する素材（英語）", materialsJa: "提供する素材（日本語）",
-  bankEn: "受取口座（英語）", bankJa: "受取口座（日本語）", remit: "送金の通貨",
+  bankEn: "受取口座（英語）", bankJa: "受取口座（日本語）", remit: "支払通貨",
   withholdingPct: "源泉税率（%）",
   dispute: "紛争解決", arbitration: "相手国の仲裁機関", arbitrationEn: "仲裁機関と規則（手入力・英語）",
   arbitrationSeatEn: "仲裁地（手入力・英語）", arbitrationJa: "仲裁機関と規則（手入力・日本語）", arbitrationSeatJa: "仲裁地（手入力・日本語）",
@@ -274,7 +279,7 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
   opt(F.publishYears, "出版義務の期限（追加日から・年）", G.term, ["1", "2", "3"], INTL_DEFAULTS.publishYears),
   opt(F.sellOffMonths, "満了後の在庫の販売期間（か月）", G.term, ["3", "6", "12"], INTL_DEFAULTS.sellOffMonths),
 
-  opt(F.currency, "通貨（算定・報告・送金）", G.fee, ["", ...CURRENCIES.map(currencyOption)], "", "空なら所在国の通貨（プリセットの国のみ。それ以外は選ぶ）"),
+  opt(F.currency, "算定通貨（販売定価・許諾料の計算・報告）", G.fee, ["", ...CURRENCIES.map(currencyOption)], "", "空なら所在国の通貨（プリセットの国のみ。それ以外は選ぶ）。支払は下の支払通貨"),
   txt(F.printRate, "紙版印税率（%・既定）", G.fee, { default: INTL_DEFAULTS.printRate, helpText: "作品追加覚書の既定。覚書で作品ごとに変えられる" }),
   txt(F.digitalRate, "電子版印税率（%・既定）", G.fee, { default: INTL_DEFAULTS.digitalRate }),
   txt(F.mgCopies, "最低保証部数（既定）", G.fee, { default: INTL_DEFAULTS.mgCopies, helpText: "初刷定額＝販売定価×紙版印税率×最低保証部数" }),
@@ -285,8 +290,8 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
   txt(F.interestPct, "遅延損害金（年%）", G.fee, { default: INTL_DEFAULTS.interestPct }),
   txt(F.auditPct, "監査費用が移る過少払い（%超）", G.fee, { default: INTL_DEFAULTS.auditPct }),
   txt(F.freeCopies, "出版時の見本（部）", G.fee, { default: INTL_DEFAULTS.freeCopies }),
-  opt(F.remit, "送金の通貨", G.fee, [REMIT_LOCAL_TO_JPY, REMIT_SAME], REMIT_LOCAL_TO_JPY,
-    "現地通貨のまま送金＝円建て口座が外貨のまま受け入れる（換算は当社の取引銀行。為替と換算費用は当社負担）。契約通貨が JPY なら使わない"),
+  opt(F.remit, "支払通貨", G.fee, PAY_CURRENCIES, PAY_JPY,
+    "日本円か米ドルのみ。算定通貨と違えば、ライセンシーが送金日に送金銀行のレートで両替して送る（両替の費用はライセンシー負担）"),
   txt(F.bankEn, "受取口座（英語）", G.fee, { type: "textarea", required: true,
     helpText: "例：MUFG Bank, Ltd. / Kanda-Ekimae Branch (010) / Account No. 0964874 / SWIFT: BOTKJPJT / Account name: Arclight Inc." }),
   txt(F.bankJa, "受取口座（日本語）", G.fee, { type: "textarea", helpText: "空なら英語と同じ" }),
@@ -367,10 +372,10 @@ export const INTL_LICENSE_INVOICE_VARIABLES: TemplateVariable[] = [
   ...LICENSEE_VARIABLES(false).filter((v) => ![F.leeDataLawEn, F.leeDataLawJa].includes(v.name as any)),
   txt(F.billToAttn, "請求先 担当者", G.lee, { helpText: "空なら取引先の主担当（個人は本人）" }),
   txt(F.billToEmail, "請求先 メール", G.lee, { helpText: "空なら取引先のメール" }),
-  opt(F.currency, "通貨", G.fee, ["", ...CURRENCIES.map(currencyOption)], "", "空なら基本契約・条件の通貨"),
+  opt(F.currency, "算定通貨", G.fee, ["", ...CURRENCIES.map(currencyOption)], "", "空なら基本契約・条件の通貨"),
   opt(F.withholdingMode, "源泉税の扱い", G.fee, ["控除後の額の振込を求める", "源泉なし（総額）"], "控除後の額の振込を求める"),
   txt(F.withholdingPct, "源泉税率（%）", G.fee, { helpText: "空なら基本契約の税率" }),
-  opt(F.remit, "送金の通貨", G.fee, ["", REMIT_LOCAL_TO_JPY, REMIT_SAME], "", "空なら基本契約の定め"),
+  opt(F.remit, "支払通貨", G.fee, ["", ...PAY_CURRENCIES], "", "空なら基本契約の支払通貨"),
   txt(F.bankEn, "振込先（英語）", G.fee, { type: "textarea", helpText: "空なら基本契約の受取口座" }),
   txt(F.bankJa, "振込先（日本語）", G.fee, { type: "textarea" }),
   { name: ILI_ITEMS_FIELD, label: "品目", type: "array", group: "IV. 品目" },
@@ -467,6 +472,12 @@ export const currencyCode = (v: unknown): string => {
   const m = text(v).match(/^([A-Z]{3})/);
   return m ? m[1]! : "";
 };
+/** 支払通貨の差し込み。算定通貨と違えば convert（第 6 条第 3 項の両替の定め）を出す。 */
+export function payValues(calcCode: string, pay: PayCurrency) {
+  const p = currencyOf(pay);
+  return { payCode: p.code, payEn: `${p.en} (${p.code})`, payJa: `${p.ja}（${p.code}）`, convert: !!calcCode && calcCode !== BLANK && calcCode !== pay };
+}
+
 /** KRW 1,750,000 ／ USD 1,234.50。 */
 export function money(amount: number | null, code: string): string {
   if (amount === null || !Number.isFinite(amount)) return "";
@@ -492,7 +503,7 @@ export interface IntlTermsRecord {
   languageEn: string | null; languageJa: string | null; territoryEn: string | null; territoryJa: string | null;
   currency: string | null; printRatePct: number | null; digitalRatePct: number | null; mgCopies: number | null;
   termYears: number | null; renewYears: number | null; noticeMonths: number | null; firstFeeDays: number | null;
-  withholdingPct: number | null; includesDigital: boolean | null; remit: string | null; bankEn: string | null; bankJa: string | null;
+  withholdingPct: number | null; includesDigital: boolean | null; payCurrency: string | null; bankEn: string | null; bankJa: string | null;
 }
 const termsOf = (context: Data): Partial<IntlTermsRecord> => (context.intlTerms && typeof context.intlTerms === "object" ? context.intlTerms : {});
 
@@ -592,7 +603,7 @@ export interface IntlMasterTerms {
   termYears: number; renewYears: number; noticeMonths: number; publishYears: number; sellOffMonths: number;
   currency: string; printRatePct: number; digitalRatePct: number; mgCopies: number; firstFeeDays: number;
   quarterly: boolean; reportDeadlineMonths: number; payDays: number;
-  withholdingPct: number | null; remit: "local_to_jpy" | "same";
+  withholdingPct: number | null; payCurrency: PayCurrency;
   dispute: "cross" | "jcaa" | "court";
 }
 
@@ -636,7 +647,7 @@ export function intlMasterTerms(context: Data, manual: Data): IntlMasterTerms {
     reportDeadlineMonths: intOf(manual[F.reportDeadlineMonths], 1) || 1,
     payDays: intOf(manual[F.payDays], 7),
     withholdingPct: wh ?? (Number.isFinite(cpTreaty as number) ? cpTreaty : null) ?? country.preset?.treatyPct ?? null,
-    remit: pick(F.remit) === REMIT_SAME ? "same" : "local_to_jpy",
+    payCurrency: payCurrencyOf(pick(F.remit)),
     dispute: disputePick === DISPUTE_JCAA ? "jcaa" : disputePick === DISPUTE_COURT ? "court" : "cross"
   };
 }
@@ -796,7 +807,7 @@ function masterPatch(context: Data, manual: Data): Data {
     auditPct: pct(numberOf(pick(F.auditPct)) ?? 5), auditWords: pctWords(numberOf(pick(F.auditPct)) ?? 5),
     printRate: pct(t.printRatePct), digitalRate: pct(t.digitalRatePct), mgCopiesText: t.mgCopies.toLocaleString("en-US"),
     currencyEn: `${cur.en} (${cur.code})`, currencyJa: `${cur.ja}（${cur.code}）`, currencyCode: cur.code,
-    remitLocal: t.remit === "local_to_jpy" && cur.code !== "JPY",
+    ...payValues(cur.code, t.payCurrency),
     bankEn: pick(F.bankEn), bankJa: pick(F.bankJa) || pick(F.bankEn),
     withholding: wh !== null && wh > 0, withholdingZero: wh === 0, withholdingPct: wh === null ? "" : pct(wh),
     withholdingWords: wh === null ? "[●]" : pctWords(wh),
@@ -988,7 +999,7 @@ export function invoiceSettings(context: Data, manual: Data) {
     currency, issue, due, withholdingPct,
     addendumNo: pick(F.invoiceAddendumNo) || works.map((w) => w.addendumNo).find(Boolean) || "",
     masterNo: pick(F.masterNo) || text(rec.agreementNo) || text(context.masterAgreement?.no),
-    remitLocal: (pick(F.remit) ? pick(F.remit) === REMIT_LOCAL_TO_JPY : rec.remit !== "same") && currency !== "JPY",
+    payCurrency: payCurrencyOf(pick(F.remit) || rec.payCurrency),
     bankEn: pick(F.bankEn) || text(rec.bankEn), bankJa: pick(F.bankJa) || text(rec.bankJa) || pick(F.bankEn) || text(rec.bankEn)
   };
 }
@@ -1028,7 +1039,7 @@ function invoicePatch(context: Data, manual: Data): Data {
     total: money(total, s.currency), totalNumber: total,
     withholding: whAmount > 0, withholdingPct: wh !== null ? pct(wh) : "", withholdingAmount: money(whAmount, s.currency),
     netAmount: money(roundCurrency(total - whAmount, s.currency), s.currency),
-    remitLocal: s.remitLocal, bankEn: s.bankEn, bankJa: s.bankJa,
+    ...payValues(s.currency, s.payCurrency), bankEn: s.bankEn, bankJa: s.bankJa,
     remarksEn: pick(F.remarksEn), remarksJa: pick(F.remarksJa)
   };
 }
@@ -1069,7 +1080,6 @@ export function intlLicenseFieldShown(key: string, name: string, manual: Data): 
     case F.cfRate: case F.cfWindowYears: case F.cfPublishMonths: return v(F.crowdfunding) === ON;
     case F.legacyCutoff: case F.legacyNoteEn: case F.legacyNoteJa: case ILM_LEGACY_FIELD: return v(F.legacy) === ON;
     case F.digitalRate: return v(F.digital) !== OFF;
-    case F.remit: return key !== INTL_LICENSE_MASTER_KEY || !v(F.currency).startsWith("JPY");
     case F.withholdingPct: return v(F.withholdingMode) !== "源泉なし（総額）";
     default: return true;
   }
