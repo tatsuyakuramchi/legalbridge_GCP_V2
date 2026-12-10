@@ -272,3 +272,20 @@ test("第10条〜第14条：責任制限の例外、支払不能、相手国の�
   const court = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.dispute]: DISPUTE_COURT });
   assert.equal(court.localCourt, false);
 });
+
+test("第15条〜第21条：電子署名が原則（PDF 交換は当社承認時）、制裁対象の取引先、株式の移転、不可抗力", () => {
+  const html = strip(renderDocumentHtml(MASTER, { ...context, ...intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, baseManual) }));
+  assert.match(html, /6&nbsp;&nbsp;Each Work Addendum shall be executed by electronic signature/);
+  assert.match(html, /署名済み PDF の交換による締結は、ライセンサーが当該作品追加覚書について書面で認めた場合に限り/);
+  assert.match(html, /has become subject to such sanctions, Licensee shall immediately cease dealings/);
+  assert.match(html, /transfer of a majority of its shares or voting rights/);
+  assert.match(html, /株式若しくは議決権の過半数の移転/);
+  assert.match(html, /7&nbsp;&nbsp;Force Majeure\. Neither Party is liable .*other than obligations to pay money/);
+  assert.match(html, /金銭の支払義務を除く。/);
+  const ctx = { ...context, intlTerms: { currency: "KRW", languageEn: "Korean", languageJa: "韓国語" } };
+  const e = strip(renderDocumentHtml(ADDENDUM, { ...ctx, ...intlLicensePatch(INTL_LICENSE_ADDENDUM_KEY, ctx, {}) }));
+  assert.match(e, /by electronic signature through an electronic contract service under Article 15\.6/);
+  assert.doesNotMatch(e, /paper form|書面で締結する場合/);
+  const pdf = strip(renderDocumentHtml(ADDENDUM, { ...ctx, ...intlLicensePatch(INTL_LICENSE_ADDENDUM_KEY, ctx, { [F.pdfExchange]: "含める" }) }));
+  assert.match(pdf, /by exchange of signed PDF copies, as approved by Licensor/);
+});
