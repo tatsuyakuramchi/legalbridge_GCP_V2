@@ -99,7 +99,7 @@
   <tr><th>Licensed Work</th><th>Royalty Rate</th><th>Retail Price</th><th>Minimum Guarantee Copies</th><th>First Print Fee</th></tr>
   {{#each works}}<tr><td>{{title}}</td><td>Print (Fee A): {{printRate}}{{#if ../digital}}<br>Electronic (Fee B): {{digitalRate}}{{/if}}</td><td>Print: {{printPrice}}{{#if ../digital}}<br>Electronic: {{digitalPrice}}{{/if}}</td><td>{{mgCopies}}</td><td>{{firstPrintFee}}</td></tr>{{#if noteEn}}<tr><td colspan="5" class="note">{{noteEn}}</td></tr>{{/if}}{{/each}}
 </table>
-<div class="note">First Print Fee = Retail Price × Print Royalty Rate × Minimum Guarantee Copies. It is a fixed fee, payable in advance within {{firstFeeDaysWords}} days after the Addition Date (Article 6.1(a)). Licensor shall issue an invoice substantially in the form of Exhibit A-1 upon execution of this Work Addendum.</div>
+<div class="note">First Print Fee = Retail Price × Print Royalty Rate × Minimum Guarantee Copies. It is a fixed, non-refundable fee payable in advance within {{firstFeeDaysWords}} days after the Addition Date, and a royalty is payable on the cumulative number of print copies sold in excess of the Minimum Guarantee Copies (Article 6.1(a)). Licensor shall issue an invoice substantially in the form of Exhibit A-1 upon execution of this Work Addendum.</div>
 
 <h2>04 Special Terms</h2>
 <div class="special">{{specialEn}}</div>
@@ -165,7 +165,7 @@
   <tr><th>許諾作品</th><th>印税率</th><th>販売定価</th><th>最低保証部数</th><th>初刷定額</th></tr>
   {{#each works}}<tr><td>{{title}}</td><td>紙版（許諾料 A）：{{printRate}}{{#if ../digital}}<br>電子版（許諾料 B）：{{digitalRate}}{{/if}}</td><td>紙版：{{printPrice}}{{#if ../digital}}<br>電子版：{{digitalPrice}}{{/if}}</td><td>{{mgCopies}} 部</td><td>{{firstPrintFee}}</td></tr>{{#if noteJa}}<tr><td colspan="5" class="note">{{noteJa}}</td></tr>{{/if}}{{/each}}
 </table>
-<div class="note">初刷定額＝販売定価×紙版印税率×最低保証部数。定額とし、追加日から {{firstFeeDays}} 日以内に前払い（第 6 条第 1 項(a)）。ライセンサーは、本覚書の締結時に別紙 A-1 の書式による請求書を発行する。</div>
+<div class="note">初刷定額＝販売定価×紙版印税率×最低保証部数。返還しない定額とし、追加日から {{firstFeeDays}} 日以内に前払い。紙版の累計販売部数のうち最低保証部数を超える部数には印税を支払う（第 6 条第 1 項(a)）。ライセンサーは、本覚書の締結時に別紙 A-1 の書式による請求書を発行する。</div>
 
 <h2>04 特約</h2>
 <div class="special">{{specialJa}}</div>
