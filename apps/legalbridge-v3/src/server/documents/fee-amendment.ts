@@ -44,6 +44,15 @@ export interface AmendLine {
   reason: string;
   /** 条件の税区分（taxable / reduced / exempt …）。 */
   taxCategory?: string | null;
+  /** 計算方式。fixed（定額）か unit_rate（単価×数量。「仕様が決まっている」台帳の品目に多い）。 */
+  pricingModel?: "fixed" | "unit_rate";
+  /** 単価×数量の条件：変更前・変更後の単価（円）と数量。合計（beforeMinor / afterMinor）はこの積。 */
+  beforeUnitMinor?: number | null;
+  beforeQuantity?: number | null;
+  afterUnitMinor?: number | null;
+  afterQuantity?: number | null;
+  /** 定額の条件で、単価・数量の控え（flat_amount と別に持っている）を変更後に合わせ直すか。 */
+  keepsFlat?: boolean;
 }
 
 /** 下書きの _amend。 */
@@ -65,6 +74,19 @@ const jpDate = (iso: string): string => {
   return m ? `${Number(m[1])}年${Number(m[2])}月${Number(m[3])}日` : iso;
 };
 
+const numOrNull = (v: unknown): number | null => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+const qtyStr = (n: number | null | undefined): string => (n == null ? "" : Number(n).toLocaleString("ja-JP", { maximumFractionDigits: 4 }));
+
+/** 単価×数量の行の内訳（紙の品目の下に出す）。「30,000円 × 12 → 32,000円 × 12」。 */
+export function unitDetail(l: AmendLine): string {
+  if (l.pricingModel !== "unit_rate") return "";
+  return `単価×数量　${yen(l.beforeUnitMinor ?? 0)}円 × ${qtyStr(l.beforeQuantity ?? 1)} → ${yen(l.afterUnitMinor ?? 0)}円 × ${qtyStr(l.afterQuantity ?? 1)}`;
+}
+
+/** 単価×数量の合計（円未満は四捨五入）。 */
+export const unitTotal = (unit: number | null | undefined, qty: number | null | undefined): number =>
+  Math.round(Number(unit ?? 0) * Number(qty ?? 1));
+
 /** 手入力から _amend を読む（壊れていても落ちない）。 */
 export function amendOf(manual: Data | null | undefined): AmendInput {
   const raw = (manual?._amend ?? {}) as Data;
@@ -76,7 +98,11 @@ export function amendOf(manual: Data | null | undefined): AmendInput {
       beforeMinor: Math.round(Number(l.beforeMinor) || 0),
       afterMinor: Math.round(Number(l.afterMinor) || 0),
       reason: text(l.reason),
-      taxCategory: l.taxCategory == null ? null : String(l.taxCategory)
+      taxCategory: l.taxCategory == null ? null : String(l.taxCategory),
+      pricingModel: l.pricingModel === "unit_rate" ? "unit_rate" as const : "fixed" as const,
+      beforeUnitMinor: numOrNull(l.beforeUnitMinor), beforeQuantity: numOrNull(l.beforeQuantity),
+      afterUnitMinor: numOrNull(l.afterUnitMinor), afterQuantity: numOrNull(l.afterQuantity),
+      keepsFlat: l.keepsFlat === true
     })).filter((l: AmendLine) => Number.isInteger(l.conditionId) && l.conditionId > 0),
     baseNo: text(raw.baseNo) || null,
     origin: raw.origin ?? null,
@@ -142,7 +168,7 @@ export function feeAmendmentPatch(context: Data, manual: Data = {}): Data {
     settledParts.push(`支払済 ${yen(Number(settled.paidMinor))}円（税込${settled.paidOn ? `・${jpDate(text(settled.paidOn))}` : ""}）`);
   }
   const lines = amend.lines.map((l, i) => ({
-    no: i + 1, name: l.name, reason: l.reason,
+    no: i + 1, name: l.name, reason: l.reason, detail: unitDetail(l),
     beforeStr: yen(l.beforeMinor), afterStr: yen(l.afterMinor), diffStr: signed(l.afterMinor - l.beforeMinor)
   }));
   const range = lines.length > 1 ? `No.1〜${lines.length}` : "No.1";
@@ -254,14 +280,42 @@ export async function feeAmendmentNumber(q: Queryable, manual: Data | null | und
 /** 系列のいま有効な版。 */
 async function currentVersion(q: Queryable, conditionId: number): Promise<Data | undefined> {
   return (await q.query(
-    `SELECT c.id, c.name, c.status, c.direction, c.pricing_model, c.flat_amount, c.currency, c.tax_category,
+    `SELECT c.id, c.name, c.status, c.direction, c.pricing_model, c.flat_amount, c.unit_amount, c.quantity, c.currency, c.tax_category,
             c.counterparty_id, c.order_no
        FROM conditions c
       WHERE c.id IN ${SERIES("$1")} AND c.status IN ('active', 'draft')
       ORDER BY (c.status = 'active') DESC, c.id DESC LIMIT 1`, [conditionId])).rows[0] as Data | undefined;
 }
 
-export interface AmendLineInput { conditionId: number; afterMinor: number; reason: string }
+export interface AmendLineInput {
+  conditionId: number; afterMinor: number; reason: string;
+  /** 単価×数量の条件は、変更後の単価と数量で渡す（合計はその積）。 */
+  afterUnitMinor?: number | null; afterQuantity?: number | null;
+}
+
+/** いまの条件の金額（定額は flat_amount、単価×数量は単価×数量）。 */
+export function currentTotal(c: Data): number {
+  return String(c.pricing_model) === "unit_rate"
+    ? unitTotal(Number(c.unit_amount ?? 0), c.quantity == null ? 1 : Number(c.quantity))
+    : Math.round(Number(c.flat_amount ?? 0));
+}
+
+/** 入力の行を、条件の計算方式に合わせて組む（単価×数量は合計を積で出す）。 */
+function lineFor(c: Data, l: AmendLineInput): AmendLine {
+  const unitRate = String(c.pricing_model) === "unit_rate";
+  const beforeUnit = unitRate ? Math.round(Number(c.unit_amount ?? 0)) : null;
+  const beforeQty = unitRate ? (c.quantity == null ? 1 : Number(c.quantity)) : null;
+  const afterUnit = unitRate ? Math.round(Number(l.afterUnitMinor ?? beforeUnit ?? 0)) : null;
+  const afterQty = unitRate ? Number(l.afterQuantity ?? beforeQty ?? 1) : null;
+  return {
+    conditionId: Number(c.id), name: String(c.name ?? ""), beforeMinor: currentTotal(c),
+    afterMinor: unitRate ? unitTotal(afterUnit, afterQty) : Math.round(Number(l.afterMinor)),
+    reason: text(l.reason), taxCategory: str(c.tax_category),
+    pricingModel: unitRate ? "unit_rate" : "fixed",
+    ...(unitRate ? { beforeUnitMinor: beforeUnit, beforeQuantity: beforeQty, afterUnitMinor: afterUnit, afterQuantity: afterQty,
+                     keepsFlat: c.flat_amount !== null && c.flat_amount !== undefined } : {})
+  };
+}
 export interface AmendDraftInput {
   lines: AmendLineInput[];
   effectiveOn?: string | null;
@@ -279,8 +333,8 @@ async function buildAmend(q: Queryable, input: AmendDraftInput): Promise<{ amend
     const c = await currentVersion(q, l.conditionId);
     if (!c) throw new DomainError("NOT_FOUND", `条件 ${l.conditionId} の有効な版が見つかりません`);
     if (String(c.direction) !== "in") throw new DomainError("VALIDATION", `「${c.name}」は当社が払う条件ではありません`);
-    if (String(c.pricing_model) !== "fixed") {
-      throw new DomainError("VALIDATION", `「${c.name}」は定額の条件ではありません。変更合意書は定額の報酬だけ扱えます`);
+    if (String(c.pricing_model) !== "fixed" && String(c.pricing_model) !== "unit_rate") {
+      throw new DomainError("VALIDATION", `「${c.name}」は定額・単価×数量の条件ではありません。変更合意書は定額と単価×数量の報酬を扱えます`);
     }
     if (String(c.currency ?? "JPY") !== "JPY") throw new DomainError("VALIDATION", `「${c.name}」は円建てではありません`);
     const party = Number(c.counterparty_id);
@@ -288,8 +342,7 @@ async function buildAmend(q: Queryable, input: AmendDraftInput): Promise<{ amend
     partyId = party;
     if (ids.includes(Number(c.id))) continue;
     ids.push(Number(c.id));
-    lines.push({ conditionId: Number(c.id), name: String(c.name ?? ""), beforeMinor: Math.round(Number(c.flat_amount ?? 0)),
-                 afterMinor: Math.round(Number(l.afterMinor)), reason: text(l.reason), taxCategory: str(c.tax_category) });
+    lines.push(lineFor(c, l));
   }
   // 原契約：系列に繋いだ決定済みの発注書のうち最新。無ければ条件に控えた発注番号。
   const po = (await q.query(
@@ -361,7 +414,7 @@ export async function draftFeeAmendment(
 /** 下書きの明細を直す（変更後の額・理由・日付）。変更前と原契約は作ったときの控えのまま。 */
 export async function updateFeeAmendmentDraft(
   q: Queryable, documentId: number,
-  input: { lines: Array<{ conditionId: number; afterMinor: number; reason: string }>; effectiveOn?: string | null; dueOn?: string | null; note?: string | null }
+  input: { lines: AmendLineInput[]; effectiveOn?: string | null; dueOn?: string | null; note?: string | null }
 ): Promise<{ id: number }> {
   try {
     const row = (await q.query(
@@ -384,7 +437,15 @@ export async function updateFeeAmendmentDraft(
     }
     amend.lines = amend.lines
       .filter((l) => byId.has(l.conditionId))
-      .map((l) => ({ ...l, afterMinor: Math.round(Number(byId.get(l.conditionId)!.afterMinor)), reason: text(byId.get(l.conditionId)!.reason) }));
+      .map((l) => {
+        const v = byId.get(l.conditionId)!;
+        if (l.pricingModel === "unit_rate") {
+          const unit = Math.round(Number(v.afterUnitMinor ?? l.afterUnitMinor ?? 0));
+          const qty = Number(v.afterQuantity ?? l.afterQuantity ?? 1);
+          return { ...l, afterUnitMinor: unit, afterQuantity: qty, afterMinor: unitTotal(unit, qty), reason: text(v.reason) };
+        }
+        return { ...l, afterMinor: Math.round(Number(v.afterMinor)), reason: text(v.reason) };
+      });
     const next = { ...manual, _amend: { ...(manual._amend ?? {}), lines: amend.lines },
                    ...(input.effectiveOn !== undefined ? { 効力発生日: text(input.effectiveOn) } : {}),
                    ...(input.dueOn !== undefined ? { 支払期日: text(input.dueOn) } : {}),
@@ -407,15 +468,15 @@ export async function assertFeeAmendmentApplicable(q: Queryable, manual: Data | 
   for (const l of amendOf(manual ?? {}).lines) {
     const c = await currentVersion(q, l.conditionId);
     if (!c) throw new DomainError("CONFLICT", `「${l.name}」の有効な版がありません`);
-    if (Math.round(Number(c.flat_amount ?? 0)) !== l.beforeMinor) {
+    if (currentTotal(c) !== l.beforeMinor) {
       throw new DomainError("CONFLICT",
-        `「${l.name}」の金額が下書きを作ったあとに変わっています（変更前 ${yen(l.beforeMinor)}円 → いま ${yen(Number(c.flat_amount ?? 0))}円）。変更合意書を作り直してください`);
+        `「${l.name}」の金額が下書きを作ったあとに変わっています（変更前 ${yen(l.beforeMinor)}円 → いま ${yen(currentTotal(c))}円）。変更合意書を作り直してください`);
     }
   }
 }
 
 export interface FeeAmendmentDeps {
-  updateEconomics(id: number, patch: { flatAmount: number }, actor: string): Promise<{ revisedTo?: number }>;
+  updateEconomics(id: number, patch: { flatAmount?: number; unitAmount?: number; quantity?: number }, actor: string): Promise<{ revisedTo?: number }>;
   addEvent(conditionId: number, input: { eventType: "adjustment"; occurredOn: string; amount: number; note: string }, actor: string): Promise<{ id: number }>;
   linkDocument(conditionId: number, eventIds: number[], documentId: number, actor: string): Promise<unknown>;
   paymentFromEvents(eventIds: number[], actor: string, options: { dueOn?: string | null }): Promise<unknown>;
@@ -445,7 +506,11 @@ export async function applyFeeAmendment(
   for (const l of amend.lines) {
     const current = await currentVersion(q, l.conditionId);
     if (!current) throw new DomainError("CONFLICT", `「${l.name}」の有効な版がありません`);
-    const revised = await deps.updateEconomics(Number(current.id), { flatAmount: l.afterMinor }, actor);
+    // 定額は金額、単価×数量は単価と数量を直す（合計の控え flat_amount を持っている条件は合わせ直す）。
+    const patch = l.pricingModel === "unit_rate"
+      ? { unitAmount: l.afterUnitMinor ?? 0, quantity: l.afterQuantity ?? 1, ...(l.keepsFlat ? { flatAmount: l.afterMinor } : {}) }
+      : { flatAmount: l.afterMinor };
+    const revised = await deps.updateEconomics(Number(current.id), patch, actor);
     const conditionId = revised.revisedTo ?? Number(current.id);
     const diff = l.afterMinor - l.beforeMinor;
     const ev = await deps.addEvent(conditionId, {
@@ -474,7 +539,10 @@ export async function applyFeeAmendment(
 export async function previewFeeAmendment(q: Queryable, conditionIds: number[]): Promise<AmendInput & { partyName: string | null }> {
   try {
     const built = await buildAmend(q, { lines: conditionIds.map((id) => ({ conditionId: id, afterMinor: 0, reason: "" })) });
-    for (const l of built.amend.lines) l.afterMinor = l.beforeMinor;
+    for (const l of built.amend.lines) {
+      l.afterMinor = l.beforeMinor;
+      if (l.pricingModel === "unit_rate") { l.afterUnitMinor = l.beforeUnitMinor; l.afterQuantity = l.beforeQuantity; }
+    }
     const party = (await q.query(
       "SELECT p.name FROM conditions c JOIN parties p ON p.id = c.counterparty_id WHERE c.id = $1", [built.conditionIds[0]])).rows[0] as Data | undefined;
     return { ...built.amend, partyName: str(party?.name) ?? null };

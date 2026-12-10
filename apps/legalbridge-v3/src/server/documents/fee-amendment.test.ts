@@ -130,3 +130,24 @@ test("決定のあと（減額）：調整は負の額、返還は入金待ち�
   await applyFeeAmendment(fakeDb(manualOf(170000, { 効力発生日: "2027-01-15" })), deps, 56, "u");
   assert.deepEqual(calls, ["econ 7 170000", "event 70 -30000 2027-01-15", "link 70 900 56", "refund in 70 30000 3000 2027-02-28"]);
 });
+
+test("単価×数量の条件：合計は単価×数量、紙に内訳、決定で単価と数量（と合計の控え）を直す", async () => {
+  const manual = { _amend: { lines: [{ conditionId: 7, name: "カード絵柄", pricingModel: "unit_rate", beforeMinor: 360000, afterMinor: 384000,
+    beforeUnitMinor: 30000, beforeQuantity: 12, afterUnitMinor: 32000, afterQuantity: 12, keepsFlat: true, reason: "仕様の追加", taxCategory: "taxable" }] },
+    支払期日: "2027-02-28" };
+  const v = feeAmendmentPatch(corp, manual);
+  assert.equal(v.faLines[0].detail, "単価×数量　30,000円 × 12 → 32,000円 × 12");
+  assert.equal(v.faTotalStr, "26,400円");
+  assert.match(renderDocumentHtml(BODY, { ...v, DOC_NO: "X", documentDate: "2026-12-20" }), /30,000円 × 12 → 32,000円 × 12/);
+  const calls: string[] = [];
+  const deps: FeeAmendmentDeps = {
+    updateEconomics: async (id, patch) => { calls.push(`econ ${id} ${JSON.stringify(patch)}`); return {}; },
+    addEvent: async (id, ev) => { calls.push(`event ${id} ${ev.amount}`); return { id: 1 }; },
+    linkDocument: async () => ({}), paymentFromEvents: async () => ({}), refund: async () => ({})
+  };
+  const db = { query: async (sql: string) => /FROM documents WHERE id/.test(sql)
+    ? { rows: [{ document_no: "A", manual_inputs: manual, issued_on: "2026-12-20" }] }
+    : { rows: [{ id: 7, status: "active", pricing_model: "unit_rate", unit_amount: 30000, quantity: "12.0000", flat_amount: 360000 }] } } as any;
+  await applyFeeAmendment(db, deps, 1, "u");
+  assert.deepEqual(calls, ['econ 7 {"unitAmount":32000,"quantity":12,"flatAmount":384000}', "event 7 24000"]);
+});

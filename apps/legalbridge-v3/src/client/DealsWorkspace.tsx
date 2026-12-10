@@ -514,8 +514,8 @@ export function DealsWorkspace(
                           まとめて作る
                         </label>
                       )}
-                      {/* 検収・支払が済んだ定額の回：報酬を後から増減する変更合意書（増額→兼支払通知書／減額→兼請求書）。 */}
-                      {r.direction === "in" && r.pricingModel === "fixed" && (r.documentNo || paid) && !readOnly && (
+                      {/* 検収・支払が済んだ定額・単価×数量の回（「仕様が決まっている」台帳の品目は単価×数量が多い）：報酬を後から増減する変更合意書（増額→兼支払通知書／減額→兼請求書）。 */}
+                      {r.direction === "in" && (r.pricingModel === "fixed" || r.pricingModel === "unit_rate") && (r.documentNo || paid) && !readOnly && (
                         <div><button className="linky" style={{ fontSize: 12 }} onClick={() => setAmendFor(r.conditionId)}
                                      title="この条件の報酬を後から増額・減額する変更合意書を作ります">報酬の変更合意書</button></div>
                       )}

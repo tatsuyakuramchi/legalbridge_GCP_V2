@@ -4199,7 +4199,10 @@ export function createRoutes(database: Transactable) {
   // 変更合意書（報酬額の変更。fee-amendment.ts）。支払済み・検収済みの定額の条件の報酬を後から増減する。
   const amendLinesSchema = z.array(z.object({
     conditionId: z.coerce.number().int().positive(),
-    afterMinor: z.coerce.number().int().min(0),
+    afterMinor: z.coerce.number().int().min(0).default(0),
+    // 単価×数量の条件：変更後の単価（円）と数量。合計はその積（fee-amendment.ts）。
+    afterUnitMinor: z.coerce.number().int().min(0).nullable().optional(),
+    afterQuantity: z.coerce.number().positive().max(1e9).nullable().optional(),
     reason: z.string().trim().max(200)
   })).min(1).max(50);
   const amendDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal(""));

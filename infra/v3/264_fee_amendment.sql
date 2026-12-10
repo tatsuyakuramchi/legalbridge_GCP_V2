@@ -107,7 +107,7 @@ DECLARE
   </thead>
   <tbody>
     {{#each faLines}}
-    <tr><td>{{no}}</td><td>{{name}}</td><td class="num">{{beforeStr}}</td><td class="num">{{afterStr}}</td><td class="num {{../faDiffClass}}">{{diffStr}}</td><td>{{reason}}</td></tr>
+    <tr><td>{{no}}</td><td>{{name}}{{#if detail}}<div class="muted">{{detail}}</div>{{/if}}</td><td class="num">{{beforeStr}}</td><td class="num">{{afterStr}}</td><td class="num {{../faDiffClass}}">{{diffStr}}</td><td>{{reason}}</td></tr>
     {{/each}}
   </tbody>
 </table>

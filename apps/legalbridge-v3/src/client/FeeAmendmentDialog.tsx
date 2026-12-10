@@ -7,7 +7,14 @@ import { Modal } from "./Modal.js";
  * 増額 → 変更合意書兼支払通知書、減額 → 変更合意書兼請求書（返還。相殺しない）。種類は変更前と変更後から決まる。
  * 新しく作る（conditionIds）か、下書きを直す（documentId）。作ったら文書の画面で開く（プレビュー・決定・送付はそこ）。
  */
-interface Line { conditionId: number; name: string; beforeMinor: number; afterMinor: number; reason: string; taxCategory?: string | null }
+interface Line {
+  conditionId: number; name: string; beforeMinor: number; afterMinor: number; reason: string; taxCategory?: string | null;
+  /** 単価×数量の条件（「仕様が決まっている」台帳の品目に多い）は単価と数量で直す。合計はその積。 */
+  pricingModel?: "fixed" | "unit_rate";
+  beforeUnitMinor?: number | null; beforeQuantity?: number | null; afterUnitMinor?: number | null; afterQuantity?: number | null;
+}
+const isUnit = (l: Line) => l.pricingModel === "unit_rate";
+const qty = (n: number | null | undefined) => Number(n ?? 1).toLocaleString("ja-JP", { maximumFractionDigits: 4 });
 interface Preview {
   lines: Line[]; partyName?: string | null;
   origin?: { poNo?: string | null; poDate?: string | null } | null;
@@ -70,7 +77,8 @@ export function FeeAmendmentDialog({ conditionIds, documentId, onClose, onOpenDo
   async function save() {
     setBusy(true); setMsg(null);
     try {
-      const body = { lines: lines.map((l) => ({ conditionId: l.conditionId, afterMinor: l.afterMinor, reason: l.reason })),
+      const body = { lines: lines.map((l) => ({ conditionId: l.conditionId, afterMinor: l.afterMinor, reason: l.reason,
+                                                 ...(isUnit(l) ? { afterUnitMinor: l.afterUnitMinor ?? 0, afterQuantity: l.afterQuantity ?? 1 } : {}) })),
                      effectiveOn, dueOn, note };
       const id = documentId
         ? (await api.put<{ id: number }>(`/fee-amendments/${documentId}`, body)).id
@@ -96,11 +104,29 @@ export function FeeAmendmentDialog({ conditionIds, documentId, onClose, onOpenDo
             <tbody>
               {lines.map((l, i) => (
                 <tr key={l.conditionId}>
-                  <td>{l.name}</td>
-                  <td className="num">{yen(l.beforeMinor)}</td>
-                  <td className="num"><input type="number" min={0} step={1} style={{ width: 120, textAlign: "right" }} value={l.afterMinor}
-                                             aria-label={`${l.name} の変更後の金額`}
-                                             onChange={(e) => setLine(i, { afterMinor: Math.max(0, Math.round(Number(e.target.value) || 0)) })} /></td>
+                  <td>{l.name}{isUnit(l) && <div className="faint">単価×数量</div>}</td>
+                  <td className="num">{yen(l.beforeMinor)}
+                    {isUnit(l) && <div className="faint">{yen(l.beforeUnitMinor ?? 0)} × {qty(l.beforeQuantity)}</div>}</td>
+                  <td className="num">
+                    {isUnit(l) ? (
+                      <span className="row" style={{ gap: 4, justifyContent: "flex-end" }}>
+                        <input type="number" min={0} step={1} style={{ width: 100, textAlign: "right" }} value={l.afterUnitMinor ?? 0}
+                               aria-label={`${l.name} の変更後の単価`}
+                               onChange={(e) => { const u = Math.max(0, Math.round(Number(e.target.value) || 0));
+                                                  setLine(i, { afterUnitMinor: u, afterMinor: Math.round(u * Number(l.afterQuantity ?? 1)) }); }} />
+                        ×
+                        <input type="number" min={0} step="any" style={{ width: 64, textAlign: "right" }} value={l.afterQuantity ?? 1}
+                               aria-label={`${l.name} の変更後の数量`}
+                               onChange={(e) => { const q = Math.max(0, Number(e.target.value) || 0);
+                                                  setLine(i, { afterQuantity: q, afterMinor: Math.round(Number(l.afterUnitMinor ?? 0) * q) }); }} />
+                      </span>
+                    ) : (
+                      <input type="number" min={0} step={1} style={{ width: 120, textAlign: "right" }} value={l.afterMinor}
+                             aria-label={`${l.name} の変更後の金額`}
+                             onChange={(e) => setLine(i, { afterMinor: Math.max(0, Math.round(Number(e.target.value) || 0)) })} />
+                    )}
+                    {isUnit(l) && <div className="faint">合計 {yen(l.afterMinor)}</div>}
+                  </td>
                   <td className="num" style={{ color: diffs[i]! > 0 ? "var(--ok)" : diffs[i]! < 0 ? "var(--out)" : undefined, fontWeight: 700 }}>
                     {diffs[i]! > 0 ? "＋" : diffs[i]! < 0 ? "−" : ""}{yen(Math.abs(diffs[i]!))}
                   </td>
