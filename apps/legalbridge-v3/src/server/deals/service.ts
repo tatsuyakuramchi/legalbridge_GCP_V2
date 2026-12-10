@@ -77,6 +77,8 @@ export interface DealsScope {
   conditionId?: number | null;
   /** 発注台帳の明細の条件だけ（orders/service.ts）。 */
   orderId?: number | null;
+  /** 一緒に並べるほかの発注台帳（同じ相手先の台帳の回をまとめて 1 通の検収書にするとき）。orderId と合わせて OR。 */
+  orderIds?: number[] | null;
   kind?: "service" | "license" | null;
   q?: string | null;
 }
@@ -283,7 +285,11 @@ function narrowBy(scope: DealsScope, args: unknown[]): string {
   if (scope.partyId) { args.push(scope.partyId); parts.push(`c.counterparty_id = $${args.length}`); }
   if (scope.workId) { args.push(scope.workId); parts.push(`c.work_id = $${args.length}`); }
   if (scope.conditionId) { args.push(scope.conditionId); parts.push(`c.id = $${args.length}`); }
-  if (scope.orderId) { args.push(scope.orderId); parts.push(`c.id IN (SELECT ol.condition_id FROM order_lines ol WHERE ol.order_id = $${args.length})`); }
+  const orderIds = [...new Set([...(scope.orderId ? [scope.orderId] : []), ...(scope.orderIds ?? [])].map(Number).filter((n) => n > 0))];
+  if (orderIds.length) {
+    args.push(orderIds);
+    parts.push(`c.id IN (SELECT ol.condition_id FROM order_lines ol WHERE ol.order_id = ANY($${args.length}::bigint[]))`);
+  }
   if (scope.matterId) {
     args.push(scope.matterId);
     parts.push(`EXISTS (SELECT 1 FROM matter_links ml WHERE ml.matter_id = $${args.length}

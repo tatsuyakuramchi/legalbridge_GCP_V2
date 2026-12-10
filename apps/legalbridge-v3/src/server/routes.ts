@@ -444,11 +444,13 @@ export function createRoutes(database: Transactable) {
       workId: z.coerce.number().int().positive().optional(),
       conditionId: z.coerce.number().int().positive().optional(),
       orderId: z.coerce.number().int().positive().optional(),
+      orderIds: z.string().regex(/^\d+(,\d+)*$/).optional(),
       kind: z.enum(["service", "license"]).optional(),
       q: z.string().trim().max(100).optional()
     }).parse(req.query);
     res.json(await deals.list({ partyId: q.partyId ?? null, matterId: q.matterId ?? null, workId: q.workId ?? null,
                                 conditionId: q.conditionId ?? null, orderId: q.orderId ?? null,
+                                orderIds: q.orderIds ? q.orderIds.split(",").map(Number).slice(0, 50) : null,
                                 kind: q.kind ?? null, q: q.q ?? null }, q.view));
   }));
   /**
@@ -490,9 +492,10 @@ export function createRoutes(database: Transactable) {
   router.get("/orders", asyncRoute(async (req, res) => {
     const q = z.object({
       state: z.enum(["open", "drafting", "active", "closed", "void"]).optional(),
-      q: z.string().trim().max(100).optional()
+      q: z.string().trim().max(100).optional(),
+      partyId: z.coerce.number().int().positive().optional()
     }).parse(req.query);
-    res.json(await orders.list({ state: q.state ?? null, q: q.q ?? null }));
+    res.json(await orders.list({ state: q.state ?? null, q: q.q ?? null, partyId: q.partyId ?? null }));
   }));
   router.post("/orders", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({

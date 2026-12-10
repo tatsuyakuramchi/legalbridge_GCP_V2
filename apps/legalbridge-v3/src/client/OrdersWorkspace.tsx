@@ -1417,6 +1417,33 @@ function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links
     }
   }
   const openOf = (cid: number) => order.fields.filter((f) => f.conditionId === cid && f.state === "open").length;
+  // 同じ相手先のほかの台帳（発行済み）。選ぶと下の表にその台帳の回も並び、「まとめて作る」で 1 通の検収書にできる。
+  const partyId = order.counterparty?.id ?? null;
+  const [siblings, setSiblings] = useState<OrderSummary[]>([]);
+  const [withIds, setWithIds] = useState<number[]>([]);
+  // 並べた行がどの台帳のものか（条件 → 台帳の番号）。ほかの台帳を並べたときだけ印を出す。
+  const [lineOrder, setLineOrder] = useState<Map<number, string>>(new Map());
+  useEffect(() => {
+    if (!withIds.length) { setLineOrder(new Map()); return; }
+    let live = true;
+    Promise.all(withIds.map((oid) => api.get<OrderDetail>(`/orders/${oid}`).catch(() => null))).then((list) => {
+      if (!live) return;
+      const m = new Map<number, string>();
+      for (const l of order.lines) m.set(l.conditionId, order.orderNo);
+      for (const o of list) for (const l of o?.lines ?? []) if (!m.has(l.conditionId)) m.set(l.conditionId, o!.orderNo);
+      setLineOrder(m);
+    });
+    return () => { live = false; };
+  }, [withIds.join(","), order.id]);
+  useEffect(() => {
+    setWithIds([]);
+    if (!partyId) { setSiblings([]); return; }
+    let live = true;
+    api.get<OrderSummary[]>(`/orders?partyId=${partyId}`)
+      .then((r) => { if (live) setSiblings(r.filter((o) => o.id !== order.id && o.state !== "drafting" && o.state !== "void" && o.revisions > 0)); })
+      .catch(() => { if (live) setSiblings([]); });
+    return () => { live = false; };
+  }, [order.id, partyId]);
   return (
     <div className="stack">
       <table className="mx-table">
@@ -1443,8 +1470,24 @@ function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links
       </table>
       {order.state === "drafting"
         ? <p className="faint">発注書を発行すると、ここで受領 → 検収書 → 支払を進められます。</p>
-        : <DealsWorkspace scope={{ orderId: order.id }} onOpenCondition={links.onOpenCondition}
-            onOpenDocument={onOpenDocument} onIssueDocument={links.onIssueRound} onComposeDocument={links.onComposeDocument} />}
+        : <>
+          {siblings.length > 0 && (
+            <div className="note row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <span>同じ相手先（{order.counterparty?.name}）のほかの台帳も並べる：</span>
+              {siblings.map((o) => (
+                <label key={o.id} className="row" style={{ gap: 4 }}>
+                  <input type="checkbox" checked={withIds.includes(o.id)}
+                         onChange={(e) => setWithIds((v) => e.target.checked ? [...v, o.id] : v.filter((x) => x !== o.id))} />
+                  <span className="code">{o.orderNo}</span> {o.title}
+                </label>
+              ))}
+              <span className="faint">並べた回にも「まとめて作る」を付けると、台帳をまたいで 1 通の検収書（役務提供完了通知書）になります。見出しの発注番号には両方の番号が出ます</span>
+            </div>
+          )}
+          <DealsWorkspace scope={{ orderId: order.id, ...(withIds.length ? { orderIds: withIds } : {}) }} onOpenCondition={links.onOpenCondition}
+            rowTag={withIds.length ? (cid) => lineOrder.get(cid) ?? null : undefined}
+            onOpenDocument={onOpenDocument} onIssueDocument={links.onIssueRound} onComposeDocument={links.onComposeDocument} />
+        </>}
     </div>
   );
 }
