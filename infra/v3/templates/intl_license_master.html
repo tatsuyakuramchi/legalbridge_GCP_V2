@@ -3,7 +3,7 @@
   ライセンス契約書（海外翻訳出版。intl_license_master）r1。当社＝ライセンサー、海外の出版社＝ライセンシー（OUT）。
   ARC-LIC-2026-9002（v23）を下敷きに、取引に固有の値を項目に出した汎用版。英文正本と和文参考訳を 1 通に持ち、
   「出力する言語」で出し分ける（showEn / showJa）。差し込みは intlLicensePatch（apps/legalbridge-v3/src/server/documents/intl-license.ts）。
-  オプション（電子版・販売促進ツール・クラウドファンディング・既存契約の承継）で条項を出し分け、許諾料の号の記号
+  オプション（電子版・販売促進ツール・クラウドファンディング）で条項を出し分け、許諾料の号の記号
   （fee.* / item.*）・存続条項・みなし承認の対象外の一覧・第12条の項番号はパッチが詰めて渡す。
   本番へは infra/v3/264 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
 -->
@@ -81,14 +81,14 @@
 
 <h2>1. Key Terms</h2>
 <div class="kv">
-  <div class="k">Licensed Works</div><div class="v">{{#if legacy}}The Existing Works listed in Schedule 1, from the Effective Date (Article 16); and other {{/if}}Japanese-language publications added one by one by Work Addenda; no {{#if legacy}}other {{/if}}publication is licensed until its Work Addendum is executed (Articles 1 and 15)</div>
+  <div class="k">Licensed Works</div><div class="v">Japanese-language publications added one by one by Work Addenda; no publication is licensed until its Work Addendum is executed (Articles 1 and 15)</div>
   <div class="k">License</div><div class="v">{{keyLicenseEn}}</div>
   <div class="k">Territory</div><div class="v">{{territoryEn}} (unless otherwise specified in a Work Addendum)</div>
   <div class="k">Translation Rights</div><div class="v">The {{langEn}}-language translation and Licensee's production data remain with Licensee; Licensor uses them after the license ends only with Licensee's consent and on agreed terms, including consideration (Article 5)</div>
   <div class="k">License Term</div><div class="v">{{termYearsWords}} years from the Addition Date of each Licensed Work; {{renewEn}} (Article 11)</div>
   <div class="k">License Fees</div><div class="v">{{feesKeyEn}}</div>
   {{#if crowdfunding}}<div class="k">Crowdfunding</div><div class="v">Prior written approval of each campaign; fulfillment, refund and record obligations; corrective action, suspension and termination (Articles 7.4, 8.2 to 8.5 and 12.6)</div>{{/if}}
-  {{#if legacy}}<div class="k">Existing Agreements</div><div class="v">The {{legacyCountWords}} agreement{{#if legacyRows.[1]}}s{{/if}} listed in Schedule 1 are succeeded by this Agreement on the Effective Date. The Existing Works continue as Licensed Works without interruption, with a new License Term of {{termYearsWords}} years from the Effective Date; the advances paid are credited as First Print Fees, cumulative sales are carried over, and no claim or obligation remains under the Existing Agreements (Article 16)</div>{{/if}}
+  
   <div class="k">Reports and Payment</div><div class="v">{{reportCycleEn}} reports by {{reportDeadlineEn}}; payment within {{payDaysWords}} days after the report (Articles 6 and 7)</div>
   <div class="k">Payment Account</div><div class="v">{{#if bankEn}}{{bankEn}}{{else}}[●]{{/if}}
 Paid in {{payCode}}{{#if convert}}, converted from {{currencyCode}} at the published rate on the last day of each Reporting Period (for the first print fee, the invoice date){{/if}}. All remittance and intermediary bank charges are borne by Licensee (Article 6.3)</div>
@@ -105,13 +105,13 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 
 <h2>2. Terms and Conditions</h2>
 <div class="chap">Chapter 1 General</div>
-<p class="art"><b>Article 1 (Definitions)</b> In this Agreement, "Licensed Work" means {{#if legacy}}each Existing Work under Article 16.5 and each other{{else}}each{{/if}} Japanese-language publication added under this Agreement by a Work Addendum, including all text, illustrations, graphics, layout and other elements contained in it.
+<p class="art"><b>Article 1 (Definitions)</b> In this Agreement, "Licensed Work" means each Japanese-language publication added under this Agreement by a Work Addendum, including all text, illustrations, graphics, layout and other elements contained in it.
 <span class="p">2&nbsp;&nbsp;"Licensed Language" means {{langEn}}, unless otherwise specified for a particular Licensed Work in the relevant Work Addendum.</span>
 <span class="p">3&nbsp;&nbsp;"Localized Edition" means the edition of a Licensed Work translated into the Licensed Language and produced by or for Licensee under this Agreement, in {{#if digital}}print or electronic form (as an e-book, including in PDF or any other electronic format){{else}}print form{{/if}}.</span>
 <span class="p">4&nbsp;&nbsp;"Territory" means the territory specified in the relevant Work Addendum.</span>
 <span class="p">5&nbsp;&nbsp;{{#if promo}}"Promotional Goods" means promotional materials and ancillary goods (such as posters, bookmarks and similar items) that relate to a Localized Edition.{{else}}[Reserved.]{{/if}}</span>
 <span class="p">6&nbsp;&nbsp;"Retail Price" means, for each Localized Edition, the higher of (a) the retail price specified in the relevant Work Addendum and (b) the retail list price actually set by Licensee, in each case exclusive of value-added tax. Royalties are calculated on the Retail Price regardless of any discount, bundle or promotional price.</span>
-<span class="p">7&nbsp;&nbsp;"Addition Date" means, for each Licensed Work, the date of the Work Addendum by which it is added (its ISSUED date){{#if legacy}}, and, for each Existing Work, the Effective Date{{/if}}.</span>
+<span class="p">7&nbsp;&nbsp;"Addition Date" means, for each Licensed Work, the date of the Work Addendum by which it is added (its ISSUED date).</span>
 <span class="p">8&nbsp;&nbsp;"Effective Date" means the Date of Execution stated at the top of this Agreement.</span>
 <span class="p">9&nbsp;&nbsp;"Work Addendum" means an addendum substantially in the form of Exhibit A, executed by both Parties. "Rights Holders" means the authors and other rights holders of the Licensed Works.</span>
 <span class="p">10&nbsp;"Reporting Period" means {{reportPeriodEn}}.</span>
@@ -183,7 +183,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <p class="art"><b>Article 10 (Upstream Rights and Limitation of Liability)</b> If Licensor's rights in a Licensed Work from the Rights Holders terminate or become restricted, Licensor may, by written notice, terminate or restrict the license for that Licensed Work. In that case, (a) Licensee may sell its existing inventory of the print Localized Edition for {{sellOffWords}} months after the notice, but only to the extent Licensor confirms in writing that such sale is permitted under its rights from the Rights Holders, and (b) if the Localized Edition has not yet been published, Licensor shall refund the First Print Fee paid for that Licensed Work. This Article 10.1 states Licensee's sole remedy for such termination or restriction.
 <span class="p">2&nbsp;&nbsp;Neither Party is liable for indirect, consequential or special damages or loss of profits. Licensor's total liability under this Agreement in respect of any Licensed Work shall not exceed the total amount received by Licensor from Licensee for that Licensed Work in the twelve (12) months preceding the event giving rise to the claim. This Article 10.2 does not limit Licensee's payment obligations, Licensee's indemnity under Article 3.5, liability for use of a Licensed Work outside the scope of the license, either Party's liability for breach of Article 4.3, {{#if territoryLimited}}2.6, {{/if}}17 or 18, or liability arising from the wilful misconduct or gross negligence of either Party.</span></p>
 
-<p class="art"><b>Article 11 (Term)</b> This Agreement takes effect on the Effective Date and remains in force until the later of (a) the {{termOrdEn}} anniversary of the Effective Date and (b) the end of the last License Term of any Licensed Work (including the sell-off period under Article 11.3). This Agreement has no retroactive effect{{#if legacy}}, except as expressly provided in Article 16{{/if}}.
+<p class="art"><b>Article 11 (Term)</b> This Agreement takes effect on the Effective Date and remains in force until the later of (a) the {{termOrdEn}} anniversary of the Effective Date and (b) the end of the last License Term of any Licensed Work (including the sell-off period under Article 11.3). This Agreement has no retroactive effect.
 <span class="p">2&nbsp;&nbsp;The license for each Licensed Work runs for {{termYearsWords}} years from its Addition Date (the "License Term"){{#if renewal}}, and is automatically renewed for successive {{renewYearsText}} periods unless either Party gives the other written notice of non-renewal at least {{noticeMonthsWords}} months before the end of the then-current License Term{{/if}}.</span>
 <span class="p">3&nbsp;&nbsp;Upon expiry of the License Term of a Licensed Work, {{#if digital}}(a) Licensee shall immediately cease all new sales and distribution of the electronic Localized Edition, and re-downloads by prior purchasers may continue only to the extent Licensor approves in writing, subject to the rights of the Rights Holders and the terms of the platforms concerned; and (b) {{/if}}Licensee may continue to sell its existing inventory of the approved print Localized Edition{{#if promo}} and related Promotional Goods{{/if}} for {{sellOffWords}} months, subject to Articles 6 and 7, but may not reprint or produce additional quantities. After that period, Licensee shall cease all sales.</span>
 <span class="p">4&nbsp;&nbsp;Within thirty (30) days after the expiry or termination of the license for a Licensed Work for any reason, Licensee shall (a) return or destroy the materials under Article 4.2, and (b) submit a written report confirming that all sales and distribution have ceased (other than as permitted under Article 11.3) and that the materials have been returned or destroyed.</span></p>
@@ -230,34 +230,17 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 {{/if}}</p>
 
 <div class="chap">Chapter 7 Addition of Licensed Works and Prior Dealings</div>
-<p class="art"><b>Article 15 (Addition of Licensed Works)</b> {{#if legacy}}Except for the Existing Works, which become Licensed Works under Article 16.5, no{{else}}No{{/if}} publication is a Licensed Work as of the Effective Date. Any {{#if legacy}}other {{/if}}publication becomes a Licensed Work only when the Parties execute a Work Addendum for it, and all terms of this Agreement apply to it from its Addition Date. No license is granted under this Agreement for any publication until then.
-<span class="p">2&nbsp;&nbsp;A Work Addendum is required for each publication to be licensed, including any supplement or other publication of the same series as a Licensed Work{{#if legacy}} or an Existing Work{{/if}}. The Parties shall decide the publications to be added, and the timing of each addition, by consultation in light of Licensee's publication plans. A Work Addendum may cover one or more publications, in which case each publication is a separate Licensed Work.</span>
+<p class="art"><b>Article 15 (Addition of Licensed Works)</b> No publication is a Licensed Work as of the Effective Date. Any publication becomes a Licensed Work only when the Parties execute a Work Addendum for it, and all terms of this Agreement apply to it from its Addition Date. No license is granted under this Agreement for any publication until then.
+<span class="p">2&nbsp;&nbsp;A Work Addendum is required for each publication to be licensed, including any supplement or other publication of the same series as a Licensed Work. The Parties shall decide the publications to be added, and the timing of each addition, by consultation in light of Licensee's publication plans. A Work Addendum may cover one or more publications, in which case each publication is a separate Licensed Work.</span>
 <span class="p">3&nbsp;&nbsp;Licensor is not obliged to add any publication. Each addition is subject to Licensor's confirmation of the rights of the Rights Holders.</span>
 <span class="p">4&nbsp;&nbsp;Special terms set out in a Work Addendum apply only to the Licensed Work concerned and prevail over this Agreement to the extent of any inconsistency.</span>
 <span class="p">5&nbsp;&nbsp;Any offer sheet, list of titles or other document exchanged between the Parties before or after the Effective Date is for reference only and does not oblige either Party to execute a Work Addendum.</span>
 <span class="p">6&nbsp;&nbsp;Each Work Addendum shall be executed by electronic signature through an electronic contract service designated or approved by Licensor. A Work Addendum may be executed by exchange of signed PDF copies only if Licensor approves that method in writing for the Work Addendum concerned.</span></p>
 
-<p class="art"><b>Article 16 (Prior Dealings{{#if legacy}} and Succession of Existing Agreements{{/if}})</b> Any offer sheets, draft agreements and other documents and communications exchanged between the Parties before the Effective Date concerning {{langEn}}-language editions of publications of Licensor{{#if priorDealingsEn}}, {{priorDealingsEn}},{{/if}} are superseded by this Agreement. {{#if legacy}}Except for the Existing Agreements, none{{else}}None{{/if}} of those documents or communications formed a license or any other agreement concerning those publications, and those documents have no effect.
-<span class="p">2&nbsp;&nbsp;Neither Party has any claim against the other for damages arising from the delay in, or failure of, the execution of an agreement concerning those publications before the Effective Date. This Article 16.2 does not waive any right concerning (a) any activity in breach of Article 16.3{{#if legacy}}, (b) any third-party claim, or (c) the matters set out in Articles 16.4 to 16.{{p16Last}}{{else}} or (b) any third-party claim{{/if}}.</span>
-<span class="p">3&nbsp;&nbsp;Licensee represents and warrants that, before the Effective Date, it has not published, sold, distributed or offered{{#if crowdfunding}} (including by crowdfunding){{/if}} any Localized Edition{{#if promo}} or Promotional Goods{{/if}}, or otherwise used any publication of Licensor in the Licensed Language{{#if legacy}}, except under and in accordance with the Existing Agreements{{/if}}. Licensor reserves all rights concerning any such activity. Any translation or other localization work performed before the Effective Date{{#if legacy}}, other than for the Existing Works,{{/if}} is subject to Articles 3 and 5.</span>
-{{#if legacy}}
-<span class="p">4&nbsp;&nbsp;The Parties confirm that they executed the {{legacyCountWords}} agreement{{#if legacyRows.[1]}}s{{/if}} listed in Part 01 of Schedule 1 (the "Existing Agreements") on the dates stated there, that each Existing Agreement has remained in force continuously (including by automatic renewal) from its execution until the Effective Date, and that the advances stated there have been paid in full. The publications and forms of publication covered by the Existing Agreements are referred to as the "Existing Works".</span>
-<span class="p">5&nbsp;&nbsp;This Agreement succeeds to the Existing Agreements as of the Effective Date, as follows:</span>
-<span class="i">(a)&nbsp;each Existing Work becomes a Licensed Work without a Work Addendum, with the Effective Date as its Addition Date, and Schedule 1 serves as its Work Addendum;</span>
-<span class="i">(b)&nbsp;the Existing Agreements terminate by mutual agreement and are replaced by this Agreement, subject to Article 16.8; and</span>
-<span class="i">(c)&nbsp;the license for each Existing Work continues under this Agreement without interruption, so that there is no period in which Licensee is not entitled to publish and sell the Existing Works.</span>
-<span class="p">6&nbsp;&nbsp;Notwithstanding the term provisions of the Existing Agreements, the License Term of each Existing Work is newly set under Article 11.2 and runs for {{termYearsWords}} years from the Effective Date.{{#if renewal}} It is then automatically renewed for successive {{renewYearsText}} periods unless either Party gives notice of non-renewal under Article 11.2.{{/if}}</span>
-<span class="p">7&nbsp;&nbsp;Unless Schedule 1 provides otherwise, for each Existing Work:</span>
-<span class="i">(a)&nbsp;the advance paid under the Existing Agreement is credited in full as its First Print Fee, and no First Print Fee is payable under this Agreement;</span>
-<span class="i">(b)&nbsp;the cumulative number of copies sold under the Existing Agreement is carried over and counted toward the Minimum Guarantee Copies set out in Schedule 1 for the purposes of Article 6.1(a)(ii);</span>
-<span class="i">(c)&nbsp;Licensee may continue to sell the copies of the Localized Edition printed under the Existing Agreement and held in inventory on the Effective Date, and those copies are treated as printed under this Agreement;</span>
-<span class="i">(d)&nbsp;each Localized Edition already published under the Existing Agreement is deemed approved under Article 3, and Licensee may reprint and continue to distribute it without a new submission, provided that any change to it requires approval under Article 3;</span>
-<span class="i">(e)&nbsp;the materials delivered under the Existing Agreement are treated as delivered under Article 4; and</span>
-<span class="i">(f)&nbsp;the Retail Prices, royalty rates and other terms set out in Part 02 of Schedule 1 apply.</span>
-<span class="p">8&nbsp;&nbsp;All sales of the Existing Works made up to {{#if cutoffEn}}{{cutoffEn}}{{else}}[●]{{/if}} have been reported and paid for under the Existing Agreements. The Parties confirm that, as of the Effective Date, no claim or obligation remains between them under the Existing Agreements, whether for license fees, royalties, reports, taxes withheld or otherwise, and neither Party shall make any claim against the other under the Existing Agreements. This Article 16.8 does not affect (a) the rights and obligations under this Agreement, including Articles 16.4 to 16.{{p16Last}}, or (b) any claim concerning activity in breach of Article 16.3. Sales made on or after {{#if afterCutoffEn}}{{afterCutoffEn}}{{else}}[●]{{/if}} are reported and paid for under this Agreement, and the report under Article 7.1 for the Reporting Period ending {{#if firstReportEndEn}}{{firstReportEndEn}}{{else}}[●]{{/if}} covers them.</span>
-{{#if hasUnpublished}}<span class="p">9&nbsp;&nbsp;The Localized Edition{{#if unpublishedPlural}}s{{/if}} of {{unpublishedEn}} {{#if unpublishedPlural}}have{{else}}has{{/if}} not been published as of the Effective Date. Licensee's failure to publish {{#if unpublishedPlural}}them{{else}}it{{/if}} within the period set out in the Existing Agreements is not a breach of the Existing Agreements. Article 8 applies to {{#if unpublishedPlural}}them{{else}}it{{/if}} with the Effective Date as {{#if unpublishedPlural}}their{{else}}its{{/if}} Addition Date, and Licensee shall submit the translation and editing completed before the Effective Date for approval under Article 3.</span>{{/if}}
-<span class="p">{{p16Rights}}&nbsp;The rights in the {{langEn}}-language translations of the Existing Works and in Licensee's production data for them, including those created before the Effective Date, remain with Licensee as Licensee Rights under Article 5. Nothing in this Agreement transfers them to Licensor or affects the Localized Editions produced under the Existing Agreements.</span>
-{{/if}}</p>
+<p class="art"><b>Article 16 (Prior Dealings)</b> Any offer sheets, draft agreements and other documents and communications exchanged between the Parties before the Effective Date concerning {{langEn}}-language editions of publications of Licensor{{#if priorDealingsEn}}, {{priorDealingsEn}},{{/if}} are superseded by this Agreement. None of those documents or communications formed a license or any other agreement concerning those publications, and those documents have no effect.
+<span class="p">2&nbsp;&nbsp;Neither Party has any claim against the other for damages arising from the delay in, or failure of, the execution of an agreement concerning those publications before the Effective Date. This Article 16.2 does not waive any right concerning (a) any activity in breach of Article 16.3 or (b) any third-party claim.</span>
+<span class="p">3&nbsp;&nbsp;Licensee represents and warrants that, before the Effective Date, it has not published, sold, distributed or offered{{#if crowdfunding}} (including by crowdfunding){{/if}} any Localized Edition{{#if promo}} or Promotional Goods{{/if}}, or otherwise used any publication of Licensor in the Licensed Language. Licensor reserves all rights concerning any such activity. Any translation or other localization work performed before the Effective Date is subject to Articles 3 and 5.</span>
+</p>
 
 <div class="chap">Chapter 8 Compliance, Assignment and General Provisions</div>
 <p class="art"><b>Article 17 (Compliance)</b> Each Party shall comply with all laws and regulations applicable to its performance of this Agreement, including anti-bribery and anti-corruption laws, export control and economic sanctions laws, and the copyright, publication and consumer protection laws of the Territory.
@@ -277,9 +260,9 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <span class="p">3&nbsp;&nbsp;Licensee shall notify Licensor in advance in writing of any merger, company split, transfer of its publishing business, transfer of a majority of its shares or voting rights, or other change of the person controlling Licensee. In such case, Licensor may terminate this Agreement by written notice within sixty (60) days after receipt of the notice or after becoming aware of the event.{{#if leeIndividual}} As Licensee is an individual, this Agreement and Licensee's position under it do not pass to Licensee's heirs or to any transferee of its business without Licensor's prior written consent, and Licensor may terminate this Agreement by written notice upon Licensee's death or incapacity.{{/if}}</span>
 <span class="p">4&nbsp;&nbsp;Any assignment or other disposal in breach of this Article 19 is void.</span></p>
 
-<p class="art"><b>Article 20 (Entire Agreement)</b> This Agreement, including the Key Terms,{{#if legacy}} Schedule 1,{{/if}}{{#if hasSpecial}} the Special Terms,{{/if}} Exhibit A and any Work Addenda, constitutes the entire agreement between the Parties on its subject matter, and supersedes all prior offer sheets, drafts, agreements, representations and understandings, whether written or oral, on that subject matter{{#if legacy}}, including the Existing Agreements as provided in Article 16.5{{/if}}.
+<p class="art"><b>Article 20 (Entire Agreement)</b> This Agreement, including the Key Terms,{{#if hasSpecial}} the Special Terms,{{/if}} Exhibit A and any Work Addenda, constitutes the entire agreement between the Parties on its subject matter, and supersedes all prior offer sheets, drafts, agreements, representations and understandings, whether written or oral, on that subject matter.
 <span class="p">2&nbsp;&nbsp;Each Party acknowledges that it has not relied on any statement, representation or promise not expressly set out in this Agreement.</span>
-<span class="p">3&nbsp;&nbsp;In case of any inconsistency, the special terms of a Work Addendum (as to the Licensed Work concerned){{#if legacy}} and of Schedule 1 (as to the Existing Works){{/if}},{{#if hasSpecial}} the Special Terms,{{/if}} Section 2 (Terms and Conditions), the other terms of the Work Addendum and the Key Terms prevail in that order.</span></p>
+<span class="p">3&nbsp;&nbsp;In case of any inconsistency, the special terms of a Work Addendum (as to the Licensed Work concerned),{{#if hasSpecial}} the Special Terms,{{/if}} Section 2 (Terms and Conditions), the other terms of the Work Addendum and the Key Terms prevail in that order.</span></p>
 
 <p class="art"><b>Article 21 (General Provisions)</b> Notices. Notices under this Agreement shall be in writing and sent by e-mail, courier or registered mail to the contacts set out in the Key Terms (or as updated by notice).{{#if lorCopyReports}} Each report under Article 7.1 and each payment statement shall be sent to Licensor's contact with a copy to {{lorCopyReports}}{{#if lorCopyLegal}}, and{{else}}.{{/if}}{{/if}}{{#if lorCopyLegal}}{{#unless lorCopyReports}} Each{{else}} each{{/unless}} proposal or notice concerning an amendment of this Agreement or the addition of a Licensed Work (including a draft Work Addendum) shall be sent to Licensor's contact with a copy to {{lorCopyLegal}}.{{/if}}{{#if lorCopyReports}} A failure to send a copy does not affect the validity of the notice, but the sender shall send the copy promptly upon request.{{else}}{{#if lorCopyLegal}} A failure to send a copy does not affect the validity of the notice, but the sender shall send the copy promptly upon request.{{/if}}{{/if}} Each Party shall respond in good faith to the other Party's written communications within fifteen (15) days where practicable.
 <span class="p">2&nbsp;&nbsp;Language. This Agreement is executed in English. The English text prevails, and any translation is for reference only.</span>
@@ -315,26 +298,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
   </div>
 </div>
 
-{{#if legacy}}
-<section class="sched">
-  <div class="sched-hd">LICENSE AGREEMENT {{docNo}} / SCHEDULE 1 / EXISTING AGREEMENTS AND EXISTING WORKS</div>
-  <h2>Schedule 1 — Existing Agreements and Existing Works</h2>
-  <p class="art">This Schedule 1 forms part of the License Agreement between the Parties ({{docNo}}, this "Agreement"), lists the Existing Agreements under Article 16.4 and sets out the terms applicable to the Existing Works from the Effective Date under Article 16. This Schedule 1 serves as the Work Addendum for each Existing Work, with the Effective Date as its Addition Date.</p>
-  <h2>01 Existing Agreements (Article 16.4)</h2>
-  <table class="t">
-    <tr><th>No.</th><th>Agreement</th><th>Existing Work</th><th>Form</th><th>Date of execution</th><th>Initial term</th><th>Advance</th></tr>
-    {{#each legacyRows}}<tr><td>{{no}}</td><td>{{agreementEn}}</td><td>{{title}}</td><td>{{mediaEn}}</td><td>{{executedEn}}</td><td>{{initialEn}}</td><td>{{advanceEn}}</td></tr>{{/each}}
-  </table>
-  <div class="note">New License Term: {{termYearsWords}} years from the Effective Date for each Existing Work{{#if renewal}}, then automatically renewed for successive {{renewYearsText}} periods{{/if}} (Article 16.6).</div>
-  <h2>02 Terms from the Effective Date (Article 16.7)</h2>
-  <table class="t">
-    <tr><th>Existing Work</th><th>Retail Price ({{currencyCode}}){{#if digital}} print / electronic{{/if}}</th><th>Royalty rate{{#if digital}} print / electronic{{/if}}</th><th>Minimum Guarantee Copies</th><th>First Print Fee (advance credited)</th><th>Cumulative print copies sold{{#if cutoffEn}} (to {{cutoffEn}}){{/if}}</th></tr>
-    {{#each legacyWorks}}<tr><td>{{title}}</td><td>{{priceText}}</td><td>{{rateText}}</td><td>{{mgText}}</td><td>{{creditedText}}</td><td>{{soldText}}{{#if unpublished}} (unpublished){{/if}}</td></tr>{{/each}}
-  </table>
-  {{#if legacyNoteEn}}<div class="note">{{legacyNoteEn}}</div>{{/if}}
-  <div class="note">Copyright notice: as displayed in the published Localized Edition, or as Licensor reasonably requests (Article 9).</div>
-</section>
-{{/if}}
+
 </section>
 {{/if}}
 
@@ -355,14 +319,14 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 
 <h2>1. 基本条件</h2>
 <div class="kv">
-  <div class="k">許諾作品</div><div class="v">{{#if legacy}}別表 1 の既存作品（効力発生日から。第 16 条）、及び{{/if}}本契約に基づき作品追加覚書により順次追加される日本語出版物。{{#if legacy}}その他の{{/if}}出版物は、作品追加覚書を締結するまで許諾されない（第 1 条・第 15 条）</div>
+  <div class="k">許諾作品</div><div class="v">本契約に基づき作品追加覚書により順次追加される日本語出版物。出版物は、作品追加覚書を締結するまで許諾されない（第 1 条・第 15 条）</div>
   <div class="k">許諾内容</div><div class="v">{{keyLicenseJa}}</div>
   <div class="k">許諾地域</div><div class="v">{{territoryJa}}（作品追加覚書に別段の定めがある場合はその定めによる）</div>
   <div class="k">翻訳の権利</div><div class="v">{{langJa}}翻訳文及びライセンシーの制作データの権利はライセンシーに留保。許諾終了後のライセンサーによる利用は、ライセンシーの同意と、対価を含む合意した条件による（第 5 条）</div>
   <div class="k">許諾期間</div><div class="v">各許諾作品の追加日から {{termYears}} 年間。{{renewJa}}（第 11 条）</div>
   <div class="k">許諾料</div><div class="v">{{feesKeyJa}}</div>
   {{#if crowdfunding}}<div class="k">クラウドファンディング</div><div class="v">募集ごとの事前書面承認、発送・返金・記録の義務、是正指示・停止・解除（第 7 条第 4 項、第 8 条第 2 項〜第 5 項、第 12 条第 6 項）</div>{{/if}}
-  {{#if legacy}}<div class="k">既存契約</div><div class="v">別表 1 に掲げる {{legacyCount}} 件の契約は、効力発生日をもって本契約が承継する。既存作品は空白期間なく許諾作品として継続し、効力発生日から {{termYears}} 年間の許諾期間を新たに設定する。支払済みの前払金は初刷定額に充当し、累計販売部数は引き継ぎ、既存契約に基づく債権債務は存在しないことを確認する（第 16 条）</div>{{/if}}
+  
   <div class="k">報告・支払</div><div class="v">{{reportCycleJa}}報告（{{reportDeadlineJa}}まで）。報告後 {{payDays}} 日以内に支払（第 6 条・第 7 条）</div>
   <div class="k">振込先</div><div class="v">{{#if bankJa}}{{bankJa}}{{else}}[●]{{/if}}
 {{payCode}} で支払{{#if convert}}（{{currencyCode}} から、報告期間の末日（初刷定額は請求日）の公表レートで換算）{{/if}}。送金手数料及び中継銀行手数料はライセンシー負担（第 6 条第 3 項）</div>
@@ -379,13 +343,13 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 
 <h2>2. 契約条項</h2>
 <div class="chap">第 1 章　総則</div>
-<p class="art"><b>第 1 条（定義）</b> 本契約において「許諾作品」とは、{{#if legacy}}第 16 条第 5 項の既存作品及び{{/if}}本契約に基づき作品追加覚書により追加された{{#if legacy}}その他の{{/if}}日本語出版物をいい、そこに含まれる本文、イラスト、図版、レイアウトその他一切の要素を含む。
+<p class="art"><b>第 1 条（定義）</b> 本契約において「許諾作品」とは、本契約に基づき作品追加覚書により追加された日本語出版物をいい、そこに含まれる本文、イラスト、図版、レイアウトその他一切の要素を含む。
 <span class="p">2&nbsp;&nbsp;「許諾言語」とは、該当する作品追加覚書で特定の許諾作品について別段の定めがない限り、{{langJa}}をいう。</span>
 <span class="p">3&nbsp;&nbsp;「ローカライズ版」とは、本契約に基づきライセンシーにより又はライセンシーのために制作された、許諾作品の許諾言語への翻訳版（{{#if digital}}紙版及び電子版（PDF その他の電子的形式による電子書籍を含む。）{{else}}紙版{{/if}}）をいう。</span>
 <span class="p">4&nbsp;&nbsp;「許諾地域」とは、該当する作品追加覚書に定める地域をいう。</span>
 <span class="p">5&nbsp;&nbsp;{{#if promo}}「販売促進ツール」とは、ローカライズ版に関連する販促物及び付随商品（ポスター、栞その他これらに類するものを含む。）をいう。{{else}}［欠番］{{/if}}</span>
 <span class="p">6&nbsp;&nbsp;「販売定価」とは、各ローカライズ版について、(a)該当する作品追加覚書に定める販売価格と、(b)ライセンシーが実際に設定した小売定価のうち、いずれか高い方（いずれも付加価値税抜）をいう。許諾料は、値引き、セット販売又は販促価格にかかわらず、販売定価に基づき計算する。</span>
-<span class="p">7&nbsp;&nbsp;「追加日」とは、各許諾作品について、当該許諾作品を追加する作品追加覚書の日付（発行日）をいい{{#if legacy}}、既存作品については効力発生日をいう{{/if}}。</span>
+<span class="p">7&nbsp;&nbsp;「追加日」とは、各許諾作品について、当該許諾作品を追加する作品追加覚書の日付（発行日）をいい。</span>
 <span class="p">8&nbsp;&nbsp;「効力発生日」とは、本契約冒頭に記載する締結日をいう。</span>
 <span class="p">9&nbsp;&nbsp;「作品追加覚書」とは、別紙 A の書式に実質的に従い両当事者が締結する覚書をいう。「権利者」とは、許諾作品の著者その他の権利者をいう。</span>
 <span class="p">10&nbsp;「報告期間」とは、{{reportPeriodJa}}をいう。</span>
@@ -457,7 +421,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <p class="art"><b>第 10 条（上流の権利及び責任の制限）</b> 権利者からライセンサーに付与された許諾作品に関する権利が終了し又は制限された場合、ライセンサーは書面による通知により、当該許諾作品の許諾を終了し又は制限することができる。この場合、(a)ライセンシーは、ライセンサーが権利者からの権利に基づき許容されることを書面で確認した範囲に限り、通知後 {{sellOffMonths}} か月間、ローカライズ版紙版の在庫を販売することができ、(b)ローカライズ版が未出版のときは、ライセンサーは当該許諾作品について支払われた初刷定額を返還する。本項は、当該終了又は制限に関するライセンシーの唯一の救済を定める。
 <span class="p">2&nbsp;&nbsp;いずれの当事者も、間接損害、結果損害、特別損害又は逸失利益について責任を負わない。いずれかの許諾作品に関する本契約上のライセンサーの責任総額は、請求原因となる事由に先立つ 12 か月間に当該許諾作品についてライセンサーがライセンシーから受領した金額の総額を上限とする。本項は、ライセンシーの支払義務、第 3 条第 5 項に基づくライセンシーの補償義務、許諾範囲外の許諾作品の使用に関する責任、第 4 条第 3 項、{{#if territoryLimited}}第 2 条第 6 項、{{/if}}第 17 条若しくは第 18 条の違反に関するいずれかの当事者の責任、又はいずれかの当事者の故意若しくは重過失による責任を制限しない。</span></p>
 
-<p class="art"><b>第 11 条（期間）</b> 本契約は効力発生日に発効し、(a)効力発生日から {{termYears}} 年を経過する日と、(b)いずれかの許諾作品の最後の許諾期間（第 11 条第 3 項の在庫販売期間を含む。）が終了する日のうち、いずれか遅い日まで有効とする。本契約は{{#if legacy}}、第 16 条に明示する場合を除き{{/if}}、遡及効を有しない。
+<p class="art"><b>第 11 条（期間）</b> 本契約は効力発生日に発効し、(a)効力発生日から {{termYears}} 年を経過する日と、(b)いずれかの許諾作品の最後の許諾期間（第 11 条第 3 項の在庫販売期間を含む。）が終了する日のうち、いずれか遅い日まで有効とする。本契約は、遡及効を有しない。
 <span class="p">2&nbsp;&nbsp;各許諾作品の許諾は、追加日から {{termYears}} 年間（以下「許諾期間」という。）とし{{#if renewal}}、いずれかの当事者が当該許諾期間満了の {{noticeMonths}} か月前までに相手方に不更新を書面で通知しない限り、{{renewYears}} 年ごとに自動更新される{{else}}、自動更新しない{{/if}}。</span>
 <span class="p">3&nbsp;&nbsp;許諾作品の許諾期間が満了したときは、{{#if digital}}(a)ライセンシーは、ローカライズ版電子版の新規販売及び配信を直ちに停止し、既購入者による再ダウンロードは、権利者の権利及び該当プラットフォームの規約に従い、ライセンサーが書面で承認した範囲に限り継続できるものとし、(b){{/if}}ライセンシーは、第 6 条及び第 7 条に従い、承認済みのローカライズ版紙版{{#if promo}}及び関連する販売促進ツール{{/if}}の在庫を {{sellOffMonths}} か月間販売することができるが、増刷又は追加生産はできない。当該期間の経過後、ライセンシーはすべての販売を停止する。</span>
 <span class="p">4&nbsp;&nbsp;ライセンシーは、理由のいかんを問わず許諾作品の許諾が満了又は終了した後 30 日以内に、(a)第 4 条第 2 項の素材を返還又は廃棄し、(b)すべての販売及び配信の停止（第 11 条第 3 項で認められるものを除く。）並びに素材の返還又は廃棄の完了を確認する書面の報告書を提出する。</span></p>
@@ -504,34 +468,17 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 {{/if}}</p>
 
 <div class="chap">第 7 章　許諾作品の追加及び締結前の経緯</div>
-<p class="art"><b>第 15 条（許諾作品の追加）</b> {{#if legacy}}第 16 条第 5 項により許諾作品となる既存作品を除き、{{/if}}効力発生日の時点では、いずれの出版物も許諾作品ではない。{{#if legacy}}その他の{{/if}}出版物は、両当事者がその作品追加覚書を締結したときに限り許諾作品となり、その追加日から本契約のすべての条項が適用される。それまでは、いかなる出版物についても本契約に基づく許諾は付与されない。
-<span class="p">2&nbsp;&nbsp;作品追加覚書は、許諾作品{{#if legacy}}又は既存作品{{/if}}と同じシリーズのサプリメントその他の出版物を含め、許諾を受けようとする出版物ごとに必要とする。追加する出版物及びその時期は、ライセンシーの出版計画を踏まえ、両当事者の協議により決定する。一の作品追加覚書で複数の出版物を追加することができ、この場合、各出版物はそれぞれ別個の許諾作品とする。</span>
+<p class="art"><b>第 15 条（許諾作品の追加）</b> 効力発生日の時点では、いずれの出版物も許諾作品ではない。出版物は、両当事者がその作品追加覚書を締結したときに限り許諾作品となり、その追加日から本契約のすべての条項が適用される。それまでは、いかなる出版物についても本契約に基づく許諾は付与されない。
+<span class="p">2&nbsp;&nbsp;作品追加覚書は、許諾作品と同じシリーズのサプリメントその他の出版物を含め、許諾を受けようとする出版物ごとに必要とする。追加する出版物及びその時期は、ライセンシーの出版計画を踏まえ、両当事者の協議により決定する。一の作品追加覚書で複数の出版物を追加することができ、この場合、各出版物はそれぞれ別個の許諾作品とする。</span>
 <span class="p">3&nbsp;&nbsp;ライセンサーは、いかなる出版物も追加する義務を負わない。各追加は、ライセンサーによる権利者の権利の確認を条件とする。</span>
 <span class="p">4&nbsp;&nbsp;作品追加覚書に定める特約は、対象の許諾作品にのみ適用され、齟齬がある範囲で本契約に優先する。</span>
 <span class="p">5&nbsp;&nbsp;効力発生日の前後を問わず両当事者間で交換されたオファーシート、作品リストその他の書類は参考にとどまり、いずれの当事者にも作品追加覚書を締結する義務を生じさせない。</span>
 <span class="p">6&nbsp;&nbsp;作品追加覚書は、ライセンサーが指定又は承認する電子契約サービスを用いた電子署名により締結する。署名済み PDF の交換による締結は、ライセンサーが当該作品追加覚書について書面で認めた場合に限り、することができる。</span></p>
 
-<p class="art"><b>第 16 条（締結前の経緯{{#if legacy}}及び既存契約の承継{{/if}}）</b> 効力発生日前に両当事者間で交換された、ライセンサーの出版物の{{langJa}}版に関するオファーシート、契約書案その他の書類及び連絡{{#if priorDealingsJa}}（{{priorDealingsJa}}）{{/if}}は、本契約に置き換えられる。{{#if legacy}}既存契約を除き、{{/if}}これらの書類又は連絡のいずれによっても当該出版物に関する許諾その他の合意は成立しておらず、これらの書類は効力を有しない。
-<span class="p">2&nbsp;&nbsp;いずれの当事者も、効力発生日前の当該出版物に関する契約締結の遅延又は不成立から生じる損害について、相手方に対し何らの請求権も有しない。本項は、(a)第 16 条第 3 項に違反する行為{{#if legacy}}、(b)第三者の請求又は(c)第 16 条第 4 項から第 {{p16Last}} 項までに定める事項{{else}}又は(b)第三者の請求{{/if}}に関する権利を放棄するものではない。</span>
-<span class="p">3&nbsp;&nbsp;ライセンシーは、効力発生日前に、{{#if legacy}}既存契約に基づきこれに従って行うものを除き、{{/if}}ローカライズ版{{#if promo}}若しくは販売促進ツール{{/if}}を出版、販売、配布若しくは募集{{#if crowdfunding}}（クラウドファンディングを含む。）{{/if}}し、又はその他ライセンサーの出版物を許諾言語で使用していないことを表明し、保証する。ライセンサーは、かかる行為に関する一切の権利を留保する。効力発生日前に行われた翻訳その他のローカライズ作業{{#if legacy}}（既存作品に係るものを除く。）{{/if}}には、第 3 条及び第 5 条を適用する。</span>
-{{#if legacy}}
-<span class="p">4&nbsp;&nbsp;両当事者は、別表 1 第 01 項に掲げる {{legacyCount}} 件の契約（以下「既存契約」という。）を同項に記載する日に締結したこと、各既存契約が締結から効力発生日まで（自動更新によるものを含む。）継続して効力を有していたこと、及び同項に記載する前払金が全額支払済みであることを確認する。既存契約の対象となる出版物及び出版形態を「既存作品」という。</span>
-<span class="p">5&nbsp;&nbsp;本契約は、効力発生日をもって、次のとおり既存契約を承継する。</span>
-<span class="i">(a)&nbsp;各既存作品は、作品追加覚書を要せず、効力発生日を追加日とする許諾作品となり、別表 1 がその作品追加覚書を兼ねる。</span>
-<span class="i">(b)&nbsp;既存契約は、第 8 項に従い、合意により終了し、本契約に置き換えられる。</span>
-<span class="i">(c)&nbsp;各既存作品の許諾は、中断することなく本契約に基づき継続し、ライセンシーが既存作品を出版し販売する権利に空白期間は生じない。</span>
-<span class="p">6&nbsp;&nbsp;既存契約の期間に関する定めにかかわらず、各既存作品の許諾期間は、第 11 条第 2 項により新たに設定され、効力発生日から {{termYears}} 年間とする。{{#if renewal}}その後は、いずれかの当事者が第 11 条第 2 項により不更新を通知しない限り、{{renewYears}} 年ごとに自動的に更新される。{{/if}}</span>
-<span class="p">7&nbsp;&nbsp;別表 1 に別段の定めがない限り、各既存作品については、次のとおりとする。</span>
-<span class="i">(a)&nbsp;既存契約に基づき支払われた前払金を初刷定額に全額充当し、本契約に基づく初刷定額の支払は要しない。</span>
-<span class="i">(b)&nbsp;既存契約に基づく累計販売部数は、第 6 条第 1 項(a)(ii)の適用上引き継ぎ、別表 1 に記載する最低保証部数に算入する。</span>
-<span class="i">(c)&nbsp;ライセンシーは、既存契約に基づき印刷され効力発生日に在庫として保有するローカライズ版を引き続き販売することができ、当該在庫は本契約に基づき印刷されたものとして取り扱う。</span>
-<span class="i">(d)&nbsp;既存契約に基づき出版済みのローカライズ版は第 3 条の承認を受けたものとみなし、ライセンシーは、新たな提出なく増刷及び頒布を継続することができる。ただし、変更を加える場合は第 3 条の承認を要する。</span>
-<span class="i">(e)&nbsp;既存契約に基づき提供された素材は、第 4 条に基づき提供された素材として取り扱う。</span>
-<span class="i">(f)&nbsp;別表 1 第 02 項に定める販売定価、印税率その他の条件を適用する。</span>
-<span class="p">8&nbsp;&nbsp;{{#if cutoffJa}}{{cutoffJa}}{{else}}[●]{{/if}}までの既存作品の販売は、すべて既存契約に基づき報告され、支払済みである。両当事者は、効力発生日において、既存契約に基づく両当事者間の債権債務（許諾料、使用料、報告、源泉徴収された税その他名目のいかんを問わない。）が存在しないことを相互に確認し、いずれの当事者も、既存契約に基づき相手方に何らの請求も行わない。本項は、(a)本契約（第 16 条第 4 項から第 {{p16Last}} 項までを含む。）に基づく権利義務、及び(b)第 16 条第 3 項に違反する行為に関する請求に影響しない。{{#if afterCutoffJa}}{{afterCutoffJa}}{{else}}[●]{{/if}}以降の販売は本契約に基づき報告され支払われるものとし、{{#if firstReportEndJa}}{{firstReportEndJa}}{{else}}[●]{{/if}}に終了する報告期間の第 7 条第 1 項の報告書がこれを対象とする。</span>
-{{#if hasUnpublished}}<span class="p">9&nbsp;&nbsp;{{unpublishedJa}}のローカライズ版は、効力発生日において未出版である。ライセンシーが既存契約に定める期間内にこれを出版しなかったことは、既存契約の違反とはならない。同作品には効力発生日を追加日として第 8 条を適用し、ライセンシーは、効力発生日前に完了した翻訳及び編集について第 3 条に基づく提出を行う。</span>{{/if}}
-<span class="p">{{p16Rights}}&nbsp;既存作品の{{langJa}}翻訳文及びライセンシーの制作データに関する権利（効力発生日前に作成されたものを含む。）は、第 5 条のライセンシー権利としてライセンシーに留保される。本契約のいかなる定めも、これらをライセンサーに移転し、又は既存契約に基づき制作されたローカライズ版に影響を及ぼすものではない。</span>
-{{/if}}</p>
+<p class="art"><b>第 16 条（締結前の経緯）</b> 効力発生日前に両当事者間で交換された、ライセンサーの出版物の{{langJa}}版に関するオファーシート、契約書案その他の書類及び連絡{{#if priorDealingsJa}}（{{priorDealingsJa}}）{{/if}}は、本契約に置き換えられる。これらの書類又は連絡のいずれによっても当該出版物に関する許諾その他の合意は成立しておらず、これらの書類は効力を有しない。
+<span class="p">2&nbsp;&nbsp;いずれの当事者も、効力発生日前の当該出版物に関する契約締結の遅延又は不成立から生じる損害について、相手方に対し何らの請求権も有しない。本項は、(a)第 16 条第 3 項に違反する行為又は(b)第三者の請求に関する権利を放棄するものではない。</span>
+<span class="p">3&nbsp;&nbsp;ライセンシーは、効力発生日前に、ローカライズ版{{#if promo}}若しくは販売促進ツール{{/if}}を出版、販売、配布若しくは募集{{#if crowdfunding}}（クラウドファンディングを含む。）{{/if}}し、又はその他ライセンサーの出版物を許諾言語で使用していないことを表明し、保証する。ライセンサーは、かかる行為に関する一切の権利を留保する。効力発生日前に行われた翻訳その他のローカライズ作業には、第 3 条及び第 5 条を適用する。</span>
+</p>
 
 <div class="chap">第 8 章　コンプライアンス、譲渡及び一般条項</div>
 <p class="art"><b>第 17 条（コンプライアンス）</b> 各当事者は、本契約の履行に適用される一切の法令（贈収賄・腐敗防止法令、輸出管理及び経済制裁法令並びに許諾地域の著作権、出版及び消費者保護に関する法令を含む。）を遵守する。
@@ -551,9 +498,9 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <span class="p">3&nbsp;&nbsp;ライセンシーは、合併、会社分割、出版事業の譲渡、株式若しくは議決権の過半数の移転その他ライセンシーを支配する者の変更がある場合、事前に書面でライセンサーに通知する。この場合、ライセンサーは、当該通知の受領後又は当該事由を知った後 60 日以内に、書面による通知により本契約を解除することができる。{{#if leeIndividual}}ライセンシーは個人であるため、本契約及び本契約上の地位は、ライセンサーの事前の書面による同意なく、ライセンシーの相続人又は事業の譲受人に承継されず、ライセンサーは、ライセンシーの死亡又は事業継続が困難となる事由の発生により、書面による通知で本契約を解除することができる。{{/if}}</span>
 <span class="p">4&nbsp;&nbsp;本条に違反する譲渡その他の処分は無効とする。</span></p>
 
-<p class="art"><b>第 20 条（完全合意）</b> 本契約（基本条件、{{#if legacy}}別表 1、{{/if}}{{#if hasSpecial}}特約、{{/if}}別紙 A 及び作品追加覚書を含む。）は、その対象事項に関する両当事者間の完全な合意を構成し、書面か口頭かを問わず、当該事項に関する従前のオファーシート、契約書案、合意、表明及び了解{{#if legacy}}（第 16 条第 5 項に定めるところにより、既存契約を含む。）{{/if}}に優先する。
+<p class="art"><b>第 20 条（完全合意）</b> 本契約（基本条件、{{#if hasSpecial}}特約、{{/if}}別紙 A 及び作品追加覚書を含む。）は、その対象事項に関する両当事者間の完全な合意を構成し、書面か口頭かを問わず、当該事項に関する従前のオファーシート、契約書案、合意、表明及び了解に優先する。
 <span class="p">2&nbsp;&nbsp;各当事者は、本契約に明示されていない陳述、表明又は約束に依拠していないことを確認する。</span>
-<span class="p">3&nbsp;&nbsp;齟齬がある場合、作品追加覚書の特約（対象の許諾作品に関するもの）{{#if legacy}}及び別表 1（既存作品に関するもの）{{/if}}、{{#if hasSpecial}}特約、{{/if}}第 2 部（契約条項）、作品追加覚書のその他の定め及び基本条件の順に優先する。</span></p>
+<span class="p">3&nbsp;&nbsp;齟齬がある場合、作品追加覚書の特約（対象の許諾作品に関するもの）、{{#if hasSpecial}}特約、{{/if}}第 2 部（契約条項）、作品追加覚書のその他の定め及び基本条件の順に優先する。</span></p>
 
 <p class="art"><b>第 21 条（一般条項）</b> 通知：本契約に基づく通知は書面で行い、基本条件に記載する連絡先（通知により変更された場合は変更後の連絡先）に、電子メール、宅配便又は書留郵便で送付する。{{#if lorCopyReports}}第 7 条第 1 項の報告書及び支払明細はライセンサーの連絡先に送付し、{{lorCopyReports}} に写しを送付する。{{/if}}{{#if lorCopyLegal}}本契約の変更又は許諾作品の追加に関する提案又は通知（作品追加覚書の案を含む。）はライセンサーの連絡先に送付し、{{lorCopyLegal}} に写しを送付する。{{/if}}{{#if lorCopyReports}}写しの送付漏れは通知の効力に影響しないが、送付者は求めに応じ速やかに写しを送付する。{{else}}{{#if lorCopyLegal}}写しの送付漏れは通知の効力に影響しないが、送付者は求めに応じ速やかに写しを送付する。{{/if}}{{/if}}各当事者は、実務上可能な限り、相手方の書面による連絡に 15 日以内に誠実に回答する。
 <span class="p">2&nbsp;&nbsp;言語：本契約は英語で締結する。英文が優先し、翻訳は参考にとどまる。</span>
@@ -588,26 +535,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
   </div>
 </div>
 
-{{#if legacy}}
-<section class="sched">
-  <div class="sched-hd">ライセンス契約書 {{docNo}} ／ 別表 1 ／ 既存契約及び既存作品</div>
-  <h2>別表 1 ／ 既存契約及び既存作品</h2>
-  <p class="art">本別表 1 は、両当事者間のライセンス契約（{{docNo}}。以下「本契約」という。）の一部を構成し、第 16 条第 4 項の既存契約を掲げるとともに、第 16 条により効力発生日から既存作品に適用される条件を定める。本別表 1 は、効力発生日を追加日として、各既存作品の作品追加覚書を兼ねる。</p>
-  <h2>01 既存契約（第 16 条第 4 項）</h2>
-  <table class="t">
-    <tr><th>No.</th><th>契約</th><th>既存作品</th><th>形態</th><th>締結日</th><th>当初の期間</th><th>前払金</th></tr>
-    {{#each legacyRows}}<tr><td>{{no}}</td><td>{{agreementJa}}</td><td>{{title}}</td><td>{{mediaJa}}</td><td>{{executedJa}}</td><td>{{initialJa}}</td><td>{{advanceJa}}</td></tr>{{/each}}
-  </table>
-  <div class="note">新たな許諾期間：いずれの既存作品も効力発生日から {{termYears}} 年間{{#if renewal}}、その後 {{renewYears}} 年ごと自動更新{{/if}}（第 16 条第 6 項）。</div>
-  <h2>02 効力発生日からの条件（第 16 条第 7 項）</h2>
-  <table class="t">
-    <tr><th>既存作品</th><th>販売定価（{{currencyCode}}）{{#if digital}}紙版／電子版{{/if}}</th><th>印税率{{#if digital}} 紙版／電子版{{/if}}</th><th>最低保証部数</th><th>初刷定額（前払金を充当）</th><th>紙版の累計販売部数{{#if cutoffJa}}（{{cutoffJa}}まで）{{/if}}</th></tr>
-    {{#each legacyWorks}}<tr><td>{{title}}</td><td>{{priceText}}</td><td>{{rateText}}</td><td>{{mgText}}</td><td>{{creditedText}}</td><td>{{soldText}}{{#if unpublished}}（未出版）{{/if}}</td></tr>{{/each}}
-  </table>
-  {{#if legacyNoteJa}}<div class="note">{{legacyNoteJa}}</div>{{/if}}
-  <div class="note">著作権表示：出版済みのローカライズ版の表示、又はライセンサーが合理的に求める表示による（第 9 条）。</div>
-</section>
-{{/if}}
+
 </section>
 {{/if}}
 

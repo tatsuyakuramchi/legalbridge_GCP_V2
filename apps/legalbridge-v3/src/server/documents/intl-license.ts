@@ -11,7 +11,7 @@ import type { Warning } from "./preflight.js";
  * ARC-LIC-2026-9002（韓国の TRPG 出版社との契約 v23）を下敷きに、取引に固有の値を項目に出したもの。
  *   ・許諾言語・地域・通貨・印税率・最低保証部数・期間・報告期間・源泉税率・紛争解決は項目
  *   ・相手方の所在国を選ぶと、国名・個人情報保護法令・仲裁機関・通貨・条約税率の既定が入る（手で直せる）
- *   ・販売促進ツール・クラウドファンディング・既存契約の承継（第16条第4項以下・別表1）・電子版はオン・オフ
+ *   ・販売促進ツール・クラウドファンディング・電子版はオン・オフ
  *     （オフにすると、条項・許諾料の号・存続条項の一覧・基本条件の行から外れ、号と項の番号は詰める）
  *
  * 各文書は単独でも出せる（基本契約が台帳に無くても、覚書は基本契約の番号と日付を手で入れれば出せる。
@@ -32,7 +32,6 @@ export const isIntlLicenseAddendum = (key: string): boolean => key === INTL_LICE
 export const isIntlLicenseInvoice = (key: string): boolean => key === INTL_LICENSE_INVOICE_KEY;
 
 /** 明細（表）の欄。別表1 の既存契約／覚書の許諾作品／請求書の品目。 */
-export const ILM_LEGACY_FIELD = "ilm_legacy";
 export const ILA_WORKS_FIELD = "ila_works";
 export const ILI_ITEMS_FIELD = "ili_items";
 
@@ -194,9 +193,8 @@ export const F = {
   promo: "販売促進ツール", promoInitialRate: "販促ツール 初回生産の料率（%）", promoAdditionalRate: "販促ツール 追加生産の料率（%）",
   crowdfunding: "クラウドファンディング", cfRate: "クラウドファンディング 拠出金の料率（%）",
   cfWindowYears: "募集の期限（追加日から年）", cfPublishMonths: "募集終了から出版までの期限（か月）",
-  legacy: "既存契約の承継", legacyCutoff: "既存契約で精算済みの販売の締め日",
   priorDealingsEn: "締結前の経緯の特記（英語）", priorDealingsJa: "締結前の経緯の特記（日本語）",
-  legacyNoteEn: "別表1 の注記（英語）", legacyNoteJa: "別表1 の注記（日本語）",
+
   specialEn: "特約（英語）", specialJa: "特約（日本語）",
   masterNo: "基本契約の番号", masterDate: "基本契約の締結日",
   invoiceAddendumNo: "対象の作品追加覚書の番号", subjectEn: "件名（英語）", subjectJa: "件名（日本語）",
@@ -212,7 +210,7 @@ const txt = (name: string, label: string, group: string, extra: Partial<Template
 const G = {
   base: "I. 基本情報", lor: "II. ライセンサー（当社）", lee: "III. ライセンシー（相手方）",
   scope: "IV. 許諾の範囲", term: "V. 期間", fee: "VI. 許諾料・報告・支払", tax: "VII. 税・紛争解決",
-  options: "VIII. オプション条項", legacy: "IX. 既存契約の承継（別表1）", special: "X. 特約"
+  options: "VIII. オプション条項", special: "IX. 特約"
 };
 
 const outputVar = opt(F.output, "出力する言語", G.base, [OUTPUT_BOTH, OUTPUT_EN, OUTPUT_JA], OUTPUT_BOTH,
@@ -326,13 +324,6 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
     helpText: "例：including documents signed by Licensee and sent to Licensor in November 2024。空なら一般的な文だけ" }),
   txt(F.priorDealingsJa, "締結前の経緯の特記（日本語）", G.options, { type: "textarea", helpText: "例：2024 年 11 月にライセンシーが署名しライセンサーに送付した書類を含む" }),
 
-  opt(F.legacy, "既存契約の承継（第16条第4項以下・別表1）", G.legacy, [OFF, ON], OFF,
-    "相手方と旧来の個別の契約があり、本契約に置き換えるとき。別表1 の表に既存契約を 1 行ずつ入れる（決定のとき条件明細になる）"),
-  { name: F.legacyCutoff, label: "既存契約で報告・支払済みの販売の締め日", type: "date", group: G.legacy, noGuess: true,
-    helpText: "この日までの販売は既存契約で精算済み。翌日以降の販売は本契約の報告に入る" },
-  txt(F.legacyNoteEn, "別表1 の注記（英語）", G.legacy, { type: "textarea", helpText: "例：料率の換算の根拠、累計販売部数の出どころ" }),
-  txt(F.legacyNoteJa, "別表1 の注記（日本語）", G.legacy, { type: "textarea" }),
-  { name: ILM_LEGACY_FIELD, label: "既存契約（別表1）", type: "array", group: G.legacy },
 
   txt(F.specialEn, "特約（英語）", G.special, { type: "textarea", helpText: "空なら特約の節を出さない。条項と抵触するときは特約が優先" }),
   txt(F.specialJa, "特約（日本語）", G.special, { type: "textarea" })
@@ -404,7 +395,6 @@ export function intlLicenseVariables(key: string): TemplateVariable[] {
 }
 
 export function intlLicenseLineFields(key: string): string[] {
-  if (key === INTL_LICENSE_MASTER_KEY) return [ILM_LEGACY_FIELD];
   if (key === INTL_LICENSE_ADDENDUM_KEY) return [ILA_WORKS_FIELD];
   if (key === INTL_LICENSE_INVOICE_KEY) return [ILI_ITEMS_FIELD];
   return [];
@@ -615,7 +605,7 @@ function partiesPatch(context: Data, manual: Data): Data {
 
 export interface IntlMasterTerms {
   languageEn: string; languageJa: string;
-  exclusive: boolean; digital: boolean; promo: boolean; crowdfunding: boolean; legacy: boolean;
+  exclusive: boolean; digital: boolean; promo: boolean; crowdfunding: boolean;
   territoryEn: string; territoryJa: string;
   termYears: number; renewYears: number; noticeMonths: number; publishYears: number; sellOffMonths: number;
   currency: string; printRatePct: number; digitalRatePct: number; mgCopies: number; firstFeeDays: number;
@@ -648,7 +638,7 @@ export function intlMasterTerms(context: Data, manual: Data): IntlMasterTerms {
     languageEn: language.en, languageJa: language.ja,
     exclusive: pick(F.exclusive) !== "非独占",
     digital: isOn(manual[F.digital], true),
-    promo: isOn(manual[F.promo]), crowdfunding: isOn(manual[F.crowdfunding]), legacy: isOn(manual[F.legacy]),
+    promo: isOn(manual[F.promo]), crowdfunding: isOn(manual[F.crowdfunding]),
     territoryEn: territory.en, territoryJa: territory.ja,
     termYears: intOf(manual[F.termYears], 3) || 3,
     renewYears: renewal.includes("しない") ? 0 : intOf(renewal, 1) || 1,
@@ -669,34 +659,6 @@ export function intlMasterTerms(context: Data, manual: Data): IntlMasterTerms {
   };
 }
 
-/** 別表1 の 1 行（既存契約 1 本）。 */
-export interface LegacyAgreement {
-  index: number; workId: number | null; workTitle: string;
-  media: "print" | "digital";
-  agreementEn: string; agreementJa: string;
-  executedOn: string | null; initialEnd: string | null; autoRenewed: boolean;
-  advance: number | null; price: number | null; ratePct: number | null;
-  mgCopies: number | null; soldCopies: number | null; unpublished: boolean;
-  conditionId: number | null; row: Row;
-}
-export function legacyAgreements(manual: Data): LegacyAgreement[] {
-  const out: LegacyAgreement[] = [];
-  for (const row of rowsOf(manual[ILM_LEGACY_FIELD])) {
-    const title = text(row.work_title);
-    if (!title && !text(row.agreement_en) && !text(row.agreement_ja)) continue;
-    const media = text(row.media) === "digital" ? "digital" : "print";
-    out.push({
-      index: out.length, workId: numberOf(row.work_id), workTitle: title, media,
-      agreementEn: text(row.agreement_en) || (media === "print" ? "Translation Publishing License Agreement" : "Electronic Publishing License Agreement for Translated Work"),
-      agreementJa: text(row.agreement_ja) || (media === "print" ? "翻訳出版許諾契約書" : "翻訳物の電子出版許諾契約書"),
-      executedOn: isoDay(row.executed_on), initialEnd: isoDay(row.initial_end), autoRenewed: text(row.auto_renewed) !== "no",
-      advance: numberOf(row.advance), price: numberOf(row.price), ratePct: numberOf(row.rate),
-      mgCopies: numberOf(row.mg_copies), soldCopies: numberOf(row.sold_copies), unpublished: text(row.unpublished) === "yes",
-      conditionId: numberOf(row.condition_id), row
-    });
-  }
-  return out;
-}
 
 /** 費目の記号（A, B, …）。オフの費目を詰める。 */
 export function feeLetters(t: Pick<IntlMasterTerms, "digital" | "promo" | "crowdfunding">) {
@@ -753,13 +715,8 @@ function masterPatch(context: Data, manual: Data): Data {
   const item = Object.fromEntries(Object.entries(fee).map(([k, v]) => [k, v.toLowerCase()]));
   const rep = reportingText(t);
   const arb = arbitrationOf(manual, country.preset);
-  const legacy = t.legacy ? legacyAgreements(manual) : [];
-  const unpublished = [...new Set(legacy.filter((r) => r.unpublished).map((r) => r.workTitle))];
-  const p16Rights = unpublished.length ? 10 : 9;
   const crowd = t.crowdfunding;
   const signDate = isoDay(pick(F.signDate)) ?? isoDay(context.document?.issuedOn);
-  const cutoff = isoDay(pick(F.legacyCutoff));
-  const firstReportEnd = cutoff ? periodEndAfter(addDays(cutoff, 1), t.quarterly) : null;
   const otherFees = [fee.promo, fee.cfContrib, fee.cfNoPub].filter(Boolean) as string[];
   const otherFeesEn = otherFees.length === 0 ? "" : otherFees.length === 1 ? `Fee ${otherFees[0]}`
     : otherFees.length === 2 ? `Fees ${otherFees[0]} and ${otherFees[1]}` : `Fees ${otherFees[0]} to ${otherFees.at(-1)}`;
@@ -801,13 +758,6 @@ function masterPatch(context: Data, manual: Data): Data {
   const sanctionsEn = listOrEn([...new Set(["Japan", country.en, "the United Nations", "the United States", "the European Union"])]);
   const sanctionsJa = [...new Set(["日本", country.ja, "国際連合", "米国", "欧州連合"])].join("、").replace(/、([^、]*)$/, "又は$1");
 
-  const legacyByWork = new Map<string, { title: string; print?: LegacyAgreement; digital?: LegacyAgreement }>();
-  for (const r of legacy) {
-    const w = legacyByWork.get(r.workTitle) ?? { title: r.workTitle };
-    if (r.media === "print") w.print = r; else w.digital = r;
-    legacyByWork.set(r.workTitle, w);
-  }
-  const unit = (n: number | null) => (n === null ? "" : n.toLocaleString("en-US"));
   return {
     ...parties,
     docNo: pick(F.docNo) || text(context.document?.number),
@@ -850,32 +800,6 @@ function masterPatch(context: Data, manual: Data): Data {
     localCourt: t.dispute !== "court" && isOn(manual[F.localCourt], true),
     arbEn: arb.en, arbSeatEn: arb.seatEn, arbJa: arb.ja, arbSeatJa: arb.seatJa, arbShortEn: arb.shortEn, arbShortJa: arb.shortJa,
     priorDealingsEn: pick(F.priorDealingsEn), priorDealingsJa: pick(F.priorDealingsJa),
-    legacyCount: legacy.length, legacyCountWords: numberWord(legacy.length),
-    legacyRows: legacy.map((r, i) => ({
-      no: i + 1, title: r.workTitle, agreementEn: r.agreementEn, agreementJa: r.agreementJa,
-      mediaEn: r.media === "print" ? "Print" : "Electronic", mediaJa: r.media === "print" ? "紙版" : "電子版",
-      executedEn: dateEn(r.executedOn), executedJa: dateJa(r.executedOn),
-      initialEn: r.initialEnd ? `Until ${dateEn(r.initialEnd)}${r.autoRenewed ? " (auto-renewed)" : ""}` : "",
-      initialJa: r.initialEnd ? `${dateJa(r.initialEnd)}まで${r.autoRenewed ? "（自動更新）" : ""}` : "",
-      advanceEn: r.advance ? `${money(r.advance, cur.code)} (paid)` : "None",
-      advanceJa: r.advance ? `${money(r.advance, cur.code)}（支払済）` : "なし"
-    })),
-    legacyWorks: [...legacyByWork.values()].map((w) => ({
-      title: w.title,
-      priceText: [unit(w.print?.price ?? null), ...(t.digital ? [unit(w.digital?.price ?? null)] : [])].map((x) => x || "—").join(" / "),
-      rateText: [w.print?.ratePct != null ? pct(w.print.ratePct) : "—", ...(t.digital ? [w.digital?.ratePct != null ? pct(w.digital.ratePct) : "—"] : [])].join(" / "),
-      mgText: w.print?.mgCopies != null ? unit(w.print.mgCopies) : unit(t.mgCopies),
-      creditedText: w.print?.advance ? money(w.print.advance, cur.code) : "—",
-      soldText: w.print?.soldCopies != null ? unit(w.print.soldCopies) : "—",
-      unpublished: Boolean(w.print?.unpublished || w.digital?.unpublished)
-    })),
-    unpublishedEn: listEn(unpublished), unpublishedJa: unpublished.map((x) => `『${x}』`).join("、"),
-    hasUnpublished: unpublished.length > 0, unpublishedPlural: unpublished.length > 1,
-    p16Rights, p16Last: p16Rights,
-    cutoffEn: dateEn(cutoff), cutoffJa: dateJa(cutoff),
-    afterCutoffEn: cutoff ? dateEn(addDays(cutoff, 1)) : "", afterCutoffJa: cutoff ? dateJa(addDays(cutoff, 1)) : "",
-    firstReportEndEn: dateEn(firstReportEnd), firstReportEndJa: dateJa(firstReportEnd),
-    legacyNoteEn: pick(F.legacyNoteEn), legacyNoteJa: pick(F.legacyNoteJa),
     specialEn: pick(F.specialEn), specialJa: pick(F.specialJa),
     hasSpecial: Boolean(pick(F.specialEn) || pick(F.specialJa))
   };
@@ -1103,7 +1027,6 @@ export function intlLicensePatch(key: string, context: Data, manual: Data = {}):
 
 export function intlLicenseSeeds(key: string, context: Data): Record<string, Row[]> {
   if (key === INTL_LICENSE_INVOICE_KEY) return { [ILI_ITEMS_FIELD]: invoiceSeedRows(context) };
-  if (key === INTL_LICENSE_MASTER_KEY) return { [ILM_LEGACY_FIELD]: [] };
   if (key === INTL_LICENSE_ADDENDUM_KEY) return { [ILA_WORKS_FIELD]: [] };
   return {};
 }
@@ -1125,7 +1048,6 @@ export function intlLicenseFieldShown(key: string, name: string, manual: Data): 
       return v(F.arbitration) === OTHER && (v(F.dispute) === "" || v(F.dispute) === DISPUTE_CROSS);
     case F.promoInitialRate: case F.promoAdditionalRate: return v(F.promo) === ON;
     case F.cfRate: case F.cfWindowYears: case F.cfPublishMonths: return v(F.crowdfunding) === ON;
-    case F.legacyCutoff: case F.legacyNoteEn: case F.legacyNoteJa: case ILM_LEGACY_FIELD: return v(F.legacy) === ON;
     case F.digitalRate: return v(F.digital) !== OFF;
     case F.localCourt: return v(F.dispute) !== DISPUTE_COURT;
     case F.withholdingPct: return v(F.withholdingMode) !== "源泉なし（総額）";
@@ -1150,8 +1072,6 @@ export function intlLicenseWarnings(key: string, context: Data, manual: Data): W
     if (!text(manual[F.bankEn])) warn("受取口座（英語）が空です。基本条件の振込先が空欄で出ます");
     if (t.withholdingPct === null) warn("源泉税率が決まりません。租税条約上の税率を入れてください");
     else warn(`源泉税率 ${t.withholdingPct}% で出します。${t.languageJa}版の相手国との租税条約の最新の税率と、居住者証明書等の手続を確かめてください`);
-    if (t.legacy && !legacyAgreements(manual).length) warn("既存契約の承継をオンにしていますが、別表1 に既存契約の行がありません");
-    if (t.legacy && !isoDay(manual[F.legacyCutoff])) warn("既存契約で精算済みの販売の締め日が空です（第16条第8項の日付が空欄で出ます）");
     if (t.dispute === "court") warn("裁判管轄は、相手国で判決を執行できないことがあります。仲裁を選ばない理由を確かめてください");
     if (text(manual[F.arbitration]) === OTHER && !text(manual[F.arbitrationEn])) warn("仲裁機関（手入力・英語）が空です");
     if (/[぀-ヿ一-鿿]/.test(String(values.leeName)) || /[぀-ヿ一-鿿]/.test(String(values.leeAddr))) warn("ライセンシーの名称・住所に日本語が入っています。英文の正本に出るので英語表記で入れてください");

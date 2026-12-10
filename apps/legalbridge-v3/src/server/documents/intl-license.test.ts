@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderDocumentHtml } from "./render.js";
 import {
-  F, ILA_WORKS_FIELD, ILI_ITEMS_FIELD, ILM_LEGACY_FIELD, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY,
+  F, ILA_WORKS_FIELD, ILI_ITEMS_FIELD, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY,
   INTL_LICENSE_MASTER_KEY, OUTPUT_EN, OUTPUT_JA, DISPUTE_COURT, DISPUTE_JCAA, addendumWorks, dateEn, feeLetters,
   intlLicenseFieldShown, intlLicensePatch, intlLicenseSeeds, intlLicenseVariables, intlLicenseWarnings, intlMasterTerms,
   invoiceItems, periodEndAfter
@@ -48,7 +48,7 @@ test("264 の SQL は templates の本文 3 本をそのまま運ぶ", () => {
 });
 
 test("基本契約：オプションをすべてオフにすると、号の記号と項番号が詰まり、穴が残らない", () => {
-  const manual = { ...baseManual, [F.digital]: "含めない", [F.promo]: "含めない", [F.crowdfunding]: "含めない", [F.legacy]: "含めない" };
+  const manual = { ...baseManual, [F.digital]: "含めない", [F.promo]: "含めない", [F.crowdfunding]: "含めない" };
   const values = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, manual);
   assert.deepEqual(values.fee, { print: "A" });
   assert.equal(values.p12Suspend, 6);
@@ -56,7 +56,7 @@ test("基本契約：オプションをすべてオフにすると、号の記�
   assert.ok(!html.includes("{{"));
   assert.ok(!html.includes("[●]"), html.match(/.{80}\[●\].{40}/)?.[0]);
   assert.ok(!html.includes("Crowdfunding"));
-  assert.ok(!html.includes("Schedule 1"));
+  assert.ok(!html.includes("Schedule 1") && !html.includes("Existing Agreement"));
   assert.ok(!html.includes("Promotional Goods"));
   assert.ok(html.includes("Kim Minsu d/b/a Dice Club"));
   assert.ok(html.includes("Dice Club こと Kim Minsu"));
@@ -66,27 +66,17 @@ test("基本契約：オプションをすべてオフにすると、号の記�
 
 test("基本契約：オプションをすべてオンにすると、費目が A〜E、第12条は第7項で停止を定める", () => {
   const manual = {
-    ...baseManual, [F.digital]: "含める", [F.promo]: "含める", [F.crowdfunding]: "含める", [F.legacy]: "含める",
-    [F.legacyCutoff]: "2026-06-30",
-    [ILM_LEGACY_FIELD]: [
-      { work_title: "Sample RPG", media: "print", executed_on: "2023-01-10", initial_end: "2026-01-09", advance: "1500000", price: "30000", rate: "7", mg_copies: "1000", sold_copies: "800" },
-      { work_title: "Sample RPG", media: "digital", executed_on: "2023-01-10", initial_end: "2026-01-09", price: "20000", rate: "7" },
-      { work_title: "Second Book", media: "print", executed_on: "2024-03-01", advance: "500000", unpublished: "yes" }
-    ]
+    ...baseManual, [F.digital]: "含める", [F.promo]: "含める", [F.crowdfunding]: "含める"
   };
   const t = intlMasterTerms(context, manual);
   assert.deepEqual(feeLetters(t), { print: "A", digital: "B", promo: "C", cfContrib: "D", cfNoPub: "E" });
   const values = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, manual);
   assert.equal(values.p12Suspend, 7);
-  assert.equal(values.p16Rights, 10);
-  assert.equal(values.legacyCount, 3);
   const html = strip(renderDocumentHtml(MASTER, values));
   assert.ok(!html.includes("{{"));
-  assert.ok(html.includes("Schedule 1 — Existing Agreements"));
-  assert.ok(html.includes("July 2026") || html.includes("1 July 2026"));
-  assert.ok(html.includes("KRW 1,500,000 (paid)"));
+  assert.ok(html.includes("Article 16 (Prior Dealings)") && html.includes("第 16 条（締結前の経緯）"));
+  assert.ok(!html.includes("Schedule 1") && !html.includes("Existing Agreement"));
   assert.ok(html.includes("Fee E (crowdfunding without publication)"));
-  assert.ok(html.includes("『Second Book』のローカライズ版"));
   assert.equal(dateEn("2026-07-01"), "1 July 2026");
 });
 
@@ -150,7 +140,6 @@ test("請求書：台帳の作品から品目の種を作り、源泉税を控�
 
 test("入力欄：オフの条項の欄を隠し、各書類の項目は名前が重ならない", () => {
   assert.equal(intlLicenseFieldShown(INTL_LICENSE_MASTER_KEY, F.cfRate, { [F.crowdfunding]: "含めない" }), false);
-  assert.equal(intlLicenseFieldShown(INTL_LICENSE_MASTER_KEY, ILM_LEGACY_FIELD, { [F.legacy]: "含める" }), true);
   assert.equal(intlLicenseFieldShown(INTL_LICENSE_MASTER_KEY, F.leeTrade, { [F.leeKind]: "法人" }), false);
   for (const key of [INTL_LICENSE_MASTER_KEY, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY]) {
     const names = intlLicenseVariables(key).map((v) => v.name);

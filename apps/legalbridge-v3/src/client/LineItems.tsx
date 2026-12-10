@@ -368,29 +368,8 @@ export const SUT_USE_COLUMNS: Column[] = [
 ];
 
 /**
- * 海外翻訳出版のライセンス契約（documents/intl-license.ts）。列の名前は legacyAgreements / addendumWorks / invoiceItems が読む名前と一対一。
+ * 海外翻訳出版のライセンス契約（documents/intl-license.ts）。列の名前は addendumWorks / invoiceItems が読む名前と一対一。
  */
-const YES_NO = [{ value: "yes", label: "はい" }, { value: "no", label: "いいえ" }];
-/** 基本契約の別表1：既存契約 1 本が 1 行（紙と電子は別の行）。決定のときに OUT の条件になり、基本契約に載る。 */
-export const ILM_LEGACY_COLUMNS: Column[] = [
-  { name: "work_id", label: "既存作品", type: "work", helpText: "台帳の作品から選ぶ。条件はこの作品に付く（選ばない行は紙にだけ出る）" },
-  { name: "media", label: "形態", type: "select", options: [{ value: "print", label: "紙版" }, { value: "digital", label: "電子版" }], helpText: "空なら紙版" },
-  { name: "agreement_en", label: "契約の名前（英語）", helpText: "空なら Translation Publishing License Agreement（電子は Electronic Publishing …）" },
-  { name: "agreement_ja", label: "契約の名前（日本語）", helpText: "空なら 翻訳出版許諾契約書（電子は 翻訳物の電子出版許諾契約書）" },
-  { name: "executed_on", label: "締結日", type: "date" },
-  { name: "initial_end", label: "当初の期間の終了日", type: "date" },
-  { name: "auto_renewed", label: "自動更新で継続", type: "select", options: YES_NO, helpText: "空なら「はい」" },
-  { name: "advance", label: "前払金（支払済み）", type: "number", showWhen: { field: "media", anyOf: ["", "print"] }, helpText: "初刷定額に充当する額（契約の通貨の主単位）" },
-  { name: "price", label: "販売定価", type: "number" },
-  { name: "rate", label: "印税率（%）", type: "number", helpText: "空なら基本契約の印税率" },
-  { name: "mg_copies", label: "最低保証部数", type: "number", showWhen: { field: "media", anyOf: ["", "print"] } },
-  { name: "sold_copies", label: "累計販売部数（紙）", type: "number", showWhen: { field: "media", anyOf: ["", "print"] }, helpText: "締め日までの累計（第16条第7項(b)で引き継ぐ）" },
-  { name: "unpublished", label: "未出版", type: "select", options: YES_NO, helpText: "「はい」の作品は第16条第9項（未出版の扱い）に出る" }
-];
-const ilmLegacySubtitle = (row: Row): string =>
-  [show(row.work_title), row.media === "digital" ? "電子" : "紙", show(row.executed_on) ? `締結 ${show(row.executed_on)}` : "",
-   Number(row.condition_id) > 0 ? "条件あり" : row.work_id ? "決定のときに条件を作る" : "紙にだけ出る"].filter(Boolean).join("・");
-
 /** 作品追加覚書：追加する作品 1 つが 1 行。決定のときに紙版・電子版の OUT の条件になる。 */
 export const ILA_WORK_COLUMNS: Column[] = [
   { name: "work_id", label: "作品（台帳）", type: "work", helpText: "条件はこの作品に付く。著作権表示が空なら作品の登録から写す" },
@@ -465,9 +444,6 @@ export const LINE_SECTIONS: Record<string, {
            hint: "「行を足す」で、利用（商品化・映像化・データ販売など）を 1 行ずつ入れる。自社で行う分と再許諾する分は行を分ける。"
                + "自社の行は、作る者（当社／許諾者）と数量（製造数量／販売数量）を選ぶ。"
                + "決定すると、行ごとに条件明細（自社＝自社製造・自社販売、再許諾＝再許諾）ができて、この紙に結び付く" },
-  ilm_legacy: { title: "別表1 既存契約（決定のときに条件になる）", columns: ILM_LEGACY_COLUMNS, subtitle: ilmLegacySubtitle,
-           hint: "承継する既存契約を 1 本 1 行で入れる（同じ作品の紙と電子は別の行）。作品を選んだ行は、決定すると OUT の条件"
-               + "（翻訳版再許諾。前払金は初刷定額への充当として前払に入る）ができて、この基本契約に載る" },
   ila_works: { title: "許諾作品（決定のときに条件になる）", columns: ILA_WORK_COLUMNS, subtitle: ilaWorkSubtitle,
            hint: "追加する作品を 1 行ずつ。印税率・最低保証部数が空なら基本契約の値。決定すると作品ごとに紙版・電子版の OUT の条件ができ、"
                + "この覚書の個別契約（ライセンス契約の下）に載る。請求書（初刷定額）の品目の種になる" },

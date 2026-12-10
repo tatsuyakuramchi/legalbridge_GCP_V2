@@ -28,9 +28,9 @@ import { toMinor } from "../royalty/economics.js";
 import type { ConditionWriteService } from "../conditions/write-service.js";
 import { baseDocumentNumber } from "./numbering.js";
 import {
-  F, ILA_WORKS_FIELD, ILI_ITEMS_FIELD, ILM_LEGACY_FIELD, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY,
+  F, ILA_WORKS_FIELD, ILI_ITEMS_FIELD, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY,
   INTL_LICENSE_MASTER_KEY, INTL_LICENSE_MASTER_TITLE, BLANK, addDays, addendumSettings, addendumWorks, addMonths,
-  intlMasterTerms, isIntlLicenseTemplate, isoDay, legacyAgreements, numberOf, text,
+  intlMasterTerms, isIntlLicenseTemplate, isoDay, numberOf, text,
   type IntlTermsRecord, type IntlWorkRecord
 } from "./intl-license.js";
 
@@ -82,7 +82,6 @@ async function partyContext(client: Queryable, partyId: number | null): Promise<
     treatyRatePct: p.treaty_rate_pct === null || p.treaty_rate_pct === undefined ? null : Number(p.treaty_rate_pct) } } };
 }
 
-const isLegacyOn = (manual: Data): boolean => String(manual[F.legacy] ?? "").trim() === "含める";
 
 const pctToPpm = (pct: number | null): number | null => (pct === null ? null : Math.round(pct * 10000));
 const yearsLater = (day: string, years: number): string => addDays(addMonths(day, years * 12), -1);
@@ -218,7 +217,8 @@ export async function materializeIntlLicenseRows(
 ): Promise<IntlLicenseMaterialized> {
   const none: IntlLicenseMaterialized = { manual: source.manual, conditionIds: [], created: [] };
   if (!isIntlLicenseTemplate(source.templateKey)) return none;
-  if (source.templateKey === INTL_LICENSE_MASTER_KEY) return materializeLegacy(client, writes, source, actor);
+  // 基本契約書は条件を作らない（作品ごとの条件は作品追加覚書で作る）。
+  if (source.templateKey === INTL_LICENSE_MASTER_KEY) return none;
   if (source.templateKey === INTL_LICENSE_ADDENDUM_KEY) return materializeAddendum(client, writes, source, actor);
   return linkInvoiceItems(client, source);
 }
@@ -232,48 +232,6 @@ async function partyFor(client: Queryable, source: IntlLicenseSource, agreement:
     if (r.rows.length === 1) return int((r.rows[0] as Data).counterparty_id);
   }
   return null;
-}
-
-async function materializeLegacy(
-  client: Queryable, writes: ConditionWriteService, source: IntlLicenseSource, actor: string
-): Promise<IntlLicenseMaterialized> {
-  const legacyRows = isLegacyOn(source.manual) ? legacyAgreements(source.manual).filter((r) => !r.conditionId && r.workId) : [];
-  if (!legacyRows.length) return { manual: source.manual, conditionIds: [], created: [] };
-  const agreement = await agreementOf(client, source.agreementId);
-  const t = intlMasterTerms(await partyContext(client, agreement?.counterparty_id ?? int(source.manual._partyId)), source.manual);
-  assertResolved({ currency: t.currency, languageJa: t.languageJa });
-  const rows = legacyRows;
-  if (agreement && agreement.direction !== "out") {
-    throw new DomainError("VALIDATION", "この文書に付いた基本契約は取得（IN）の契約です。ライセンス契約書（海外翻訳出版）は許諾（OUT）の基本契約に付けてください");
-  }
-  const partyId = await partyFor(client, source, agreement);
-  if (!partyId) throw new DomainError("VALIDATION", "相手先が決まりません。文書の相手先（ライセンシー）を選んでから決定してください");
-  const effective = isoDay(source.manual[F.signDate]) ?? source.issuedOn ?? new Date().toISOString().slice(0, 10);
-  const created: IntlLicenseMaterialized["created"] = [];
-  let lineNo = await nextLine(client, source.documentId);
-  const scopes = scopesFor({ ja: t.languageJa }, { ja: t.territoryJa, en: t.territoryEn }, !source.manual[F.territory] || String(source.manual[F.territory]).startsWith("全世界"));
-  for (const r of rows) {
-    const digital = r.media === "digital";
-    const name = `${r.workTitle}｜${t.languageJa}版（${digital ? "電子" : "紙"}・既存契約の承継）`;
-    const made = await writes.createWithin(client, {
-      matterId: source.matterId, name, direction: "out", kind: "license", counterpartyId: partyId,
-      agreementId: agreement?.id ?? null, workId: r.workId,
-      usageType: digital ? "pub_sub_digital" : "pub_sub_print", sublicenseKind: "translation",
-      pricingModel: "revenue_rate", ratePpm: pctToPpm(r.ratePct ?? (digital ? t.digitalRatePct : t.printRatePct)),
-      agAmount: !digital && r.advance ? toMinor(r.advance, t.currency) : null,
-      currency: t.currency, taxCategory: "included", exclusivity: t.exclusive ? "exclusive" : "non_exclusive",
-      autoRenew: t.renewYears > 0, renewMonths: t.renewYears > 0 ? t.renewYears * 12 : null,
-      termStart: effective, termEnd: yearsLater(effective, t.termYears),
-      scopes: scopes.length ? scopes : undefined,
-      notes: [`ライセンス契約書（海外翻訳出版）別表1 の既存契約の承継`, r.agreementJa, r.executedOn ? `締結 ${r.executedOn}` : "",
-              r.advance ? `前払金 ${r.advance}（初刷定額に充当）` : "", r.soldCopies !== null ? `累計販売 ${r.soldCopies} 部` : ""].filter(Boolean).join("／")
-    }, actor);
-    lineNo += 1;
-    await link(client, source.documentId, made.id, lineNo);
-    r.row.condition_id = made.id;
-    created.push({ id: made.id, conditionNo: made.conditionNo, name });
-  }
-  return { manual: { ...source.manual, [ILM_LEGACY_FIELD]: source.manual[ILM_LEGACY_FIELD] }, conditionIds: created.map((c) => c.id), created };
 }
 
 async function materializeAddendum(
@@ -434,7 +392,7 @@ async function recordMaster(
   if (!tables) return { masterAgreementId: masterId, masterCreated: created, termsSaved: false };
   const m = input.manual;
   const options = {
-    promo: t.promo, crowdfunding: t.crowdfunding, legacy: t.legacy, quarterly: t.quarterly,
+    promo: t.promo, crowdfunding: t.crowdfunding, quarterly: t.quarterly,
     sellOffMonths: t.sellOffMonths, reportDeadlineMonths: t.reportDeadlineMonths,
     interestPct: numberOf(m[F.interestPct]), auditPct: numberOf(m[F.auditPct]), freeCopies: numberOf(m[F.freeCopies]),
     leeKind: text(m[F.leeKind]) || null, leeTrade: text(m[F.leeTrade]) || null, leeRegNo: text(m[F.leeRegNo]) || null,
