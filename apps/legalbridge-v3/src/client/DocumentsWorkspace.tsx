@@ -30,6 +30,7 @@ import { SUT_USES_FIELD, secondaryUseFieldShown } from "../server/documents/seco
 import { STATEMENT_DETAIL_LINES, statementDetailOn } from "../server/documents/statement-detail.js";
 import type { DocumentRefs } from "../server/agreements/party-map.js";
 import { REF_NO_MODES, refNoModeOf } from "../server/documents/cite-no.js";
+import { FeeAmendmentDialog } from "./FeeAmendmentDialog.js";
 
 interface TemplateRow {
   id: number; templateKey: string; label: string; category: string | null; numberPrefix: string | null;
@@ -1255,6 +1256,8 @@ export function DocumentsWorkspace(
     finally { setBusy(false); }
   }
 
+  /** 変更合意書の明細を直すフォームを開いている下書き。 */
+  const [amendEdit, setAmendEdit] = useState<number | null>(null);
   async function openDraft(id: number) {
     setError(null); setIssued(null); setBusy(true);
     try {
@@ -1872,6 +1875,17 @@ export function DocumentsWorkspace(
                       </small>
                     </span>
                   </label>
+                )}
+                {/* 変更合意書：明細（変更後の額・理由）は専用のフォームで直す（項目の欄には出ない）。 */}
+                {templateKey === "fee_amendment" && draft?.id && (
+                  <div className="notice" style={{ marginTop: 6 }}>
+                    変更の内容（変更後の金額・理由・日付）は専用のフォームで直します。
+                    <button className="btn btn-sm" style={{ marginLeft: 8 }} disabled={busy} onClick={() => setAmendEdit(draft.id)}>変更の内容を直す</button>
+                    {amendEdit !== null && (
+                      <FeeAmendmentDialog documentId={amendEdit} onClose={() => setAmendEdit(null)}
+                                          onOpenDocument={(id) => void openDraft(id)} />
+                    )}
+                  </div>
                 )}
                 {/* 検収書・役務提供完了通知書の見出しの発注番号。自動では同じ条件から出ている発注書を辿る。
                     別の発注書に対する検収なら、ここで選ぶ。旧文書の番号（発注台帳が引き継いでいる過去の文書）も選べる。

@@ -11,6 +11,7 @@ import { LICENSE_MASTER_V5_VARIABLES, isLicenseMasterV5Template } from "./licens
 import { SERVICE_MASTER_VARIABLES, isServiceMasterTemplate } from "./service-master.js";
 import { SECONDARY_USE_VARIABLES, isSecondaryUseTemplate } from "./secondary-use.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticeVariables } from "./sublicense-notice.js";
+import { FEE_AMENDMENT_VARIABLES, isFeeAmendmentTemplate } from "./fee-amendment.js";
 import { printedDocumentNumber, showRevisionOf } from "./numbering.js";
 import { DEFAULT_TAX_ROUNDING, TAX_ROUNDING_INPUT, TAX_ROUNDING_LABEL } from "../core/rounding.js";
 
@@ -247,6 +248,8 @@ function variablesFor(templateKey: string, declared: TemplateVariable[]): Templa
   if (isSecondaryUseTemplate(templateKey)) return SECONDARY_USE_VARIABLES;
   // 再許諾・他社販売（OEM）の通知書／承諾書（sublicense-notice.ts）。
   if (isSublicenseNoticeTemplate(templateKey)) return sublicenseNoticeVariables(templateKey);
+  // 変更合意書（fee-amendment.ts）。明細は手入力の _amend（専用の欄で直す）。
+  if (isFeeAmendmentTemplate(templateKey)) return FEE_AMENDMENT_VARIABLES;
   return declared;
 }
 

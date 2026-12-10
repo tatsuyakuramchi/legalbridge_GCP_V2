@@ -138,6 +138,7 @@ import {
 import { buildXlsx } from "./exports/xlsx.js";
 import { buildAccountingBundle, combinedAccountingSheets } from "./exports/accounting-bundle.js";
 import { draftSublicenseNotice } from "./documents/sublicense-notice.js";
+import { FEE_AMENDMENT_KEY, applyFeeAmendment, assertFeeAmendmentApplicable, draftFeeAmendment, previewFeeAmendment, updateFeeAmendmentDraft } from "./documents/fee-amendment.js";
 import { XLS_MIME, toXls, withXlsBom, xlsFilename } from "./exports/xls.js";
 import { PaymentReportRepository } from "./exports/payment-report.js";
 import { PaymentReportDocService } from "./paydocs/payment-report-service.js";
@@ -4195,6 +4196,36 @@ export function createRoutes(database: Transactable) {
       pay: async (id) => (await paydocs.countsByWork([id])).get(id) ?? null
     }).forWork(Number(req.params.id)));
   }));
+  // 変更合意書（報酬額の変更。fee-amendment.ts）。支払済み・検収済みの定額の条件の報酬を後から増減する。
+  const amendLinesSchema = z.array(z.object({
+    conditionId: z.coerce.number().int().positive(),
+    afterMinor: z.coerce.number().int().min(0),
+    reason: z.string().trim().max(200)
+  })).min(1).max(50);
+  const amendDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal(""));
+  router.get("/fee-amendments/preview", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const input = z.object({ conditionIds: z.string().regex(/^\d+(,\d+)*$/) }).parse(req.query ?? {});
+    const ids = input.conditionIds.split(",").map(Number).slice(0, 50);
+    res.json(await previewFeeAmendment(database, ids));
+  }));
+  router.post("/fee-amendments", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({
+      lines: amendLinesSchema, effectiveOn: amendDateSchema, dueOn: amendDateSchema,
+      note: z.string().trim().max(500).nullable().optional()
+    }).parse(req.body ?? {});
+    res.status(201).json(await draftFeeAmendment(database, issues, {
+      lines: input.lines, effectiveOn: input.effectiveOn || null, dueOn: input.dueOn || null, note: input.note ?? null
+    }, actor(res)));
+  }));
+  router.put("/fee-amendments/:id", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const input = z.object({
+      lines: amendLinesSchema, effectiveOn: amendDateSchema, dueOn: amendDateSchema,
+      note: z.string().trim().max(500).nullable().optional()
+    }).parse(req.body ?? {});
+    res.json(await updateFeeAmendmentDraft(database, Number(req.params.id), {
+      lines: input.lines, effectiveOn: input.effectiveOn ?? undefined, dueOn: input.dueOn ?? undefined, note: input.note ?? undefined
+    }));
+  }));
   // 作品 › 権利とお金の流れ：再許諾・他社販売（OEM）の通知書／承諾書の下書きを作る（作者宛て。sublicense-notice.ts）。
   // 作者の条件の事前承諾が「不要」なら通知書、それ以外は承諾書。kind で選び直せる。
   router.post("/sublicense-notices", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
@@ -5913,10 +5944,23 @@ export function createRoutes(database: Transactable) {
         }
       }
     }
+    // 変更合意書：決定の前に、条件が下書きのあとに動いていないかを確かめる（決定のあとの反映で落ちないように）。
+    const isAmendment = draft.templateKey === FEE_AMENDMENT_KEY;
+    if (isAmendment) await assertFeeAmendmentApplicable(database, draft.manualInputs as Record<string, unknown> | null);
     const issued = await issues.issue(id, who, {
       ...(eventIds.length ? { eventIds } : {}),
       ...(issuedOn === undefined ? {} : { issuedOn })
     });
+    // 変更合意書：条件の金額を変更後に（新しい版）、差額の調整を実績に立てて結び、増額は支払・減額は返還の入金待ちを起こす。
+    if (isAmendment) {
+      await applyFeeAmendment(database, {
+        updateEconomics: (cid, patch, by) => conditionWrites.updateEconomics(cid, patch, by),
+        addEvent: (cid, ev, by) => conditionEvents.add(cid, ev, by),
+        linkDocument: (cid, ids, doc, by) => conditionEvents.linkDocument(cid, ids, doc, by),
+        paymentFromEvents: (ids, by, options) => payments.createFromEvents(ids, by, options),
+        refund: (r, by) => payments.create(r, by)
+      }, id, who);
+    }
     // 前の版から移らなかったぶんを結ぶ。すでにこの文書を指している実績は
     // linkDocument 側で素通りする。
     if (settles) {

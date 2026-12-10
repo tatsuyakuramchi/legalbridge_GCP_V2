@@ -8,6 +8,7 @@ import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { ClosingRun } from "./ClosingRun.js";
 import { EventEntryForm, type ReportImport } from "./EventEntryForm.js";
 import { PeriodicWorkspace } from "./PeriodicWorkspace.js";
+import { FeeAmendmentDialog } from "./FeeAmendmentDialog.js";
 import type { DealAction, DealRow, DealsList, DealsView } from "../server/deals/service.js";
 
 /**
@@ -77,6 +78,8 @@ export function DealsWorkspace(
   }
 ) {
   const readOnly = useReadOnly();
+  /** 変更合意書のフォームを開いている条件。 */
+  const [amendFor, setAmendFor] = useState<number | null>(null);
   /** 取引管理の画面の切り替え：回の一覧（これまで）／定期払い（月次）。埋め込み（scope あり）では回の一覧だけ。 */
   const [screen, setScreen] = useState<"rounds" | "periodic">(() => {
     try { return !scope && localStorage.getItem("deals.screen") === "periodic" ? "periodic" : "rounds"; } catch { return "rounds"; }
@@ -307,6 +310,7 @@ export function DealsWorkspace(
         </div></div>
       )}
 
+      {amendFor !== null && <FeeAmendmentDialog conditionIds={[amendFor]} onOpenDocument={onOpenDocument} onClose={() => setAmendFor(null)} />}
       {running && (
         <ClosingRun scheduleIds={[...selected]} onOpenDocument={onOpenDocument}
                     onRan={() => void load()} onDone={() => { setRunning(false); setSelected(new Set()); }}
@@ -509,6 +513,11 @@ export function DealsWorkspace(
                                  onChange={() => setPicked((x) => { const n = new Set(x); if (n.has(r.eventId!)) n.delete(r.eventId!); else n.add(r.eventId!); return n; })} />
                           まとめて作る
                         </label>
+                      )}
+                      {/* 検収・支払が済んだ定額の回：報酬を後から増減する変更合意書（増額→兼支払通知書／減額→兼請求書）。 */}
+                      {r.direction === "in" && r.pricingModel === "fixed" && (r.documentNo || paid) && !readOnly && (
+                        <div><button className="linky" style={{ fontSize: 12 }} onClick={() => setAmendFor(r.conditionId)}
+                                     title="この条件の報酬を後から増額・減額する変更合意書を作ります">報酬の変更合意書</button></div>
                       )}
                       {(r.pricingModel === "revenue_rate" || r.rule.mode === "term_bound") && r.step === "event" && r.scheduleId && !r.skipped && r.action !== "wait" && (
                         <button className="linky" style={{ marginLeft: 8 }} disabled={readOnly || busy === key} onClick={() => void skip(r)}>今回は無し</button>
