@@ -216,3 +216,19 @@ test("請求書：換算レートを入れると支払通貨での請求額・�
   assert.equal(open.fxFixed, false);
   assert.match(strip(renderDocumentHtml(INVOICE, { ...ctx, ...open })), /on the invoice date \(1 September 2026\)/);
 });
+
+test("許諾地域が全世界でないときだけ地域外の積極的販売を禁じる（消極的販売の越境 EC は除外）", () => {
+  const world = strip(renderDocumentHtml(MASTER, { ...context, ...intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, baseManual) }));
+  assert.doesNotMatch(world, /passive sales|消極的販売/);
+  const local = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.territory]: "相手方の所在国" });
+  assert.equal(local.territoryLimited, true);
+  const html = strip(renderDocumentHtml(MASTER, { ...context, ...local }));
+  assert.match(html, /shall not actively sell, market or distribute the Localized Edition outside the Territory/);
+  assert.match(html, /\(passive sales\), are not a breach of this paragraph/);
+  assert.match(html, /（消極的販売）は、ライセンシーが当該販売を積極的に促進せず/);
+  // 定義の項番号：効力発生日を独立させて 11 項まで。
+  assert.match(html, /8&nbsp;&nbsp;"Effective Date" means/);
+  assert.match(html, /11&nbsp;A reference to "Article X\.Y"/);
+  assert.match(html, /the training of artificial intelligence/);
+  assert.doesNotMatch(html, /\(including PDF\)|electronic\/PDF/);
+});

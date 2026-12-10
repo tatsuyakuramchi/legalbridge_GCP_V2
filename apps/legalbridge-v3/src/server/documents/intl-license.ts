@@ -269,7 +269,7 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
   txt(F.languageEn, "許諾言語（手入力・英語）", G.scope),
   txt(F.languageJa, "許諾言語（手入力・日本語）", G.scope),
   opt(F.exclusive, "独占", G.scope, ["独占（許諾言語について）", "非独占"], "独占（許諾言語について）"),
-  opt(F.digital, "電子版（PDF を含む）", G.scope, [ON, OFF], ON, "含めないと紙版だけの許諾（電子版の許諾料・配信停止の定めも外れる）"),
+  opt(F.digital, "電子版（電子書籍。PDF その他の電子的形式を含む）", G.scope, [ON, OFF], ON, "含めないと紙版だけの許諾（電子版の許諾料・配信停止の定めも外れる）"),
   opt(F.territory, "許諾地域（既定）", G.scope, [TERRITORY_WORLD, TERRITORY_COUNTRY, OTHER], TERRITORY_WORLD,
     "作品追加覚書で作品ごとに変えられる"),
   txt(F.territoryEn, "許諾地域（手入力・英語）", G.scope),
@@ -824,6 +824,8 @@ function masterPatch(context: Data, manual: Data): Data {
     withholdingWords: wh === null ? "[●]" : pctWords(wh),
     materialsEn: pick(F.materialsEn) || INTL_DEFAULTS.materialsEn, materialsJa: pick(F.materialsJa) || INTL_DEFAULTS.materialsJa,
     territoryEn: t.territoryEn, territoryJa: t.territoryJa,
+    // 許諾地域が全世界でないときだけ、地域外販売の禁止（第 2 条第 6 項）を出す。
+    territoryLimited: !/^worldwide/i.test(t.territoryEn.trim()) && !t.territoryJa.trim().startsWith("全世界"),
     keyLicenseEn: keyLicense, keyLicenseJa: keyLicenseJa, renewEn, renewJa, feesKeyEn, feesKeyJa,
     fee, item, basicLast, otherFeesEn, otherFeesJa, hasOtherFees: otherFees.length > 0,
     promoInitial: pct(numberOf(pick(F.promoInitialRate)) ?? 7), promoAdditional: pct(numberOf(pick(F.promoAdditionalRate)) ?? 6),
