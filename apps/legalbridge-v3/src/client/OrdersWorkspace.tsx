@@ -527,8 +527,10 @@ function RenameBox({ order, papers, busy, onRename, onCancel }: {
       <b>名義（受注者）を変える</b>
       <div className="faint">
         発行した発注書がまだ締結されていないときだけ変えられます。明細の条件・台帳・発注書の契約の相手先を新しい名義にし、
-        受注者の担当者は新しい名義の主担当（個人なら本人）にします。発行した版（{nos}）は無効にし、次の「発行する」で
-        新しい名義の発注書を全文で出し直します（紙に「{papers[0]?.documentNo ?? "前の版"} に代わるもの」と書きます）。
+        受注者の担当者は新しい名義の主担当（個人なら本人）にします。
+        {papers.length
+          ? <>発行した版（{nos}）は無効にし、次の「発行する」で新しい名義の発注書を全文で出し直します（紙に「{papers[0]?.documentNo ?? "前の版"} に代わるもの」と書きます）。</>
+          : <>いま生きている版はないので、無効にする版はありません。次の「発行する」で新しい名義の発注書を出します。</>}
       </div>
       <label className="stack">新しい名義
         <SearchSelect value={partyId} valueLabel={partyName} search={searchParties} placeholder="取引先を探す（個人・法人）" emptyLabel="選んでいない"
@@ -544,9 +546,9 @@ function RenameBox({ order, papers, busy, onRename, onCancel }: {
       </ul>
       <div className="row" style={{ gap: 8 }}>
         <button className="btn primary" disabled={busy || !ready} onClick={() => {
-          if (!window.confirm(`${order.counterparty?.name ?? "（未設定）"} → ${partyName ?? "新しい名義"} に変え、${nos} を無効にします。よろしいですか？`)) return;
+          if (!window.confirm(`${order.counterparty?.name ?? "（未設定）"} → ${partyName ?? "新しい名義"} に変え${papers.length ? `、${nos} を無効に` : ""}します。よろしいですか？`)) return;
           void onRename(Number(partyId), reason.trim());
-        }}>名義を変えて、版を無効にする</button>
+        }}>{papers.length ? "名義を変えて、版を無効にする" : "名義を変える"}</button>
         <button className="btn" disabled={busy} onClick={onCancel}>やめる</button>
       </div>
     </div>
@@ -595,6 +597,8 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
   const [partyId, setPartyId] = useState(order.counterparty ? String(order.counterparty.id) : "");
   // 発行した生きている版。あれば相手先はここでは変えず、「名義を変える」で版ごと出し直す。
   const livePapers = order.revisionList.filter((r) => r.status === "issued");
+  // 明細がある台帳も「名義を変える」で替える（保存では台帳の相手先しか変わらず、明細の条件・担当者が前の名義のまま残るため）。
+  const viaRename = livePapers.length > 0 || order.lines.length > 0;
   const [renaming, setRenaming] = useState(false);
   useEffect(() => { setPartyId(order.counterparty ? String(order.counterparty.id) : ""); }, [order.counterparty?.id]);
   const [matterId, setMatterId] = useState(order.matter ? String(order.matter.id) : "");
@@ -634,9 +638,9 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
       <div className="row" style={{ alignItems: "end" }}>
         <label className="stack" style={{ flex: 2 }}>件名<input value={title} disabled={locked} onChange={(e) => setTitle(e.target.value)} /></label>
         <label className="stack" style={{ flex: 2 }}>相手先（受注者）
-          <SearchSelect value={partyId} valueLabel={order.counterparty?.name ?? null} disabled={locked || livePapers.length > 0}
+          <SearchSelect value={partyId} valueLabel={order.counterparty?.name ?? null} disabled={locked || viaRename}
             onChange={(v) => setPartyId(v)} search={searchParties} placeholder="取引先を探す" emptyLabel="未設定" />
-          {livePapers.length > 0 && !locked && onRename && (
+          {viaRename && !locked && onRename && (
             <button type="button" className="btn btn-sm" style={{ alignSelf: "flex-start" }} disabled={busy}
                     onClick={() => setRenaming((v) => !v)}>{renaming ? "名義の変更をやめる" : "名義を変える…"}</button>
           )}
@@ -646,7 +650,7 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
             disabled={locked} onChange={(v) => setMatterId(v)} search={searchMatters([])} placeholder="案件を探す" emptyLabel="案件なし" />
         </label>
         {!locked && <button className="btn btn-sm" disabled={busy} onClick={() => void onUpdate({
-          title, ...(livePapers.length ? {} : { counterpartyId: partyId ? Number(partyId) : null }),
+          title, ...(viaRename ? {} : { counterpartyId: partyId ? Number(partyId) : null }),
           matterId: matterId ? Number(matterId) : null })}>保存</button>}
       </div>
       {renaming && onRename && (
