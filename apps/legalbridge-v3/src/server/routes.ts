@@ -645,6 +645,11 @@ export function createRoutes(database: Transactable) {
     }).parse(req.body ?? {});
     res.json(await orders.update(orderId(req), b, actor(res)));
   }));
+  // 発注書の名義（受注者）を変える（締結の前だけ）。版を無効にして、全文の発注書を出し直せる状態にする。
+  router.post("/orders/:id/rename", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const b = z.object({ partyId: z.coerce.number().int().positive(), reason: z.string().trim().min(1).max(500) }).parse(req.body ?? {});
+    res.json(await orders.rename(orderId(req), b, actor(res)));
+  }));
   router.post("/orders/:id/lines", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({ conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(100) }).parse(req.body ?? {});
     res.json(await orders.addLines(orderId(req), b.conditionIds, actor(res)));
