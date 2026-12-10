@@ -189,7 +189,7 @@ export const F = {
   bankEn: "受取口座（英語）", bankJa: "受取口座（日本語）", remit: "支払通貨",
   fxSourceEn: "換算レートの公表元（英語）", fxSourceJa: "換算レートの公表元（日本語）", fxRate: "換算レート",
   withholdingPct: "源泉税率（%）",
-  dispute: "紛争解決", arbitration: "相手国の仲裁機関", arbitrationEn: "仲裁機関と規則（手入力・英語）",
+  dispute: "紛争解決", localCourt: "相手国の裁判所での金銭請求", arbitration: "相手国の仲裁機関", arbitrationEn: "仲裁機関と規則（手入力・英語）",
   arbitrationSeatEn: "仲裁地（手入力・英語）", arbitrationJa: "仲裁機関と規則（手入力・日本語）", arbitrationSeatJa: "仲裁地（手入力・日本語）",
   promo: "販売促進ツール", promoInitialRate: "販促ツール 初回生産の料率（%）", promoAdditionalRate: "販促ツール 追加生産の料率（%）",
   crowdfunding: "クラウドファンディング", cfRate: "クラウドファンディング 拠出金の料率（%）",
@@ -306,13 +306,15 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
     helpText: "空なら取引先の条約税率、それも無ければ所在国の既定。最新の租税条約で必ず確かめる。0 なら源泉なしの書き方になる" }),
   opt(F.dispute, "紛争解決", G.tax, [DISPUTE_CROSS, DISPUTE_JCAA, DISPUTE_COURT], DISPUTE_CROSS,
     "申立人の相手方の所在地＝当社が申し立てるときは相手国の機関、相手方が申し立てるときは JCAA（東京）。裁判管轄は外国での執行が難しいことがある"),
+  opt(F.localCourt, "相手国の裁判所での金銭請求", G.tax, [ON, OFF], ON,
+    "仲裁を原則としつつ、未払金の回収はライセンサーの選択で相手方の所在国の裁判所にも訴えられる（第14条第9項）。日本の判決や仲裁判断の執行が難しい国で使う"),
   opt(F.arbitration, "相手国の仲裁機関", G.tax, ["", ...ARBITRATIONS.map((a) => a.label), OTHER], "", "空なら所在国の既定"),
   txt(F.arbitrationEn, "仲裁機関と規則（手入力・英語）", G.tax, { helpText: "例：the Singapore International Arbitration Centre under …" }),
   txt(F.arbitrationSeatEn, "仲裁地（手入力・英語）", G.tax),
   txt(F.arbitrationJa, "仲裁機関と規則（手入力・日本語）", G.tax, { helpText: "「…がその規則に従い管理し」の形" }),
   txt(F.arbitrationSeatJa, "仲裁地（手入力・日本語）", G.tax),
 
-  opt(F.promo, "販売促進ツール（シール・栞・サイコロ等）", G.options, [ON, OFF], OFF, "含めると許諾料の号（販促ツール）と承認の定めが入る"),
+  opt(F.promo, "販売促進ツール（ポスター・栞等の販促物・付随商品）", G.options, [ON, OFF], OFF, "含めると許諾料の号（販促ツール）と承認の定めが入る"),
   txt(F.promoInitialRate, "販促ツール 初回生産の料率（%）", G.options, { default: INTL_DEFAULTS.promoInitialRate }),
   txt(F.promoAdditionalRate, "販促ツール 追加生産の料率（%）", G.options, { default: INTL_DEFAULTS.promoAdditionalRate }),
   opt(F.crowdfunding, "クラウドファンディング", G.options, [ON, OFF], OFF,
@@ -841,6 +843,7 @@ function masterPatch(context: Data, manual: Data): Data {
     p8Digital: (crowd ? 5 : 1) + 1, p8Oop: (crowd ? 5 : 1) + (t.digital ? 2 : 1),
     sanctionsEn, sanctionsJa,
     disputeCross: t.dispute === "cross", disputeJcaa: t.dispute === "jcaa", disputeCourt: t.dispute === "court",
+    localCourt: t.dispute !== "court" && isOn(manual[F.localCourt], true),
     arbEn: arb.en, arbSeatEn: arb.seatEn, arbJa: arb.ja, arbSeatJa: arb.seatJa, arbShortEn: arb.shortEn, arbShortJa: arb.shortJa,
     priorDealingsEn: pick(F.priorDealingsEn), priorDealingsJa: pick(F.priorDealingsJa),
     legacyCount: legacy.length, legacyCountWords: numberWord(legacy.length),
@@ -1111,6 +1114,7 @@ export function intlLicenseFieldShown(key: string, name: string, manual: Data): 
     case F.cfRate: case F.cfWindowYears: case F.cfPublishMonths: return v(F.crowdfunding) === ON;
     case F.legacyCutoff: case F.legacyNoteEn: case F.legacyNoteJa: case ILM_LEGACY_FIELD: return v(F.legacy) === ON;
     case F.digitalRate: return v(F.digital) !== OFF;
+    case F.localCourt: return v(F.dispute) !== DISPUTE_COURT;
     case F.withholdingPct: return v(F.withholdingMode) !== "源泉なし（総額）";
     default: return true;
   }

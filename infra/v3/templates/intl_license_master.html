@@ -97,7 +97,7 @@ Paid in {{payCode}}{{#if convert}}, converted from {{currencyCode}} at the publi
   Reports and payment statements: with a copy to {{lorCopyReports}}{{/if}}{{#if lorCopyLegal}}
   Amendments and addition of works: with a copy to {{lorCopyLegal}}{{/if}}
 Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
-  <div class="k">Governing Law / Disputes</div><div class="v">Laws of Japan / {{#if disputeCross}}Arbitration in English before a sole arbitrator: {{arbShortEn}} if commenced by Licensor; JCAA (Tokyo) if commenced by Licensee{{/if}}{{#if disputeJcaa}}Arbitration in English before a sole arbitrator: JCAA (Tokyo){{/if}}{{#if disputeCourt}}Exclusive jurisdiction of the Tokyo District Court{{/if}} (Article 14)</div>
+  <div class="k">Governing Law / Disputes</div><div class="v">Laws of Japan / {{#if disputeCross}}Arbitration in English before a sole arbitrator: {{arbShortEn}} if commenced by Licensor; JCAA (Tokyo) if commenced by Licensee{{/if}}{{#if disputeJcaa}}Arbitration in English before a sole arbitrator: JCAA (Tokyo){{/if}}{{#if disputeCourt}}Exclusive jurisdiction of the Tokyo District Court{{/if}}{{#if localCourt}}; Licensor may also sue for unpaid amounts in the courts of {{countryEn}}{{/if}} (Article 14)</div>
   <div class="k">Compliance / Data</div><div class="v">Anti-bribery, anti-social forces and sanctions (Article 17); APPI (Japan) and the data protection laws of {{countryEn}}, independent controllers (Article 18)</div>
   <div class="k">Assignment</div><div class="v">Prohibited without consent; Licensor may assign to affiliates (Article 19)</div>
   <div class="k">Language</div><div class="v">The English text prevails (Article 21.2)</div>
@@ -181,7 +181,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 
 <div class="chap">Chapter 5 Term, Termination and Liability</div>
 <p class="art"><b>Article 10 (Upstream Rights and Limitation of Liability)</b> If Licensor's rights in a Licensed Work from the Rights Holders terminate or become restricted, Licensor may, by written notice, terminate or restrict the license for that Licensed Work. In that case, (a) Licensee may sell its existing inventory of the print Localized Edition for {{sellOffWords}} months after the notice, but only to the extent Licensor confirms in writing that such sale is permitted under its rights from the Rights Holders, and (b) if the Localized Edition has not yet been published, Licensor shall refund the First Print Fee paid for that Licensed Work. This Article 10.1 states Licensee's sole remedy for such termination or restriction.
-<span class="p">2&nbsp;&nbsp;Neither Party is liable for indirect, consequential or special damages or loss of profits. Licensor's total liability under this Agreement in respect of any Licensed Work shall not exceed the total amount received by Licensor from Licensee for that Licensed Work in the twelve (12) months preceding the event giving rise to the claim. This Article 10.2 does not limit Licensee's payment obligations, Licensee's indemnity under Article 3.5, or liability for use of a Licensed Work outside the scope of the license.</span></p>
+<span class="p">2&nbsp;&nbsp;Neither Party is liable for indirect, consequential or special damages or loss of profits. Licensor's total liability under this Agreement in respect of any Licensed Work shall not exceed the total amount received by Licensor from Licensee for that Licensed Work in the twelve (12) months preceding the event giving rise to the claim. This Article 10.2 does not limit Licensee's payment obligations, Licensee's indemnity under Article 3.5, liability for use of a Licensed Work outside the scope of the license, either Party's liability for breach of Article 4.3, {{#if territoryLimited}}2.6, {{/if}}17 or 18, or liability arising from the wilful misconduct or gross negligence of either Party.</span></p>
 
 <p class="art"><b>Article 11 (Term)</b> This Agreement takes effect on the Effective Date and remains in force until the later of (a) the {{termOrdEn}} anniversary of the Effective Date and (b) the end of the last License Term of any Licensed Work (including the sell-off period under Article 11.3). This Agreement has no retroactive effect{{#if legacy}}, except as expressly provided in Article 16{{/if}}.
 <span class="p">2&nbsp;&nbsp;The license for each Licensed Work runs for {{termYearsWords}} years from its Addition Date (the "License Term"){{#if renewal}}, and is automatically renewed for successive {{renewYearsText}} periods unless either Party gives the other written notice of non-renewal at least {{noticeMonthsWords}} months before the end of the then-current License Term{{/if}}.</span>
@@ -192,11 +192,11 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <span class="p">2&nbsp;&nbsp;Either Party may terminate this Agreement immediately by written notice if the other Party:</span>
 <span class="i">(a)&nbsp;becomes subject to a provisional attachment, attachment, compulsory execution or auction;</span>
 <span class="i">(b)&nbsp;becomes subject to, or files a petition for, bankruptcy, rehabilitation, reorganization, liquidation or similar proceedings;</span>
-<span class="i">(c)&nbsp;suspends payments, including by dishonoring a bill or check;</span>
+<span class="i">(c)&nbsp;becomes unable to pay its debts as they fall due or suspends payments (including by dishonoring a bill or check);</span>
 <span class="i">(d)&nbsp;becomes subject to a disposition for delinquent taxes or public charges;</span>
 <span class="i">(e)&nbsp;has its business license revoked or suspended by a supervisory authority; or</span>
 <span class="i">(f)&nbsp;otherwise suffers a material deterioration of its credit such that performance of this Agreement is reasonably likely to become difficult.</span>
-<span class="p">3&nbsp;&nbsp;Without limiting Article 12.1, if Licensee fails to pay any amount when due and does not pay it within thirty (30) days after written notice, or fails to publish a Localized Edition within the period required by Article 8, Licensor may terminate this Agreement as a whole or the license for the affected Licensed Work by written notice. Licensor is not liable for any loss suffered by Licensee or any third party as a result of such termination.</span>
+<span class="p">3&nbsp;&nbsp;Without limiting Article 12.1, if Licensee fails to pay any amount when due and does not pay it within thirty (30) days after written notice, or fails to publish a Localized Edition within the period required by Article 8, Licensor may terminate this Agreement as a whole or the license for the affected Licensed Work by written notice. Licensee shall notify Licensor in writing in advance (or, where advance notice is prohibited by law, promptly after the event) of any change of control of Licensee, including a transfer of a majority of its shares or voting rights, a merger or a transfer of all or substantially all of its publishing business, and Licensor may terminate this Agreement as a whole by written notice within ninety (90) days after receiving that notice or otherwise becoming aware of the change of control. Licensor is not liable for any loss suffered by Licensee or any third party as a result of any termination under this Article 12.3.</span>
 <span class="p">4&nbsp;&nbsp;Upon termination: (a) all rights granted for the terminated Licensed Works revert to Licensor and Licensee shall immediately cease all production and sale, and Article 11.3 does not apply where Licensor terminates for Licensee's breach; (b) all amounts accrued become immediately due; (c) the First Print Fee is not refundable except under Article 10.1; and (d) Article 11.4 applies. Subject to the rights of the Rights Holders and applicable law, Licensor may expressly authorize in writing the limited production, shipment or use of licensed materials necessary to fulfill orders paid for before termination, on the conditions stated in that authorization.</span>
 <span class="p">5&nbsp;&nbsp;Termination does not affect any right to claim damages. {{survivalEn}} survive expiry or termination.{{#if crowdfunding}} Articles 7.4 and 8.3 to 8.5 survive to the extent necessary to complete outstanding fulfillment, refunds and complaint handling and to perform the related record retention and audit obligations, and Licensee shall continue to process required refunds and respond to affected backers after termination.{{/if}}</span>
 {{#if crowdfunding}}<span class="p">6&nbsp;&nbsp;Suspension and termination for fulfillment breach:</span>
@@ -225,7 +225,8 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <span class="p">5&nbsp;&nbsp;The arbitral award is final and binding on both Parties, and judgment on the award may be entered in any court having jurisdiction.</span>
 <span class="p">6&nbsp;&nbsp;The arbitral tribunal may allocate the costs of the arbitration, including the Parties' reasonable attorneys' fees, as it considers appropriate.</span>
 <span class="p">7&nbsp;&nbsp;Nothing in this Article 14 prevents either Party from seeking injunctive or other interim relief from any court of competent jurisdiction.</span>
-<span class="p">8&nbsp;&nbsp;During any dispute, negotiation or arbitration, the Parties shall continue to perform their obligations under this Agreement other than those in dispute.</span>
+<span class="p">8&nbsp;&nbsp;During any dispute, negotiation or arbitration, the Parties shall continue to perform their obligations under this Agreement other than those in dispute.</span>{{#if localCourt}}
+<span class="p">9&nbsp;&nbsp;Notwithstanding Article 14.3, for any claim for payment of amounts due to Licensor under this Agreement (including license fees, interest and costs of collection), Licensor may, at its sole option, bring proceedings in the competent courts of {{countryEn}} at the place where Licensee has its principal place of business{{#if leeIndividual}} or residence{{/if}}, instead of commencing arbitration. Licensee irrevocably submits to the jurisdiction of those courts for that purpose and shall not object to those proceedings on the basis of the arbitration agreement in Article 14.3 or on the ground of inconvenient forum. Any other dispute, including any counterclaim by Licensee other than a defence of payment or set-off, remains subject to Article 14.3.</span>{{/if}}
 {{/if}}</p>
 
 <div class="chap">Chapter 7 Addition of Licensed Works and Prior Dealings</div>
@@ -368,7 +369,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
   報告書・支払明細の送付：{{lorCopyReports}} に写し{{/if}}{{#if lorCopyLegal}}
   契約の変更・作品追加に関する連絡：{{lorCopyLegal}} に写し{{/if}}
 ライセンシー：{{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
-  <div class="k">準拠法・紛争解決</div><div class="v">日本法 ／ {{#if disputeCross}}英語・単独仲裁人による仲裁。ライセンサーが申し立てる場合は {{arbShortJa}}、ライセンシーが申し立てる場合は JCAA（東京）{{/if}}{{#if disputeJcaa}}英語・単独仲裁人による仲裁。JCAA（東京）{{/if}}{{#if disputeCourt}}東京地方裁判所の専属的合意管轄{{/if}}（第 14 条）</div>
+  <div class="k">準拠法・紛争解決</div><div class="v">日本法 ／ {{#if disputeCross}}英語・単独仲裁人による仲裁。ライセンサーが申し立てる場合は {{arbShortJa}}、ライセンシーが申し立てる場合は JCAA（東京）{{/if}}{{#if disputeJcaa}}英語・単独仲裁人による仲裁。JCAA（東京）{{/if}}{{#if disputeCourt}}東京地方裁判所の専属的合意管轄{{/if}}{{#if localCourt}}。未払金の請求はライセンサーの選択で{{countryJa}}の裁判所にも提起可{{/if}}（第 14 条）</div>
   <div class="k">コンプライアンス・個人情報</div><div class="v">贈収賄防止・反社会的勢力排除・経済制裁（第 17 条）／日本の個人情報保護法及び{{countryDataLawJa}}、各自が独立した管理者（第 18 条）</div>
   <div class="k">譲渡</div><div class="v">同意なき譲渡は禁止。ライセンサーは関連会社へ譲渡可（第 19 条）</div>
   <div class="k">言語</div><div class="v">英文が優先（第 21 条第 2 項）</div>
@@ -452,7 +453,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 
 <div class="chap">第 5 章　期間、終了及び責任</div>
 <p class="art"><b>第 10 条（上流の権利及び責任の制限）</b> 権利者からライセンサーに付与された許諾作品に関する権利が終了し又は制限された場合、ライセンサーは書面による通知により、当該許諾作品の許諾を終了し又は制限することができる。この場合、(a)ライセンシーは、ライセンサーが権利者からの権利に基づき許容されることを書面で確認した範囲に限り、通知後 {{sellOffMonths}} か月間、ローカライズ版紙版の在庫を販売することができ、(b)ローカライズ版が未出版のときは、ライセンサーは当該許諾作品について支払われた初刷定額を返還する。本項は、当該終了又は制限に関するライセンシーの唯一の救済を定める。
-<span class="p">2&nbsp;&nbsp;いずれの当事者も、間接損害、結果損害、特別損害又は逸失利益について責任を負わない。いずれかの許諾作品に関する本契約上のライセンサーの責任総額は、請求原因となる事由に先立つ 12 か月間に当該許諾作品についてライセンサーがライセンシーから受領した金額の総額を上限とする。本項は、ライセンシーの支払義務、第 3 条第 5 項に基づくライセンシーの補償義務、又は許諾範囲外の許諾作品の使用に関する責任を制限しない。</span></p>
+<span class="p">2&nbsp;&nbsp;いずれの当事者も、間接損害、結果損害、特別損害又は逸失利益について責任を負わない。いずれかの許諾作品に関する本契約上のライセンサーの責任総額は、請求原因となる事由に先立つ 12 か月間に当該許諾作品についてライセンサーがライセンシーから受領した金額の総額を上限とする。本項は、ライセンシーの支払義務、第 3 条第 5 項に基づくライセンシーの補償義務、許諾範囲外の許諾作品の使用に関する責任、第 4 条第 3 項、{{#if territoryLimited}}第 2 条第 6 項、{{/if}}第 17 条若しくは第 18 条の違反に関するいずれかの当事者の責任、又はいずれかの当事者の故意若しくは重過失による責任を制限しない。</span></p>
 
 <p class="art"><b>第 11 条（期間）</b> 本契約は効力発生日に発効し、(a)効力発生日から {{termYears}} 年を経過する日と、(b)いずれかの許諾作品の最後の許諾期間（第 11 条第 3 項の在庫販売期間を含む。）が終了する日のうち、いずれか遅い日まで有効とする。本契約は{{#if legacy}}、第 16 条に明示する場合を除き{{/if}}、遡及効を有しない。
 <span class="p">2&nbsp;&nbsp;各許諾作品の許諾は、追加日から {{termYears}} 年間（以下「許諾期間」という。）とし{{#if renewal}}、いずれかの当事者が当該許諾期間満了の {{noticeMonths}} か月前までに相手方に不更新を書面で通知しない限り、{{renewYears}} 年ごとに自動更新される{{else}}、自動更新しない{{/if}}。</span>
@@ -463,11 +464,11 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <span class="p">2&nbsp;&nbsp;いずれの当事者も、相手方が次の各号のいずれかに該当した場合、書面による通知により直ちに本契約を解除することができる。</span>
 <span class="i">(a)&nbsp;仮差押え、差押え、強制執行又は競売の申立てを受けたとき</span>
 <span class="i">(b)&nbsp;破産、再生、更生、清算又はこれらに類する手続の申立てを受け、又は自ら申し立てたとき</span>
-<span class="i">(c)&nbsp;手形・小切手の不渡りその他支払を停止したとき</span>
+<span class="i">(c)&nbsp;支払不能若しくは支払停止となったとき（手形・小切手の不渡りを含む。）</span>
 <span class="i">(d)&nbsp;公租公課の滞納処分を受けたとき</span>
 <span class="i">(e)&nbsp;監督官庁から営業許可の取消し又は停止を受けたとき</span>
 <span class="i">(f)&nbsp;その他信用状態が著しく悪化し、本契約の履行が困難となるおそれが合理的に認められるとき</span>
-<span class="p">3&nbsp;&nbsp;第 12 条第 1 項にかかわらず、ライセンシーが支払期日に支払わず書面による通知後 30 日以内に支払わない場合、又は第 8 条の期間内にローカライズ版を出版しない場合、ライセンサーは書面による通知により本契約全体又は該当する許諾作品の許諾を解除することができる。ライセンサーは、当該解除によりライセンシー又は第三者が被った損失について責任を負わない。</span>
+<span class="p">3&nbsp;&nbsp;第 12 条第 1 項にかかわらず、ライセンシーが支払期日に支払わず書面による通知後 30 日以内に支払わない場合、又は第 8 条の期間内にローカライズ版を出版しない場合、ライセンサーは書面による通知により本契約全体又は該当する許諾作品の許諾を解除することができる。ライセンシーは、株式若しくは議決権の過半数の移転、合併又は出版事業の全部若しくは実質的に全部の譲渡その他ライセンシーの支配権の変動について、事前に（法令上事前の通知が禁じられる場合は、その発生後速やかに）書面でライセンサーに通知し、ライセンサーは、当該通知を受領し又は支配権の変動を知った日から 90 日以内に、書面による通知により本契約全体を解除することができる。ライセンサーは、本条第 3 項による解除によりライセンシー又は第三者が被った損失について責任を負わない。</span>
 <span class="p">4&nbsp;&nbsp;解除の場合、(a)解除された許諾作品について許諾された一切の権利はライセンサーに復帰し、ライセンシーは直ちにすべての制作及び販売を停止し（ライセンシーの違反を理由にライセンサーが解除した場合、第 11 条第 3 項は適用しない。）、(b)発生済みの金額はすべて直ちに支払期限が到来し、(c)初刷定額は第 10 条第 1 項の場合を除き返還されず、(d)第 11 条第 4 項を適用する。ライセンサーは、権利者の権利及び適用法令に従い、解除前に決済された注文の履行に必要な限定的な制作、発送又は許諾素材の使用を、条件を付して書面で明示的に認めることができる。</span>
 <span class="p">5&nbsp;&nbsp;解除は損害賠償請求権に影響しない。{{survivalJa}}は、本契約の満了又は終了後も存続する。{{#if crowdfunding}}第 7 条第 4 項及び第 8 条第 3 項から第 5 項までは、未了の履行、返金及び苦情対応の完了並びに関連する記録保存及び監査義務の履行に必要な範囲で存続し、ライセンシーは解除後も必要な返金処理及び影響を受ける支援者への対応を継続する。{{/if}}</span>
 {{#if crowdfunding}}<span class="p">6&nbsp;&nbsp;履行違反を理由とする停止及び解除</span>
@@ -496,7 +497,8 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <span class="p">5&nbsp;&nbsp;仲裁判断は終局的なものとして両当事者を拘束し、仲裁判断に基づく判決は管轄権を有するいずれの裁判所においても求めることができる。</span>
 <span class="p">6&nbsp;&nbsp;仲裁廷は、仲裁費用（両当事者の合理的な弁護士費用を含む。）を適切と考える方法で負担させることができる。</span>
 <span class="p">7&nbsp;&nbsp;本条は、いずれの当事者が管轄権を有する裁判所に差止めその他の保全措置を申し立てることも妨げない。</span>
-<span class="p">8&nbsp;&nbsp;紛争、協議又は仲裁の間も、両当事者は、紛争の対象となっていない本契約上の義務を引き続き履行する。</span>
+<span class="p">8&nbsp;&nbsp;紛争、協議又は仲裁の間も、両当事者は、紛争の対象となっていない本契約上の義務を引き続き履行する。</span>{{#if localCourt}}
+<span class="p">9&nbsp;&nbsp;第 14 条第 3 項にかかわらず、ライセンサーは、本契約に基づきライセンサーに支払われるべき金銭（許諾料、遅延損害金及び回収費用を含む。）の支払を求める請求については、その単独の選択により、仲裁を申し立てることに代えて、ライセンシーの主たる事業所{{#if leeIndividual}}又は住所{{/if}}の所在地を管轄する{{countryJa}}の裁判所に訴えを提起することができる。ライセンシーは、当該目的のために当該裁判所の管轄に取消不能の形で服し、第 14 条第 3 項の仲裁合意又は不便宜法廷を理由として当該訴訟に異議を述べない。その他の紛争（弁済又は相殺の抗弁を除くライセンシーの反訴を含む。）は、引き続き第 14 条第 3 項による。</span>{{/if}}
 {{/if}}</p>
 
 <div class="chap">第 7 章　許諾作品の追加及び締結前の経緯</div>
