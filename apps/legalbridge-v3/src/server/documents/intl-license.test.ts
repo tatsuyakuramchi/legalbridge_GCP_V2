@@ -232,3 +232,23 @@ test("許諾地域が全世界でないときだけ地域外の積極的販売�
   assert.match(html, /the training of artificial intelligence/);
   assert.doesNotMatch(html, /\(including PDF\)|electronic\/PDF/);
 });
+
+test("第6条〜第9条：最低保証部数超の累計販売に印税、間接税、監査年1回、電子版配信義務・絶版解除、電子版の表示", () => {
+  const html = strip(renderDocumentHtml(MASTER, { ...context, ...intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, baseManual) }));
+  assert.match(html, /sold in excess of the Minimum Guarantee Copies, counted cumulatively from the first sale/);
+  assert.match(html, /累計販売部数（最初の販売から通算し、初刷か増刷かを問わない。）のうち最低保証部数を超える部分/);
+  assert.doesNotMatch(html, /deemed to be reprint copies|増刷分とみなす/);
+  assert.match(html, /exclusive of value-added tax, goods and services tax/);
+  assert.match(html, /リバースチャージ方式/);
+  assert.match(html, /no more than once in any calendar year/);
+  assert.match(html, /暦年ごとに 1 回を限度として/);
+  // クラウドファンディング無し・電子版あり：第8条は 1 項＋電子版 2 項＋絶版 3 項。
+  assert.match(html, /2&nbsp;&nbsp;Licensee shall make the electronic Localized Edition/);
+  assert.match(html, /3&nbsp;&nbsp;If, after publication, neither the print nor the electronic/);
+  assert.match(html, /3&nbsp;&nbsp;電子版については、ライセンシーは、各配信プラットフォームの商品ページ/);
+  const off = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.digital]: "含めない", [F.crowdfunding]: "含める" });
+  assert.equal(off.p8Oop, 6);
+  const offHtml = strip(renderDocumentHtml(MASTER, { ...context, ...off }));
+  assert.match(offHtml, /6&nbsp;&nbsp;If, after publication, neither the print Localized Edition/);
+  assert.doesNotMatch(offHtml, /make the electronic Localized Edition|商品ページ及びメタデータ/);
+});

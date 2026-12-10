@@ -785,10 +785,10 @@ function masterPatch(context: Data, manual: Data): Data {
   const keyLicenseJa = `${t.languageJa}版の翻訳・制作・出版・販売（${t.digital ? "紙版・電子版" : "紙版"}）。${t.exclusive ? "許諾言語について独占。" : "非独占。"}再許諾不可（第 2 条）`;
   const renewEn = t.renewYears ? `automatically renewed for ${t.renewYears === 1 ? "one-year periods" : `${numberWord(t.renewYears)}-year periods`} unless notice of non-renewal is given at least ${numberWord(t.noticeMonths)} month${t.noticeMonths > 1 ? "s" : ""} in advance` : "not renewed automatically";
   const renewJa = t.renewYears ? `満了の ${t.noticeMonths} か月前までに不更新の通知がない限り ${t.renewYears} 年ごとに自動更新` : "自動更新しない";
-  const feesKeyEn = [`Print: fixed First Print Fee for the first print run (${t.mgCopies.toLocaleString("en-US")} copies × ${pct(t.printRatePct)}), payable in advance, and ${pct(t.printRatePct)} of copies sold for reprints`,
+  const feesKeyEn = [`Print: fixed First Print Fee (${t.mgCopies.toLocaleString("en-US")} copies × ${pct(t.printRatePct)}), payable in advance, and ${pct(t.printRatePct)} of cumulative copies sold in excess of ${t.mgCopies.toLocaleString("en-US")} copies`,
     ...(t.digital ? [`electronic: ${pct(t.digitalRatePct)} of copies sold`] : []),
     ...(otherFees.length ? [`plus ${otherFeesEn}`] : [])].join("; ") + "; Retail Price, rates and First Print Fee set in each Work Addendum (Article 6)";
-  const feesKeyJa = [`紙版：初刷は初刷定額（${t.mgCopies.toLocaleString("ja-JP")} 部×${pct(t.printRatePct)}）を前払い、増刷は販売部数の ${pct(t.printRatePct)}`,
+  const feesKeyJa = [`紙版：初刷定額（${t.mgCopies.toLocaleString("ja-JP")} 部×${pct(t.printRatePct)}）を前払い、累計 ${t.mgCopies.toLocaleString("ja-JP")} 部を超える販売部数の ${pct(t.printRatePct)}`,
     ...(t.digital ? [`電子版：販売部数の ${pct(t.digitalRatePct)}`] : []),
     ...(otherFees.length ? [`その他${otherFeesJa}`] : [])].join("／") + "。販売定価・印税率・初刷定額は各作品追加覚書で定める（第 6 条）";
 
@@ -837,6 +837,8 @@ function masterPatch(context: Data, manual: Data): Data {
     exceptionsEn, exceptionsJa,
     survivalEn: `Articles ${listEn(survEn)}`, survivalJa: survJa.join("、").replace(/、([^、]*)$/, "並びに$1"),
     p12Suspend: crowd ? 7 : 6,
+    // 第 8 条：電子版の配信義務・絶版時の解除は、クラウドファンディングの項（1〜5）の後に続ける。
+    p8Digital: (crowd ? 5 : 1) + 1, p8Oop: (crowd ? 5 : 1) + (t.digital ? 2 : 1),
     sanctionsEn, sanctionsJa,
     disputeCross: t.dispute === "cross", disputeJcaa: t.dispute === "jcaa", disputeCourt: t.dispute === "court",
     arbEn: arb.en, arbSeatEn: arb.seatEn, arbJa: arb.ja, arbSeatJa: arb.seatJa, arbShortEn: arb.shortEn, arbShortJa: arb.shortJa,
