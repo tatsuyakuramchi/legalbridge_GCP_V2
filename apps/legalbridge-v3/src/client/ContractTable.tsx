@@ -314,6 +314,20 @@ export function ContractTable(
                     const a = agreementOf(g.master!.id);
                     if (a) links.composeContract!({ id: a.id, label: a.agreementNo ?? a.title }, map.party.id, "secondary_use_terms");
                   }, "商品化・映像化・ゲーム化などの二次利用と、その再許諾の条件を定める追加条件書を、この基本契約の下に作る")}
+                  {/* 海外翻訳出版のライセンス契約（許諾 OUT の基本契約）：作品追加覚書・初刷定額の請求書を、この基本契約から作る。 */}
+                  {g.master && links.composeContract && !agreementOf(g.master.id)?.terminatedOn
+                    && agreementOf(g.master.id)?.direction === "out" && act("＋ 作品追加覚書（海外）", () => {
+                    const a = agreementOf(g.master!.id);
+                    if (a) links.composeContract!({ id: a.id, label: a.agreementNo ?? a.title }, map.party.id, "intl_license_addendum");
+                  }, "ライセンス契約（海外翻訳出版）に作品を追加する覚書を作る。決定すると作品ごとに紙版・電子版の条件ができる")}
+                  {g.master && links.composeContract && !agreementOf(g.master.id)?.terminatedOn
+                    && agreementOf(g.master.id)?.direction === "out" && act("＋ 請求書（初刷定額）", () => {
+                    const a = agreementOf(g.master!.id);
+                    if (a) links.composeContract!({ id: a.id, label: a.agreementNo ?? a.title }, map.party.id, "intl_license_invoice");
+                  }, "作品追加覚書の初刷定額の請求書（英文＋和文）を作る。品目はいちばん新しい覚書の作品から入る")}
+                  {!g.master && g.key.startsWith("none-") && links.composeForParty && act("＋ ライセンス契約書（海外翻訳出版）", () =>
+                    links.composeForParty!(map.party.id, "intl_license_master"),
+                    "海外の出版社に翻訳出版を許諾する基本契約（英文正本＋和文参考訳）を作る。決定すると許諾（OUT）の基本契約ができる")}
                   {/* 巻き直す：新しい契約で置き換える（条件明細と個別契約を引き継げる）。終了した契約には出さない。 */}
                   {g.master && !agreementOf(g.master.id)?.terminatedOn && act("巻き直す", () => {
                     const a = agreementOf(g.master!.id);

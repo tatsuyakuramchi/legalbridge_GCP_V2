@@ -1,0 +1,196 @@
+<!-- intl_license_addendum r1 -->
+<!--
+  作品追加覚書（海外翻訳出版。intl_license_addendum）r1。ライセンス契約（intl_license_master）の別紙 A の書式。
+  1 通で 1 つ以上の作品を追加する（行＝作品）。英文正本と和文参考訳を持ち、「出力する言語」で出し分ける。
+  差し込みは intlLicensePatch（apps/legalbridge-v3/src/server/documents/intl-license.ts）。本番へは infra/v3/264 が運ぶ。
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Work Addendum {{docNo}}</title>
+<style>
+  @page {
+    size: A4 portrait;
+    margin: 13mm 14mm 16mm;
+    @bottom-left {
+      content: "Work Addendum {{docNo}}";
+      font: 6.5pt Arial, "Noto Sans CJK JP", sans-serif; color: #777; vertical-align: top; padding-top: 3mm;
+    }
+    @bottom-right {
+      content: counter(page) " / " counter(pages);
+      font: 6.5pt Arial, "Noto Sans CJK JP", sans-serif; color: #777; vertical-align: top; padding-top: 3mm;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font-family: Arial, Helvetica, "Noto Sans CJK JP", "Noto Sans JP", sans-serif; font-size: 8.6pt; line-height: 1.5; color: #222; margin: 0; }
+  .ja { font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", sans-serif; }
+  .ja-start { break-before: page; page-break-before: always; }
+  .meta { font-size: 8pt; color: #555; text-align: right; line-height: 1.5; }
+  .meta b { font-family: monospace; font-weight: 600; color: #333; }
+  h1 { font-size: 17pt; margin: 2px 0 2px; letter-spacing: .06em; text-align: center; }
+  .sub { text-align: center; font-size: 9.5pt; color: #444; margin-bottom: 8px; }
+  .lead { font-size: 7.8pt; color: #555; text-align: center; margin-bottom: 8px; }
+  .box { background: #f3f3f3; padding: 8px 10px; margin-bottom: 12px; }
+  .box .grid { display: grid; grid-template-columns: 50% 50%; row-gap: 1px; font-size: 8.4pt; }
+  .box .lbl { font-weight: 700; color: #444; }
+  .box .pre { margin-top: 6px; padding-top: 6px; border-top: 1px solid #ddd; color: #444; font-size: 8pt; text-align: justify; }
+  h2 { break-after: avoid; font-size: 10.5pt; border-left: 4px solid #222; padding-left: 7px; margin: 14px 0 6px; }
+  .kv { display: grid; grid-template-columns: 27% 73%; row-gap: 4px; margin: 0 0 4px 6px; }
+  .kv .k { color: #555; font-weight: 700; }
+  .kv .v { white-space: pre-line; }
+  .chap { break-after: avoid; font-weight: 700; color: #555; font-size: 8.4pt; margin: 9px 0 2px; }
+  .art { margin: 0 0 3px; text-align: justify; orphans: 3; widows: 3; }
+  .art b { font-weight: 700; }
+  .art .p { display: block; padding-left: 1.5em; text-indent: -1.5em; break-inside: avoid; margin-top: 2px; }
+  .art .i { display: block; padding-left: 3.4em; text-indent: -1.9em; break-inside: avoid; margin-top: 1px; }
+  .special { white-space: pre-wrap; }
+  .sig { break-inside: avoid; display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #ccc; margin-top: 6px; }
+  .sig > div { padding: 8px 10px; position: relative; min-height: 46mm; }
+  .sig > div + div { border-left: 1px solid #ccc; }
+  .sig .t { font-weight: 700; margin-bottom: 4px; }
+  .sig .f { font-size: 7.2pt; color: #666; margin-top: 4px; }
+  .sig .v { width: 62%; white-space: pre-line; }
+  .sig .seal { position: absolute; right: 12px; top: 30px; width: 64px; height: 64px; border: 1px solid #ccc; font-size: 7pt; color: #777; display: flex; align-items: center; justify-content: center; text-align: center; }
+  .sched { break-before: page; page-break-before: always; }
+  .sched-hd { font-size: 7.4pt; color: #777; text-align: right; letter-spacing: .04em; }
+  table.t { width: 100%; border-collapse: collapse; font-size: 7.8pt; margin: 4px 0 6px; }
+  table.t th, table.t td { border: 1px solid #bbb; padding: 3px 5px; vertical-align: top; text-align: left; }
+  table.t th { background: #f0f0f0; font-weight: 700; }
+  .note { font-size: 7.4pt; color: #555; white-space: pre-line; }
+</style>
+</head>
+<body>
+
+{{#if showEn}}
+<section class="en">
+<div class="sched-hd">LICENSE AGREEMENT {{masterNo}} / EXHIBIT A / WORK ADDENDUM</div>
+<h1>WORK ADDENDUM</h1>
+<div class="sub">{{langEn}}-Language Edition{{#if multiple}}s{{/if}}</div>
+<div class="meta">Date of Issue: {{#if issueDateEn}}{{issueDateEn}}{{else}}[●]{{/if}}<br>No.: <b>{{docNo}}</b><br>License Agreement: <b>{{masterNo}}</b>{{#if masterDateEn}} dated {{masterDateEn}}{{/if}}</div>
+
+<div class="box">
+  <div class="grid">
+    <div class="lbl">Licensor</div><div class="lbl">Licensee</div>
+    <div>{{lorNameEn}}</div><div>{{leeNameEn}}</div>
+    <div class="note">{{lorAddrEn}}<br>{{lorRepEn}}</div><div class="note">{{leeAddr}}{{#if leeIndividual}}<br>Sole proprietor{{#if leeRegNo}} / Business Registration No. {{leeRegNo}}{{/if}}{{else}}{{#if leeRep}}<br>{{leeRep}}{{/if}}{{/if}}</div>
+  </div>
+  <div class="pre">Licensor and Licensee hereby add the following publication{{#if multiple}}s{{/if}} as Licensed Work{{#if multiple}}s{{/if}} under the License Agreement between the Parties ({{masterNo}}, the "Agreement"), as of the Date of Issue above (the "Addition Date"). Matters not set out in this Work Addendum are governed by the Agreement, and capitalized terms have the meanings given in the Agreement.{{#if multiple}} Each publication listed below is a separate Licensed Work (Article 15.2).{{/if}}</div>
+</div>
+
+<h2>01 Licensed Work{{#if multiple}}s{{/if}}</h2>
+{{#each works}}
+<div class="kv">
+  <div class="k">{{#if ../multiple}}{{no}}. {{/if}}Original Title</div><div class="v">{{title}}</div>
+  <div class="k">Authors / Creators</div><div class="v">{{authors}}</div>
+  <div class="k">Copyright Notice</div><div class="v">{{copyright}}</div>
+</div>
+{{/each}}
+
+<h2>02 License Scope</h2>
+<div class="kv">
+  <div class="k">Licensed Language</div><div class="v">{{langEn}}</div>
+  <div class="k">Territory</div><div class="v">{{territoryEn}}</div>
+  <div class="k">License Term</div><div class="v">{{termEn}}</div>
+</div>
+
+<h2>03 License Fees</h2>
+<table class="t">
+  <tr><th>Licensed Work</th><th>Royalty Rate</th><th>Retail Price</th><th>Minimum Guarantee Copies</th><th>First Print Fee</th></tr>
+  {{#each works}}<tr><td>{{title}}</td><td>Print (Fee A): {{printRate}}{{#if ../digital}}<br>Electronic (Fee B): {{digitalRate}}{{/if}}</td><td>Print: {{printPrice}}{{#if ../digital}}<br>Electronic: {{digitalPrice}}{{/if}}</td><td>{{mgCopies}}</td><td>{{firstPrintFee}}</td></tr>{{#if noteEn}}<tr><td colspan="5" class="note">{{noteEn}}</td></tr>{{/if}}{{/each}}
+</table>
+<div class="note">First Print Fee = Retail Price × Print Royalty Rate × Minimum Guarantee Copies. It is a fixed fee, payable in advance within {{firstFeeDaysWords}} days after the Addition Date (Article 6.1(a)). Licensor shall issue an invoice substantially in the form of Exhibit A-1 upon execution of this Work Addendum.</div>
+
+<h2>04 Special Terms</h2>
+<div class="special">{{specialEn}}</div>
+
+<h2>05 Execution</h2>
+<p class="art">In witness whereof, the Parties have executed this Work Addendum electronically, and each Party retains its electronic record. If executed in paper form, two originals shall be made and each Party shall retain one.</p>
+<div class="sig">
+  <div>
+    <div class="t">Licensor</div>
+    <div class="f">Address</div><div class="v">{{lorAddrEn}}</div>
+    <div class="f">Company</div><div class="v">{{lorNameEn}}</div>
+    <div class="f">Representative</div><div class="v">{{lorRepEn}}</div>
+    <div class="seal">Signature<br>/ Seal</div>
+  </div>
+  <div>
+    <div class="t">Licensee</div>
+    <div class="f">Address</div><div class="v">{{leeAddr}}</div>
+    {{#if leeIndividual}}{{#if leeTrade}}<div class="f">Trade Name</div><div class="v">{{leeTrade}}</div>{{/if}}
+    <div class="f">Name (Sole Proprietor)</div><div class="v">{{leeName}}</div>
+    {{else}}<div class="f">Company</div><div class="v">{{leeName}}</div>
+    <div class="f">Representative</div><div class="v">{{leeRep}}</div>{{/if}}
+    <div class="seal">Signature<br>/ Seal</div>
+  </div>
+</div>
+</section>
+{{/if}}
+
+{{#if showJa}}
+<section class="ja{{#if showEn}} ja-start{{/if}}">
+<div class="sched-hd">ライセンス契約 {{masterNo}} ／ 別紙 A ／ 作品追加覚書</div>
+<h1>作品追加覚書{{#if showEn}}（参考訳）{{/if}}</h1>
+<div class="sub">{{langJa}}版</div>
+<div class="meta">発行日：{{#if issueDateJa}}{{issueDateJa}}{{else}}[●]{{/if}}<br>番号：<b>{{docNo}}</b><br>基本契約：<b>{{masterNo}}</b>{{#if masterDateJa}}（{{masterDateJa}}締結）{{/if}}</div>
+{{#if showEn}}<div class="lead">本書は英文（正文）の参考訳です。相違がある場合は英文が優先します。</div>{{/if}}
+
+<div class="box">
+  <div class="grid">
+    <div class="lbl">ライセンサー</div><div class="lbl">ライセンシー</div>
+    <div>{{lorNameJa}}</div><div>{{leeNameJa}}</div>
+    <div class="note">{{lorAddrJa}}<br>{{lorRepJa}}</div><div class="note">{{leeAddr}}{{#if leeIndividual}}<br>個人事業者{{#if leeRegNo}}／事業者登録番号 {{leeRegNo}}{{/if}}{{else}}{{#if leeRep}}<br>{{leeRep}}{{/if}}{{/if}}</div>
+  </div>
+  <div class="pre">ライセンサー及びライセンシーは、両当事者間のライセンス契約（{{masterNo}}）（以下「本契約」という。）に基づき、上記発行日（以下「追加日」という。）付で、次の出版物を許諾作品として追加する。本覚書に定めのない事項は本契約に従い、用語は本契約の定義による。{{#if multiple}}次に掲げる各出版物は、それぞれ別個の許諾作品とする（第 15 条第 2 項）。{{/if}}</div>
+</div>
+
+<h2>01 許諾作品</h2>
+{{#each works}}
+<div class="kv">
+  <div class="k">{{#if ../multiple}}{{no}}. {{/if}}原題</div><div class="v">{{title}}</div>
+  <div class="k">著者・制作者</div><div class="v">{{authors}}</div>
+  <div class="k">著作権表示</div><div class="v">{{copyright}}</div>
+</div>
+{{/each}}
+
+<h2>02 許諾範囲</h2>
+<div class="kv">
+  <div class="k">許諾言語</div><div class="v">{{langJa}}</div>
+  <div class="k">許諾地域</div><div class="v">{{territoryJa}}</div>
+  <div class="k">許諾期間</div><div class="v">{{termJa}}</div>
+</div>
+
+<h2>03 許諾料</h2>
+<table class="t">
+  <tr><th>許諾作品</th><th>印税率</th><th>販売定価</th><th>最低保証部数</th><th>初刷定額</th></tr>
+  {{#each works}}<tr><td>{{title}}</td><td>紙版（許諾料 A）：{{printRate}}{{#if ../digital}}<br>電子版（許諾料 B）：{{digitalRate}}{{/if}}</td><td>紙版：{{printPrice}}{{#if ../digital}}<br>電子版：{{digitalPrice}}{{/if}}</td><td>{{mgCopies}} 部</td><td>{{firstPrintFee}}</td></tr>{{#if noteJa}}<tr><td colspan="5" class="note">{{noteJa}}</td></tr>{{/if}}{{/each}}
+</table>
+<div class="note">初刷定額＝販売定価×紙版印税率×最低保証部数。定額とし、追加日から {{firstFeeDays}} 日以内に前払い（第 6 条第 1 項(a)）。ライセンサーは、本覚書の締結時に別紙 A-1 の書式による請求書を発行する。</div>
+
+<h2>04 特約</h2>
+<div class="special">{{specialJa}}</div>
+
+<h2>05 署名</h2>
+<p class="art">本覚書の成立を証するため、両当事者は本覚書を電子的に締結し、各自その電磁的記録を保管する。書面で締結する場合は本書 2 通を作成し、各 1 通を保有する。</p>
+<div class="sig">
+  <div>
+    <div class="t">ライセンサー</div>
+    <div class="f">住所</div><div class="v">{{lorAddrJa}}</div>
+    <div class="f">会社名</div><div class="v">{{lorNameJa}}</div>
+    <div class="f">代表者</div><div class="v">{{lorRepJa}}</div>
+    <div class="seal">署名<br>／押印</div>
+  </div>
+  <div>
+    <div class="t">ライセンシー</div>
+    <div class="f">住所</div><div class="v">{{leeAddr}}</div>
+    {{#if leeIndividual}}<div class="f">屋号・氏名</div><div class="v">{{leeNameJa}}</div>
+    {{else}}<div class="f">会社名</div><div class="v">{{leeName}}</div>
+    <div class="f">代表者</div><div class="v">{{leeRep}}</div>{{/if}}
+    <div class="seal">署名<br>／押印</div>
+  </div>
+</div>
+</section>
+{{/if}}
+
+</body>
+</html>

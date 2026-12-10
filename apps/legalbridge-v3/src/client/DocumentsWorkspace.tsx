@@ -27,6 +27,7 @@ import { Working } from "./Working.js";
 import { BLANK_INPUT_KEY, blankedNames } from "../server/documents/binding.js";
 import { PUB_TERMS_TEMPLATE_HINT } from "../server/documents/pub-terms.js";
 import { SUT_USES_FIELD, secondaryUseFieldShown } from "../server/documents/secondary-use.js";
+import { intlLicenseFieldShown, isIntlLicenseTemplate } from "../server/documents/intl-license.js";
 import { STATEMENT_DETAIL_LINES, statementDetailOn } from "../server/documents/statement-detail.js";
 import type { DocumentRefs } from "../server/agreements/party-map.js";
 import { REF_NO_MODES, refNoModeOf } from "../server/documents/cite-no.js";
@@ -686,7 +687,8 @@ export function DocumentsWorkspace(
   /** 出版条件書：選んだ条件の取り分（受取人を選ぶ材料）。 */
   const isPubTerms = /^pub_license_terms/.test(templateKey);
   /** 表（明細の行）を入力欄より先に出すひな形。二次利用追加条件書は表が本体（作品・料率は表で入れる）。 */
-  const linesFirst = templateKey === "secondary_use_terms";
+  // 海外翻訳出版のライセンス契約（基本契約・作品追加覚書・請求書）も条件を選ばない（作品・品目は表で入れる）。
+  const linesFirst = templateKey === "secondary_use_terms" || isIntlLicenseTemplate(templateKey);
   const [termsShares, setTermsShares] = useState<TermsShares[]>([]);
   useEffect(() => {
     if (!isPubTerms || !picked.length) { setTermsShares([]); return; }
@@ -1392,14 +1394,18 @@ export function DocumentsWorkspace(
 
   /** 明細の行の編集欄（ひな形が持つ表の分だけ）。二次利用追加条件書は入力欄より先、それ以外は後に出す。 */
   // 二次利用追加条件書は、表の行に無い利用の欄（再許諾・自社・定額の支払時期）を出さない。表と同じことを二度聞かない。
-  const sutRows = linesFirst
+  const sutRows = templateKey === "secondary_use_terms"
     ? (lines[SUT_USES_FIELD] ?? spec?.lines?.find((l) => l.name === SUT_USES_FIELD)?.rows ?? [])
     : null;
   const formFields = withLiveValues(spec?.fields ?? [], rendered?.fields)
-    .filter((f) => sutRows === null || secondaryUseFieldShown(f.name, sutRows));
+    .filter((f) => sutRows === null || secondaryUseFieldShown(f.name, sutRows))
+    // 海外翻訳出版：オフにした条項・「その他」でない手入力の欄などを隠す（紙も同じ条件で出し分ける）。
+    .filter((f) => !isIntlLicenseTemplate(templateKey) || intlLicenseFieldShown(templateKey, f.name, manual));
   // 詳細書類の明細は「詳細書類」を「付ける」にしたときだけ出す。
   const lineEditors = !isLicenseTerms && (spec?.lines ?? [])
     .filter((l) => l.name !== STATEMENT_DETAIL_LINES || statementDetailOn(manual))
+    // 別表1（既存契約）は「既存契約の承継」を含めるときだけ。
+    .filter((l) => !isIntlLicenseTemplate(templateKey) || intlLicenseFieldShown(templateKey, l.name, manual))
     .map((l) => (
     <LineItemsEditor key={l.name} name={l.name} seed={l.rows}
       ledger={l.name === "pub_titles" ? { pending: ledgerPending, set: (p) => { setLedgerPending(p); setTouched(true); } } : undefined}

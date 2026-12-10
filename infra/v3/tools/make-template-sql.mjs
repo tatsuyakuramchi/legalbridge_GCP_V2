@@ -338,6 +338,44 @@ const TARGETS = [
 --   決定済みの文書は変わらない（出したときの版のまま）。下書きはプレビューの時点で新しい版を使う。
 --   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
 --              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
+  },
+  {
+    no: "264", key: "intl_license_master", label: "ライセンス契約書（海外翻訳出版）",
+    body: "templates/intl_license_master.html", mark: "<!-- intl_license_master r1 -->",
+    // 採番は基本契約と同じ LIC（ARC-LIC-年-連番）。基本契約の番号の揃え（alignMasterNumber）にそのまま乗る。
+    prefix: "LIC", categoryFrom: "license_master",
+    out: "264_intl_license_templates.sql",
+    variables: [],
+    title: "ライセンス契約書（海外翻訳出版。intl_license_master）r1 の登録",
+    intro: `--   当社＝ライセンサー、海外の出版社＝ライセンシー（OUT）の翻訳出版の基本契約。英文正本＋和文参考訳を 1 通に持ち、
+--   「出力する言語」で英文のみ／和文のみにもできる。ARC-LIC-2026-9002（v23）を下敷きに、取引に固有の値を項目に出した汎用版：
+--   ・言語・国・通貨・印税率・最低保証部数・期間・源泉税率・仲裁機関・振込先は入力項目（国を選ぶと通貨・仲裁機関・源泉税率の既定が入る）
+--   ・電子版／販売促進ツール／クラウドファンディング／既存契約の承継（第16条・別表1）はオン・オフ。許諾料の号の記号と項番号は詰める
+--   ・項目はコード（apps/legalbridge-v3/src/server/documents/intl-license.ts）が持つ。この SQL は本文だけを運ぶ
+--   ・発行すると基本契約（agreements, kind=master, OUT）と条件（v3.intl_license_terms）を記録する（265 の表）`
+  },
+  {
+    no: "264", key: "intl_license_addendum", label: "作品追加覚書（海外翻訳出版）",
+    body: "templates/intl_license_addendum.html", mark: "<!-- intl_license_addendum r1 -->",
+    prefix: "LWA", categoryFrom: "pub_license_terms_v3",
+    out: "264_intl_license_templates.sql",
+    variables: [],
+    title: "作品追加覚書（海外翻訳出版。intl_license_addendum）r1 の登録",
+    intro: `--   ライセンス契約書（intl_license_master）の別紙 A。1 通で 1 つ以上の作品を許諾作品に追加する（行＝作品）。
+--   ・初刷定額＝販売定価×紙版印税率×最低保証部数。言語・地域・期間・印税率・通貨の既定は基本契約の記録から入る
+--   ・発行すると作品ごとに OUT の条件（紙・電子）を作り、v3.intl_license_works に記録する（請求書の品目の種になる）
+--   ・採番は LWA（ARC-LWA-年-連番）`
+  },
+  {
+    no: "264", key: "intl_license_invoice", label: "請求書（海外翻訳出版・初刷定額）",
+    body: "templates/intl_license_invoice.html", mark: "<!-- intl_license_invoice r1 -->",
+    prefix: "LIV", categoryFrom: "royalty_statement",
+    out: "264_intl_license_templates.sql",
+    variables: [],
+    title: "請求書（海外翻訳出版・初刷定額。intl_license_invoice）r1 の登録",
+    intro: `--   ライセンス契約書（intl_license_master）の別紙 A-1。作品追加覚書の初刷定額を請求する（英文＋和文）。
+--   ・品目は作品追加覚書の作品（v3.intl_license_works）から種を入れ、手で直せる。源泉税は控除後の振込額を注記する
+--   ・採番は LIV（ARC-LIV-年-連番）`
   }
 ];
 

@@ -1,0 +1,161 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { renderDocumentHtml } from "./render.js";
+import {
+  F, ILA_WORKS_FIELD, ILI_ITEMS_FIELD, ILM_LEGACY_FIELD, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY,
+  INTL_LICENSE_MASTER_KEY, OUTPUT_EN, OUTPUT_JA, DISPUTE_COURT, DISPUTE_JCAA, addendumWorks, dateEn, feeLetters,
+  intlLicenseFieldShown, intlLicensePatch, intlLicenseSeeds, intlLicenseVariables, intlLicenseWarnings, intlMasterTerms,
+  invoiceItems, periodEndAfter
+} from "./intl-license.js";
+
+/**
+ * 海外翻訳出版のライセンス契約（基本契約・作品追加覚書・請求書）。本文は infra/v3/templates/intl_license_*.html、
+ * 本番へは infra/v3/264 が運ぶ。見張るのは：SQL が本文と同じこと、オプションの出し分け（号の記号・項番号の詰め）、
+ * 言語の出し分け、初刷定額と源泉税の計算、差し込みの穴（{{ や [●] の残り）。
+ */
+const here = path.dirname(fileURLToPath(import.meta.url));
+const infra = (p: string) => readFileSync(path.resolve(here, "../../../../../infra/v3/", p), "utf8");
+const MASTER = infra("templates/intl_license_master.html");
+const ADDENDUM = infra("templates/intl_license_addendum.html");
+const INVOICE = infra("templates/intl_license_invoice.html");
+
+const context = {
+  document: { number: "ARC-LIC-2026-0001", issuedOn: "2026-08-01" },
+  company: { name: "株式会社サンプル", nameEn: "SAMPLE INC.", address: "東京都千代田区1-1", addressEn: "1-1 Chiyoda-ku, Tokyo, Japan",
+    rep: "代表取締役 山田太郎", repEn: "Taro Yamada, Representative Director", tel: "03-0000-0000", corporateNo: "1234567890123" },
+  owner: { name: "担当者", nameEn: "Staff Member", department: "出版部", departmentEn: "Publishing Dept.", email: "staff@example.com" },
+  condition: { counterparty: { name: "Kim Minsu", kind: "individual", address: "1 Mapo-gu, Seoul, Republic of Korea", email: "kim@example.kr" } },
+  contacts: []
+};
+
+const baseManual = {
+  [F.leeKind]: "個人事業者", [F.leeTrade]: "Dice Club", [F.leeRegNo]: "110-00-00000", [F.leeCountry]: "大韓民国",
+  [F.language]: "韓国語", [F.signDate]: "2026-07-31", [F.bankEn]: "SAMPLE BANK, SWIFT XXXXJPJT, A/C 000-0000000",
+  [F.withholdingPct]: "10"
+};
+
+const strip = (html: string) => html.replace(/<!--[\s\S]*?-->/g, "").replace(/<style>[\s\S]*?<\/style>/g, "");
+
+test("264 の SQL は templates の本文 3 本をそのまま運ぶ", () => {
+  const sql = infra("264_intl_license_templates.sql");
+  for (const [key, body] of [[INTL_LICENSE_MASTER_KEY, MASTER], [INTL_LICENSE_ADDENDUM_KEY, ADDENDUM], [INTL_LICENSE_INVOICE_KEY, INVOICE]] as const) {
+    assert.ok(sql.includes(`$tpl$${body.trimEnd()}\n$tpl$`), `${key} の本文が SQL と同じ`);
+    assert.ok(sql.includes(`VALUES ('${key}',`), `${key} を登録する`);
+  }
+});
+
+test("基本契約：オプションをすべてオフにすると、号の記号と項番号が詰まり、穴が残らない", () => {
+  const manual = { ...baseManual, [F.digital]: "含めない", [F.promo]: "含めない", [F.crowdfunding]: "含めない", [F.legacy]: "含めない" };
+  const values = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, manual);
+  assert.deepEqual(values.fee, { print: "A" });
+  assert.equal(values.p12Suspend, 6);
+  const html = strip(renderDocumentHtml(MASTER, values));
+  assert.ok(!html.includes("{{"));
+  assert.ok(!html.includes("[●]"), html.match(/.{80}\[●\].{40}/)?.[0]);
+  assert.ok(!html.includes("Crowdfunding"));
+  assert.ok(!html.includes("Schedule 1"));
+  assert.ok(!html.includes("Promotional Goods"));
+  assert.ok(html.includes("Kim Minsu d/b/a Dice Club"));
+  assert.ok(html.includes("Dice Club こと Kim Minsu"));
+  assert.ok(html.includes("Korean-Language Editions"));
+  assert.ok(html.includes("currently ten percent (10%)"));
+});
+
+test("基本契約：オプションをすべてオンにすると、費目が A〜E、第12条は第7項で停止を定める", () => {
+  const manual = {
+    ...baseManual, [F.digital]: "含める", [F.promo]: "含める", [F.crowdfunding]: "含める", [F.legacy]: "含める",
+    [F.legacyCutoff]: "2026-06-30",
+    [ILM_LEGACY_FIELD]: [
+      { work_title: "Sample RPG", media: "print", executed_on: "2023-01-10", initial_end: "2026-01-09", advance: "1500000", price: "30000", rate: "7", mg_copies: "1000", sold_copies: "800" },
+      { work_title: "Sample RPG", media: "digital", executed_on: "2023-01-10", initial_end: "2026-01-09", price: "20000", rate: "7" },
+      { work_title: "Second Book", media: "print", executed_on: "2024-03-01", advance: "500000", unpublished: "yes" }
+    ]
+  };
+  const t = intlMasterTerms(context, manual);
+  assert.deepEqual(feeLetters(t), { print: "A", digital: "B", promo: "C", cfContrib: "D", cfNoPub: "E" });
+  const values = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, manual);
+  assert.equal(values.p12Suspend, 7);
+  assert.equal(values.p16Rights, 10);
+  assert.equal(values.legacyCount, 3);
+  const html = strip(renderDocumentHtml(MASTER, values));
+  assert.ok(!html.includes("{{"));
+  assert.ok(html.includes("Schedule 1 — Existing Agreements"));
+  assert.ok(html.includes("July 2026") || html.includes("1 July 2026"));
+  assert.ok(html.includes("KRW 1,500,000 (paid)"));
+  assert.ok(html.includes("Fee E (crowdfunding without publication)"));
+  assert.ok(html.includes("『Second Book』のローカライズ版"));
+  assert.equal(dateEn("2026-07-01"), "1 July 2026");
+});
+
+test("基本契約：出力する言語で英文・和文を出し分け、紛争解決を切り替える", () => {
+  const en = strip(renderDocumentHtml(MASTER, intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.output]: OUTPUT_EN })));
+  assert.ok(en.includes("LICENSE AGREEMENT") && !en.includes("ライセンス契約書"));
+  const ja = strip(renderDocumentHtml(MASTER, intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.output]: OUTPUT_JA })));
+  assert.ok(!ja.includes("LICENSE AGREEMENT") && ja.includes("ライセンス契約書") && !ja.includes("参考訳）"));
+  const court = strip(renderDocumentHtml(MASTER, intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.dispute]: DISPUTE_COURT })));
+  assert.ok(court.includes("Tokyo District Court shall have exclusive jurisdiction") && !court.includes("sole arbitrator."));
+  const jcaa = strip(renderDocumentHtml(MASTER, intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.dispute]: DISPUTE_JCAA })));
+  assert.ok(jcaa.includes("Japan Commercial Arbitration Association") && !jcaa.includes("commenced by Licensor"));
+  const cross = strip(renderDocumentHtml(MASTER, intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, baseManual)));
+  assert.ok(cross.includes("Korean Commercial Arbitration Board"));
+});
+
+test("基本契約：源泉なしの条文、警告", () => {
+  const values = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.withholdingPct]: "0" });
+  const html = strip(renderDocumentHtml(MASTER, values));
+  assert.ok(html.includes("exempt from withholding tax"));
+  const w = intlLicenseWarnings(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.bankEn]: "" }).map((x) => x.message);
+  assert.ok(w.some((m) => m.includes("受取口座")));
+});
+
+test("作品追加覚書：初刷定額＝販売定価×紙版印税率×最低保証部数、複数作品", () => {
+  const manual = {
+    ...baseManual, [F.issueDate]: "2026-09-01", [F.masterNo]: "ARC-LIC-2026-0001", [F.masterDate]: "2026-07-31",
+    [ILA_WORKS_FIELD]: [
+      { work_id: "1", original_title: "Book One", authors: "Author A", copyright: "©Author A", print_price: "25000", digital_price: "18000" },
+      { work_id: "2", original_title: "Book Two", authors: "Author B", copyright: "©Author B", print_price: "33333", digital_price: "20000", print_rate: "8", mg_copies: "500" }
+    ]
+  };
+  const works = addendumWorks(manual, { printRatePct: 7, digitalRatePct: 7, mgCopies: 1000, currency: "KRW" });
+  assert.equal(works[0]!.firstPrintFee, 1750000);
+  assert.equal(works[1]!.firstPrintFee, 1333320);
+  const values = intlLicensePatch(INTL_LICENSE_ADDENDUM_KEY, context, manual);
+  const html = strip(renderDocumentHtml(ADDENDUM, values));
+  assert.ok(!html.includes("{{") && !html.includes("[●]"), html.match(/.{80}\[●\].{40}/)?.[0]);
+  assert.ok(html.includes("KRW 1,750,000") && html.includes("KRW 1,333,320"));
+  assert.ok(html.includes("Licensed Works") && html.includes("Work Addendum"));
+  assert.ok(html.includes("2026 年 9 月 1 日"));
+});
+
+test("請求書：台帳の作品から品目の種を作り、源泉税を控除した振込額を出す", () => {
+  const ctx = { ...context, intlWorks: [{ title: "Book One", languageEn: "Korean", languageJa: "韓国語", currency: "KRW", mgCopies: 1000, printPrice: 25000, printRatePct: 7, firstPrintFee: 1750000, printConditionId: 9, addendumNo: "ARC-LWA-2026-0001", additionDate: "2026-09-01" }],
+    intlTerms: { withholdingPct: 10, firstFeeDays: 30, bankEn: "SAMPLE BANK", currency: "KRW", agreementNo: "ARC-LIC-2026-0001" } };
+  const seeds = intlLicenseSeeds(INTL_LICENSE_INVOICE_KEY, ctx)[ILI_ITEMS_FIELD]!;
+  assert.equal(seeds.length, 1);
+  assert.equal(seeds[0]!.unit_price, 1750);
+  assert.equal(seeds[0]!.condition_id, 9);
+  const manual = { [ILI_ITEMS_FIELD]: seeds };
+  assert.equal(invoiceItems(manual, "KRW")[0]!.amount, 1750000);
+  const values = intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ctx, manual);
+  assert.equal(values.netAmount, "KRW 1,575,000");
+  assert.equal(values.dueEn, "1 October 2026");
+  const html = strip(renderDocumentHtml(INVOICE, values));
+  assert.ok(!html.includes("{{"));
+  assert.ok(html.includes("withholding tax (10%) of KRW 175,000"));
+  assert.ok(html.includes("Work Addendum No. ARC-LWA-2026-0001"));
+});
+
+test("入力欄：オフの条項の欄を隠し、各書類の項目は名前が重ならない", () => {
+  assert.equal(intlLicenseFieldShown(INTL_LICENSE_MASTER_KEY, F.cfRate, { [F.crowdfunding]: "含めない" }), false);
+  assert.equal(intlLicenseFieldShown(INTL_LICENSE_MASTER_KEY, ILM_LEGACY_FIELD, { [F.legacy]: "含める" }), true);
+  assert.equal(intlLicenseFieldShown(INTL_LICENSE_MASTER_KEY, F.leeTrade, { [F.leeKind]: "法人" }), false);
+  for (const key of [INTL_LICENSE_MASTER_KEY, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY]) {
+    const names = intlLicenseVariables(key).map((v) => v.name);
+    assert.equal(new Set(names).size, names.length, key);
+  }
+  assert.equal(periodEndAfter("2026-07-31", false), "2026-12-31");
+  assert.equal(periodEndAfter("2026-07-31", true), "2026-09-30");
+});

@@ -24,6 +24,7 @@ import {
   badTermMonths, isLicenseMasterTemplate, licenseMasterTermOf, termMonthsOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
 } from "./license-master-term.js";
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
+import { intlLicenseLineFields, intlLicensePatch, intlLicenseSeeds, intlLicenseWarnings, isIntlLicenseTemplate } from "./intl-license.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticePatch, sublicenseNoticeWarnings } from "./sublicense-notice.js";
 import { isLicenseTermsTemplate, licenseTermsPatch, licenseTermsSeeds,
          licenseTermsSuggestions } from "./license-terms.js";
@@ -117,6 +118,8 @@ export function lineFieldsFor(templateKey: string): string[] {
   if (isPubTermsTemplate(templateKey)) return [PUB_TITLES_FIELD];
   // 二次利用追加条件書は「許諾する二次利用」の表 1 つ。1 行が 1 つの利用で、決定のときに条件明細になる。
   if (isSecondaryUseTemplate(templateKey)) return [SUT_USES_FIELD];
+  // 海外翻訳出版のライセンス契約：別表1 の既存契約／覚書の作品／請求書の品目（intl-license.ts）。
+  if (isIntlLicenseTemplate(templateKey)) return intlLicenseLineFields(templateKey);
   // 計算書は金額を計算から出すので明細を人が打つことはない。ただし紙に出る
   // 文字（製品名・対象契約）は直せないと困る。作品名やアウト条件の名前が
   // そのまま出るので、相手に見せる呼び方と食い違うことがある。
@@ -128,6 +131,7 @@ export function lineFieldsFor(templateKey: string): string[] {
 /** 条件・予定・実績から組んだ「種」の行。画面の編集欄の初期値。 */
 export function seedLines(templateKey: string, context: Ctx): Record<string, Row[]> {
   if (isLicenseTermsTemplate(templateKey)) return licenseTermsSeeds(context) as Record<string, Row[]>;
+  if (isIntlLicenseTemplate(templateKey)) return intlLicenseSeeds(templateKey, context);
   if (isPubTermsTemplate(templateKey)) {
     return { [PUB_TITLES_FIELD]: withPubRateDigits(isPubTermsV5(templateKey), () => pubTitleSeeds(context)) as Row[] };
   }
@@ -869,6 +873,9 @@ export function buildTemplateContext(
   }
   if (isSecondaryUseTemplate(templateKey)) {
     return { ...common, ...secondaryUsePatch(context, { ...manual, ...bound }) };
+  }
+  if (isIntlLicenseTemplate(templateKey)) {
+    return { ...common, ...intlLicensePatch(templateKey, context, { ...manual, ...bound }) };
   }
   if (isSublicenseNoticeTemplate(templateKey)) {
     return { ...common, ...sublicenseNoticePatch(templateKey, context, { ...manual, ...bound }) };
@@ -1745,6 +1752,7 @@ function templateWarningsBase(templateKey: string, context: Ctx, manual: Record<
   }
   const version = termsVersionWarnings(templateKey, context);
   if (isSecondaryUseTemplate(templateKey)) return secondaryUseWarnings(context, manual);
+  if (isIntlLicenseTemplate(templateKey)) return intlLicenseWarnings(templateKey, context, manual);
   if (isSublicenseNoticeTemplate(templateKey)) return sublicenseNoticeWarnings(templateKey, context, manual);
   if (isPubTermsTemplate(templateKey)) {
     return isPubTermsMulti(templateKey)
