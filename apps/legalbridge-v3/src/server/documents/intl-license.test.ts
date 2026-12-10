@@ -159,3 +159,19 @@ test("入力欄：オフの条項の欄を隠し、各書類の項目は名前�
   assert.equal(periodEndAfter("2026-07-31", false), "2026-12-31");
   assert.equal(periodEndAfter("2026-07-31", true), "2026-09-30");
 });
+
+test("国・言語・通貨・仲裁機関を決めていないときは韓国に寄せず [●] にし、警告を出す", () => {
+  const ctx = { ...context, condition: { counterparty: { name: "Example Publishing", kind: "corporation" } } };
+  const manual = { [F.signDate]: "2026-07-31" };
+  const t = intlMasterTerms(ctx, manual);
+  assert.equal(t.currency, "");
+  assert.equal(t.languageJa, "[●]");
+  const p = intlLicensePatch(INTL_LICENSE_MASTER_KEY, ctx, manual);
+  assert.equal(p.countryEn, "[●]");
+  const html = strip(renderDocumentHtml(MASTER, { ...ctx, ...p }));
+  assert.doesNotMatch(html, /Korea|韓国|KCAB|dice|サイコロ|local income tax|地方所得税|Business Registration/);
+  const kinds = intlLicenseWarnings(INTL_LICENSE_MASTER_KEY, ctx, manual).map((w) => w.message).join("\n");
+  assert.match(kinds, /国/);
+  assert.match(kinds, /言語/);
+  assert.match(kinds, /通貨/);
+});

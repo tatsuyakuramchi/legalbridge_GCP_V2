@@ -143,3 +143,12 @@ test("請求書：品目の条件を文書に繋ぎ、文脈には覚書の作�
   assert.equal(ctx.intlWorks[0].firstPrintFee, 1750000);
   assert.equal(ctx.intlWorks[0].addendumNo, "ARC-LWA-2026-0001");
 });
+
+test("作品追加覚書：基本契約の条件が無く通貨・言語が決まらないときは決定させない（韓国を既定にしない）", async () => {
+  const { client } = fakeClient([[/FROM agreements WHERE id = \$1/, () => [MASTER_ROW]], [/to_regclass/, () => [{ ok: false }]]]);
+  const { writes } = fakeWrites();
+  await assert.rejects(materializeIntlLicenseRows(client, writes, {
+    documentId: 50, templateKey: INTL_LICENSE_ADDENDUM_KEY, matterId: null, agreementId: 7,
+    manual: { [ILA_WORKS_FIELD]: [{ work_id: 11, work_title: "Book One", print_price: "25000" }] }, issuedOn: null, conditionIds: []
+  }, "tester"), /通貨・許諾言語が決まっていません/);
+});

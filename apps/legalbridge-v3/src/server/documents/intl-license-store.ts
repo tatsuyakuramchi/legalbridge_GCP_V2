@@ -29,7 +29,7 @@ import type { ConditionWriteService } from "../conditions/write-service.js";
 import { baseDocumentNumber } from "./numbering.js";
 import {
   F, ILA_WORKS_FIELD, ILI_ITEMS_FIELD, ILM_LEGACY_FIELD, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY,
-  INTL_LICENSE_MASTER_KEY, INTL_LICENSE_MASTER_TITLE, addDays, addendumSettings, addendumWorks, addMonths,
+  INTL_LICENSE_MASTER_KEY, INTL_LICENSE_MASTER_TITLE, BLANK, addDays, addendumSettings, addendumWorks, addMonths,
   intlMasterTerms, isIntlLicenseTemplate, isoDay, legacyAgreements, numberOf, text,
   type IntlTermsRecord, type IntlWorkRecord
 } from "./intl-license.js";
@@ -61,6 +61,28 @@ async function hasTables(client: Queryable): Promise<boolean> {
   const r = await client.query("SELECT to_regclass('v3.intl_license_terms') IS NOT NULL AND to_regclass('v3.intl_license_works') IS NOT NULL AS ok");
   return Boolean((r.rows[0] as { ok?: boolean } | undefined)?.ok);
 }
+
+/** 決定の前に、空欄（[●]）のまま台帳に入れてはいけない値を確かめる。 */
+function assertResolved(values: { currency: string; languageJa: string; countryJa?: string }) {
+  const lacks = [!/^[A-Z]{3}$/.test(values.currency) ? "通貨" : "", !values.languageJa || values.languageJa === BLANK ? "許諾言語" : "",
+                 values.countryJa === BLANK ? "ライセンシーの所在国" : ""].filter(Boolean);
+  if (lacks.length) throw new DomainError("VALIDATION", `${lacks.join("・")}が決まっていません。欄で選んでから決定してください`);
+}
+
+/** 取引先の居住国・条約税率（所在国を欄で選んでいないときの既定）。条件の無い基本契約書の決定で使う。 */
+async function partyContext(client: Queryable, partyId: number | null): Promise<Data> {
+  if (!partyId) return {};
+  const r = await client.query(
+    `SELECT to_jsonb(p) ->> 'residence_country' AS residence_country, to_jsonb(p) ->> 'treaty_rate_pct' AS treaty_rate_pct,
+            to_jsonb(p) ->> 'kind' AS kind
+       FROM parties p WHERE p.id = $1`, [partyId]);
+  const p = r.rows[0] as Data | undefined;
+  if (!p) return {};
+  return { condition: { counterparty: { residenceCountry: str(p.residence_country), kind: str(p.kind),
+    treatyRatePct: p.treaty_rate_pct === null || p.treaty_rate_pct === undefined ? null : Number(p.treaty_rate_pct) } } };
+}
+
+const isLegacyOn = (manual: Data): boolean => String(manual[F.legacy] ?? "").trim() === "含める";
 
 const pctToPpm = (pct: number | null): number | null => (pct === null ? null : Math.round(pct * 10000));
 const yearsLater = (day: string, years: number): string => addDays(addMonths(day, years * 12), -1);
@@ -213,10 +235,12 @@ async function partyFor(client: Queryable, source: IntlLicenseSource, agreement:
 async function materializeLegacy(
   client: Queryable, writes: ConditionWriteService, source: IntlLicenseSource, actor: string
 ): Promise<IntlLicenseMaterialized> {
-  const t = intlMasterTerms({}, source.manual);
-  const rows = t.legacy ? legacyAgreements(source.manual).filter((r) => !r.conditionId && r.workId) : [];
-  if (!rows.length) return { manual: source.manual, conditionIds: [], created: [] };
+  const legacyRows = isLegacyOn(source.manual) ? legacyAgreements(source.manual).filter((r) => !r.conditionId && r.workId) : [];
+  if (!legacyRows.length) return { manual: source.manual, conditionIds: [], created: [] };
   const agreement = await agreementOf(client, source.agreementId);
+  const t = intlMasterTerms(await partyContext(client, agreement?.counterparty_id ?? int(source.manual._partyId)), source.manual);
+  assertResolved({ currency: t.currency, languageJa: t.languageJa });
+  const rows = legacyRows;
   if (agreement && agreement.direction !== "out") {
     throw new DomainError("VALIDATION", "この文書に付いた基本契約は取得（IN）の契約です。ライセンス契約書（海外翻訳出版）は許諾（OUT）の基本契約に付けてください");
   }
@@ -265,6 +289,7 @@ async function materializeAddendum(
   const lacks = works.filter((w) => !w.workId || w.printPrice === null)
     .map((w) => `${w.index + 1}. ${w.title || "（作品名なし）"}：${[!w.workId ? "作品（台帳）" : "", w.printPrice === null ? "紙版の販売定価" : ""].filter(Boolean).join("・")}`);
   if (lacks.length) throw new DomainError("VALIDATION", `条件を作れない行があります。${lacks.join("／")}を入れてください`);
+  assertResolved({ currency: s.currency, languageJa: s.language.ja });
   const partyId = await partyFor(client, source, master);
   if (!partyId) throw new DomainError("VALIDATION", "相手先が決まりません。ライセンス契約（基本契約）から作品追加覚書を作ってください");
 
@@ -364,9 +389,11 @@ export async function recordIntlLicense(
 async function recordMaster(
   client: Queryable, input: IntlLicenseRecordInput, docAgreementId: number | null, tables: boolean, actor: string
 ): Promise<IntlLicenseRecordResult> {
-  const t = intlMasterTerms({}, input.manual);
+  const existing = await agreementOf(client, docAgreementId);
+  const t = intlMasterTerms(await partyContext(client, existing?.counterparty_id ?? int(input.manual._partyId)), input.manual);
+  assertResolved({ currency: t.currency, languageJa: t.languageJa });
   const effective = isoDay(input.manual[F.signDate]) ?? input.issuedOn ?? new Date().toISOString().slice(0, 10);
-  let agreement = await agreementOf(client, docAgreementId);
+  let agreement = existing;
   let created = false;
   if (!agreement || agreement.kind !== "master") {
     const partyId = await partyFor(client, { ...input, matterId: null, agreementId: null, conditionIds: input.conditionIds }, null);

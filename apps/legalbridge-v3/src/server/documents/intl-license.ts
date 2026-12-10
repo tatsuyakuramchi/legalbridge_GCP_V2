@@ -88,6 +88,10 @@ export const ARBITRATIONS: ArbitrationPreset[] = [
     ja: "国際商業会議所国際仲裁裁判所が ICC 仲裁規則に従い管理し", seatJa: "フランス国パリ", shortJa: "ICC（パリ）" }
 ];
 
+/** 決まらない値の空欄。紙では [●] で出し、警告で入力を促す。 */
+export const BLANK = "[●]";
+const ARBITRATION_BLANK: ArbitrationPreset = { key: "", label: "", en: BLANK, seatEn: BLANK, ja: `${BLANK}が管理し`, seatJa: BLANK, shortEn: BLANK, shortJa: BLANK };
+
 const GDPR_EN = "Regulation (EU) 2016/679 (the General Data Protection Regulation)";
 const GDPR_JA = "EU 一般データ保護規則（GDPR）";
 export interface CountryPreset {
@@ -207,12 +211,12 @@ const outputVar = opt(F.output, "出力する言語", G.base, [OUTPUT_BOTH, OUTP
 
 const LICENSOR_VARIABLES = (withNotice: boolean): TemplateVariable[] => [
   { name: F.lorNameEn, label: "ライセンサー 名称（英語）", group: G.lor, required: true, from: "company.nameEn",
-    helpText: "自社設定の英語表記（例：Arclight Inc.）" },
+    helpText: "自社設定の英語表記" },
   { name: F.lorNameJa, label: "ライセンサー 名称（日本語）", group: G.lor, from: "company.name" },
   { name: F.lorAddrEn, label: "ライセンサー 住所（英語）", type: "textarea", group: G.lor, from: "company.addressEn" },
   { name: F.lorAddrJa, label: "ライセンサー 住所（日本語）", type: "textarea", group: G.lor, from: "company.address" },
   { name: F.lorRepEn, label: "ライセンサー 代表者（英語）", group: G.lor, from: "company.repEn",
-    helpText: "例：Representative Director Masayuki Aoyagi" },
+    helpText: "例：Representative Director Taro Yamada" },
   { name: F.lorRepJa, label: "ライセンサー 代表者（日本語）", group: G.lor, from: "company.rep" },
   ...(withNotice ? [
     txt(F.lorContactEn, "ライセンサー 通知先（英語）", G.lor, { helpText: "空なら文書の担当者（英語表記・メール・電話）" }),
@@ -226,9 +230,9 @@ const LICENSEE_VARIABLES = (withNotice: boolean): TemplateVariable[] => [
   opt(F.leeKind, "ライセンシー 種別", G.lee, ["", "法人", "個人事業者"], "",
     "空なら取引先の種別（個人なら個人事業者）。個人事業者は屋号つきの書き方になり、第19条に相続・事業譲渡の定めが入る"),
   { name: F.leeName, label: "ライセンシー 名称・氏名（英語表記）", group: G.lee, required: true, from: "condition.counterparty.name",
-    helpText: "法人は会社名（例：TRPG Club Co., Ltd.）、個人事業者は本人の氏名（例：Kwak GunMin）" },
-  txt(F.leeTrade, "ライセンシー 屋号（個人事業者）", G.lee, { helpText: "例：TRPG club。本文は「Kwak GunMin d/b/a TRPG club」「TRPG club こと Kwak GunMin」" }),
-  { name: F.leeRegNo, label: "ライセンシー 事業者登録番号", group: G.lee, noGuess: true, helpText: "空なら書かない" },
+    helpText: "法人は会社名（例：Example Publishing Co., Ltd.）、個人事業者は本人の氏名（例：Alex Smith）" },
+  txt(F.leeTrade, "ライセンシー 屋号（個人事業者）", G.lee, { helpText: "例：Example Books。本文は「Alex Smith d/b/a Example Books」「Example Books こと Alex Smith」" }),
+  { name: F.leeRegNo, label: "ライセンシー 登録番号", group: G.lee, noGuess: true, helpText: "事業者・法人の登録番号（相手国の税務・商業登記の番号）。空なら書かない" },
   opt(F.leeCountry, "ライセンシー 所在国", G.lee, ["", ...COUNTRIES.map((c) => c.ja), OTHER], "",
     "空なら取引先の居住国。国を選ぶと、国名・個人情報保護法令・仲裁機関・通貨・源泉税率の既定が入る"),
   txt(F.leeCountryEn, "所在国（英語。例：the Republic of Singapore）", G.lee),
@@ -236,7 +240,7 @@ const LICENSEE_VARIABLES = (withNotice: boolean): TemplateVariable[] => [
   txt(F.leeDataLawEn, "相手国の個人情報保護法令（英語）", G.lee, { helpText: "空なら所在国の既定" }),
   txt(F.leeDataLawJa, "相手国の個人情報保護法令（日本語）", G.lee, { helpText: "空なら所在国の既定" }),
   { name: F.leeAddr, label: "ライセンシー 住所（英語表記）", type: "textarea", group: G.lee, required: true, from: "condition.counterparty.address" },
-  txt(F.leeRep, "ライセンシー 代表者（法人）", G.lee, { helpText: "例：CEO Kim Minsu。個人事業者は空のまま" }),
+  txt(F.leeRep, "ライセンシー 代表者（法人）", G.lee, { helpText: "例：CEO Alex Smith。個人事業者は空のまま" }),
   ...(withNotice ? [txt(F.leeContact, "ライセンシー 通知先", G.lee, { helpText: "空なら取引先の主担当（氏名 ／ メール）" })] : [])
 ];
 
@@ -247,12 +251,12 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
   { name: F.signDate, label: "締結日（効力発生日）", type: "date", group: G.base, required: true, dbField: "auto.today", noGuess: true },
   outputVar,
   txt(F.categoryEn, "出版物の種類（英語・副題）", G.base, { default: INTL_DEFAULTS.categoryEn,
-    helpText: "副題「Korean-Language Editions of ◯◯」の◯◯。例：Tabletop Role-Playing Game Publications" }),
-  txt(F.categoryJa, "出版物の種類（日本語・副題）", G.base, { default: INTL_DEFAULTS.categoryJa, helpText: "例：テーブルトーク RPG 出版物" }),
+    helpText: "副題「(言語)-Language Editions of ◯◯」の◯◯。例：Tabletop Role-Playing Game Publications／Picture Books" }),
+  txt(F.categoryJa, "出版物の種類（日本語・副題）", G.base, { default: INTL_DEFAULTS.categoryJa, helpText: "例：テーブルトーク RPG 出版物／絵本" }),
   ...LICENSOR_VARIABLES(true),
   ...LICENSEE_VARIABLES(true),
 
-  opt(F.language, "許諾言語", G.scope, languageOptions, "", "空なら韓国語"),
+  opt(F.language, "許諾言語", G.scope, languageOptions, "", "必ず選ぶ（空なら紙は [●]）"),
   txt(F.languageEn, "許諾言語（手入力・英語）", G.scope),
   txt(F.languageJa, "許諾言語（手入力・日本語）", G.scope),
   opt(F.exclusive, "独占", G.scope, ["独占（許諾言語について）", "非独占"], "独占（許諾言語について）"),
@@ -270,7 +274,7 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
   opt(F.publishYears, "出版義務の期限（追加日から・年）", G.term, ["1", "2", "3"], INTL_DEFAULTS.publishYears),
   opt(F.sellOffMonths, "満了後の在庫の販売期間（か月）", G.term, ["3", "6", "12"], INTL_DEFAULTS.sellOffMonths),
 
-  opt(F.currency, "通貨（算定・報告・送金）", G.fee, ["", ...CURRENCIES.map(currencyOption)], "", "空なら所在国の通貨（韓国なら KRW）"),
+  opt(F.currency, "通貨（算定・報告・送金）", G.fee, ["", ...CURRENCIES.map(currencyOption)], "", "空なら所在国の通貨（プリセットの国のみ。それ以外は選ぶ）"),
   txt(F.printRate, "紙版印税率（%・既定）", G.fee, { default: INTL_DEFAULTS.printRate, helpText: "作品追加覚書の既定。覚書で作品ごとに変えられる" }),
   txt(F.digitalRate, "電子版印税率（%・既定）", G.fee, { default: INTL_DEFAULTS.digitalRate }),
   txt(F.mgCopies, "最低保証部数（既定）", G.fee, { default: INTL_DEFAULTS.mgCopies, helpText: "初刷定額＝販売定価×紙版印税率×最低保証部数" }),
@@ -456,6 +460,7 @@ export const ordinalEn = (n: number): string => `${ORD[n] ?? String(n)} (${n}${O
 const pctWords = (n: number): string => (Number.isInteger(n) ? `${numberWord(n)} percent (${n}%)` : pct(n));
 
 export function currencyOf(code: string): CurrencyPreset {
+  if (!code) return { code: BLANK, en: BLANK, ja: BLANK, digits: 2 };
   return CURRENCIES.find((c) => c.code === code) ?? { code, en: code, ja: code, digits: 2 };
 }
 export const currencyCode = (v: unknown): string => {
@@ -466,7 +471,7 @@ export const currencyCode = (v: unknown): string => {
 export function money(amount: number | null, code: string): string {
   if (amount === null || !Number.isFinite(amount)) return "";
   const c = currencyOf(code);
-  return `${code} ${amount.toLocaleString("en-US", { minimumFractionDigits: c.digits, maximumFractionDigits: c.digits })}`;
+  return `${c.code} ${amount.toLocaleString("en-US", { minimumFractionDigits: c.digits, maximumFractionDigits: c.digits })}`;
 }
 export const roundCurrency = (amount: number, code: string): number => {
   const f = 10 ** currencyOf(code).digits;
@@ -508,8 +513,8 @@ function countryOf(manual: Data, context: Data): { ja: string; en: string; prese
   const found = COUNTRIES.find((c) => c.ja === res || c.ja === alias[res] || c.ja === alias[res.toUpperCase()]);
   if (found) return { ja: found.ja, en: found.en, preset: found };
   if (pick(F.leeCountryEn) || pick(F.leeCountryJa)) return { ja: pick(F.leeCountryJa), en: pick(F.leeCountryEn), preset: null };
-  // 既定は下敷きの契約と同じ大韓民国。
-  return { ja: COUNTRIES[0]!.ja, en: COUNTRIES[0]!.en, preset: COUNTRIES[0]! };
+  // 決まらなければ空欄（[●]）。特定の国を既定にしない（警告で入力を促す）。
+  return { ja: BLANK, en: BLANK, preset: null };
 }
 
 function languageOf(manual: Data, context: Data): { ja: string; en: string } {
@@ -520,7 +525,8 @@ function languageOf(manual: Data, context: Data): { ja: string; en: string } {
   if (found) return found;
   const t = termsOf(context);
   if (t.languageEn || t.languageJa) return { ja: text(t.languageJa), en: text(t.languageEn) };
-  return LANGUAGES[0]!;
+  // 特定の言語を既定にしない（警告で入力を促す）。
+  return { ja: BLANK, en: BLANK };
 }
 
 /** 英語の冠詞を落とした国名（the Republic of Korea → Republic of Korea）。文頭・表で使う。 */
@@ -552,10 +558,10 @@ function partiesPatch(context: Data, manual: Data): Data {
   const leeNameEn = individual && trade ? `${name} d/b/a ${trade}` : name;
   const leeNameJa = individual && trade ? `${trade} こと ${name}` : name;
   const leeIntroEn = individual
-    ? `${name}, a sole proprietor doing business in ${countryEn}${trade ? ` under the trade name "${trade}"` : ""}${regNo ? ` (business registration no. ${regNo})` : ""}`
+    ? `${name}, a sole proprietor doing business in ${countryEn}${trade ? ` under the trade name "${trade}"` : ""}${regNo ? ` (registration no. ${regNo})` : ""}`
     : `${name}, a company incorporated under the laws of ${countryEn}${regNo ? ` (registration no. ${regNo})` : ""}`;
   const leeIntroJa = individual
-    ? `${country.ja}において${trade ? `「${trade}」の屋号で` : ""}事業を営む個人事業者である${leeNameJa}${regNo ? `（事業者登録番号 ${regNo}）` : ""}`
+    ? `${country.ja}において${trade ? `「${trade}」の屋号で` : ""}事業を営む個人事業者である${leeNameJa}${regNo ? `（登録番号 ${regNo}）` : ""}`
     : `${country.ja}法に基づき設立された${name}${regNo ? `（登録番号 ${regNo}）` : ""}`;
   return {
     lorNameEn, lorNameJa,
@@ -621,7 +627,7 @@ export function intlMasterTerms(context: Data, manual: Data): IntlMasterTerms {
     noticeMonths: intOf(manual[F.noticeMonths], 3) || 3,
     publishYears: intOf(manual[F.publishYears], 2) || 2,
     sellOffMonths: intOf(manual[F.sellOffMonths], 6),
-    currency: currencyCode(manual[F.currency]) || country.preset?.currency || "KRW",
+    currency: currencyCode(manual[F.currency]) || country.preset?.currency || "",
     printRatePct: numberOf(manual[F.printRate]) ?? 7,
     digitalRatePct: numberOf(manual[F.digitalRate]) ?? 7,
     mgCopies: intOf(manual[F.mgCopies], 1000),
@@ -706,7 +712,7 @@ function arbitrationOf(manual: Data, preset: CountryPreset | null): ArbitrationP
       shortEn: pick(F.arbitrationSeatEn), shortJa: pick(F.arbitrationSeatJa) };
   }
   return ARBITRATIONS.find((a) => a.label === chosen)
-    ?? ARBITRATIONS.find((a) => a.key === preset?.arbitration) ?? ARBITRATIONS[0]!;
+    ?? ARBITRATIONS.find((a) => a.key === preset?.arbitration) ?? ARBITRATION_BLANK;
 }
 
 function masterPatch(context: Data, manual: Data): Data {
@@ -734,10 +740,10 @@ function masterPatch(context: Data, manual: Data): Data {
   const basicLast = fee.promo ?? fee.digital ?? fee.print;
 
   // 第3条第3項：みなし承認の対象外。
-  const exceptEn = [`any change to the story, setting, rules or illustrations beyond what is permitted under Article 3.1`,
+  const exceptEn = [`any change to the content of a Licensed Work (including its text and illustrations) beyond what is permitted under Article 3.1`,
     `the final print-ready${t.digital ? " or distribution-ready" : ""} version of a Localized Edition, including its cover`,
     ...(t.promo ? ["Promotional Goods"] : []), ...(crowd ? ["crowdfunding campaigns under Article 8.3"] : [])];
-  const exceptJa = ["第 3 条第 1 項で認められる範囲を超えるストーリー、設定、ルール又はイラストの変更",
+  const exceptJa = ["第 3 条第 1 項で認められる範囲を超える許諾作品の内容（本文及びイラストを含む。）の変更",
     `ローカライズ版の最終入稿版${t.digital ? "又は最終配信版" : ""}（表紙を含む。）`,
     ...(t.promo ? ["販売促進ツール"] : []), ...(crowd ? ["第 8 条第 3 項のクラウドファンディング募集"] : [])];
   const lettered = (xs: string[], ja: boolean) => xs.map((x, i) => `(${String.fromCharCode(97 + i)})${ja ? "" : " "}${x}`);
@@ -891,7 +897,7 @@ export function addendumSettings(context: Data, manual: Data) {
   const country = countryOf(manual, context);
   const territory = territoryOf(manual, language, country, rec);
   const renewal = pick(F.renewal);
-  const currency = currencyCode(manual[F.currency]) || text(rec.currency) || country.preset?.currency || "KRW";
+  const currency = currencyCode(manual[F.currency]) || text(rec.currency) || country.preset?.currency || "";
   const master = context.masterAgreement ?? null;
   return {
     language, territory, currency,
@@ -972,7 +978,7 @@ export function invoiceSettings(context: Data, manual: Data) {
   const works = (Array.isArray(context.intlWorks) ? context.intlWorks : []) as IntlWorkRecord[];
   const cond = context.condition ?? {};
   const currency = currencyCode(manual[F.currency]) || works[0]?.currency || text(rec.currency)
-    || (cond.currency && cond.currency !== "JPY" ? text(cond.currency) : "") || countryOf(manual, context).preset?.currency || "KRW";
+    || (cond.currency && cond.currency !== "JPY" ? text(cond.currency) : "") || countryOf(manual, context).preset?.currency || "";
   const issue = isoDay(pick(F.issueDate)) ?? isoDay(context.document?.issuedOn) ?? fmt(new Date());
   const addition = works.map((w) => isoDay(w.additionDate)).find(Boolean) ?? null;
   const due = isoDay(pick(F.dueDate)) ?? addDays(addition ?? issue, rec.firstFeeDays ?? 30);
@@ -1074,6 +1080,13 @@ export function intlLicenseWarnings(key: string, context: Data, manual: Data): W
   const warn = (message: string) => out.push({ kind: "other", message });
   const values = intlLicensePatch(key, context, manual);
   if (!text(values.lorNameEn) || /[぀-ヿ一-鿿]/.test(String(values.lorNameEn))) warn("ライセンサーの英語の名称が入っていません（設定 › 自社情報の英語表記、または欄で入れる）");
+  // 国・言語・通貨は特定の国を既定にしない。決まらなければ紙は [●] で出る。
+  if (values.countryEn === BLANK) warn("ライセンシーの所在国が決まりません。「ライセンシー 所在国」を選ぶか、取引先の居住国を入れてください");
+  if (key !== INTL_LICENSE_INVOICE_KEY && (values.langEn === BLANK || !text(values.langEn))) warn("許諾言語が決まりません。「許諾言語」を選んでください");
+  if (values.currencyCode === BLANK || !text(values.currencyCode)) warn("通貨が決まりません。「通貨」を選んでください（プリセットにない国は通貨の既定がありません）");
+  if (key === INTL_LICENSE_MASTER_KEY && values.disputeCross && values.arbEn === BLANK) {
+    warn("相手国の仲裁機関が決まりません。「相手国の仲裁機関」を選ぶか、紛争解決を JCAA／東京地裁にしてください");
+  }
   if (key === INTL_LICENSE_MASTER_KEY) {
     const t = intlMasterTerms(context, manual);
     if (!text(manual[F.bankEn])) warn("受取口座（英語）が空です。基本条件の振込先が空欄で出ます");
