@@ -25,3 +25,4 @@
 261_secondary_use_terms_r3.sql
 262_secondary_use_terms_r4.sql
 263_pub_terms_v5_pay_from_conditions.sql
+264_fee_amendment.sql

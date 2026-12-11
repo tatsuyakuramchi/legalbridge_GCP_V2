@@ -25,6 +25,7 @@ import {
 } from "./license-master-term.js";
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticePatch, sublicenseNoticeWarnings } from "./sublicense-notice.js";
+import { feeAmendmentPatch, feeAmendmentWarnings, isFeeAmendmentTemplate } from "./fee-amendment.js";
 import { isLicenseTermsTemplate, licenseTermsPatch, licenseTermsSeeds,
          licenseTermsSuggestions } from "./license-terms.js";
 import { PUB_TITLES_FIELD, isPubTermsMulti, isPubTermsTemplate, isPubTermsV5, pubTermsMultiWarnings, pubTermsPatch, pubTermsSuggestions,
@@ -909,6 +910,10 @@ export function buildTemplateContext(
   if (isSublicenseNoticeTemplate(templateKey)) {
     return { ...common, ...sublicenseNoticePatch(templateKey, context, { ...manual, ...bound }) };
   }
+  // 変更合意書（報酬額の変更）。fee-amendment.ts
+  if (isFeeAmendmentTemplate(templateKey)) {
+    return { ...common, ...feeAmendmentPatch(context, { ...manual, ...bound }) };
+  }
   if (isStatementTemplate(templateKey)) {
     const patch = royaltyStatementPatch(context, manual, Number(common.taxRate));
     // 詳細書類（別紙。現地の出版社・発売予定・印税率）。欄が「付ける」のときだけ出る。
@@ -1782,6 +1787,7 @@ function templateWarningsBase(templateKey: string, context: Ctx, manual: Record<
   const version = termsVersionWarnings(templateKey, context);
   if (isSecondaryUseTemplate(templateKey)) return secondaryUseWarnings(context, manual);
   if (isSublicenseNoticeTemplate(templateKey)) return sublicenseNoticeWarnings(templateKey, context, manual);
+  if (isFeeAmendmentTemplate(templateKey)) return feeAmendmentWarnings(context, manual);
   if (isPubTermsTemplate(templateKey)) {
     return isPubTermsMulti(templateKey)
       ? [...version, ...pubTermsWarnings(context, templateKey), ...pubTermsMultiWarnings(context, manual)]

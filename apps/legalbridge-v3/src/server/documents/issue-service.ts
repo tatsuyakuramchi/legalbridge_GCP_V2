@@ -1,3 +1,4 @@
+import { feeAmendmentNumber, isFeeAmendmentTemplate } from "./fee-amendment.js";
 import { swapStoreEventConditions } from "../store-events/swap.js";
 import { contractTypeMismatch, isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } from "./settlement-docs.js";
 import { inTransaction, int, str, type Queryable, type Transactable } from "../core/db.js";
@@ -198,7 +199,8 @@ export class DocumentIssueService {
       const template = await this.repository.templateSource(this.database, { templateKey: input.templateKey });
       // 番号は発行のときにしか決まらない。プレビューで空にすると必須の未入力に
       // 数えられ、発行ボタンが永久に押せなくなる。何が入るかを書いておく。
-      const manual = input.manualInputs ?? {};
+      const manual = { ...(input.documentId ? await serverHeldInputs(this.database, input.documentId, input.manualInputs ?? {}) : {}),
+                       ...(input.manualInputs ?? {}) };
       const ownerStaffId = int((manual as Record<string, unknown>)._ownerStaffId);
       // 下書きを開き直したとき、繋がっている依頼（デイリータスク）は文書から引く。
       if (!input.matterId && !input.requestId && input.documentId) {
@@ -376,9 +378,11 @@ export class DocumentIssueService {
         }
 
         if (input.manualInputs) {
+          // 画面が持たない値（変更合意書の明細 _amend など）は下書きに残っているものを引き継ぐ。
+          const kept = await serverHeldInputs(client, documentId, input.manualInputs);
           await client.query(
             "UPDATE documents SET manual_inputs = $2::jsonb WHERE id = $1",
-            [documentId, JSON.stringify(input.manualInputs)]);
+            [documentId, JSON.stringify({ ...kept, ...input.manualInputs })]);
         }
 
         // 基本契約（発注書の準拠契約）。条件に契約が付いていないときや、別の
@@ -569,10 +573,14 @@ export class DocumentIssueService {
         if (extra.orderLink && row.supersedes_id) {
           throw new DomainError("VALIDATION", "発注台帳の版は訂正版として出せません。誤記は台帳の版の訂正で直してください");
         }
+        // 変更合意書は原契約（発注書）の番号に枝番 -A1, -A2 …（fee-amendment.ts）。原契約の番号が無ければ AMD の連番。
+        const amendmentNo = isFeeAmendmentTemplate(template.templateKey) && !supersedesNo
+          ? await feeAmendmentNumber(client, row.manual_inputs as Record<string, unknown> | null) : null;
         const documentNo = extra.orderLink ? extra.orderLink.documentNo
           : supersedesNo
           ? await nextRevisionNumber(client, supersedesNo)
-          : formatDocumentNumber(prefix, year, await nextSequence(client, prefix, year));
+          : amendmentNo
+          ?? formatDocumentNumber(prefix, year, await nextSequence(client, prefix, year));
         // 紙に印字する番号は本体（枝番なし）。改訂の印「（改訂 n）」は訂正版ごとの選択で添える。
         const printedNo = printedDocumentNumber(documentNo, showRevisionOf(row.manual_inputs));
 
@@ -1468,4 +1476,20 @@ export function chosenRefs(manual: Record<string, unknown> | null | undefined): 
            refNoMode: manual?._refNoMode === undefined ? null : refNoModeOf(manual._refNoMode),
            taxRounding: taxRoundingOf(manual?.[TAX_ROUNDING_INPUT]),
            ...(manual?._orderLedger === true ? { orderLedger: true } : {}) };
+}
+
+/**
+ * 画面の文書フォームが持たない手入力（オブジェクトの値）。フォームは文字の値だけを持ち直すので、
+ * 保存・プレビューで送り直すと消える。下書きに残っているものを引き継ぐ（送ってきた値があればそちらが勝つ）。
+ *   _amend … 変更合意書の明細（fee-amendment.ts。専用の欄で直す）
+ */
+const SERVER_HELD_INPUTS = ["_amend"];
+async function serverHeldInputs(q: Queryable, documentId: number, incoming: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const need = SERVER_HELD_INPUTS.filter((k) => incoming[k] === undefined);
+  if (!need.length) return {};
+  const row = (await q.query("SELECT manual_inputs FROM documents WHERE id = $1", [documentId])).rows[0] as
+    { manual_inputs?: Record<string, unknown> | null } | undefined;
+  const out: Record<string, unknown> = {};
+  for (const k of need) if (row?.manual_inputs?.[k] !== undefined) out[k] = row.manual_inputs[k];
+  return out;
 }

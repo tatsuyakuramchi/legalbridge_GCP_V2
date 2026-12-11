@@ -339,6 +339,23 @@ const TARGETS = [
 --   戻すとき: UPDATE v3.document_templates d SET current_version_id = v.id FROM v3.document_template_versions v
 --              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
   }
+  ,{
+    // 変更合意書（報酬額の変更）。上段が合意書、下段が 増額→支払通知書（兼 仕入明細書）／減額→請求書（返還）。
+    no: "264", key: "fee_amendment", label: "変更合意書（報酬額の変更）",
+    body: "templates/fee_amendment.html", mark: 'data-layout="fee-amendment-r1',
+    prefix: "AMD",
+    // 分類は国内の検収書と同じ（文書の一覧・送付・経理提出で決済文書と同じ扱い）。
+    categoryFrom: "inspection_certificate",
+    out: "264_fee_amendment.sql",
+    variables: [],
+    title: "変更合意書（報酬額の変更。fee_amendment）の登録",
+    intro: `--   検収・支払が済んだ定額の条件の報酬を、後から増やす／減らすときの書面（server/documents/fee-amendment.ts）。
+--   ・上段が変更合意書（甲乙の署名欄・電子印影の枠）、下段が 増額 → 支払通知書（兼 仕入明細書）／減額 → 請求書。
+--   ・減額は返還だけ。ほかの支払と相殺しない（取適法）。返還は入金待ち（payments.direction = in）として追う。
+--   ・番号は原契約（発注書）の番号に枝番 -A1, -A2 …。原契約の番号が無ければ AMD の連番（ARC-AMD-年-連番）。
+--   ・決定すると、条件の金額を変更後に直し（新しい版）、差額を「調整」の実績に立てて結び、増額は支払を起こす。
+--   ・項目はコードが持つ（variables は空）。`
+  }
 ];
 
 function build(t) {
