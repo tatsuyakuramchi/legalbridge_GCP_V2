@@ -81,10 +81,10 @@ export function collectedVariables(key: string, base: TemplateVariable[]): Templ
   return [
     ...kept,
     { name: CW.thirdParty, label: "第三者の権利の処理", type: "select", options: [THIRD_PARTY_LICENSOR, THIRD_PARTY_LICENSEE],
-      group, noGuess: true, default: THIRD_PARTY_LICENSOR,
+      group, noGuess: true, default: THIRD_PARTY_LICENSEE,
       helpText: "一覧の「第三者権利」・別紙の「権利者」に甲以外の者がいるとき、その許諾を誰が取るか。"
         + "「乙が処理する」＝当社が他の権利者（原作の版元・商標権者など）の許諾を取り、甲の表明保証は甲の権利の範囲に限る。"
-        + "「甲が処理する」＝甲が取り、対価について当社に責任が及ばないことを保証（従来の条件書と同じ）" },
+        + "「甲が処理する」＝甲が取り、対価について当社に責任が及ばないことを保証（従来の条件書と同じ）。画集は当社が処理することが多いので、既定は「乙が処理する」" },
     { name: CW.supervision, label: "監修の対象", group, noGuess: true, default: SUPERVISION_DEFAULT,
       helpText: key === PUB_COLLECTED_LICENSE_KEY ? "第8条（監修）で甲に提示するもの" : "基本契約第9条第3項の監修の対象（09）" },
     { name: CW.timing, label: "改訂リストの送信時期", group, noGuess: true, default: timingDefault(key),
@@ -293,7 +293,8 @@ export function specialItems(value: unknown): string[] {
 export function collectedPatch(key: string, manual: Data, base: Data = {}): Data {
   const pick = (name: string): string => text(manual[name]);
   return {
-    thirdPartyByLicensee: pick(CW.thirdParty) === THIRD_PARTY_LICENSEE,
+    // 既定は乙（当社）が処理する。「甲が処理する」を選んだときだけ甲。
+    thirdPartyByLicensee: pick(CW.thirdParty) !== THIRD_PARTY_LICENSOR,
     supervision: pick(CW.supervision) || SUPERVISION_DEFAULT,
     listTiming: pick(CW.timing) || timingDefault(key),
     specialItems: specialItems(manual[CW.special]),
@@ -330,7 +331,7 @@ export function collectedWarnings(key: string, manual: Data, values: Data = {}):
     out.push({ kind: "other", message: "甲の通知先にメールアドレスがありません。改訂リストは甲の通知先のメールアドレスに届いた時に合意となるので、"
       + "「許諾者（甲）通知先」にメールアドレスを入れてください" });
   }
-  if (text(manual[CW.thirdParty]) !== THIRD_PARTY_LICENSEE && works.some((w) => w.holder && titles.length
+  if (text(manual[CW.thirdParty]) === THIRD_PARTY_LICENSOR && works.some((w) => w.holder && titles.length
       && !w.holder.split(/[／/、,・]/).map((s) => s.trim()).every((h) => h === "" || h === text(values.licensorName)))) {
     out.push({ kind: "other", message: "甲以外の権利者がいる作品があります。第三者の権利は「甲が処理する」になっています。"
       + "当社が版元・商標権者などの許諾を取るなら「乙が処理する」にしてください" });

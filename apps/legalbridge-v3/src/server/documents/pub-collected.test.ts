@@ -8,7 +8,7 @@ import { blankPlaceholders } from "./preflight.js";
 import { PUB_TERMS_VARIABLES, pubTermsPatch, pubTitleSeeds } from "./pub-terms.js";
 import { bankInfoLine, lineFieldsFor, templateWarnings } from "./template-context.js";
 import {
-  CW, CW_WORKS_FIELD, PUB_COLLECTED_LICENSE_KEY, PUB_COLLECTED_TERMS_KEY, THIRD_PARTY_LICENSEE, collectedPatch,
+  CW, CW_WORKS_FIELD, PUB_COLLECTED_LICENSE_KEY, PUB_COLLECTED_TERMS_KEY, THIRD_PARTY_LICENSEE, THIRD_PARTY_LICENSOR, collectedPatch,
   collectedVariables, collectedWarnings, exchangeText, latestAgreed, listValues, parseCollectedTable, specialItems,
   versionState, type ListVersion
 } from "./pub-collected.js";
@@ -88,7 +88,8 @@ for (const [key, html, label] of [[PUB_COLLECTED_TERMS_KEY, TERMS, "条件書版
     assert.equal((out.match(/電子署名により締結し/g) ?? []).length, 1);
     assert.match(out, /当初リスト/);
     assert.match(out, key === PUB_COLLECTED_LICENSE_KEY ? /本契約の締結による/ : /本条件書の締結による/);
-    assert.match(out, /甲が処理する|第三者の権利処理は甲が行い/);
+    // 第三者の権利は既定で乙（当社）が処理する。
+    assert.match(out, /乙が自らその権利者の許諾を取得し|乙が行う（第15条第3項A）/);
   });
 
   test(`${label}：listOnly なら別紙だけ（署名欄・条文なし）`, () => {
@@ -129,9 +130,21 @@ test("欄：本文に無い欄を外し、この方式の欄を足す。独立�
   assert.deepEqual(lineFieldsFor(PUB_COLLECTED_TERMS_KEY), ["pub_titles", CW_WORKS_FIELD]);
 });
 
-test("警告：収録作品が空、書目が一覧に無い、甲のメールが無い、甲以外の権利者", () => {
+test("第三者の権利：既定は乙が処理、「甲が処理する」を選べば甲", () => {
+  const vars = collectedVariables(PUB_COLLECTED_TERMS_KEY, PUB_TERMS_VARIABLES);
+  assert.equal(vars.find((x) => x.name === CW.thirdParty)?.default, THIRD_PARTY_LICENSEE);
+  assert.equal(collectedPatch(PUB_COLLECTED_TERMS_KEY, {}).thirdPartyByLicensee, true);
+  const out = strip(renderDocumentHtml(TERMS, values(PUB_COLLECTED_TERMS_KEY, manual({ [CW.thirdParty]: THIRD_PARTY_LICENSOR }))));
+  assert.match(out, /当該第三者の権利処理は甲が行い/);
+  assert.doesNotMatch(out, /乙が自らその権利者の許諾を取得し/);
+  // 既定（乙）のままなら、甲以外の権利者がいても注意は出さない。
+  const w = collectedWarnings(PUB_COLLECTED_TERMS_KEY, manual(), values(PUB_COLLECTED_TERMS_KEY, manual())).map((x) => x.message);
+  assert.ok(!w.some((m) => m.includes("甲以外の権利者")));
+});
+
+test("警告：収録作品が空、書目が一覧に無い、甲のメールが無い、甲以外の権利者（甲が処理するのとき）", () => {
   const v = values(PUB_COLLECTED_TERMS_KEY, manual({ [CW_WORKS_FIELD]: [{ book_no: "2", title: "X", holder: "版元Y" }], "許諾者連絡先": "甲野 ／ 03-0000-0000" }));
-  const w = collectedWarnings(PUB_COLLECTED_TERMS_KEY, manual({ [CW_WORKS_FIELD]: [{ book_no: "2", title: "X", holder: "版元Y" }] }), v).map((x) => x.message);
+  const w = collectedWarnings(PUB_COLLECTED_TERMS_KEY, manual({ [CW_WORKS_FIELD]: [{ book_no: "2", title: "X", holder: "版元Y" }], [CW.thirdParty]: THIRD_PARTY_LICENSOR }), v).map((x) => x.message);
   assert.ok(w.some((m) => m.includes("書目 2")));
   assert.ok(w.some((m) => m.includes("メールアドレス")));
   assert.ok(w.some((m) => m.includes("甲以外の権利者")));
