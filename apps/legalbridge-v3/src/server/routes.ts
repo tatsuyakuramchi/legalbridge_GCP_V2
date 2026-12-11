@@ -79,6 +79,8 @@ import { DocumentStorageService } from "./documents/storage-service.js";
 import { GoogleDriveStorage, MemoryDriveStorage, type DriveStorage } from "./documents/drive-storage.js";
 import { LocalFileStorage } from "./documents/local-file-storage.js";
 import { IMPORT_KINDS } from "./documents/import-kinds.js";
+import { normalizeRoles, ROLE_DEFS, SETTLEMENT_MODE_DEFS } from "./documents/roles.js";
+import { hasRoleTable, replaceRoles, rolesOf } from "./documents/role-store.js";
 import { PdfStore } from "./documents/pdf-store.js";
 import { DocumentImportService } from "./documents/import-service.js";
 import { GoogleMatterDriveFolderService, LocalMatterDriveFolderService } from "./documents/drive-folder.js";
@@ -5060,7 +5062,9 @@ export function createRoutes(database: Transactable) {
     counterpartyDocNo: z.string().trim().max(120).optional(),
     inbound: z.enum(["0", "1"]).optional(),
     /** 1 なら契約（agreementId）の番号をそのまま文書番号にする。 */
-    sameNoAsAgreement: z.enum(["0", "1"]).optional()
+    sameNoAsAgreement: z.enum(["0", "1"]).optional(),
+    /** 文書の役割（JSON の配列。documents/roles.ts）。 */
+    roles: z.string().max(20000).optional()
   });
   router.post("/documents/import",
     requireRole("admin", "legal"), requireWritable,
@@ -5076,6 +5080,7 @@ export function createRoutes(database: Transactable) {
         counterpartyDocNo: q.counterpartyDocNo ?? null,
         inbound: q.inbound === undefined ? null : q.inbound === "1",
         useAgreementNo: q.sameNoAsAgreement === "1",
+        roles: normalizeRoles(q.roles),
         file: {
           filename: q.filename ?? q.title,
           mimeType: String(req.headers["content-type"] ?? "").split(";")[0].trim(),
@@ -5097,7 +5102,8 @@ export function createRoutes(database: Transactable) {
     matterId: z.coerce.number().int().positive().nullable().optional(),
     agreementId: z.coerce.number().int().positive().nullable().optional(),
     requestId: z.coerce.number().int().positive().nullable().optional(),
-    counterpartyDocNo: z.string().trim().max(120).nullable().optional()
+    counterpartyDocNo: z.string().trim().max(120).nullable().optional(),
+    roles: z.array(z.unknown()).max(20).optional()
   });
   router.post("/documents/reserve", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
@@ -5105,8 +5111,23 @@ export function createRoutes(database: Transactable) {
       res.status(201).json(await documentImports.reserve({
         title: b.title, documentKind: b.documentKind ?? "", templateKey: b.templateKey ?? null, conditionIds: b.conditionIds ?? [],
         matterId: b.matterId ?? null, agreementId: b.agreementId ?? null, requestId: b.requestId ?? null,
-        counterpartyDocNo: b.counterpartyDocNo ?? null
+        counterpartyDocNo: b.counterpartyDocNo ?? null,
+        roles: normalizeRoles(b.roles ?? [])
       }, actor(res)));
+    }));
+  /**
+   * 文書の役割（終了・不更新・期間変更・清算…。docs/document-roles.md）。
+   * 取込文書もひな形の文書も付けられる。反映済みの役割は直せない。
+   */
+  router.get("/documents/:id/roles", asyncRoute(async (req, res) => {
+    res.json({ ready: await hasRoleTable(database), roles: await rolesOf(database, Number(req.params.id)) });
+  }));
+  router.put("/documents/:id/roles", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const b = z.object({ roles: z.array(z.unknown()).max(20) }).parse(req.body ?? {});
+      const roles = normalizeRoles(b.roles);
+      res.json({ roles: await inTransaction(database, (client) =>
+        replaceRoles(client, Number(req.params.id), roles, actor(res))) });
     }));
   // 取り込んだ文書の名前・種別を直す（番号・ファイルはそのまま）。
   router.put("/documents/:id/imported-meta", requireRole("admin", "legal"), requireWritable,
@@ -5151,7 +5172,8 @@ export function createRoutes(database: Transactable) {
   // 取り込みが使える状態か。設定されていないボタンを画面に出さないため。
   // 種別と接頭辞もここで返す（画面と採番で同じ表を使う）。
   router.get("/documents/import-status", (_req, res) => {
-    res.json({ configured: documentImports.configured, kinds: IMPORT_KINDS });
+    res.json({ configured: documentImports.configured, kinds: IMPORT_KINDS,
+                roles: ROLE_DEFS, settlementModes: SETTLEMENT_MODE_DEFS });
   });
 
   router.get("/document-templates", asyncRoute(async (_req, res) => {
@@ -5171,6 +5193,9 @@ export function createRoutes(database: Transactable) {
       partyId: req.query.partyId ? Number(req.query.partyId) : undefined,
       relatedTo: Number(req.query.relatedTo) > 0 ? Number(req.query.relatedTo) : undefined,
       workId: Number(req.query.workId) > 0 ? Number(req.query.workId) : undefined,
+      // 役割で絞る（role=termination など。pending=1 で未反映だけ）。
+      role: req.query.role ? String(req.query.role) : undefined,
+      rolePending: String(req.query.rolePending ?? "") === "1",
       limit: Number(req.query.limit) > 0 ? Number(req.query.limit) : undefined
     }) });
   }));

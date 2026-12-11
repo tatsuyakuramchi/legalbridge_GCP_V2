@@ -5,6 +5,8 @@ import type { DriveStorage } from "./drive-storage.js";
 import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix } from "./numbering.js";
 import { safeFilename } from "./storage-service.js";
 import { prefixForKind } from "./import-kinds.js";
+import { hasRoleTable, insertRoles } from "./role-store.js";
+import type { DocumentRoleInput } from "./roles.js";
 
 /**
  * システムの外で作られた文書の登録（取込文書）。
@@ -66,6 +68,8 @@ export interface ImportInput {
    * もうあれば、いつもどおり種別の番号を振る。
    */
   useAgreementNo?: boolean;
+  /** 文書の役割（終了・清算…。roles.ts の normalizeRoles を通したもの）。 */
+  roles?: DocumentRoleInput[];
   file: { filename: string; mimeType: string; data: Buffer };
 }
 
@@ -83,6 +87,8 @@ export interface ReserveInput {
   agreementId?: number | null;
   requestId?: number | null;
   counterpartyDocNo?: string | null;
+  /** 文書の役割。解約覚書のために番号を取った、と分かるように番号取りの段階で付けられる。 */
+  roles?: DocumentRoleInput[];
 }
 
 export interface AttachInput {
@@ -209,10 +215,12 @@ export class DocumentImportService {
         const id = Number((inserted.rows[0] as { id: number }).id);
         await this.linkConditions(client, id, conditionIds);
         await this.linkRequest(client, id, input.requestId, actor);
+        await insertRoles(client, id, input.roles ?? [], actor);
         await recordAudit(client, {
           actor, action: "document.reserve", targetType: "document", targetId: id,
           detail: { documentNo, title, documentKind, templateKey, conditionIds,
-                    matterId: input.matterId ?? null, requestId: input.requestId ?? null }
+                    matterId: input.matterId ?? null, requestId: input.requestId ?? null,
+                    roles: (input.roles ?? []).map((r) => r.role) }
         });
         return { id, documentNo, conditionIds };
       });
@@ -315,6 +323,10 @@ export class DocumentImportService {
     const conditionIds = DocumentImportService.cleanIds(input.conditionIds);
 
     try {
+      // 役割の台帳が無いのに役割を付けると、ファイルを預けたあとで止まる。預ける前に断る。
+      if (input.roles?.length && !(await hasRoleTable(this.database))) {
+        throw new DomainError("DB_FORBIDDEN", "役割の台帳がありません。infra/v3/269_document_roles.sql を先に流してください");
+      }
       // 先にファイルを預ける。行を作ってから預けて失敗すると、中身の無い文書が
       // 登録済みとして残る。逆なら、宙に浮くのは Drive のファイル1つで済む。
       const filename = `${safeFilename(title)}${extensionFor(mimeType)}`;
@@ -346,12 +358,14 @@ export class DocumentImportService {
 
         await this.linkConditions(client, id, conditionIds);
         await this.linkRequest(client, id, input.requestId, actor);
+        await insertRoles(client, id, input.roles ?? [], actor);
 
         await recordAudit(client, {
           actor, action: "document.import", targetType: "document", targetId: id,
           detail: { documentNo, title, documentKind: input.documentKind ?? null,
                     conditionIds, matterId: input.matterId ?? null,
-                    filename, mimeType, bytes: data.length, fileId: stored.id }
+                    filename, mimeType, bytes: data.length, fileId: stored.id,
+                    roles: (input.roles ?? []).map((r) => r.role) }
         });
 
         return { id, documentNo, storageUrl: stored.webViewLink, conditionIds };

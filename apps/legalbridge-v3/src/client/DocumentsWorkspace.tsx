@@ -1,4 +1,5 @@
 import { DocPeek } from "./DocPeek.js";
+import { FALLBACK_ROLES, RoleBadges } from "./DocumentRoles.js";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ListCount, ListLimit, ListSearch, useDebounced } from "./ListTools.js";
 import { StatusTag, SettlementTag } from "./labels.js";
@@ -468,9 +469,11 @@ export function DocumentsWorkspace(
    * どれかを見るのに、毎回 200 件の一覧から目で探していた。
    */
   const [listMatter, setListMatter] = useState("");
+  /** 役割で絞る（終了・清算…。docs/document-roles.md）。空は絞らない。 */
+  const [listRole, setListRole] = useState("");
   const [listMatterLabel, setListMatterLabel] = useState<string | null>(null);
 
-  useEffect(() => { void reload(); }, [search, scope, batchId, listMatter]);
+  useEffect(() => { void reload(); }, [search, scope, batchId, listMatter, listRole]);
 
   /**
    * 他の画面から文書を指定して来たとき。
@@ -519,7 +522,8 @@ export function DocumentsWorkspace(
           ...(scope === "unlinked" ? { unlinked: "1" } : {}),
           ...(scope === "draft" || scope === "decided" || scope === "sent" ? { phase: scope } : {}),
           ...(batchId ? { batchId: String(batchId) } : {}),
-          ...(listMatter ? { matterId: listMatter } : {})
+          ...(listMatter ? { matterId: listMatter } : {}),
+          ...(listRole ? { role: listRole } : {})
         })}`),
         // 出版の条件書は条件 170 本で1通になる。既定の 200 では台帳の新しい順に
         // 切られて、載せたい条件が候補に出てこない。
@@ -2380,6 +2384,10 @@ export function DocumentsWorkspace(
                       search={searchMattersForList} placeholder="案件で絞る" />
                   </span>
                 )}
+                <select value={listRole} aria-label="役割で絞る" onChange={(e) => setListRole(e.target.value)}>
+                  <option value="">役割で絞る</option>
+                  {FALLBACK_ROLES.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+                </select>
               </div>
               {scope === "unlinked" && (
                 <div className="faint" style={{ marginTop: 7 }}>
@@ -2455,7 +2463,7 @@ export function DocumentsWorkspace(
                             )}
                           </td>
                           <td>
-                            {d.templateLabel ?? "—"}
+                            {d.templateLabel ?? "—"} <RoleBadges roles={d.roles} />
                             <div className="faint">{d.counterparty ?? "相手先なし"}</div>
                           </td>
                           <td><Refs doc={d} onOpen={onOpen} /></td>

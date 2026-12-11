@@ -233,3 +233,43 @@ test("契約の番号をそのまま文書番号にする（作業台で契約�
     .import(input({ conditionIds: [], agreementId: 12 }), "a");
   assert.match(r3.documentNo, /^ARC-SVC-/, "頼まれなければ今までどおり");
 });
+
+// ---- 役割（docs/document-roles.md） ----
+
+test("登録と一緒に役割を付ける（終了＋清算の覚書）", async () => {
+  const database = db({ "to_regclass('v3.document_roles')": [{ ok: true }] });
+  await new DocumentImportService(database, new MemoryDriveStorage()).import(input({
+    documentKind: "覚書",
+    roles: [{ role: "termination", effectiveOn: "2026-12-31", params: { scope: "whole" } },
+            { role: "settlement", params: { settlement: { mode: "final" } } }]
+  }), "legal");
+  const rows = database.all("INSERT INTO document_roles");
+  assert.deepEqual(rows.map((q) => [q.params[0], q.params[1]]), [[42, "termination"], [42, "settlement"]]);
+  const audit = database.all("INSERT INTO audit_events").find((q) => q.params[1] === "document.import")!;
+  assert.deepEqual(JSON.parse(String(audit.params[5])).roles, ["termination", "settlement"]);
+});
+
+test("役割の台帳（269）が無いのに役割を付けたら、ファイルを預ける前に断る", async () => {
+  const database = db({ "to_regclass('v3.document_roles')": [{ ok: false }] });
+  const drive = new MemoryDriveStorage();
+  await assert.rejects(() => new DocumentImportService(database, drive).import(input({
+    roles: [{ role: "other" }] }), "legal"), /269_document_roles/);
+  assert.equal(drive.fileUploads.length, 0, "預けてから止まると、宙に浮いたファイルが Drive に残る");
+  assert.equal(database.find("INSERT INTO documents"), undefined);
+});
+
+test("役割を付けなければ、269 が無くても今までどおり登録できる", async () => {
+  const database = db({ "to_regclass('v3.document_roles')": [{ ok: false }] });
+  const r = await new DocumentImportService(database, new MemoryDriveStorage()).import(input(), "legal");
+  assert.equal(r.id, 42);
+  assert.equal(database.find("INSERT INTO document_roles"), undefined);
+});
+
+test("番号を先に取るときにも役割を付けられる（解約覚書のために取った番号だと分かる）", async () => {
+  const database = db({ "to_regclass('v3.document_roles')": [{ ok: true }] });
+  await new DocumentImportService(database, new MemoryDriveStorage()).reserve({
+    title: "合意解約書（甲社）", documentKind: "覚書", conditionIds: [],
+    roles: [{ role: "termination" }]
+  }, "legal");
+  assert.equal(database.find("INSERT INTO document_roles")!.params[1], "termination");
+});
