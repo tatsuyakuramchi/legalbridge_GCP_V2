@@ -5,7 +5,6 @@
  *     ・文書に基本契約が無ければ、紙の番号で OUT の基本契約を立てて文書に繋ぐ（相手先は文書の相手先）
  *     ・基本契約の適用日・自動更新・不更新の通知期限を入れる（空のときだけ。人が直した値は触らない）
  *     ・取引条件を v3.intl_license_terms に 1 行（基本契約ごと。決定し直したら上書き）
- *     ・既存契約の承継（別表1）の行から、OUT の条件（翻訳版再許諾（紙／電子））を作り、基本契約に載せる
  *   作品追加覚書（intl_license_addendum）を決定したとき
  *     ・作品の行ごとに OUT の条件（紙・電子）を作る。印税率・前払（初刷定額）・期間・地域・言語は覚書の値
  *     ・作った条件は文書に繋ぎ、行に condition_id を書き戻す（作り直し・訂正版で二重に作らない）。
@@ -383,7 +382,7 @@ async function recordMaster(
             auto_renewal = CASE WHEN renewal_notice_months IS NULL THEN $3 ELSE auto_renewal END,
             renewal_notice_months = COALESCE(renewal_notice_months, $4), updated_at = now()
       WHERE id = $1`, [masterId, effective, t.renewYears > 0, t.renewYears > 0 ? t.noticeMonths : null]);
-  // 別表1 から作った条件で、契約の無いものはこの基本契約に載せる。
+  // 文書に繋いだ OUT の条件で、契約の無いものはこの基本契約に載せる。
   if (input.conditionIds.length) {
     await client.query(
       "UPDATE conditions SET agreement_id = $2, updated_at = now() WHERE id = ANY($1::bigint[]) AND agreement_id IS NULL AND direction = 'out'",

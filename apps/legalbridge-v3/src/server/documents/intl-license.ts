@@ -31,7 +31,7 @@ export const isIntlLicenseMaster = (key: string): boolean => key === INTL_LICENS
 export const isIntlLicenseAddendum = (key: string): boolean => key === INTL_LICENSE_ADDENDUM_KEY;
 export const isIntlLicenseInvoice = (key: string): boolean => key === INTL_LICENSE_INVOICE_KEY;
 
-/** 明細（表）の欄。別表1 の既存契約／覚書の許諾作品／請求書の品目。 */
+/** 明細（表）の欄。覚書の許諾作品／請求書の品目。 */
 export const ILA_WORKS_FIELD = "ila_works";
 export const ILI_ITEMS_FIELD = "ili_items";
 
@@ -297,7 +297,7 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
   txt(F.fxSourceEn, "換算レートの公表元（英語）", G.fee, { default: FX_SOURCE_EN, helpText: "既定は三菱UFJ銀行の TTM。米ドル払いで算定通貨が円以外なら円を介したクロスレート" }),
   txt(F.fxSourceJa, "換算レートの公表元（日本語）", G.fee, { default: FX_SOURCE_JA }),
   txt(F.bankEn, "受取口座（英語）", G.fee, { type: "textarea", required: true,
-    helpText: "例：MUFG Bank, Ltd. / Kanda-Ekimae Branch (010) / Account No. 0964874 / SWIFT: BOTKJPJT / Account name: Arclight Inc." }),
+    helpText: "例：Beneficiary: (当社の英語名) / Bank: (銀行名), (支店名) Branch / SWIFT: (SWIFT コード) / A/C No. (口座番号)" }),
   txt(F.bankJa, "受取口座（日本語）", G.fee, { type: "textarea", helpText: "空なら英語と同じ" }),
 
   txt(F.withholdingPct, "源泉税率（%。租税条約上の税率）", G.tax, {
@@ -1021,8 +1021,13 @@ export function intlLicensePatch(key: string, context: Data, manual: Data = {}):
   const base = { ...outputOf(manual), docTitleEn: "", docTitleJa: "" };
   if (key === INTL_LICENSE_MASTER_KEY) return { ...base, ...masterPatch(context, manual) };
   if (key === INTL_LICENSE_ADDENDUM_KEY) return { ...base, ...addendumPatch(context, manual) };
-  if (key === INTL_LICENSE_INVOICE_KEY) return { ...base, ...invoicePatch(context, manual) };
+  if (key === INTL_LICENSE_INVOICE_KEY) return { ...base, ...invoicePatch(context, withInvoiceSeeds(context, manual)) };
   return {};
+}
+
+/** 品目の表を一度も触っていない（行が無い）ときは、種の行（覚書の作品の初刷定額）で紙と点検を組む。 */
+function withInvoiceSeeds(context: Data, manual: Data): Data {
+  return Array.isArray(manual[ILI_ITEMS_FIELD]) ? manual : { ...manual, [ILI_ITEMS_FIELD]: invoiceSeedRows(context) };
 }
 
 export function intlLicenseSeeds(key: string, context: Data): Record<string, Row[]> {
@@ -1089,7 +1094,7 @@ export function intlLicenseWarnings(key: string, context: Data, manual: Data): W
   }
   if (key === INTL_LICENSE_INVOICE_KEY) {
     const s = invoiceSettings(context, manual);
-    if (!invoiceItems(manual, s.currency).length) warn("品目がありません。作品追加覚書の条件明細を載せるか、品目を手で入れてください");
+    if (!invoiceItems(withInvoiceSeeds(context, manual), s.currency).length) warn("品目がありません。作品追加覚書の条件明細を載せるか、品目を手で入れてください");
     if (!s.bankEn) warn("振込先が空です。基本契約の受取口座が台帳に無いときは欄で入れてください");
   }
   return out;

@@ -215,8 +215,10 @@ const COMPANY_LABEL: Record<string, string> = {
  */
 export function kindForField(name: string, label: string): CandidateKind | null {
   const s = `${name} ${label}`.toLowerCase();
-  if (/日|date|期日|年月日/.test(`${name} ${label}`) && !/氏名|名前/.test(label)) return "date";
-  if (/額|金額|amount|価格|料金|税|price|fee/.test(`${name} ${label}`)) return "amount";
+  // 「日本語」「日数」の「日」は日付ではない。率・日数・部数は金額ではない（「印税率」の「税」）。
+  const notAmount = /率|%|％|日数|部数/.test(label);
+  if (/日|date|期日|年月日/.test(`${name} ${label}`.replace(/日本/g, "")) && !/氏名|名前|日数/.test(label)) return "date";
+  if (/額|金額|amount|価格|料金|税|price|fee/.test(`${name} ${label}`) && !notAmount) return "amount";
   if (/名|者|部署|内容|件名|住所|番号|name|title/.test(`${name} ${label}`)) return "text";
   return null;
 }

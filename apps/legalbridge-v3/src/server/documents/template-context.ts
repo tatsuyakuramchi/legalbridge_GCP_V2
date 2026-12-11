@@ -118,7 +118,7 @@ export function lineFieldsFor(templateKey: string): string[] {
   if (isPubTermsTemplate(templateKey)) return [PUB_TITLES_FIELD];
   // 二次利用追加条件書は「許諾する二次利用」の表 1 つ。1 行が 1 つの利用で、決定のときに条件明細になる。
   if (isSecondaryUseTemplate(templateKey)) return [SUT_USES_FIELD];
-  // 海外翻訳出版のライセンス契約：別表1 の既存契約／覚書の作品／請求書の品目（intl-license.ts）。
+  // 海外翻訳出版のライセンス契約：覚書の作品／請求書の品目（intl-license.ts）。
   if (isIntlLicenseTemplate(templateKey)) return intlLicenseLineFields(templateKey);
   // 計算書は金額を計算から出すので明細を人が打つことはない。ただし紙に出る
   // 文字（製品名・対象契約）は直せないと困る。作品名やアウト条件の名前が

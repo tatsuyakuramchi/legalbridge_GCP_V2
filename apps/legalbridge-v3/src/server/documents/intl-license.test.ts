@@ -132,6 +132,9 @@ test("請求書：台帳の作品から品目の種を作り、源泉税を控�
   const values = intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ctx, manual);
   assert.equal(values.netAmount, "KRW 1,575,000");
   assert.equal(values.dueEn, "1 October 2026");
+  // 品目の表を触っていない（行が無い）ときは、種の行で紙と点検を組む（合計 0 にしない）。
+  assert.equal(intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ctx, {}).netAmount, "KRW 1,575,000");
+  assert.ok(!intlLicenseWarnings(INTL_LICENSE_INVOICE_KEY, ctx, {}).some((w) => w.message.includes("品目がありません")));
   const html = strip(renderDocumentHtml(INVOICE, values));
   assert.ok(!html.includes("{{"));
   assert.ok(html.includes("withholding tax (10%) of KRW 175,000"));

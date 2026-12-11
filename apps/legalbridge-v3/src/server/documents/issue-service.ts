@@ -514,7 +514,7 @@ export class DocumentIssueService {
             [documentId, JSON.stringify(secondary.manual)]);
           conditionIds.push(...secondary.created.map((c) => c.id));
         }
-        // 海外翻訳出版のライセンス契約：覚書の作品・別表1 の既存契約の行から OUT の条件を作り、請求書は品目の条件を繋ぐ。
+        // 海外翻訳出版のライセンス契約：覚書の作品の行から OUT の条件を作り、請求書は品目の条件を繋ぐ。
         const intl = await materializeIntlLicenseRows(client, this.conditionWrites, {
           documentId, templateKey: template.templateKey, matterId: int(row.matter_id),
           agreementId: int(row.agreement_id), manual: settled.manual as Record<string, unknown>,

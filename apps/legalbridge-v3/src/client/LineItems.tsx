@@ -389,8 +389,9 @@ export const ILA_WORK_COLUMNS: Column[] = [
 ];
 const ilaWorkSubtitle = (row: Row): string => {
   const price = num(row.print_price); const rate = num(row.print_rate); const mg = num(row.mg_copies);
-  return [show(row.original_title) || show(row.work_title),
-    price !== null && rate !== null && mg !== null ? `初刷定額 ${(price * rate / 100 * mg).toLocaleString("ja-JP")}` : "",
+  return [show(row.work_title) && show(row.original_title) && show(row.work_title) !== show(row.original_title) ? `原題 ${show(row.original_title)}` : "",
+    price && rate && mg ? `初刷定額 ${(price * rate / 100 * mg).toLocaleString("ja-JP")}`
+      : price ? "初刷定額は基本契約の印税率・部数で計算" : "",
     Number(row.print_condition_id) > 0 ? "条件あり" : "決定のときに条件を作る"].filter(Boolean).join("・");
 };
 
@@ -584,7 +585,9 @@ export function LineItemsEditor(
         {current.map((row, i) => (
           <div key={i} className="line-card">
             <div className="row" style={{ marginBottom: 6 }}>
-              <b>{i + 1}. {show(row.item_name ?? row.title ?? row.expense_name ?? row.fee_name ?? row.category) || "（名前なし）"}</b>
+              <b>{i + 1}. {show(row.item_name ?? row.title ?? row.expense_name ?? row.fee_name ?? row.category)
+                // 海外翻訳出版：覚書の作品は台帳の作品名・原題、請求書の品目は品目名。
+                || show(row.work_title) || show(row.original_title) || show(row.description_ja) || show(row.description_en) || "（名前なし）"}</b>
               {section.subtitle && section.subtitle(row) && (
                 <span className="faint" style={{ marginLeft: 8 }}>{section.subtitle(row)}</span>
               )}

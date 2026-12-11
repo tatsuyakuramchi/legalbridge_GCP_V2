@@ -32,6 +32,28 @@ import { STATEMENT_DETAIL_LINES, statementDetailOn } from "../server/documents/s
 import type { DocumentRefs } from "../server/agreements/party-map.js";
 import { REF_NO_MODES, refNoModeOf } from "../server/documents/cite-no.js";
 
+/** 海外翻訳出版のライセンス契約（基本契約・作品追加覚書・請求書）：何をどの順に入れるか。 */
+const INTL_GUIDES: Record<string, { title: string; steps: string[] }> = {
+  intl_license_master: { title: "ライセンス契約書（海外翻訳出版）", steps: [
+    "「III. ライセンシー」で種別と所在国を選ぶ。所在国を選ぶと、算定通貨・源泉税率・個人情報保護法令・仲裁機関の既定が入る",
+    "「IV. 許諾の範囲」で許諾言語・独占・電子版・許諾地域を選ぶ。作品はここでは入れない（作品追加覚書で 1 点ずつ足す）",
+    "「VI. 許諾料・報告・支払」で印税率・最低保証部数・支払通貨・受取口座を入れる。印税率と最低保証部数は覚書で作品ごとに変えられる",
+    "「VIII. オプション条項」は要るものだけ「含める」。右の「決定前の点検」に何も出なければ決定する。決定すると許諾（OUT）の基本契約ができる"
+  ] },
+  intl_license_addendum: { title: "作品追加覚書（海外翻訳出版）", steps: [
+    "すぐ下の「許諾作品」で「行を足す」を押し、作品ごとに 1 行入れる：台帳の作品・原題・著者・販売定価",
+    "印税率・最低保証部数が空なら基本契約の値。電子版を許諾しない作品は「電子版」を「含めない」にする",
+    "署名は電子契約が原則。署名済み PDF の交換にするのは、当社が認めたときだけ",
+    "決定すると、作品ごとに紙版・電子版の条件明細ができる。初刷定額は請求書（初刷定額）の品目の種になる"
+  ] },
+  intl_license_invoice: { title: "請求書（海外翻訳出版・初刷定額）", steps: [
+    "「請求の品目」には作品追加覚書の作品から初刷定額が入る。覚書の番号を選び直せる。手でも直せる",
+    "覚書の締結完了日を入れる。支払期限は、追加日と締結完了日の遅いほうから基本契約の日数",
+    "支払通貨が算定通貨と違うときは、請求日の換算レートを入れる（公表元は基本契約のとおり）",
+    "右の「決定前の点検」に何も出なければ決定する"
+  ] }
+};
+
 interface TemplateRow {
   id: number; templateKey: string; label: string; category: string | null; numberPrefix: string | null;
 }
@@ -630,14 +652,21 @@ export function DocumentsWorkspace(
     api.get<{ staff: typeof staff }>("/staff")
       .then((r) => setStaff(r.staff.filter((x) => (x.status ?? "active") === "active"))).catch(() => setStaff([]));
   }, []);
-  const inputs = useMemo(() => ({ ...manual, ...lines, ...(ownerStaffId ? { _ownerStaffId: ownerStaffId } : {}),
+  /**
+   * 海外翻訳出版（請求書の品目など）：表を触っていないときは、画面に出ている種の行をそのまま入力に入れる。
+   * 入れないと、表には品目が見えているのに、プレビュー・決定前の点検・決定では品目なし（合計 0）になる。
+   */
+  const intlSeeded = useMemo(() => (isIntlLicenseTemplate(templateKey)
+    ? Object.fromEntries((spec?.lines ?? []).filter((l) => !(l.name in lines) && l.rows.length > 0).map((l) => [l.name, l.rows]))
+    : {}), [templateKey, spec, lines]);
+  const inputs = useMemo(() => ({ ...manual, ...intlSeeded, ...lines, ...(ownerStaffId ? { _ownerStaffId: ownerStaffId } : {}),
                                   ...(parentPoNo ? { _parentPoNo: parentPoNo } : {}),
                                   ...(inLieuCovers ? { _inLieuCovers: inLieuCovers } : {}),
                                   ...(termsNo ? { _termsNo: termsNo } : {}),
                                   ...(refNoMode !== "ours" ? { _refNoMode: refNoMode } : {}),
                                   // 訂正版だけ。新規の文書に印は無い。
                                   ...(reviseCtx ? { _showRevision: showRevision ? "1" : "0" } : {}) }),
-                         [manual, lines, ownerStaffId, parentPoNo, inLieuCovers, termsNo, refNoMode, reviseCtx, showRevision]);
+                         [manual, intlSeeded, lines, ownerStaffId, parentPoNo, inLieuCovers, termsNo, refNoMode, reviseCtx, showRevision]);
   const isPurchaseOrder = templateKey === "purchase_order" || templateKey === "intl_purchase_order";
   useEffect(() => {
     if (!isPurchaseOrder || !picked.length) { setFeeCovers([]); return; }
@@ -709,14 +738,19 @@ export function DocumentsWorkspace(
       .catch(() => { if (live) setTermsShares([]); });
     return () => { live = false; };
   }, [isPubTerms, [...picked].sort((a, b) => a - b).join(","), addressee?.id]);
+  /**
+   * 条件の無い文書（基本契約書）の相手先。呼んだ側が決めたもの。開き直した下書きは start が無いので、
+   * 下書きに控えた相手先（_partyId）を使う。使わないと、開き直した下書きで相手先の欄が「未入力」になる。
+   */
+  const startPartyId = start?.partyId ?? (Number(manual._partyId) > 0 ? Number(manual._partyId) : null);
   /** 手入力に受取人を添える（条件書。計算書は試算の側で添える）。 */
   const inputsWithPayee = useMemo(
     () => {
       const withPayee = isPubTerms && payeePartyId ? { ...inputs, _payeePartyId: payeePartyId } : inputs;
       // 条件の無い文書（基本契約書）は、呼んだ側が決めた相手先を添える（サーバは _partyId から相手先の欄を引く）。
-      return !picked.length && start?.partyId && !("_partyId" in withPayee) ? { ...withPayee, _partyId: start.partyId } : withPayee;
+      return !picked.length && startPartyId && !("_partyId" in withPayee) ? { ...withPayee, _partyId: startPartyId } : withPayee;
     },
-    [isPubTerms, payeePartyId, inputs, picked.length, start?.partyId]);
+    [isPubTerms, payeePartyId, inputs, picked.length, startPartyId]);
   const [stmtError, setStmtError] = useState<string | null>(null);
   // 条件ごとに実績をまとめる。計算は条件ごと（料率も MG・AG も条件ごとに違う）で、
   // 1枚にまとめるのは印字と支払のまとめ方だけ。
@@ -833,7 +867,7 @@ export function DocumentsWorkspace(
       .map((id) => conditions.find((c) => c.id === id)?.counterparty?.id)
       .filter((v): v is number => typeof v === "number"))];
     // 条件の無い文書（基本契約書）は、呼んだ側が決めた相手先（担当者の候補もここから出る）。
-    if (!picked.length && start?.partyId) return start.partyId;
+    if (!picked.length && startPartyId) return startPartyId;
     return ids.length === 1 ? ids[0] : null;
   })();
   // 基本契約の選択肢は、この相手先の契約だけ。他社の契約が並ぶと選び間違える。
@@ -928,7 +962,7 @@ export function DocumentsWorkspace(
     ...(payeePartyId ? { _payeePartyId: payeePartyId } : {}),
     // 条件の無い文書（基本契約書）は、呼んだ側が決めた相手先を添える。添えないと、入力欄と決定前の点検が
     // 相手先なしで組まれ、プレビューには出ている受注者・許諾者の名称が「未入力」になっていた。
-    ...(!picked.length && start?.partyId ? { _partyId: start.partyId } : {})
+    ...(!picked.length && startPartyId ? { _partyId: startPartyId } : {})
   });
   useEffect(() => {
     if (!templateKey) { setSpec(null); setRendered(null); return; }
@@ -1404,7 +1438,7 @@ export function DocumentsWorkspace(
   // 詳細書類の明細は「詳細書類」を「付ける」にしたときだけ出す。
   const lineEditors = !isLicenseTerms && (spec?.lines ?? [])
     .filter((l) => l.name !== STATEMENT_DETAIL_LINES || statementDetailOn(manual))
-    // 別表1（既存契約）は「既存契約の承継」を含めるときだけ。
+    // 海外翻訳出版：オフにした条項の表は出さない。
     .filter((l) => !isIntlLicenseTemplate(templateKey) || intlLicenseFieldShown(templateKey, l.name, manual))
     .map((l) => (
     <LineItemsEditor key={l.name} name={l.name} seed={l.rows}
@@ -2095,7 +2129,17 @@ export function DocumentsWorkspace(
 
           {composeStep === "fill" && (<>
           {/* 二次利用追加条件書：何をどの順に入れるか。表（利用の行）が本体で、入力欄は表の補足。 */}
-          {linesFirst && (
+          {templateKey && INTL_GUIDES[templateKey] && (
+            <div className="guide">
+              <div className="guide-hd"><b>入れる順</b><span className="faint">{INTL_GUIDES[templateKey]!.title}</span></div>
+              <ol>
+                {INTL_GUIDES[templateKey]!.steps.map((step, i) => (
+                  <li key={i}><span className="mark">{i + 1}</span><span>{step}</span></li>
+                ))}
+              </ol>
+            </div>
+          )}
+          {templateKey === "secondary_use_terms" && (
             <div className="guide">
               <div className="guide-hd"><b>入れる順</b><span className="faint">二次利用追加条件書</span></div>
               <ol>
