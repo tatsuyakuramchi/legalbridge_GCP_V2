@@ -6,6 +6,7 @@ import { createCompanionDocument, inLieuCheck, licenseFeeMissing, licensePayload
          type LicenseDraft, type LicMode } from "./LicenseTermsSection.js";
 import { CONTRACT_FORMS, CONTRACT_FORMS_EN, workShapeOf } from "../server/conditions/contract-form.js";
 import { isQuasiMandate } from "../server/conditions/time-settlement.js";
+import { serviceConditionNameFor } from "../server/conditions/naming.js";
 import { PAYMENT_TERMS_PRESETS_EN, PAYMENT_TERMS_PRESETS_JA } from "../server/conditions/payment-terms.js";
 
 /**
@@ -456,7 +457,13 @@ export function ServiceLinesForm(
                 <tr key={l.key}>
                   <td>{i + 1}</td>
                   <td>{l.kind === "service" ? "委託料" : l.kind === "expense" ? "実費" : "手数料"}</td>
-                  <td style={{ minWidth: 200 }}>{cell(l, "name", { placeholder: "TOP ページ デザイン費用" })}</td>
+                  <td style={{ minWidth: 200 }}>{cell(l, "name", { placeholder: "TOP ページ デザイン費用" })}
+                    {/* 業務委託の条件名は 作品名（原作名）_業務名。同じ名前があれば登録のときに _2, _3 …（naming.ts）。 */}
+                    {l.kind === "service" && (() => {
+                      const w = l.workId === "none" ? "" : l.workId ? workName(l.workId) ?? "" : workId ? workName(workId) ?? "" : "";
+                      const made = serviceConditionNameFor(w, l.name || title);
+                      return made ? <div className="faint" style={{ fontSize: 11 }}>条件名：{made}（重なれば _2）</div> : null;
+                    })()}</td>
                   {l.kind === "service" ? (<>
                     <td style={{ width: 70 }}>{cell(l, "quantity", { style: { textAlign: "right" } })}</td>
                     <td style={{ width: 60 }}>{cell(l, "unit")}</td>

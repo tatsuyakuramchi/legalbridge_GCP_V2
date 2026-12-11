@@ -14,7 +14,7 @@ import { CONDITION_USAGE_TYPES, SUBLICENSE_KINDS, conditionUsageSpec, isSublicen
 import { CONTRACT_FORMS, CONTRACT_FORMS_EN, workShapeOf } from "../server/conditions/contract-form.js";
 import { isQuasiMandate } from "../server/conditions/time-settlement.js";
 import { firstEditionFee } from "../server/conditions/royalty-in-lieu.js";
-import { conditionNameFor } from "../server/conditions/naming.js";
+import { conditionNameFor, serviceConditionNameFor } from "../server/conditions/naming.js";
 import { PAYMENT_TERMS_PRESETS_EN, PAYMENT_TERMS_PRESETS_JA } from "../server/conditions/payment-terms.js";
 import { SETTLEMENT_CYCLES, SETTLEMENT_CYCLE_LABEL, SETTLEMENT_GRACE_DAYS_DEFAULT, SETTLEMENT_MODES, SETTLEMENT_MODE_LABEL }
   from "../server/conditions/settlement-mode.js";
@@ -341,12 +341,17 @@ export function ConditionCreateForm(
           options: works.map((w) => ({ value: String(w.id), label: w.title })),
           hint: "ライセンスの条件は作品にぶら下げる。ここが空だと権利の上限を計算できない" },
         // 条件名。作品に紐づく許諾（IN）は打たせない（作品名｜利用形態 で付く）。
-        { name: "name", label: "条件名", required: true,
+        { name: "name", label: (v) => (v.kind === "service" ? "業務名" : "条件名"), required: true,
           placeholder: "◯◯の制作委託 / △△の配信許諾",
           visibleWhen: (v) => !(v.kind === "license" && v.direction === "in" && String(v.workId ?? "").trim() !== ""),
           hint: (v) => v.kind === "license" && v.direction === "in"
             ? "作品を選べば条件名は自動で付きます（作品名｜利用形態）。作品に紐づかない許諾のときだけ入れてください"
             : v.kind === "license" ? "許諾（OUT）は「作品名｜言語｜地域｜許諾先」のように、何をだれに許諾したかが分かる名前に"
+            : v.kind === "service" ? (() => {
+                const t = works.find((w) => String(w.id) === String(v.workId ?? ""))?.title ?? "";
+                const made = serviceConditionNameFor(t, String(v.name ?? ""));
+                return `業務名を入れてください。条件名は「作品名（原作名）_業務名」で付き、同じ名前があれば末尾に _2, _3 … が付きます${made ? `：${made}` : ""}`;
+              })()
             : "発注書・検収書の明細に出る名前" },
         // 相手先が分かっているときは、その相手先の契約だけを候補にする。
         { name: "agreementId", label: "契約（合意）", type: "search",

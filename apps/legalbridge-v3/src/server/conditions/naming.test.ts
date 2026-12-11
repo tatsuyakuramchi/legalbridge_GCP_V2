@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { conditionNameFor, outConditionNameFor, parseUsageType } from "./naming.js";
+import { conditionNameFor, outConditionNameFor, parseUsageType, serviceConditionNameFor, withSerial } from "./naming.js";
 
 test("条件名は 作品名｜取引モデル。出版は「紙出版」「電子出版」", () => {
   assert.equal(conditionNameFor({ workTitle: "ito", usageType: "in_house" }), "ito｜自社製造・自社販売");
@@ -48,4 +48,16 @@ test("出版の再許諾：種類が翻訳版なら 作品名｜翻訳版再許�
   assert.equal(conditionNameFor({ workTitle: "本A", usageType: "pub_print", sublicenseKind: "translation" }), "本A｜紙出版");
   // 付けた名前は、利用形態として読み戻せる。
   assert.equal(parseUsageType("翻訳版再許諾（紙）"), "pub_sub_print");
+});
+
+test("業務委託の条件名：作品名_業務名、重なれば _2, _3", () => {
+  assert.equal(serviceConditionNameFor("ito", "キャラクターデザイン"), "ito_キャラクターデザイン");
+  assert.equal(serviceConditionNameFor(null, "キャラクターデザイン"), "キャラクターデザイン");
+  assert.equal(serviceConditionNameFor("ito", "ito_キャラクターデザイン"), "ito_キャラクターデザイン");
+  assert.equal(serviceConditionNameFor("ito", "ito テスト社"), "ito_テスト社");
+  assert.equal(serviceConditionNameFor("ito", "itoの続編の制作"), "ito_itoの続編の制作");
+  assert.equal(serviceConditionNameFor("ito", "ito"), "ito");
+  assert.equal(withSerial("ito_絵", []), "ito_絵");
+  assert.equal(withSerial("ito_絵", ["ito_絵"]), "ito_絵_2");
+  assert.equal(withSerial("ito_絵", ["ito_絵", "ito_絵_2", "ito_絵_4"]), "ito_絵_3");
 });
