@@ -68,6 +68,13 @@ test("欄の名前から、その欄に合う候補の種類を当てる", () =>
   assert.equal(kindForField("inspector_name", "検収者氏名"), "text");
   // 「氏名」は日付ではない。「日」を含むが人の名前。
   assert.notEqual(kindForField("inspector_name", "検収者氏名"), "date");
+  // 「日本語」「日数」は日付ではなく、「印税率」「源泉税率」は金額ではない。
+  assert.notEqual(kindForField("ライセンサー通知先（日本語）", "ライセンサー 通知先（日本語）"), "date");
+  assert.notEqual(kindForField("初刷定額の支払期限", "初刷定額の支払期限（追加日から日数）"), "date");
+  assert.notEqual(kindForField("紙版印税率", "紙版印税率（%・既定）"), "amount");
+  assert.notEqual(kindForField("源泉税率", "源泉税率（%。租税条約上の税率）"), "amount");
+  assert.equal(kindForField("issued_on", "発行日"), "date");
+  assert.equal(kindForField("tax", "消費税"), "amount");
 });
 
 test("振込先を候補に出す。1行にまとめたものも用意する", () => {
