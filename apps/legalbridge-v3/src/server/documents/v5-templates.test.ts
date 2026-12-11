@@ -265,6 +265,15 @@ test("作業テーブル：IN の基本契約は V5。旧基本契約の相手�
   assert.deepEqual(orderMainDocs(MAIN_DOCS.pub_in, false), MAIN_DOCS.pub_in);
 });
 
+test("作業テーブル：出版 IN の候補に画集（収録作品リスト方式）の 2 本が出る。既定の先頭は変えない", () => {
+  const keys = MAIN_DOCS.pub_in.map((m) => m.key);
+  assert.ok(keys.includes("pub_collected_terms_v5"));
+  assert.ok(keys.includes("pub_collected_license"));
+  const legacy = orderMainDocs(MAIN_DOCS.pub_in, true).map((m) => m.key);
+  assert.equal(legacy[0], "pub_license_terms_v3");
+  assert.ok(legacy.indexOf("pub_collected_terms_v5") > legacy.indexOf("pub_license_terms_v5"), "旧基本契約の相手先では V5 側に回る");
+});
+
 test("レビュー反映：基本契約V5 の適用範囲・暫定許諾・終了処理・賠償上限・委託報酬の版", () => {
   const out = renderMaster(masterContext("corporate")).out;
   assert.match(out, /委託業務に関する定めは第12条の発注書が発行された業務に適用する/);

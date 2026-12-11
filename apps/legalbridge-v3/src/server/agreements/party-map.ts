@@ -242,7 +242,7 @@ const MASTER_DOCUMENT_SQL = `t.template_key IN ('license_master', 'service_maste
 /** 条件書（相手と結ぶ個別の契約そのもの）。取り込んだ利用許諾契約書も同じ扱い。 */
 const TERMS_DOCUMENT_SQL = `t.template_key IN ('individual_license_terms_v3', 'individual_license_terms_v4',
                                                  'pub_license_terms_v3', 'pub_license_terms_v3_annex', 'pub_license_terms_multi',
-                                                 'individual_license_terms_v5', 'pub_license_terms_v5', 'pub_license_terms_v5_annex',
+                                                 'individual_license_terms_v5', 'pub_license_terms_v5', 'pub_license_terms_v5_annex', 'pub_collected_terms_v5', 'pub_collected_license',
                                                  'intl_license_addendum')
   OR d.manual_inputs->>'documentKind' = '利用許諾契約書'`;
 

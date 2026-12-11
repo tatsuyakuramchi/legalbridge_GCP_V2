@@ -310,12 +310,23 @@ export function collectedPatch(key: string, manual: Data, base: Data = {}): Data
 const hasEmail = (s: string): boolean => /[^\s@／/]+@[^\s@／/]+\.[^\s@／/]+/.test(s);
 
 /** 作成画面の注意。values は差し込みの値（titles・licensorContact）。 */
+/**
+ * 収録作品が 1 行も無ければ未入力に足す（束縛の missing。空の配列は束縛では未入力にならない）。
+ * 別紙が空のまま決定させない。作業テーブルの一括決定（/document-sets）もここで止まる。
+ */
+export function requireCollectedWorks(key: string, manual: Data, missing: Array<{ name: string; label: string }>): void {
+  if (!isPubCollectedTemplate(key)) return;
+  if (collectedWorks(manual[CW_WORKS_FIELD]).length) return;
+  if (missing.some((m) => m.name === CW_WORKS_FIELD)) return;
+  missing.push({ name: CW_WORKS_FIELD, label: "収録作品（別紙「収録作品リスト」に 1 行以上）" });
+}
+
 export function collectedWarnings(key: string, manual: Data, values: Data = {}): Warning[] {
   const out: Warning[] = [];
   const works = collectedWorks(manual[CW_WORKS_FIELD]);
   const titles = rowsOf(values.titles);
   if (!works.length) {
-    out.push({ kind: "other", message: "収録作品がありません。別紙「収録作品リスト」が空のまま出ます。"
+    out.push({ kind: "other", message: "収録作品がありません。1 行以上入れないと決定できません。"
       + "「収録作品」の表に行を足すか、Excel・CSV から貼り付けてください" });
   }
   if (titles.length) {

@@ -15,6 +15,7 @@
 - 差し込み：`apps/legalbridge-v3/src/server/documents/pub-collected.ts`（pubTermsPatch の値に、この方式の値を足す）
 - 版の台帳：`apps/legalbridge-v3/src/server/documents/pub-collected-store.ts`、表は `infra/v3/268_pub_collected_lists.sql`（`catchup_schema.sql` に入っている）
 - 画面：作成は書類の作業テーブル（収録作品の表は `src/client/CollectedWorks.tsx`）、改訂は文書の詳細の「収録作品リスト」（`src/client/CollectedListPanel.tsx`）
+- 作業テーブル：出版 IN の本体の文書の候補に 2 本とも出る（`workbench/catalog.ts`。既定の先頭は変えず末尾）。条件書の扱い（決定で個別契約・単体契約が立つ、送付の束、通知先の補充、契約の地図）は出版の条件書V5 と同じ一覧に入れてある
 
 ## 何をどこから入れるか
 
@@ -28,6 +29,8 @@
 | 特約事項 | 欄「特約事項」に 1 行 1 項。末尾の「電子署名により締結し、電磁的記録をもって原本とする。」は自動で付く |
 | 通知先 | 取引先の主担当・案件の担当者から。甲のメールアドレスは必須（改訂リストの「受領」の基準） |
 | 別紙「収録作品リスト」 | 「収録作品」の表。Excel の範囲の貼り付け、CSV（UTF-8／Shift_JIS）の読み込み、行の追加ができる。No. は紙で 1 から振る |
+
+収録作品が 1 行も無ければ未入力として決定できない（文書の画面・作業テーブルの一括決定とも）。
 
 決定前の点検に出るもの：収録作品が空、書目が一覧の No. に無い、甲の通知先にメールアドレスが無い、甲以外の権利者がいるのに「甲が処理する」を選んでいる。
 
