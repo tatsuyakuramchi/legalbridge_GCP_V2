@@ -92,6 +92,15 @@ for (const [key, html, label] of [[PUB_COLLECTED_TERMS_KEY, TERMS, "条件書版
     assert.match(out, /乙が自らその権利者の許諾を取得し|乙が行う（第15条第3項A）/);
   });
 
+  test(`${label}：収録作品を別途協議にすると、別紙は表の代わりに別途協議の文`, () => {
+    const v = values(key, manual({ [CW.listMode]: "別途協議（改訂リストで定める）", [CW_WORKS_FIELD]: [] }));
+    const out = strip(renderDocumentHtml(html, v));
+    assert.match(out, key === PUB_COLLECTED_LICENSE_KEY ? /収録作品は、甲乙別途協議のうえ、本契約第4条による改訂リストにより定める。/
+      : /収録作品は、甲乙別途協議のうえ、本条件書第02条による改訂リストにより定める。/);
+    assert.doesNotMatch(out, /収録点数：/);
+    assert.match(out, /当初リスト（収録作品は別途協議）/);
+  });
+
   test(`${label}：listOnly なら別紙だけ（署名欄・条文なし）`, () => {
     const v = { ...values(key, manual()), listOnly: true };
     const out = strip(renderDocumentHtml(html, v));
@@ -200,4 +209,21 @@ test("収録作品が空なら未入力に足す（作業テーブルの一括�
   const other: Array<{ name: string; label: string }> = [];
   requireCollectedWorks("pub_license_terms_v5", {}, other);
   assert.deepEqual(other, [], "画集以外は触らない");
+});
+
+test("収録作品を別途協議にすると、空でも決定でき、別紙は別途協議の文になる", async () => {
+  const { requireCollectedWorks, collectedPatch, collectedWarnings, CW, LIST_PENDING, initialVersion } = await import("./pub-collected.js");
+  const manual = { [CW.listMode]: LIST_PENDING };
+  const missing: Array<{ name: string; label: string }> = [];
+  requireCollectedWorks("pub_collected_license", manual, missing);
+  assert.deepEqual(missing, []);
+  const patch = collectedPatch("pub_collected_license", manual, {});
+  assert.equal(patch.listPending, true);
+  assert.equal(patch.listCount, "0");
+  assert.match(initialVersion(manual).note, /別途協議/);
+  assert.ok(collectedWarnings("pub_collected_license", manual, {}).some((w) => /別途協議です/.test(w.message)));
+  // 既定（この契約で定める）で空なら表のまま（未入力で止まる）。
+  assert.equal(collectedPatch("pub_collected_license", {}, {}).listPending, false);
+  // 別途協議でも作品を入れていれば表を出す。
+  assert.equal(collectedPatch("pub_collected_license", { ...manual, cw_works: [{ title: "A" }] }, {}).listPending, false);
 });

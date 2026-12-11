@@ -1420,7 +1420,9 @@ export function DocumentsWorkspace(
   // 未入力は画面の入力値で数える。項目の一覧は手入力を空にして取っているので、
   // spec.missing はひな形が要求する項目の一覧であって、残数ではない。
   // 画集（収録作品リスト方式）は収録作品が 1 行以上ないと決定できない（サーバの requireCollectedWorks と同じ）。
+  // 「収録作品の確定」を別途協議にしていれば空でよい。
   const worksMissing = templateKey.startsWith("pub_collected_")
+    && String(manual["収録作品の確定"] ?? "") !== "別途協議（改訂リストで定める）"
     && !(lines.cw_works ?? []).some((r) => String((r as Record<string, unknown>).title ?? "").trim());
   const remaining = (spec?.fields ?? [])
     .filter((f) => f.required && f.source === "manual" && !String(manual[f.name] ?? "").trim()).length + (worksMissing ? 1 : 0);

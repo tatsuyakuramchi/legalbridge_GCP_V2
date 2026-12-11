@@ -29,10 +29,16 @@ export const CW = {
   thirdParty: "第三者権利の処理",
   supervision: "監修の対象",
   timing: "改訂リストの送信時期",
+  listMode: "収録作品の確定",
   special: "特記事項"
 } as const;
 
 export const THIRD_PARTY_LICENSOR = "甲が処理する";
+/** 収録作品の確定のしかた。「別途協議」なら収録作品が空でも決定でき、別紙は改訂リストで定める旨の文になる。 */
+export const LIST_FIXED = "この契約で定める";
+export const LIST_PENDING = "別途協議（改訂リストで定める）";
+/** 収録作品を別途協議にしているか。 */
+export const listPendingMode = (manual: Data): boolean => text(manual[CW.listMode]) === LIST_PENDING;
 export const THIRD_PARTY_LICENSEE = "乙が処理する";
 export const SUPERVISION_DEFAULT = "色校正、トリミング、表紙および帯";
 /** 改訂リストの送信時期の既定。監修の条の番号は版で違う（条件書版 第09条／独立版 第8条）。 */
@@ -89,6 +95,10 @@ export function collectedVariables(key: string, base: TemplateVariable[]): Templ
       helpText: key === PUB_COLLECTED_LICENSE_KEY ? "第8条（監修）で甲に提示するもの" : "基本契約第9条第3項の監修の対象（09）" },
     { name: CW.timing, label: "改訂リストの送信時期", group, noGuess: true, default: timingDefault(key),
       helpText: "当社が改訂リストを送る時期（例：最終の校正刷りの提示と併せて）" },
+    { name: CW.listMode, label: "収録作品の確定", type: "select", options: [LIST_FIXED, LIST_PENDING],
+      group: "VII. 収録作品リスト", noGuess: true, default: LIST_FIXED,
+      helpText: "「別途協議」にすると、収録作品が空でも決定できます。別紙には「甲乙別途協議のうえ、改訂リストにより定める」と出ます。"
+        + "決まったら文書の「収録作品リスト」から改訂リスト（Rev.1）を作って送り、受領を記録します" },
     { name: CW_WORKS_FIELD, label: "収録作品", type: "array", group: "VII. 収録作品リスト" }
   ];
 }
@@ -269,12 +279,15 @@ export function listValues(key: string, shown: ListVersion, versions: ListVersio
                    exchange: exchangeText(key, v) }));
   const works = printedWorks(shown.works);
   return { listRev: String(shown.rev), listDate: versionDate(key, shown), listCount: String(works.length),
-           listWorks: works, listHistory: history };
+           listWorks: works, listHistory: history,
+           // 作品の無い版（収録作品を別途協議にして決定した Rev.0）。別紙は表の代わりに別途協議の文を出す。
+           listPending: works.length === 0 };
 }
 
 /** 作成中の文書の Rev.0（画面の作品から）。 */
 export const initialVersion = (manual: Data, issuedOn: string | null = null): ListVersion => ({
-  rev: 0, docDate: issuedOn, works: collectedWorks(manual[CW_WORKS_FIELD]), note: "当初リスト",
+  rev: 0, docDate: issuedOn, works: collectedWorks(manual[CW_WORKS_FIELD]),
+  note: listPendingMode(manual) && !collectedWorks(manual[CW_WORKS_FIELD]).length ? "当初リスト（収録作品は別途協議）" : "当初リスト",
   sentBy: null, receivedAt: issuedOn, method: "", initial: true
 });
 
@@ -301,7 +314,9 @@ export function collectedPatch(key: string, manual: Data, base: Data = {}): Data
     // 独立版は基本契約と一括で署名することが無い。
     showSignature: key === PUB_COLLECTED_LICENSE_KEY ? true : base.showSignature !== false,
     listOnly: false,
-    ...listValues(key, initialVersion(manual))
+    ...listValues(key, initialVersion(manual)),
+    // 別途協議の文は「別途協議」を選んだときだけ（作成中に空なだけなら表のまま。未入力で止まる）。
+    listPending: listPendingMode(manual) && !collectedWorks(manual[CW_WORKS_FIELD]).length
   };
 }
 
@@ -313,10 +328,11 @@ const hasEmail = (s: string): boolean => /[^\s@／/]+@[^\s@／/]+\.[^\s@／/]+/.
 /**
  * 収録作品が 1 行も無ければ未入力に足す（束縛の missing。空の配列は束縛では未入力にならない）。
  * 別紙が空のまま決定させない。作業テーブルの一括決定（/document-sets）もここで止まる。
+ * 「収録作品の確定」を別途協議にしていれば止めない（別紙は改訂リストで定める旨の文になる）。
  */
 export function requireCollectedWorks(key: string, manual: Data, missing: Array<{ name: string; label: string }>): void {
   if (!isPubCollectedTemplate(key)) return;
-  if (collectedWorks(manual[CW_WORKS_FIELD]).length) return;
+  if (collectedWorks(manual[CW_WORKS_FIELD]).length || listPendingMode(manual)) return;
   if (missing.some((m) => m.name === CW_WORKS_FIELD)) return;
   missing.push({ name: CW_WORKS_FIELD, label: "収録作品（別紙「収録作品リスト」に 1 行以上）" });
 }
@@ -325,9 +341,13 @@ export function collectedWarnings(key: string, manual: Data, values: Data = {}):
   const out: Warning[] = [];
   const works = collectedWorks(manual[CW_WORKS_FIELD]);
   const titles = rowsOf(values.titles);
-  if (!works.length) {
+  if (!works.length && listPendingMode(manual)) {
+    out.push({ kind: "other", message: "収録作品は別途協議です。別紙には「甲乙別途協議のうえ、改訂リストにより定める」と出ます。"
+      + "決まったら文書の「収録作品リスト」から改訂リスト（Rev.1）を作って送り、受領を記録してください" });
+  } else if (!works.length) {
     out.push({ kind: "other", message: "収録作品がありません。1 行以上入れないと決定できません。"
-      + "「収録作品」の表に行を足すか、Excel・CSV から貼り付けてください" });
+      + "「収録作品」の表に行を足すか、Excel・CSV から貼り付けてください。"
+      + "決まっていなければ「収録作品の確定」を「別途協議（改訂リストで定める）」にすると決定できます" });
   }
   if (titles.length) {
     const nos = new Set(titles.map((t) => text(t.no)));
