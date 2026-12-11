@@ -1,3 +1,4 @@
+import { TemplateCatalog } from "./TemplateCatalog.js";
 import { useEffect, useState } from "react";
 import { StatusTag } from "./labels.js";
 import { CsvBar } from "./CsvBar.js";
@@ -69,7 +70,7 @@ const SOURCE_LABEL: Record<string, string> = {
   matter: "案件", agreement: "契約満了", payment: "支払", schedule: "予定", task: "タスク"
 };
 
-export type OpsTab = "quality" | "deadlines" | "fixes" | "leftovers" | "exports" | "imports" | "contracts" | "sending" | "snippets" | "statement-models"
+export type OpsTab = "quality" | "deadlines" | "fixes" | "leftovers" | "exports" | "imports" | "contracts" | "sending" | "snippets" | "statement-models" | "templates"
   | "audit-report" | "audit" | "integrations" | "settings";
 
 /** 専用のフォームで編集する設定。下の一覧には生の JSON を出さない。 */
@@ -138,6 +139,7 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset }
         <button aria-selected={tab === "sending"} onClick={() => setTab("sending")}>送付</button>
         <button aria-selected={tab === "snippets"} onClick={() => setTab("snippets")}>定型文</button>
         <button aria-selected={tab === "statement-models"} onClick={() => setTab("statement-models")}>計算書の表示</button>
+        <button aria-selected={tab === "templates"} onClick={() => setTab("templates")}>ひな形</button>
         <button aria-selected={tab === "audit-report"} onClick={() => setTab("audit-report")}>監査レポート</button>
         <button aria-selected={tab === "audit"} onClick={() => setTab("audit")}>監査記録</button>
         <button aria-selected={tab === "integrations"} onClick={() => setTab("integrations")}>外部連携</button>
@@ -266,6 +268,7 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset }
 
       {tab === "snippets" && <TextSnippets />}
       {tab === "statement-models" && <StatementModels />}
+      {tab === "templates" && <TemplateCatalog />}
 
       {tab === "audit-report" && <AuditReport />}
 
