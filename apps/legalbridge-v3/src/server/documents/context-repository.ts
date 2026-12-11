@@ -1091,7 +1091,7 @@ export class DocumentContextRepository {
                 WHERE dc.condition_id = c.id AND d.status IN ('draft', 'issued')
                   AND t.template_key IN ('pub_license_terms_v3', 'pub_license_terms_v3_annex', 'pub_license_terms_multi',
                                          'individual_license_terms_v3', 'individual_license_terms_v4',
-                                         'individual_license_terms_v5', 'pub_license_terms_v5', 'pub_license_terms_v5_annex')
+                                         'individual_license_terms_v5', 'pub_license_terms_v5', 'pub_license_terms_v5_annex', 'pub_collected_terms_v5', 'pub_collected_license')
                 ORDER BY d.id DESC LIMIT 1) AS companion_template_key,
               -- 初版の算定の基礎（A-077）。特約の第 2 項と明細の注記が使う。
               c.first_edition_price, c.first_edition_copies, c.first_edition_rate_ppm, c.confirm_within_days,

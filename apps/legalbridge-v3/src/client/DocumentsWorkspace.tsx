@@ -1419,8 +1419,11 @@ export function DocumentsWorkspace(
 
   // 未入力は画面の入力値で数える。項目の一覧は手入力を空にして取っているので、
   // spec.missing はひな形が要求する項目の一覧であって、残数ではない。
+  // 画集（収録作品リスト方式）は収録作品が 1 行以上ないと決定できない（サーバの requireCollectedWorks と同じ）。
+  const worksMissing = templateKey.startsWith("pub_collected_")
+    && !(lines.cw_works ?? []).some((r) => String((r as Record<string, unknown>).title ?? "").trim());
   const remaining = (spec?.fields ?? [])
-    .filter((f) => f.required && f.source === "manual" && !String(manual[f.name] ?? "").trim()).length;
+    .filter((f) => f.required && f.source === "manual" && !String(manual[f.name] ?? "").trim()).length + (worksMissing ? 1 : 0);
   // 作成中（新規・下書きを直している）か。作成中は下の一覧を畳む。
   const composeMode = composing || Boolean(draft);
   /**
@@ -2261,7 +2264,8 @@ export function DocumentsWorkspace(
                       {remaining > 0 && (
                         <span className="faint">
                           {" "}{spec.fields.filter((f) => f.required && f.source === "manual"
-                              && !String(manual[f.name] ?? "").trim()).map((f) => f.label).join("・")}
+                              && !String(manual[f.name] ?? "").trim()).map((f) => f.label)
+                              .concat(worksMissing ? ["収録作品"] : []).join("・")}
                         </span>
                       )}
                     </div>

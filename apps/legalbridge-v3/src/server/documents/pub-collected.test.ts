@@ -188,3 +188,16 @@ test("表の貼り付け：見出しあり（タブ・No. 列は捨てる）、�
 test("特約の箇条：番号・記号を外し、なし・電子署名の一文は除く", () => {
   assert.deepEqual(specialItems("1. A\n（2）B\n・C\nなし\n本条件書は電子署名により締結し、電磁的記録をもって原本とする。"), ["A", "B", "C"]);
 });
+
+test("収録作品が空なら未入力に足す（作業テーブルの一括決定でも止まる）", async () => {
+  const { requireCollectedWorks } = await import("./pub-collected.js");
+  const missing: Array<{ name: string; label: string }> = [];
+  requireCollectedWorks("pub_collected_license", {}, missing);
+  assert.equal(missing[0]?.name, "cw_works");
+  const ok: Array<{ name: string; label: string }> = [];
+  requireCollectedWorks("pub_collected_terms_v5", { cw_works: [{ title: "作品A" }] }, ok);
+  assert.deepEqual(ok, []);
+  const other: Array<{ name: string; label: string }> = [];
+  requireCollectedWorks("pub_license_terms_v5", {}, other);
+  assert.deepEqual(other, [], "画集以外は触らない");
+});
