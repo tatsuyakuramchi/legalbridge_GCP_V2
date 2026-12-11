@@ -32,6 +32,11 @@ import { roleBadge, roleLabel, type DocumentRoleKey, type RoleParams } from "./r
 
 /** 反映の対象にできる契約（解除・不更新・合意更新は基本契約か単体契約に当てる）。 */
 export interface RoleTarget { id: number; agreementNo: string | null; title: string }
+/** 役割の「対象の条件」の候補。linked は文書に繋いだ条件（登録元の条件）。 */
+export interface RoleConditionChoice {
+  id: number; conditionNo: string | null; name: string; status: string; termEnd: string | null;
+  agreementNo: string | null; linked: boolean;
+}
 
 /** 下見と結果の 1 行（条件 1 本・契約 1 本）。 */
 export interface RoleApplyLine {
@@ -134,6 +139,49 @@ export class DocumentRoleApplyService {
     const out = await this.transact((client) => this.cancelInside(client, documentId, why, actor), true);
     if (out.refused) throw new DomainError("VALIDATION", out.refused);
     return out;
+  }
+
+  /**
+   * 役割の「対象の条件」で選べる条件。当てる契約（と子の個別契約）の有効な条件に、文書に繋いだ条件を足す。
+   * 契約は 選んだ契約 → 文書の契約 → 繋いだ条件の契約 から上がる（補助文書・解除合意は親へ）。
+   * 登録の前（文書がまだ無い）は agreementId・conditionIds で聞く。
+   */
+  async conditionChoices(input: { documentId?: number | null; agreementId?: number | null; conditionIds?: number[] })
+    : Promise<{ agreements: RoleTarget[]; conditions: RoleConditionChoice[] }> {
+    const db = this.database;
+    const linkedIds = new Set<number>(input.conditionIds ?? []);
+    const agreementIds = new Set<number>();
+    if (input.agreementId) agreementIds.add(input.agreementId);
+    if (input.documentId) {
+      const d = (await db.query("SELECT agreement_id FROM documents WHERE id = $1", [input.documentId])).rows[0] as Record<string, unknown> | undefined;
+      if (!d) throw new DomainError("NOT_FOUND", `文書 ${input.documentId} が見つかりません`);
+      const a = int(d.agreement_id);
+      if (a) agreementIds.add(a);
+      for (const c of await linkedConditions(db, input.documentId)) linkedIds.add(c.id);
+    }
+    if (linkedIds.size) {
+      const r = await db.query("SELECT DISTINCT agreement_id FROM conditions WHERE id = ANY($1::bigint[]) AND agreement_id IS NOT NULL", [[...linkedIds]]);
+      for (const row of r.rows as Array<Record<string, unknown>>) agreementIds.add(Number(row.agreement_id));
+    }
+    const roots: RoleTarget[] = [];
+    for (const id of agreementIds) {
+      const t = await rootAgreement(db, id, false);
+      if (t && !roots.some((x) => x.id === t.id)) roots.push(t);
+    }
+    const r = await db.query(
+      `SELECT c.id, c.condition_no, c.name, c.status, c.term_end, a.agreement_no
+         FROM conditions c LEFT JOIN agreements a ON a.id = c.agreement_id
+        WHERE (c.status = 'active' AND (a.id = ANY($1::bigint[]) OR a.parent_id = ANY($1::bigint[])))
+           OR c.id = ANY($2::bigint[])
+        ORDER BY a.agreement_no NULLS LAST, c.condition_no NULLS LAST, c.id`,
+      [roots.map((x) => x.id), [...linkedIds]]);
+    return {
+      agreements: roots,
+      conditions: (r.rows as Array<Record<string, any>>).map((c) => ({
+        id: Number(c.id), conditionNo: str(c.condition_no), name: String(c.name ?? ""), status: String(c.status ?? ""),
+        termEnd: dateStr(c.term_end), agreementNo: str(c.agreement_no), linked: linkedIds.has(Number(c.id))
+      }))
+    };
   }
 
   private async transact(fn: (client: Queryable) => Promise<RoleApplyOutcome>, commit: boolean): Promise<RoleApplyOutcome> {

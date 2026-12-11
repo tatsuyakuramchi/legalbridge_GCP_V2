@@ -5145,6 +5145,17 @@ export function createRoutes(database: Transactable) {
     // 未払金の清算：画面で選んだ扱い（形は役割の清算と同じ口で確かめる）
     settlement: b.settlement === undefined || b.settlement === null ? undefined : normalizeArrearsOptions(b.settlement)
   }));
+  // 役割の「対象の条件」で選べる条件（文書の画面は documentId、登録の前は agreementId・conditionIds で聞く）。
+  router.get("/document-roles/conditions", asyncRoute(async (req, res) => {
+    const q = z.object({
+      documentId: z.coerce.number().int().positive().optional(),
+      agreementId: z.coerce.number().int().positive().optional(),
+      conditionIds: z.string().optional()
+    }).parse(req.query ?? {});
+    const conditionIds = (q.conditionIds ?? "").split(",").map((x) => Number(x.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);
+    res.json(await roleApplies.conditionChoices({ documentId: q.documentId, agreementId: q.agreementId, conditionIds }));
+  }));
   // 中間清算・最終清算の取り消し（下見と確定）。役割は未反映に戻る。
   router.post("/documents/:id/roles/settlement/cancel-preview", requireRole("admin", "legal"),
     asyncRoute(async (req, res) => {

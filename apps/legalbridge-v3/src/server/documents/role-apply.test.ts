@@ -68,3 +68,38 @@ test("文書に無い役割・269 の無い環境は投げる", async () => {
   await assert.rejects(() => new DocumentRoleApplyService(db(issued, null)).preview(7, "termination", {}, "a"), /役割「終了」はありません/);
   await assert.rejects(() => new DocumentRoleApplyService(db(issued, null, false)).preview(7, "termination", {}, "a"), /269/);
 });
+
+test("対象の条件の候補：文書に繋いだ条件の契約を親へ上げ、その契約（と子）の有効な条件を並べる", async () => {
+  const database = new FakeDatabase((t, params) => {
+    if (t.includes("SELECT agreement_id FROM documents")) return [{ agreement_id: null }];
+    if (t.includes("FROM document_conditions dc")) {
+      return [{ id: 11, agreement_id: 5, condition_no: "C-11", name: "印税", term_end: null, status: "active" }];
+    }
+    if (t.includes("SELECT DISTINCT agreement_id FROM conditions")) return [{ agreement_id: 5 }];
+    if (t.includes("FROM agreements a LEFT JOIN agreements p")) {
+      // 5 は個別契約。親の基本契約 1 へ上がる
+      return [{ id: 5, agreement_no: "ARC-SVC-2025-0001-S01", title: "個別", kind: "individual",
+                p_id: 1, p_no: "ARC-SVC-2025-0001", p_title: "基本契約", p_kind: "master" }];
+    }
+    if (t.includes("FROM conditions c LEFT JOIN agreements a")) {
+      assert.deepEqual(params?.[0], [1], "親の基本契約で引く");
+      assert.deepEqual(params?.[1], [11]);
+      return [
+        { id: 11, condition_no: "C-11", name: "印税", status: "active", term_end: "2027-03-31", agreement_no: "ARC-SVC-2025-0001-S01" },
+        { id: 12, condition_no: "C-12", name: "監修料", status: "active", term_end: null, agreement_no: "ARC-SVC-2025-0001" }
+      ];
+    }
+    return [];
+  });
+  const r = await new DocumentRoleApplyService(database).conditionChoices({ documentId: 7 });
+  assert.deepEqual(r.agreements.map((a) => a.id), [1]);
+  assert.deepEqual(r.conditions.map((c) => [c.id, c.linked]), [[11, true], [12, false]]);
+  assert.equal(r.conditions[0].termEnd, "2027-03-31");
+});
+
+test("対象の条件の候補：文書が無ければ断る。契約も条件も無ければ空", async () => {
+  const none = new FakeDatabase(() => []);
+  await assert.rejects(() => new DocumentRoleApplyService(none).conditionChoices({ documentId: 9 }), /見つかりません/);
+  const empty = await new DocumentRoleApplyService(new FakeDatabase(() => [])).conditionChoices({});
+  assert.deepEqual(empty, { agreements: [], conditions: [] });
+});
