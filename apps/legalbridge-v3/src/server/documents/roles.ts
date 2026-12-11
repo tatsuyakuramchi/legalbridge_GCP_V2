@@ -83,6 +83,8 @@ export interface SettlementParams {
   throughOn?: string | null;
   /** 清算金（最小通貨単位）。0 は「債権債務なし」。空は未定。 */
   amount?: number | null;
+  /** 清算金が 税抜（net。既定）か 税込（gross＝税抜＋消費税。源泉は引く前）か。覚書の書き方に合わせる。 */
+  amountBasis?: "net" | "gross";
   currency?: string | null;
   /** out こちらが払う／in 受け取る。 */
   direction?: "in" | "out" | null;
@@ -161,28 +163,37 @@ function settlementParams(raw: unknown): SettlementParams {
     if (!/^[A-Z]{3}$/.test(currency)) throw new DomainError("VALIDATION", "通貨は 3 文字（JPY など）で入れてください");
     out.currency = currency;
   }
+  if (s.amountBasis === "gross") out.amountBasis = "gross";
   if (s.direction === "in" || s.direction === "out") out.direction = s.direction;
   const due = date(s.dueOn, "清算金の期日");
   if (due) out.dueOn = due;
-  if (mode === "arrears") {
-    if (Array.isArray(s.items)) {
-      out.items = s.items.map((x) => {
-        const it = (x ?? {}) as Record<string, unknown>;
-        const action = String(it.action ?? "");
-        if (action !== "pay" && action !== "reduce" && action !== "waive") {
-          throw new DomainError("VALIDATION", "未払の扱いは 払う／減額／免除 のどれかです");
-        }
-        const paymentId = Number(it.paymentId) > 0 ? Math.trunc(Number(it.paymentId)) : null;
-        const eventId = Number(it.eventId) > 0 ? Math.trunc(Number(it.eventId)) : null;
-        if (!paymentId && !eventId) throw new DomainError("VALIDATION", "未払の行に支払か実績を指定してください");
-        const amt = money(it.amount, "減額後の金額");
-        if (action === "reduce" && amt === null) throw new DomainError("VALIDATION", "減額するときは払う額を入れてください");
-        return { paymentId, eventId, action: action as ArrearsAction, ...(amt !== null ? { amount: amt } : {}) };
-      });
-    }
-    if (s.merge === true) out.merge = true;
-    if (s.offset === true) out.offset = true;
+  if (mode === "arrears") Object.assign(out, normalizeArrearsOptions(s));
+  return out;
+}
+
+/** 未払金の清算の選び方（未払 1 件ずつの扱い・まとめる・相殺）。役割の値と、反映の画面から来る値で同じ検査。 */
+export function normalizeArrearsOptions(raw: unknown): Pick<SettlementParams, "items" | "merge" | "offset" | "dueOn"> {
+  const s = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const out: Pick<SettlementParams, "items" | "merge" | "offset" | "dueOn"> = {};
+  if (Array.isArray(s.items)) {
+    out.items = s.items.map((x) => {
+      const it = (x ?? {}) as Record<string, unknown>;
+      const action = String(it.action ?? "");
+      if (action !== "pay" && action !== "reduce" && action !== "waive") {
+        throw new DomainError("VALIDATION", "未払の扱いは 払う／減額／免除 のどれかです");
+      }
+      const paymentId = Number(it.paymentId) > 0 ? Math.trunc(Number(it.paymentId)) : null;
+      const eventId = Number(it.eventId) > 0 ? Math.trunc(Number(it.eventId)) : null;
+      if (!paymentId && !eventId) throw new DomainError("VALIDATION", "未払の行に支払か実績を指定してください");
+      const amt = money(it.amount, "減額後の金額");
+      if (action === "reduce" && amt === null) throw new DomainError("VALIDATION", "減額するときは払う額を入れてください");
+      return { paymentId, eventId, action: action as ArrearsAction, ...(amt !== null ? { amount: amt } : {}) };
+    });
   }
+  // 画面で外したもの（false・空の期日）も、役割の値より先に効くように残す。
+  if (typeof s.merge === "boolean") out.merge = s.merge;
+  if (typeof s.offset === "boolean") out.offset = s.offset;
+  if ("dueOn" in s) out.dueOn = date(s.dueOn, "清算金の期日");
   return out;
 }
 

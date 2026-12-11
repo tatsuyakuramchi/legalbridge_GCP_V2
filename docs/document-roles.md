@@ -42,16 +42,22 @@
    - `condition_settlements` に 1 行（清算済みの線）
 3. 条件は変えない（active・期間・料率そのまま）。基準日より後は従来どおり。
 
-### 未払金の清算（arrears）の反映
-1. プレビュー：選んだ条件（または取引先）の未払（`planned`・`approved` の支払と、支払の無い実績）。
-2. 1 件ずつ扱いを選ぶ：
-   - 払う … `amend` で期日だけ変える
-   - 減額して払う … `cancel` → 同じ実績への割当で `create`（`amend` は金額を直せない）
-   - 免除・放棄 … `cancel`（理由「<文書番号>により免除」）
-   - まとめる … 選んだものを `cancel` → 1 本の支払を各実績へ割り当て直す（`payment_allocations` は 1 件を複数に分けられる）
-   - 相殺 … 受取・支払の両方を取り消して差額だけ向きの合う側に 1 本
-3. 合計が覚書の金額と合わないと確定できない（警告でなく止める）。
-4. 実績は取り消さない。払うと決めた額だけが変わる。免除した残額は完了扱いの理由として残す（最終清算と併用なら条件を閉じる）。
+### 未払金の清算（arrears）の反映（3a・済）
+`documents/role-apply.ts`（集めて書く）と `documents/arrears.ts`（組み立て。純粋な計算）。
+
+1. **対象の条件**：役割の `conditionIds` → 文書に繋いだ条件 → 当てる契約（と子の個別契約）の有効な条件。改訂の全版（`series_id`）を含める。
+2. **未払**：その条件に割り当てた `planned`・`approved` の支払（`FOR UPDATE`）と、支払の無い有効な実績。実績は「実績から支払を立てる口」（`createFromEvents`）を SAVEPOINT で試しに走らせて戻し、税・源泉・期日を得る（同じ計算を二重に持たない）。立てられない実績は「免除」しか選べない。
+3. **1 件ずつの扱い**（反映の画面で選ぶ。役割の `items` に入れておけば既定になる）：
+   - 払う … 支払はそのまま（清算金の期日を入れれば `amend` で揃える）。実績だけなら支払を立てる
+   - 減額 … `cancel` → 払う額で `createWithAllocations`。税・源泉・割当は元の比で按分
+   - 免除 … `cancel`（理由「<文書番号>「<件名>」による清算（免除）」）。実績は取り消さない
+   - まとめる … 相手先・通貨・向きごとに 1 本。期日は清算金の期日、無ければ最も遅いもの
+   - 相殺 … 相手先・通貨ごとに、受取と支払の小さいほうで相殺
+4. **相殺の書き方**：割当に負の額を入れると条件ごとの支払済み額（`conditions/settlement.ts`）・経理の明細が狂うので、**割当は正の額だけ**。小さい側は全額を、大きい側は相殺ぶんを、清算日付けで支払済み（`markPaid`、メモ「…による相殺（受取 X と支払 Y を Z で相殺）」）にし、差額だけ未払で残す。清算日が先の日付なら断る（支払日を先にできないため）。片方しか無ければ相殺せず警告。源泉の入った支払を相殺で決済したら、納付を経理で確かめるよう警告。
+5. **照合**：役割の清算金（`amount`・`direction`）と、振り込む・受け取る差額（相殺で決済したものは除く）が合わなければ確定させない。`amountBasis` で税抜（既定）か税込（源泉を引く前）かを選ぶ。通貨が混ざれば照合できないので断る。清算金が空なら照合せず警告。
+6. **触れない支払**：承認済み（振込の手配が進んでいるかもしれない）・対象外の条件にも割り当てた・割当の合計が額と合わない支払は「払う」だけ（まとめる・相殺も不可）。
+7. 免除した実績は支払の無いまま残る（警告）。条件を閉じるなら最終清算（3b）で。
+8. `applied_ref` = `{ mode: 'arrears', settleOn, merge, offset, items, canceled, kept, created, totals }`。監査は支払の口がそれぞれ（`payment.cancel`・`payment.create`・`payment.paid`・`payment.amend`）と `document.role_apply`。
 
 ### 最終清算（final）の反映
 中間清算と同じに処理してから、条件を `close` で完了扱い（`closed_kind = 'settled'`）。`termination` も付いていれば、解除 → 清算 の順に 1 回の反映で行う。
@@ -94,7 +100,7 @@
 ### 断るとき
 - 決定済みでない文書（番号だけ取った下書きは、ファイルを付けて決定済みにしてから）・無効にした文書
 - 反映済みの役割（反映の取り消しは無い。解除そのものに取り消しが無いため）
-- 清算（第 3 段階）、条件変更・地位承継・確認・その他（記録だけ）
+- 最終清算・中間清算（3b）、条件変更・地位承継・確認・その他（記録だけ）
 - 要る日付が入っていない、当てる契約が決まらない、既存の口が断った（その言葉のまま出す）
 
 ### 反映待ち
@@ -109,8 +115,8 @@ v3.document_roles (
   document_id, role,               -- PRIMARY KEY (document_id, role)
   effective_on date,               -- 終了日・決めた日・変更日・基準日
   params jsonb,                    -- termination {scope, conditionIds} / term_change {newEnd}
-                                   -- settlement {settlement: {mode, throughOn, amount, currency, direction, dueOn,
-                                   --                          items, merge, offset}, conditionIds}
+                                   -- settlement {settlement: {mode, throughOn, amount, amountBasis, currency,
+                                   --                          direction, dueOn, items, merge, offset}, conditionIds}
   note, applied_at, applied_by, applied_ref jsonb, created_at, created_by
 )
 ```
@@ -129,15 +135,17 @@ v3.document_roles (
 | `PUT /documents/:id/roles` `{ roles: [...] }` | 入れ替え（渡したものが全部） |
 | `GET /documents?role=<role>&rolePending=1` | 役割で絞る／未反映だけ。一覧の各行に `roles`（バッジ） |
 | `GET /documents/import-status` | 役割と清算の型の定義（`roles`・`settlementModes`）も返す |
-| `POST /documents/:id/roles/:role/preview` `{ agreementId? }` | 反映の下見（走らせて戻す）。`{ target, candidates, lines, warnings, result, refused }` |
-| `POST /documents/:id/roles/:role/apply` `{ agreementId? }` | 反映の確定。断るときは 400 で下見と同じ言葉 |
+| `POST /documents/:id/roles/:role/preview` `{ agreementId?, settlement? }` | 反映の下見（走らせて戻す）。`{ target, candidates, lines, warnings, result, refused, arrears? }` |
+| `POST /documents/:id/roles/:role/apply` `{ agreementId?, settlement? }` | 反映の確定。断るときは 400 で下見と同じ言葉 |
+
+`settlement`（未払金の清算だけ）＝ `{ items: [{ paymentId | eventId, action: pay/reduce/waive, amount? }], merge, offset, dueOn }`。役割に入れた値より先に効く。`arrears` は `{ rows, cancel, keep, create, totals, options }`。
 
 役割の検査は `documents/roles.ts`（`normalizeRoles`）。台帳は `documents/role-store.ts`。
 
 ## 画面
 
 - 取込文書の登録・番号を先に取る（`DocumentImport.tsx`）：「役割」のチェック（複数）。種別が覚書・念書・通知書・合意書なら開いた状態で出す。選んだ役割ごとに値の欄（終了日と範囲／新しい終了日／清算の型・基準日・清算金・向き・期日）。
-- 文書の詳細（`DocumentDetail.tsx`）：役割のバッジ（未反映は枠だけ、反映済みは塗り）と「付ける／直す」。
+- 文書の詳細（`DocumentDetail.tsx`）：役割のバッジ（未反映は枠だけ、反映済みは塗り）と「付ける／直す」。未払金の清算は反映の画面で未払 1 件ずつの扱い・まとめる・相殺・清算金の期日を選び、「この扱いで下見し直す」で確かめてから確定する（選び直した後は下見し直すまで確定できない）。
 - 文書の一覧（`DocumentsWorkspace.tsx`）：種別の横に役割のバッジ。「役割で絞る」。
 
 ## 進め方
@@ -145,6 +153,6 @@ v3.document_roles (
 1. **第 1 段階：記録と表示**（済）… 表・登録／番号取りでの指定・文書の画面で直す・バッジ・絞り込み
 2. **第 2 段階：終了・不更新・期間変更の反映**（済）… 下見と確定・当てる契約の選び直し・反映待ちの一覧
 3. 第 3 段階：清算の反映
-   - 3a 未払金の清算（既存の支払の口の組み合わせ。相殺を含む）
+   - 3a 未払金の清算（既存の支払の口の組み合わせ。相殺を含む）（済）
    - 3b 中間清算・最終清算（`condition_settlements` と、各画面が清算済みの線を見る）
    - 最終清算で条件を `closed_kind = 'settled'` で閉じるには、`conditions_closed_kind_chk`（いまは `archived` だけ）を広げる

@@ -1,9 +1,10 @@
 /**
- * 文書の役割を台帳に反映する（第2段階：終了・不更新・期間変更）。docs/document-roles.md
+ * 文書の役割を台帳に反映する（第2段階：終了・不更新・期間変更／第3段階 3a：未払金の清算）。docs/document-roles.md
  *
  *   終了     → AgreementService.terminate（解除合意 -T を立て、条件の終了日を解除日にし、先の予定を取り消す）
  *   不更新   → AgreementService.decline
  *   期間変更 → AgreementService.renew（契約の終了日）／ConditionWriteService.renewTerm（条件の終了日だけ）
+ *   未払金の清算 → PaymentService.cancel・createWithAllocations・markPaid・amend（組み立ては arrears.ts）
  *
  * 書き方は既存の口のまま。ここで別の書き方をすると、契約の画面から押したときと違うものができる。
  * 既存の口は自分でトランザクションを張るので、PinnedDatabase で 1 本の接続に乗せ、反映の印
@@ -19,7 +20,9 @@ import { recordAudit } from "../core/audit.js";
 import { PinnedDatabase } from "../core/pinned-db.js";
 import { AgreementService } from "../agreements/service.js";
 import { ConditionWriteService } from "../conditions/write-service.js";
+import { PaymentService } from "../payments/service.js";
 import { hasRoleTable } from "./role-store.js";
+import { planArrears, todayTokyo, type ArrearsChoice, type ArrearsItem, type ArrearsPlan } from "./arrears.js";
 import { roleBadge, roleLabel, type DocumentRoleKey, type RoleParams } from "./roles.js";
 
 /** 反映の対象にできる契約（解除・不更新・合意更新は基本契約か単体契約に当てる）。 */
@@ -49,11 +52,15 @@ export interface RoleApplyOutcome {
   refused: string | null;
   /** 確定したか（下見は false）。 */
   applied: boolean;
+  /** 未払金の清算の組み立て（未払 1 件ずつの扱いと、取り消す・残す・立てる支払）。 */
+  arrears?: ArrearsPlan & { options: { merge: boolean; offset: boolean; dueOn: string | null; settleOn: string } };
 }
 
 export interface RoleApplyInput {
   /** 当てる契約を選び直す（文書と条件から 1 本に決まらないとき）。 */
   agreementId?: number | null;
+  /** 未払金の清算：画面で選んだ扱い（役割に入れた値より先）。 */
+  settlement?: { items?: ArrearsChoice[]; merge?: boolean; offset?: boolean; dueOn?: string | null };
 }
 
 /** 第2段階で反映できる役割。 */
@@ -137,8 +144,11 @@ export class DocumentRoleApplyService {
     const refuse = (why: string) => { out.refused = why; return out; };
 
     if (role.appliedAt) return refuse(`役割「${roleLabel(role.role)}」は反映済みです（${role.appliedAt.slice(0, 10)}）`);
-    if (role.role === "settlement") return refuse("清算の反映は第3段階で足します（いまは記録だけ）");
-    if (!PHASE2.includes(role.role)) return refuse(`役割「${roleLabel(role.role)}」は記録だけです（台帳には反映しません）`);
+    const settleMode = role.role === "settlement" ? role.params.settlement?.mode ?? null : null;
+    if (role.role === "settlement" && settleMode !== "arrears") {
+      return refuse("最終清算・中間清算の反映は第3段階の後半（3b）で足します（いまは記録だけ）");
+    }
+    if (!PHASE2.includes(role.role) && role.role !== "settlement") return refuse(`役割「${roleLabel(role.role)}」は記録だけです（台帳には反映しません）`);
     if (doc.status === "void") return refuse("無効にした文書は反映できません");
     if (doc.status !== "issued") {
       return refuse("決定済みの文書だけ反映できます。番号だけ取った文書は、ファイルを付けて決定済みにしてから反映してください");
@@ -158,7 +168,7 @@ export class DocumentRoleApplyService {
 
     const scope = role.params.scope === "conditions" ? "conditions" : "whole";
     const conditionsOnly = role.role === "term_change" && scope === "conditions";
-    if (!out.target && !conditionsOnly) {
+    if (!out.target && !conditionsOnly && role.role !== "settlement") {
       return refuse(picked.candidates.length > 1
         ? "当てる契約が 1 本に決まりません。どの契約に当てるかを選んでください"
         : "当てる契約が見つかりません。文書を契約に繋ぐか、当てる契約を選んでください");
@@ -170,7 +180,10 @@ export class DocumentRoleApplyService {
     const conditionIds = role.params.conditionIds?.length ? role.params.conditionIds : linked.map((c) => c.id);
 
     try {
-      if (role.role === "termination") {
+      if (role.role === "settlement") {
+        const done = await this.arrears(client, pinned, doc, role, out, conditionIds, input, actor);
+        if (!done) return out;
+      } else if (role.role === "termination") {
         if (!role.effectiveOn) return refuse("終了日が入っていません。役割を直して終了日を入れてください");
         if (scope === "conditions" && !conditionIds.length) {
           return refuse("終える条件がありません。文書に条件を繋ぐか、範囲を「契約全体」にしてください");
@@ -261,6 +274,160 @@ export class DocumentRoleApplyService {
     });
     return out;
   }
+
+  /**
+   * 未払金の清算。対象の条件（役割の条件 → 文書に繋いだ条件 → 当てる契約の条件）の未払を集め、
+   * 画面で選んだ扱いで組み立て（arrears.ts）、支払の口で書く。断るときは out.refused を入れて false。
+   */
+  private async arrears(
+    client: Queryable, pinned: PinnedDatabase, doc: DocHead, role: RoleRow, out: RoleApplyOutcome,
+    conditionIds: number[], input: RoleApplyInput, actor: string
+  ): Promise<boolean> {
+    let ids = conditionIds;
+    if (!ids.length && out.target) {
+      ids = ((await client.query(
+        `SELECT c.id FROM conditions c JOIN agreements a ON a.id = c.agreement_id
+          WHERE (a.id = $1 OR a.parent_id = $1) AND c.status = 'active' ORDER BY c.id`, [out.target.id])).rows as any[])
+        .map((r) => Number(r.id));
+    }
+    if (!ids.length) {
+      out.refused = "清算する条件がありません。文書に条件を繋ぐか、当てる契約を選んでください";
+      return false;
+    }
+    const s = role.params.settlement!;
+    const settleOn = role.effectiveOn ?? todayTokyo();
+    const options = {
+      merge: input.settlement?.merge ?? s.merge ?? false,
+      offset: input.settlement?.offset ?? s.offset ?? false,
+      dueOn: input.settlement?.dueOn !== undefined ? input.settlement.dueOn ?? null : s.dueOn ?? null,
+      settleOn
+    };
+    const items = await arrearsItems(client, pinned, ids, actor);
+    const source = `${doc.documentNo ?? `#${doc.id}`}${doc.title ? `「${doc.title}」` : ""}`;
+    const plan = planArrears(items, input.settlement?.items ?? s.items ?? [], {
+      ...options, source,
+      expected: s.amount === null || s.amount === undefined ? null
+        : { signed: (s.direction === "in" ? -1 : 1) * s.amount, basis: s.amountBasis ?? "net" }
+    });
+    out.arrears = { ...plan, options };
+    out.warnings.push(...plan.warnings);
+    const yen = (n: number) => n.toLocaleString("ja-JP");
+    const ACTION = { pay: "払う", reduce: "減額", waive: "免除" } as const;
+    out.lines = plan.rows.map((r) => ({ label: `${r.paymentNo ? `${r.paymentNo} ` : ""}${r.label}`, from: yen(r.net), to: yen(r.payNet),
+                                        note: `${ACTION[r.action]}（${r.direction === "out" ? "当社が払う" : "当社が受け取る"}）` }));
+    if (plan.refused) { out.refused = plan.refused; return false; }
+
+    const payments = new PaymentService(pinned);
+    for (const c of plan.cancel) await payments.cancel(c.paymentId, c.why, actor);
+    const created: Array<Record<string, unknown>> = [];
+    for (const d of plan.create) {
+      const r = await payments.createWithAllocations({
+        direction: d.direction, partyId: d.partyId, currency: d.currency, net: d.net, tax: d.tax, withholding: d.withholding,
+        basis: d.basis, dueOn: d.dueOn, allocations: d.allocations, note: d.note,
+        detail: { documentId: doc.id, documentNo: doc.documentNo, role: "settlement", mode: "arrears", from: d.from }
+      }, actor);
+      if (d.paidOn) await payments.markPaid(r.paymentId, d.paidOn, actor);
+      created.push({ paymentId: r.paymentId, paymentNo: r.paymentNo, direction: d.direction, net: d.net, tax: d.tax,
+                     withholding: d.withholding, dueOn: d.dueOn, offsetPaidOn: d.paidOn });
+    }
+    for (const k of plan.keep) {
+      if (k.amendDue) await payments.amend(k.paymentId, { dueOn: k.amendDue }, `${source}による清算（期日を揃える）`, actor);
+    }
+    out.result = {
+      mode: "arrears", settleOn, merge: options.merge, offset: options.offset,
+      items: plan.rows.map((r) => ({ key: r.key, action: r.action, net: r.net, payNet: r.payNet })),
+      canceled: plan.cancel.map((c) => c.paymentNo ?? `#${c.paymentId}`),
+      kept: plan.keep.map((k) => k.paymentNo ?? `#${k.paymentId}`),
+      created, totals: plan.totals
+    };
+    return true;
+  }
+}
+
+/**
+ * 対象の条件（改訂の全版）の未払：立っている未払の支払と、支払の無い実績。
+ * 実績だけの行は、実績から支払を立てる口（createFromEvents）を試しに走らせて戻し、税・源泉・期日を得る。
+ */
+async function arrearsItems(client: Queryable, pinned: PinnedDatabase, conditionIds: number[], actor: string): Promise<ArrearsItem[]> {
+  const series = ((await client.query(
+    `SELECT x.id FROM conditions x
+      WHERE COALESCE(x.series_id, x.id) IN (SELECT COALESCE(series_id, id) FROM conditions WHERE id = ANY($1::bigint[]))`,
+    [conditionIds])).rows as any[]).map((r) => Number(r.id));
+  const inSet = new Set(series);
+  const names = new Map<number, string>();
+  const nameOf = async (id: number) => {
+    if (!names.has(id)) {
+      const c = (await client.query("SELECT condition_no, name FROM conditions WHERE id = $1", [id])).rows[0] as any;
+      names.set(id, c ? `${c.condition_no ?? `#${id}`} ${c.name ?? ""}`.trim() : `#${id}`);
+    }
+    return names.get(id)!;
+  };
+
+  const items: ArrearsItem[] = [];
+  const pays = await client.query(
+    `SELECT p.id, p.payment_no, p.status, p.direction, p.party_id, pa.name AS party_name, p.currency, p.amount,
+            p.tax_amount, p.withholding_amount, p.basis_received_on, p.due_on,
+            (SELECT json_agg(json_build_object('conditionId', a.condition_id, 'eventId', a.event_id, 'amount', a.amount) ORDER BY a.id)
+               FROM payment_allocations a WHERE a.payment_id = p.id) AS allocs
+       FROM payments p JOIN parties pa ON pa.id = p.party_id
+      WHERE p.status IN ('planned', 'approved')
+        AND EXISTS (SELECT 1 FROM payment_allocations a WHERE a.payment_id = p.id AND a.condition_id = ANY($1::bigint[]))
+      ORDER BY p.due_on NULLS LAST, p.id
+        FOR UPDATE OF p`, [series]);
+  for (const p of pays.rows as any[]) {
+    const allocations = ((p.allocs ?? []) as any[]).map((a) => ({
+      conditionId: Number(a.conditionId), eventId: a.eventId == null ? null : Number(a.eventId), amount: Number(a.amount) }));
+    const net = Number(p.amount);
+    const sum = allocations.reduce((a, b) => a + b.amount, 0);
+    const locked = p.status === "approved" ? "承認済みの支払（振込の手配が進んでいるかもしれない）"
+      : allocations.some((a) => !inSet.has(a.conditionId)) ? "清算の対象外の条件にも割り当てた支払"
+      : sum !== net ? "割当の合計が支払の額と合わない支払" : null;
+    const labels = [...new Set(await Promise.all(allocations.map((a) => nameOf(a.conditionId))))];
+    items.push({
+      key: `p:${p.id}`, kind: "payment", paymentId: Number(p.id), paymentNo: str(p.payment_no), eventId: null,
+      label: labels.join("・"), partyId: Number(p.party_id), partyName: String(p.party_name ?? ""),
+      direction: p.direction === "in" ? "in" : "out", currency: String(p.currency ?? "JPY"),
+      net, tax: Number(p.tax_amount ?? 0), withholding: Number(p.withholding_amount ?? 0),
+      basis: dateStr(p.basis_received_on), dueOn: dateStr(p.due_on), allocations, locked
+    });
+  }
+
+  const events = await client.query(
+    `SELECT e.id, e.condition_id, e.occurred_on, e.period, e.amount, c.direction, c.currency, c.counterparty_id,
+            pa.name AS party_name
+       FROM condition_events e JOIN conditions c ON c.id = e.condition_id
+       LEFT JOIN parties pa ON pa.id = c.counterparty_id
+      WHERE e.condition_id = ANY($1::bigint[]) AND e.status = 'active' AND e.amount <> 0
+        AND NOT EXISTS (SELECT 1 FROM payment_allocations a JOIN payments y ON y.id = a.payment_id
+                         WHERE a.event_id = e.id AND y.status <> 'canceled')
+      ORDER BY e.occurred_on, e.id`, [series]);
+  const probe = new PaymentService(pinned);
+  for (const e of events.rows as any[]) {
+    const label = `${await nameOf(Number(e.condition_id))}（実績 ${dateStr(e.occurred_on) ?? ""}${e.period ? ` ${e.period}` : ""}）`;
+    const base: ArrearsItem = {
+      key: `e:${e.id}`, kind: "event", paymentId: null, paymentNo: null, eventId: Number(e.id), label,
+      partyId: Number(e.counterparty_id ?? 0), partyName: String(e.party_name ?? ""),
+      // 許諾（out）の条件の実績は入金、取得（in）の条件は支払（PaymentService と同じ向き）。
+      direction: e.direction === "out" ? "in" : "out", currency: String(e.currency ?? "JPY"),
+      net: Number(e.amount), tax: 0, withholding: 0, basis: null, dueOn: null,
+      allocations: [{ conditionId: Number(e.condition_id), eventId: Number(e.id), amount: Number(e.amount) }]
+    };
+    // 試しに立てて戻す（税・源泉・期日は実績から支払を立てる口に任せる）。
+    await client.query("SAVEPOINT arrears_probe");
+    try {
+      const r = await probe.createFromEvents([Number(e.id)], actor);
+      const row = (await client.query(
+        "SELECT amount, tax_amount, withholding_amount, basis_received_on, due_on FROM payments WHERE id = $1", [r.paymentId])).rows[0] as any;
+      items.push({ ...base, net: Number(row.amount), tax: Number(row.tax_amount ?? 0), withholding: Number(row.withholding_amount ?? 0),
+                   basis: dateStr(row.basis_received_on), dueOn: dateStr(row.due_on) });
+    } catch (error) {
+      items.push({ ...base, problem: `支払を立てられない実績（${(error as Error).message}）` });
+    } finally {
+      await client.query("ROLLBACK TO SAVEPOINT arrears_probe");
+      await client.query("RELEASE SAVEPOINT arrears_probe");
+    }
+  }
+  return items;
 }
 
 async function loadDocument(client: Queryable, id: number): Promise<DocHead> {

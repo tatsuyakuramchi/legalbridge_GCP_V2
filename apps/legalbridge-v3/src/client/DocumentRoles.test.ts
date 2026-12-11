@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appliedSummary, blankRole, draftOf, rolesPayload, type StoredRole } from "./DocumentRoles.js";
+import { appliedSummary, arrearsChoices, blankRole, canApplyNow, draftOf, rolesPayload, type StoredRole } from "./DocumentRoles.js";
 import { normalizeRoles } from "../server/documents/roles.js";
 import { sameRole } from "../server/documents/role-store.js";
 
@@ -61,4 +61,36 @@ test("反映済みの要約：何を作り、どこに当てたか", () => {
     "終了：2026-12-11 に反映。ARC-SVC-2025-0001 を 2026-12-31 で解除（解除合意 ARC-SVC-2025-0001-T01）");
   assert.match(appliedSummary({ ...base, role: "term_change",
     appliedRef: { scope: "conditions", newEnd: "2028-03-31", conditions: [{}, {}] } }, "期間変更"), /条件 2 本の終了日を 2028-03-31 に/);
+});
+
+test("未払金の清算：税込の書き方と、反映の画面で残した扱いを保存し直しても消さない", () => {
+  const stored: StoredRole = {
+    role: "settlement", effectiveOn: "2026-12-01", note: null, appliedAt: null,
+    params: { settlement: { mode: "arrears", amount: 1100, amountBasis: "gross", direction: "out",
+                            items: [{ paymentId: 3, action: "waive" }], offset: true } }
+  };
+  const [p] = rolesPayload([{ ...draftOf(stored), note: "直した" }]);
+  const [n] = normalizeRoles([p]);
+  assert.equal(n.params?.settlement?.amountBasis, "gross");
+  assert.deepEqual(n.params?.settlement?.items, [{ paymentId: 3, eventId: null, action: "waive" }]);
+  assert.equal(n.params?.settlement?.offset, true);
+  assert.equal(canApplyNow(stored), true);
+  assert.equal(canApplyNow({ ...stored, params: { settlement: { mode: "interim" } } }), false);
+});
+
+test("未払の扱いを API の形に（減額は額を添える）", () => {
+  const rows = [
+    { key: "p:3", action: "pay", payNet: 1000 }, { key: "e:9", action: "pay", payNet: 500 }
+  ] as Parameters<typeof arrearsChoices>[0];
+  assert.deepEqual(arrearsChoices(rows, { "p:3": { action: "reduce", amount: "1,000" }, "e:9": { action: "waive", amount: "" } }),
+    [{ paymentId: 3, action: "reduce", amount: 1000 }, { eventId: 9, action: "waive" }]);
+});
+
+test("未払金の清算の反映済み 1 行", () => {
+  const s = appliedSummary({
+    role: "settlement", effectiveOn: "2026-12-01", note: null, params: {}, appliedAt: "2026-12-01T03:00:00Z",
+    appliedRef: { mode: "arrears", canceled: ["PAY-1", "PAY-2"], created: [{ offsetPaidOn: "2026-12-01" }, { offsetPaidOn: "2026-12-01" }, {}],
+                  totals: [{ currency: "JPY", net: 700 }] }
+  }, "清算（未払金）");
+  assert.match(s, /支払 2 本を取り消し、3 本を立てた（うち相殺で決済 2 本）。差額 JPY 当社が払う 700/);
 });

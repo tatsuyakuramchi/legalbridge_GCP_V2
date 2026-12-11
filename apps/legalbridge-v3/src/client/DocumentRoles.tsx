@@ -9,7 +9,8 @@ import { SearchSelect, type SearchOption } from "./SearchSelect.js";
  * 「未払金を清算する覚書」のように、台帳のどこを動かす根拠かを表す。1 通に複数持てる。
  *
  * 終了・不更新・期間変更は「反映する」で台帳に当てる（第2段階。既存の解除・不更新・合意更新の口を呼ぶ）。
- * 清算の反映は第3段階。条件変更・地位承継・確認・その他は記録だけ。
+ * 未払金の清算も「反映する」で支払を作り直す（第3段階 3a）。最終清算・中間清算の反映は 3b。
+ * 条件変更・地位承継・確認・その他は記録だけ。
  * 定義はサーバ（documents/roles.ts）が /documents/import-status で返す。ここの FALLBACK は
  * 返ってくるまでの表示用。
  */
@@ -46,6 +47,8 @@ export interface RoleDraft {
   newEnd: string;
   mode: SettlementMode;
   amount: string;
+  /** 清算金が税抜（net）か税込（gross）か。 */
+  amountBasis: "net" | "gross";
   direction: "out" | "in";
   dueOn: string;
   /** 反映済み（直せない）。 */
@@ -58,7 +61,8 @@ export interface StoredRole {
   role: RoleKey; effectiveOn: string | null; note: string | null;
   params: { scope?: "whole" | "conditions"; conditionIds?: number[]; newEnd?: string | null;
             settlement?: { mode: SettlementMode; throughOn?: string | null; amount?: number | null;
-                           direction?: "in" | "out" | null; dueOn?: string | null } };
+                           amountBasis?: "net" | "gross"; direction?: "in" | "out" | null; dueOn?: string | null;
+                           items?: ArrearsChoice[]; merge?: boolean; offset?: boolean } };
   appliedAt: string | null;
   appliedBy?: string | null;
   appliedRef?: Record<string, unknown> | null;
@@ -66,11 +70,13 @@ export interface StoredRole {
 
 /** 台帳に反映する役割（サーバの APPLICABLE_ROLES と同じ）。ほかは記録だけ。 */
 export const APPLICABLE: RoleKey[] = ["termination", "non_renewal", "term_change", "settlement"];
-/** いま「反映する」を出す役割（清算は第3段階）。 */
+/** いま「反映する」を出す役割（清算は未払金の清算だけ。最終・中間は 3b）。 */
 export const APPLY_NOW: RoleKey[] = ["termination", "non_renewal", "term_change"];
+export const canApplyNow = (r: Pick<StoredRole, "role" | "params">) =>
+  APPLY_NOW.includes(r.role) || (r.role === "settlement" && r.params.settlement?.mode === "arrears");
 
 export const blankRole = (role: RoleKey): RoleDraft => ({
-  role, effectiveOn: "", note: "", scope: "whole", newEnd: "", mode: "final", amount: "", direction: "out", dueOn: ""
+  role, effectiveOn: "", note: "", scope: "whole", newEnd: "", mode: "final", amount: "", amountBasis: "net", direction: "out", dueOn: ""
 });
 
 export const draftOf = (r: StoredRole): RoleDraft => ({
@@ -79,6 +85,7 @@ export const draftOf = (r: StoredRole): RoleDraft => ({
   scope: r.params.scope ?? "whole", newEnd: r.params.newEnd ?? "",
   mode: r.params.settlement?.mode ?? "final",
   amount: r.params.settlement?.amount == null ? "" : String(r.params.settlement.amount),
+  amountBasis: r.params.settlement?.amountBasis === "gross" ? "gross" : "net",
   direction: r.params.settlement?.direction ?? "out",
   dueOn: r.params.settlement?.dueOn ?? "",
   applied: Boolean(r.appliedAt),
@@ -98,9 +105,15 @@ export function rolesPayload(drafts: RoleDraft[]): Array<Record<string, unknown>
         mode: d.mode,
         ...(d.mode !== "arrears" && d.effectiveOn ? { throughOn: d.effectiveOn } : {}),
         ...(amount !== "" ? { amount: Number(amount) } : {}),
+        ...(d.amountBasis === "gross" ? { amountBasis: "gross" } : {}),
         direction: d.direction,
         ...(d.dueOn ? { dueOn: d.dueOn } : {})
       };
+      // 反映の画面で選んで残した未払の扱いは、役割を直しても消さない
+      const prev = (d.rawParams?.settlement ?? null) as Record<string, unknown> | null;
+      if (d.mode === "arrears" && prev?.mode === "arrears") {
+        for (const k of ["items", "merge", "offset"] as const) if (prev[k] !== undefined) (params.settlement as Record<string, unknown>)[k] = prev[k];
+      }
     }
     return { role: d.role, effectiveOn: d.effectiveOn || null, params, note: d.note.trim() || null };
   });
@@ -226,6 +239,13 @@ export function RolePicker(
                          onChange={(e) => patch(v.role, { amount: e.target.value })} />
                 </label>
                 <label className="field">
+                  <span>金額の書き方</span>
+                  <select value={v.amountBasis} disabled={off} onChange={(e) => patch(v.role, { amountBasis: e.target.value as "net" | "gross" })}>
+                    <option value="net">税抜</option>
+                    <option value="gross">税込（源泉を引く前）</option>
+                  </select>
+                </label>
+                <label className="field">
                   <span>向き</span>
                   <select value={v.direction} disabled={off} onChange={(e) => patch(v.role, { direction: e.target.value as "in" | "out" })}>
                     <option value="out">当社が払う</option>
@@ -291,7 +311,7 @@ export function DocumentRolesPanel(
   };
 
   if (!editing) {
-    const pending = stored.filter((r) => !r.appliedAt && APPLY_NOW.includes(r.role));
+    const pending = stored.filter((r) => !r.appliedAt && canApplyNow(r));
     return (
       <div className="stack" style={{ gap: 6 }}>
         <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
@@ -330,7 +350,7 @@ export function DocumentRolesPanel(
   return (
     <div className="note stack" style={{ gap: 8 }}>
       <b>役割（何のための文書か）</b>
-      <span className="faint">保存しただけでは台帳（契約・条件・支払）は動きません。終了・不更新・期間変更は保存後に「反映する」で当てます。反映済みの役割は直せません</span>
+      <span className="faint">保存しただけでは台帳（契約・条件・支払）は動きません。終了・不更新・期間変更・未払金の清算は保存後に「反映する」で当てます。反映済みの役割は直せません</span>
       <RolePicker value={draft} onChange={setDraft} defs={defs.roles} modes={defs.modes} />
       {error && <div className="alert">{error}</div>}
       <div className="row">
@@ -357,7 +377,48 @@ export function appliedSummary(r: StoredRole, label: string): string {
     }
     return `${label}：${when} に反映。${no ?? ""} の終了日 ${ref.from ?? "—"} → ${ref.newEnd ?? ""}`;
   }
+  if (r.role === "settlement" && ref.mode === "arrears") {
+    const created = Array.isArray(ref.created) ? ref.created : [];
+    const canceled = Array.isArray(ref.canceled) ? ref.canceled.length : 0;
+    const offset = created.filter((c: any) => c.offsetPaidOn).length;
+    const totals = Array.isArray(ref.totals) ? ref.totals.map((t: any) => `${t.currency} ${yenSigned(Number(t.net))}`).join("・") : "";
+    return `${label}：${when} に反映。支払 ${canceled} 本を取り消し、${created.length} 本を立てた${offset ? `（うち相殺で決済 ${offset} 本）` : ""}${totals ? `。差額 ${totals}` : ""}`;
+  }
   return `${label}：${when} に反映`;
+}
+
+/** 当社から見た額（払う＝正）を言葉に。 */
+export const yenSigned = (n: number) =>
+  n === 0 ? "差額なし" : n > 0 ? `当社が払う ${n.toLocaleString("ja-JP")}` : `当社が受け取る ${(-n).toLocaleString("ja-JP")}`;
+
+export interface ArrearsChoice { paymentId?: number | null; eventId?: number | null; action: "pay" | "reduce" | "waive"; amount?: number | null }
+interface ArrearsRow {
+  key: string; kind: "payment" | "event"; label: string; paymentNo: string | null; partyName: string;
+  direction: "in" | "out"; currency: string; net: number; tax: number; withholding: number; dueOn: string | null;
+  action: "pay" | "reduce" | "waive"; payNet: number; locked: string | null; problem: string | null;
+}
+interface ArrearsDraft {
+  direction: "in" | "out"; partyName: string; currency: string; net: number; tax: number; withholding: number;
+  dueOn: string | null; note: string; paidOn: string | null; from: string[];
+}
+export interface ArrearsPreview {
+  rows: ArrearsRow[];
+  cancel: Array<{ paymentId: number; paymentNo: string | null }>;
+  keep: Array<{ paymentId: number; paymentNo: string | null; amendDue: string | null; dueOn: string | null }>;
+  create: ArrearsDraft[];
+  totals: Array<{ currency: string; net: number; gross: number }>;
+  options: { merge: boolean; offset: boolean; dueOn: string | null; settleOn: string };
+}
+
+/** 画面の選び方を API の形に（払うのままの行も送る：下見のあとに増えた未払と区別するため）。 */
+export function arrearsChoices(rows: ArrearsRow[], edits: Record<string, { action: ArrearsRow["action"]; amount: string }>): ArrearsChoice[] {
+  return rows.map((r) => {
+    const e = edits[r.key] ?? { action: r.action, amount: String(r.payNet) };
+    const id = Number(r.key.slice(2));
+    const amount = e.action === "reduce" ? Number(e.amount.replace(/[,，\s]/g, "")) : null;
+    return { ...(r.key.startsWith("p:") ? { paymentId: id } : { eventId: id }), action: e.action,
+             ...(amount !== null && Number.isFinite(amount) ? { amount } : {}) };
+  });
 }
 
 interface ApplyLine { label: string; from: string | null; to: string | null; note?: string | null }
@@ -367,6 +428,7 @@ export interface ApplyOutcome {
   target: ApplyTarget | null; candidates: ApplyTarget[];
   lines: ApplyLine[]; warnings: string[];
   result: Record<string, unknown> | null; refused: string | null; applied: boolean;
+  arrears?: ArrearsPreview;
 }
 
 const targetLabel = (t: ApplyTarget) => `${t.agreementNo ?? `#${t.id}`} ${t.title}`;
@@ -392,26 +454,47 @@ export function RoleApply(
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 未払金の清算：画面で選んだ扱い。sent は下見に使った値（確定は同じ値で送る）。 */
+  const [edits, setEdits] = useState<Record<string, { action: ArrearsChoice["action"]; amount: string }>>({});
+  const [opts, setOpts] = useState<{ merge: boolean; offset: boolean; dueOn: string } | null>(null);
+  const [sent, setSent] = useState<Record<string, unknown> | undefined>(undefined);
+  const [dirty, setDirty] = useState(false);
 
   useEffect(() => {
     setLoading(true); setError(null);
-    api.post<ApplyOutcome>(`/documents/${documentId}/roles/${role}/preview`, { agreementId })
-      .then(setPreview)
+    api.post<ApplyOutcome>(`/documents/${documentId}/roles/${role}/preview`, { agreementId, settlement: sent })
+      .then((r) => {
+        setPreview(r); setDirty(false);
+        if (r.arrears) {
+          setEdits(Object.fromEntries(r.arrears.rows.map((x) => [x.key, { action: x.action, amount: String(x.payNet) }])));
+          setOpts({ merge: r.arrears.options.merge, offset: r.arrears.options.offset, dueOn: r.arrears.options.dueOn ?? "" });
+        }
+      })
       .catch((e) => setError(e instanceof ApiError ? e.message : String(e)))
       .finally(() => setLoading(false));
-  }, [documentId, role, agreementId]);
+  }, [documentId, role, agreementId, sent]);
+
+  const settlementBody = () => (preview?.arrears && opts
+    ? { items: arrearsChoices(preview.arrears.rows, edits), merge: opts.merge, offset: opts.offset, dueOn: opts.dueOn || null }
+    : undefined);
 
   async function apply() {
     setBusy(true); setError(null);
     try {
-      const r = await api.post<ApplyOutcome>(`/documents/${documentId}/roles/${role}/apply`, { agreementId });
+      const r = await api.post<ApplyOutcome>(`/documents/${documentId}/roles/${role}/apply`, { agreementId, settlement: sent });
       const ref = (r.result ?? {}) as Record<string, any>;
       onApplied(role === "termination"
         ? `反映しました。解除合意 ${ref.terminationNo ?? ""} を作り、${r.lines.length} 本の条件を ${ref.on ?? ""} で終えました`
-        : `反映しました（${label}）`);
+        : role === "settlement"
+          ? `反映しました。支払 ${(ref.canceled ?? []).length} 本を取り消し、${(ref.created ?? []).length} 本を立てました`
+          : `反映しました（${label}）`);
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); }
   }
+  const edit = (key: string, p: Partial<{ action: ArrearsChoice["action"]; amount: string }>) => {
+    setEdits((cur) => ({ ...cur, [key]: { ...(cur[key] ?? { action: "pay", amount: "" }), ...p } })); setDirty(true);
+  };
+  const a = preview?.arrears;
 
   const p = preview;
   return (
@@ -436,7 +519,75 @@ export function RoleApply(
                           onChange={(value) => setAgreementId(value ? Number(value) : null)} />
           </span>
         </div>
-        {p.lines.length > 0 && (
+        {a && opts && (
+          <div className="stack" style={{ gap: 6 }}>
+            <div className="tablewrap">
+              <table>
+                <thead><tr><th>未払</th><th>相手先</th><th>向き</th><th className="num">税抜</th><th>期日</th><th>扱い</th><th className="num">払う額（税抜）</th></tr></thead>
+                <tbody>
+                  {a.rows.map((r) => {
+                    const e = edits[r.key] ?? { action: r.action, amount: String(r.payNet) };
+                    return (
+                      <tr key={r.key}>
+                        <td>{r.paymentNo ?? <span className="faint">支払なし</span>} {r.label}
+                          {(r.locked || r.problem) && <div className="faint warn">{r.locked ?? r.problem}</div>}</td>
+                        <td>{r.partyName}</td>
+                        <td>{r.direction === "out" ? "払う" : "受け取る"}</td>
+                        <td className="num">{r.net.toLocaleString("ja-JP")}</td>
+                        <td>{r.dueOn ?? "—"}</td>
+                        <td>
+                          <select value={e.action} aria-label={`${r.label}の扱い`} onChange={(ev) => edit(r.key, { action: ev.target.value as ArrearsChoice["action"] })}>
+                            <option value="pay" disabled={Boolean(r.problem)}>払う</option>
+                            <option value="reduce" disabled={Boolean(r.locked || r.problem)}>減額</option>
+                            <option value="waive" disabled={Boolean(r.locked)}>免除</option>
+                          </select>
+                        </td>
+                        <td className="num">
+                          {e.action === "reduce"
+                            ? <input inputMode="numeric" style={{ width: 110 }} value={e.amount} aria-label={`${r.label}の払う額`}
+                                     onChange={(ev) => edit(r.key, { amount: ev.target.value })} />
+                            : (e.action === "waive" ? 0 : r.net).toLocaleString("ja-JP")}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="row" style={{ gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+              <label className="row" style={{ gap: 4 }}>
+                <input type="checkbox" checked={opts.merge} onChange={(e) => { setOpts({ ...opts, merge: e.target.checked }); setDirty(true); }} />
+                相手先ごとに 1 本にまとめる
+              </label>
+              <label className="row" style={{ gap: 4 }} title="受取と支払の小さいほうを清算日で決済済みにし、差額だけ振り込む・受け取る">
+                <input type="checkbox" checked={opts.offset} onChange={(e) => { setOpts({ ...opts, offset: e.target.checked }); setDirty(true); }} />
+                受取と支払を相殺する
+              </label>
+              <label className="row" style={{ gap: 4 }}>
+                <span className="faint">清算金の期日</span>
+                <input type="date" value={opts.dueOn} onChange={(e) => { setOpts({ ...opts, dueOn: e.target.value }); setDirty(true); }} />
+              </label>
+              <button type="button" className="btn btn-sm" disabled={loading || !dirty} onClick={() => setSent(settlementBody())}>
+                この扱いで下見し直す
+              </button>
+            </div>
+            {dirty && <span className="faint warn">扱いを変えました。「下見し直す」で結果を確かめてから反映してください</span>}
+            <b>反映すると</b>
+            <ul style={{ margin: 0, paddingLeft: 18 }}>
+              {a.cancel.length > 0 && <li>取り消す支払：{a.cancel.map((c) => c.paymentNo ?? `#${c.paymentId}`).join("、")}</li>}
+              {a.keep.length > 0 && <li>そのまま払う支払：{a.keep.map((k) => `${k.paymentNo ?? `#${k.paymentId}`}${k.amendDue ? `（期日を ${k.amendDue} に）` : ""}`).join("、")}</li>}
+              {a.create.map((c, i) => (
+                <li key={i}>
+                  立てる支払：{c.partyName} に{c.direction === "out" ? "払う" : "受け取る"} {c.currency} {c.net.toLocaleString("ja-JP")}
+                  （税 {c.tax.toLocaleString("ja-JP")}{c.withholding ? `・源泉 ${c.withholding.toLocaleString("ja-JP")}` : ""}）
+                  {c.paidOn ? `・相殺で ${c.paidOn} に決済済み` : c.dueOn ? `・期日 ${c.dueOn}` : ""}
+                </li>
+              ))}
+              {a.totals.map((t) => <li key={t.currency}><b>差額 {t.currency}：{yenSigned(t.net)}（税込 {yenSigned(t.gross)}）</b></li>)}
+            </ul>
+          </div>
+        )}
+        {!a && p.lines.length > 0 && (
           <div className="tablewrap">
             <table>
               <thead><tr><th>対象</th><th>いまの終了日</th><th>反映後</th><th></th></tr></thead>
@@ -457,7 +608,7 @@ export function RoleApply(
       </>)}
       {error && <div className="alert">{error}</div>}
       <div className="row">
-        <button className="btn btn-sm primary" disabled={busy || loading || !p || Boolean(p.refused)}
+        <button className="btn btn-sm primary" disabled={busy || loading || !p || Boolean(p.refused) || dirty}
                 onClick={() => void apply()}>
           {busy ? "反映中…" : "反映する（取り消せません）"}
         </button>

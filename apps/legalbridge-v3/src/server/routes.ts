@@ -79,7 +79,7 @@ import { DocumentStorageService } from "./documents/storage-service.js";
 import { GoogleDriveStorage, MemoryDriveStorage, type DriveStorage } from "./documents/drive-storage.js";
 import { LocalFileStorage } from "./documents/local-file-storage.js";
 import { IMPORT_KINDS } from "./documents/import-kinds.js";
-import { normalizeRoles, ROLE_DEFS, SETTLEMENT_MODE_DEFS } from "./documents/roles.js";
+import { normalizeArrearsOptions, normalizeRoles, ROLE_DEFS, SETTLEMENT_MODE_DEFS } from "./documents/roles.js";
 import { hasRoleTable, replaceRoles, rolesOf } from "./documents/role-store.js";
 import { DocumentRoleApplyService } from "./documents/role-apply.js";
 import { PdfStore } from "./documents/pdf-store.js";
@@ -5135,7 +5135,14 @@ export function createRoutes(database: Transactable) {
    * agreementId は当てる契約の選び直し（文書と条件から 1 本に決まらないとき）。
    */
   const roleApplies = new DocumentRoleApplyService(database);
-  const roleApplyBody = z.object({ agreementId: z.coerce.number().int().positive().nullable().optional() });
+  const roleApplyBody = z.object({
+    agreementId: z.coerce.number().int().positive().nullable().optional(),
+    settlement: z.unknown().optional()
+  }).transform((b) => ({
+    agreementId: b.agreementId,
+    // 未払金の清算：画面で選んだ扱い（形は役割の清算と同じ口で確かめる）
+    settlement: b.settlement === undefined || b.settlement === null ? undefined : normalizeArrearsOptions(b.settlement)
+  }));
   router.post("/documents/:id/roles/:role/preview", requireRole("admin", "legal"),
     asyncRoute(async (req, res) => {
       const b = roleApplyBody.parse(req.body ?? {});
