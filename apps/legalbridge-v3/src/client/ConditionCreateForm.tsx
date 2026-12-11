@@ -123,7 +123,7 @@ export function ConditionCreateForm(
   /** いまの欄の値（利用許諾の欄が金額・納期・作品を見る）と、欄を書き換える口。 */
   const [cur, setCur] = useState<Record<string, string>>({});
   const setField = useRef<((name: string, value: string) => void) | null>(null);
-  const [works, setWorks] = useState<Array<{ id: number; title: string }>>([]);
+  const [works, setWorks] = useState<Array<{ id: number; title: string; sourceTitle?: string | null }>>([]);
   const [agreements, setAgreements] = useState<Agreement[]>([]);
   /**
    * 相手先を選んだら、その相手の締結済み契約（基本契約・単体契約）を引く。
@@ -150,7 +150,7 @@ export function ConditionCreateForm(
   }, [partyFor]);
 
   useEffect(() => {
-    api.get<{ works: Array<{ id: number; title: string }> }>("/works")
+    api.get<{ works: Array<{ id: number; title: string; sourceTitle?: string | null }> }>("/works")
       .then((w) => setWorks(w.works)).catch(() => undefined);
     // 条件は契約（合意）の明細。どの契約の下の条件かが入っていないと、
     // 契約から条件を辿れず、計算書の契約名・契約番号も空で出る。
@@ -348,8 +348,8 @@ export function ConditionCreateForm(
             ? "作品を選べば条件名は自動で付きます（作品名｜利用形態）。作品に紐づかない許諾のときだけ入れてください"
             : v.kind === "license" ? "許諾（OUT）は「作品名｜言語｜地域｜許諾先」のように、何をだれに許諾したかが分かる名前に"
             : v.kind === "service" ? (() => {
-                const t = works.find((w) => String(w.id) === String(v.workId ?? ""))?.title ?? "";
-                const made = serviceConditionNameFor(t, String(v.name ?? ""));
+                const w = works.find((x) => String(x.id) === String(v.workId ?? ""));
+                const made = serviceConditionNameFor(w?.title ?? "", String(v.name ?? ""), w?.sourceTitle ?? null);
                 return `業務名を入れてください。条件名は「作品名（原作名）_業務名」で付き、同じ名前があれば末尾に _2, _3 … が付きます${made ? `：${made}` : ""}`;
               })()
             : "発注書・検収書の明細に出る名前" },
