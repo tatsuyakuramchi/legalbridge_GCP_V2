@@ -1,10 +1,12 @@
 /**
- * 文書の役割を台帳に反映する（第2段階：終了・不更新・期間変更／第3段階 3a：未払金の清算）。docs/document-roles.md
+ * 文書の役割を台帳に反映する（第2段階：終了・不更新・期間変更／第3段階：清算）。docs/document-roles.md
  *
  *   終了     → AgreementService.terminate（解除合意 -T を立て、条件の終了日を解除日にし、先の予定を取り消す）
  *   不更新   → AgreementService.decline
  *   期間変更 → AgreementService.renew（契約の終了日）／ConditionWriteService.renewTerm（条件の終了日だけ）
  *   未払金の清算 → PaymentService.cancel・createWithAllocations・markPaid・amend（組み立ては arrears.ts）
+ *   中間・最終清算 → 調整の実績・PaymentService.createFromEvents・condition_settlements（清算済みの線）、
+ *                    最終なら ConditionWriteService.close（組み立ては settle.ts）
  *
  * 書き方は既存の口のまま。ここで別の書き方をすると、契約の画面から押したときと違うものができる。
  * 既存の口は自分でトランザクションを張るので、PinnedDatabase で 1 本の接続に乗せ、反映の印
@@ -22,6 +24,8 @@ import { AgreementService } from "../agreements/service.js";
 import { ConditionWriteService } from "../conditions/write-service.js";
 import { PaymentService } from "../payments/service.js";
 import { hasRoleTable } from "./role-store.js";
+import { hasSettlementTable, LATE_MARK } from "../conditions/settled-line.js";
+import { planSettlement, type SettleCondition, type SettleEvent, type SettlePlan, type SettleSchedule } from "./settle.js";
 import { planArrears, todayTokyo, type ArrearsChoice, type ArrearsItem, type ArrearsPlan } from "./arrears.js";
 import { roleBadge, roleLabel, type DocumentRoleKey, type RoleParams } from "./roles.js";
 
@@ -54,6 +58,8 @@ export interface RoleApplyOutcome {
   applied: boolean;
   /** 未払金の清算の組み立て（未払 1 件ずつの扱いと、取り消す・残す・立てる支払）。 */
   arrears?: ArrearsPlan & { options: { merge: boolean; offset: boolean; dueOn: string | null; settleOn: string } };
+  /** 中間清算・最終清算の組み立て（条件ごとの実績・支払済み・未払・支払の無い実績と、清算金の按分）。 */
+  settle?: SettlePlan;
 }
 
 export interface RoleApplyInput {
@@ -145,9 +151,7 @@ export class DocumentRoleApplyService {
 
     if (role.appliedAt) return refuse(`役割「${roleLabel(role.role)}」は反映済みです（${role.appliedAt.slice(0, 10)}）`);
     const settleMode = role.role === "settlement" ? role.params.settlement?.mode ?? null : null;
-    if (role.role === "settlement" && settleMode !== "arrears") {
-      return refuse("最終清算・中間清算の反映は第3段階の後半（3b）で足します（いまは記録だけ）");
-    }
+    if (role.role === "settlement" && !settleMode) return refuse("清算の型が入っていません。役割を直して清算の型を選んでください");
     if (!PHASE2.includes(role.role) && role.role !== "settlement") return refuse(`役割「${roleLabel(role.role)}」は記録だけです（台帳には反映しません）`);
     if (doc.status === "void") return refuse("無効にした文書は反映できません");
     if (doc.status !== "issued") {
@@ -181,7 +185,9 @@ export class DocumentRoleApplyService {
 
     try {
       if (role.role === "settlement") {
-        const done = await this.arrears(client, pinned, doc, role, out, conditionIds, input, actor);
+        const done = settleMode === "arrears"
+          ? await this.arrears(client, pinned, doc, role, out, conditionIds, input, actor)
+          : await this.settle(client, pinned, doc, role, out, conditionIds, actor);
         if (!done) return out;
       } else if (role.role === "termination") {
         if (!role.effectiveOn) return refuse("終了日が入っていません。役割を直して終了日を入れてください");
@@ -276,6 +282,96 @@ export class DocumentRoleApplyService {
   }
 
   /**
+   * 中間清算・最終清算。基準日までの実績を 支払済み・未払（別に払う）・支払の無い実績 に分け、
+   * 清算金との差を調整の実績で埋めて清算金の支払を 1 本立て、清算済みの線を引く。最終なら条件を閉じる。
+   */
+  private async settle(
+    client: Queryable, pinned: PinnedDatabase, doc: DocHead, role: RoleRow, out: RoleApplyOutcome,
+    conditionIds: number[], actor: string
+  ): Promise<boolean> {
+    if (!(await hasSettlementTable(client))) {
+      throw new DomainError("DB_FORBIDDEN", "清算済みの線の台帳がありません。infra/v3/270_condition_settlements.sql を先に流してください");
+    }
+    const s = role.params.settlement!;
+    const mode = s.mode === "final" ? "final" : "interim";
+    if (mode === "final") {
+      const term = (await client.query(
+        "SELECT 1 FROM document_roles WHERE document_id = $1 AND role = 'termination' AND applied_at IS NULL", [doc.id])).rows[0];
+      if (term) { out.refused = "この文書には未反映の「終了」があります。先に「終了」を反映してから、最終清算を反映してください"; return false; }
+    }
+    const heads = await settleHeads(client, await scopeConditions(client, conditionIds, out.target));
+    const ids = heads.map((c) => c.id);
+    const throughOn = s.throughOn ?? role.effectiveOn ?? null;
+    const plan = planSettlement({
+      mode, throughOn, amount: s.amount ?? null, amountBasis: s.amountBasis ?? "net",
+      direction: s.direction ?? null, currency: s.currency ?? null,
+      conditions: heads, events: await settleEvents(client, ids), schedules: await settleSchedules(client, ids)
+    });
+    out.settle = plan;
+    out.warnings.push(...plan.warnings);
+    const yen = (n: number) => n.toLocaleString("ja-JP");
+    out.lines = plan.lines.map((l) => ({
+      label: l.label,
+      from: `実績 ${yen(l.recorded)}（支払済み ${yen(l.paid)}・未払 ${yen(l.unpaid)}・支払なし ${yen(l.unbilled)}）`,
+      to: `清算金 ${yen(l.share)}`,
+      note: [l.adjustment ? `調整 ${l.adjustment > 0 ? "+" : ""}${yen(l.adjustment)}` : null,
+             l.openSchedules ? `予定 ${l.openSchedules} 回を清算済みに` : null].filter(Boolean).join("・") || null
+    }));
+    if (plan.refused) { out.refused = plan.refused; return false; }
+
+    const source = `${doc.documentNo ?? `#${doc.id}`}${doc.title ? `「${doc.title}」` : ""}`;
+    const what = mode === "final" ? "最終清算" : "中間清算";
+    // 1. 清算金と台帳の差を、基準日付けの調整の実績で（条件ごと。按分した額との差）
+    const adjustments: Array<{ conditionId: number; eventId: number; amount: number }> = [];
+    for (const l of plan.lines) {
+      if (!l.adjustment) continue;
+      const r = await client.query(
+        `INSERT INTO condition_events (condition_id, event_type, occurred_on, amount, note, created_by)
+         VALUES ($1, 'adjustment', $2::date, $3, $4, $5) RETURNING id`,
+        [l.conditionId, throughOn, l.adjustment, `${source}による${what}（清算金と台帳の差）`, actor]);
+      const eventId = Number((r.rows[0] as { id: number }).id);
+      adjustments.push({ conditionId: l.conditionId, eventId, amount: l.adjustment });
+      await recordAudit(client, {
+        actor, action: "condition.event_add", targetType: "condition", targetId: l.conditionId,
+        detail: { eventId, eventType: "adjustment", occurredOn: throughOn, amount: l.adjustment,
+                  settlement: { documentId: doc.id, documentNo: doc.documentNo, mode } }
+      });
+    }
+    // 2. 清算金の支払（支払の無い実績と調整をまとめて 1 本。税・源泉・期日は実績から支払を立てる口に任せる）
+    let payment: { paymentId: number; paymentNo: string | null } | null = null;
+    if ((plan.amount ?? 0) > 0) {
+      const eventIds = [...plan.lines.flatMap((l) => l.unbilledEventIds), ...adjustments.map((a) => a.eventId)];
+      const payments = new PaymentService(pinned);
+      const r = await payments.createFromEvents(eventIds, actor, s.dueOn ? { dueOn: s.dueOn } : {});
+      payment = { paymentId: r.paymentId, paymentNo: r.paymentNo ?? null };
+      await payments.amend(r.paymentId, { note: `${source}による${what}の清算金` }, `${source}による${what}`, actor);
+    }
+    // 3. 清算済みの線（条件ごと）
+    for (const l of plan.lines) {
+      await client.query(
+        `INSERT INTO condition_settlements
+           (condition_id, through_on, mode, document_id, document_no, adjustment_event_id, payment_id, amount, note, created_by)
+         VALUES ($1, $2::date, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [l.conditionId, throughOn, mode, doc.id, doc.documentNo, adjustments.find((a) => a.conditionId === l.conditionId)?.eventId ?? null,
+         payment?.paymentId ?? null, l.share, role.note, actor]);
+    }
+    // 4. 最終清算なら条件を閉じる（完了扱い。取り消しは条件の画面の「完了扱いを取り消す」）
+    const closed: number[] = [];
+    if (mode === "final") {
+      const writes = new ConditionWriteService(pinned);
+      for (const id of ids) { await writes.close(id, `${source}による最終清算（${throughOn}）`, actor); closed.push(id); }
+    }
+    out.result = {
+      mode, throughOn, amount: plan.amount, currency: plan.currency, direction: plan.paymentDirection,
+      paymentId: payment?.paymentId ?? null, paymentNo: payment?.paymentNo ?? null,
+      adjustments, conditions: plan.lines.map((l) => ({ conditionId: l.conditionId, label: l.label, share: l.share,
+                                                       unbilled: l.unbilled, unpaid: l.unpaid, openSchedules: l.openSchedules })),
+      closed
+    };
+    return true;
+  }
+
+  /**
    * 未払金の清算。対象の条件（役割の条件 → 文書に繋いだ条件 → 当てる契約の条件）の未払を集め、
    * 画面で選んだ扱いで組み立て（arrears.ts）、支払の口で書く。断るときは out.refused を入れて false。
    */
@@ -283,13 +379,7 @@ export class DocumentRoleApplyService {
     client: Queryable, pinned: PinnedDatabase, doc: DocHead, role: RoleRow, out: RoleApplyOutcome,
     conditionIds: number[], input: RoleApplyInput, actor: string
   ): Promise<boolean> {
-    let ids = conditionIds;
-    if (!ids.length && out.target) {
-      ids = ((await client.query(
-        `SELECT c.id FROM conditions c JOIN agreements a ON a.id = c.agreement_id
-          WHERE (a.id = $1 OR a.parent_id = $1) AND c.status = 'active' ORDER BY c.id`, [out.target.id])).rows as any[])
-        .map((r) => Number(r.id));
-    }
+    const ids = await scopeConditions(client, conditionIds, out.target);
     if (!ids.length) {
       out.refused = "清算する条件がありません。文書に条件を繋ぐか、当てる契約を選んでください";
       return false;
@@ -344,6 +434,77 @@ export class DocumentRoleApplyService {
   }
 }
 
+/** 清算の対象の条件：役割の条件 → 文書に繋いだ条件 → 当てる契約（と子の個別契約）の有効な条件。 */
+async function scopeConditions(client: Queryable, conditionIds: number[], target: RoleTarget | null): Promise<number[]> {
+  if (conditionIds.length || !target) return conditionIds;
+  return ((await client.query(
+    `SELECT c.id FROM conditions c JOIN agreements a ON a.id = c.agreement_id
+      WHERE (a.id = $1 OR a.parent_id = $1) AND c.status = 'active' ORDER BY c.id`, [target.id])).rows as any[])
+    .map((r) => Number(r.id));
+}
+
+/** 清算の対象の条件を、いま有効な版に寄せて読む（FOR UPDATE）。線もここで引く。 */
+async function settleHeads(client: Queryable, conditionIds: number[]): Promise<SettleCondition[]> {
+  if (!conditionIds.length) return [];
+  const heads = ((await client.query(
+    `SELECT DISTINCT COALESCE(
+              (SELECT h.id FROM conditions h
+                WHERE COALESCE(h.series_id, h.id) = COALESCE(c.series_id, c.id) AND h.status = 'active'
+                ORDER BY h.id DESC LIMIT 1), c.id) AS id
+       FROM conditions c WHERE c.id = ANY($1::bigint[])`, [conditionIds])).rows as any[]).map((r) => Number(r.id));
+  const r = await client.query(
+    `SELECT c.id, c.condition_no, c.name, c.direction, c.currency, c.counterparty_id, p.name AS party_name,
+            c.term_end, c.status, c.closed_at,
+            (SELECT max(s.through_on) FROM condition_settlements s JOIN conditions x ON x.id = s.condition_id
+              WHERE COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id) AND s.canceled_at IS NULL) AS settled_through
+       FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id
+      WHERE c.id = ANY($1::bigint[]) ORDER BY c.id
+        FOR UPDATE OF c`, [heads]);
+  return (r.rows as any[]).map((c) => ({
+    id: Number(c.id), conditionNo: str(c.condition_no), name: String(c.name ?? ""),
+    direction: c.direction === "out" ? "out" : "in", currency: String(c.currency ?? "JPY").trim(),
+    partyId: int(c.counterparty_id), partyName: String(c.party_name ?? ""), termEnd: dateStr(c.term_end),
+    status: String(c.status), closed: Boolean(c.closed_at), settledThrough: dateStr(c.settled_through)
+  }));
+}
+
+/** 条件（改訂の全版）の有効な実績と、割り当てた支払の状態。行の条件は、いま有効な版に寄せる。 */
+async function settleEvents(client: Queryable, heads: number[]): Promise<SettleEvent[]> {
+  if (!heads.length) return [];
+  const r = await client.query(
+    `SELECT e.id, h.id AS head, e.occurred_on, e.amount, pay.status AS payment_status, pay.payment_no,
+            starts_with(COALESCE(e.note, ''), $2) AS late
+       FROM conditions h
+       JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(h.series_id, h.id)
+       JOIN condition_events e ON e.condition_id = x.id AND e.status = 'active' AND e.amount <> 0
+       LEFT JOIN LATERAL (
+         SELECT p.status, p.payment_no FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+          WHERE a.event_id = e.id AND p.status <> 'canceled' ORDER BY p.id DESC LIMIT 1) pay ON true
+      WHERE h.id = ANY($1::bigint[])
+      ORDER BY e.occurred_on, e.id`, [heads, LATE_MARK]);
+  return (r.rows as any[]).map((e) => ({
+    id: Number(e.id), conditionId: Number(e.head), occurredOn: dateStr(e.occurred_on) ?? "", amount: Number(e.amount),
+    paymentStatus: e.payment_status === "paid" || e.payment_status === "planned" || e.payment_status === "approved" ? e.payment_status : null,
+    paymentNo: str(e.payment_no), late: e.late === true
+  }));
+}
+
+/** 条件（改訂の全版）の予定と、実績が付いたか。 */
+async function settleSchedules(client: Queryable, heads: number[]): Promise<SettleSchedule[]> {
+  if (!heads.length) return [];
+  const r = await client.query(
+    `SELECT s.id, h.id AS head, s.due_on, s.planned_amount,
+            EXISTS (SELECT 1 FROM condition_events e WHERE e.schedule_id = s.id AND e.status = 'active') AS has_event
+       FROM conditions h
+       JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(h.series_id, h.id)
+       JOIN condition_schedules s ON s.condition_id = x.id
+      WHERE h.id = ANY($1::bigint[])`, [heads]);
+  return (r.rows as any[]).map((x) => ({
+    id: Number(x.id), conditionId: Number(x.head), dueOn: dateStr(x.due_on),
+    plannedAmount: Number(x.planned_amount ?? 0), hasEvent: x.has_event === true
+  }));
+}
+
 /**
  * 対象の条件（改訂の全版）の未払：立っている未払の支払と、支払の無い実績。
  * 実績だけの行は、実績から支払を立てる口（createFromEvents）を試しに走らせて戻し、税・源泉・期日を得る。
@@ -392,6 +553,15 @@ async function arrearsItems(client: Queryable, pinned: PinnedDatabase, condition
     });
   }
 
+  // 清算済みの線（中間・最終清算。270）より前の実績は、覚書で片付いている。未払に数えない。
+  // ただし「清算後の追加」の印の付いた実績は数える（清算金に入っていない追加かもしれない）。
+  const behindLine = (await hasSettlementTable(client))
+    ? `
+        AND (starts_with(COALESCE(e.note, ''), '${LATE_MARK}')
+             OR NOT EXISTS (SELECT 1 FROM condition_settlements l JOIN conditions lx ON lx.id = l.condition_id
+                             WHERE COALESCE(lx.series_id, lx.id) = COALESCE(c.series_id, c.id)
+                               AND l.canceled_at IS NULL AND l.through_on >= e.occurred_on))`
+    : "";
   const events = await client.query(
     `SELECT e.id, e.condition_id, e.occurred_on, e.period, e.amount, c.direction, c.currency, c.counterparty_id,
             pa.name AS party_name
@@ -399,7 +569,7 @@ async function arrearsItems(client: Queryable, pinned: PinnedDatabase, condition
        LEFT JOIN parties pa ON pa.id = c.counterparty_id
       WHERE e.condition_id = ANY($1::bigint[]) AND e.status = 'active' AND e.amount <> 0
         AND NOT EXISTS (SELECT 1 FROM payment_allocations a JOIN payments y ON y.id = a.payment_id
-                         WHERE a.event_id = e.id AND y.status <> 'canceled')
+                         WHERE a.event_id = e.id AND y.status <> 'canceled')${behindLine}
       ORDER BY e.occurred_on, e.id`, [series]);
   const probe = new PaymentService(pinned);
   for (const e of events.rows as any[]) {

@@ -1,3 +1,4 @@
+import { foldSettled, lateEventIds, settledLines, type SettledLine } from "../conditions/settled-line.js";
 import { type Queryable, dateStr, int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import {
@@ -110,10 +111,14 @@ export interface PeriodRow {
   lateDays: number;
   /** 予定の無い実績（回に結びついていない実績）。 */
   unplanned: boolean;
+  /** 清算済みの線（中間・最終清算。270）より前で畳んだ回。 */
+  settledBy?: SettledLine | null;
 }
 
 export interface PeriodsView {
   condition: CandidateRow;
+  /** 清算済みの線（中間・最終清算）。無ければ null。 */
+  settledLine?: SettledLine | null;
   rows: PeriodRow[];
   total: { planned: number; recorded: number; paid: number };
 }
@@ -359,16 +364,18 @@ export class ClosingService {
         `${UNPLANNED_SELECT} AND e.condition_id = $1 ORDER BY e.occurred_on, e.id`, [conditionId]);
 
       const today = this.todayStr();
-      const rows = [
+      const lines = await settledLines(this.database, [conditionId]);
+      const made = [
         ...(planned.rows as any[]).map((row) => periodRow(row, today, false)),
         ...(loose.rows as any[]).map((row) => periodRow(row, today, true))
       ];
+      const rows = lines.size ? foldSettled(made, lines, await lateEventIds(this.database, made.map((r) => r.eventId))) : made;
       const open = rows.filter((r) => r.scheduleId !== null && r.step !== "done");
       condition.openCount = open.length;
       condition.nextClosingOn = open.map((r) => r.closingOn).filter((d): d is string => !!d).sort()[0] ?? null;
 
       return {
-        condition, rows,
+        condition, rows, settledLine: lines.get(conditionId) ?? null,
         total: {
           planned: sum(rows.map((r) => r.plannedAmount ?? 0)),
           recorded: sum(rows.map((r) => r.eventAmount ?? 0)),
@@ -402,7 +409,10 @@ export class ClosingService {
           ORDER BY s.due_on, c.id, s.seq`, args);
 
       const today = this.todayStr();
-      const rows = (planned.rows as any[]).map((row) => periodRow(row, today, false));
+      const made = (planned.rows as any[]).map((row) => periodRow(row, today, false));
+      const monthLines = await settledLines(this.database, made.map((r) => r.conditionId));
+      const rows = monthLines.size
+        ? foldSettled(made, monthLines, await lateEventIds(this.database, made.map((r) => r.eventId))) : made;
       const counts: Record<Step, number> = { event: 0, document: 0, payment: 0, done: 0 };
       for (const row of rows) counts[row.step] += 1;
       return { month, from, to, rows, counts };
@@ -431,9 +441,16 @@ export class ClosingService {
         `${UNPLANNED_SELECT} AND e.occurred_on <= $1${narrow}
           ORDER BY e.occurred_on DESC, e.id DESC LIMIT ${cap}`, args);
 
+      // 清算済みの線より前の回・実績は覚書で片付いている。催促しない。
+      const late = (overdue.rows as any[]).map((row) => periodRow(row, today, false));
+      const stray = (loose.rows as any[]).map((row) => periodRow(row, today, true));
+      const lines = await settledLines(this.database, [...late, ...stray].map((r) => r.conditionId));
+      if (!lines.size) return { overdue: late, unplanned: stray };
+      const added = await lateEventIds(this.database, [...late, ...stray].map((r) => r.eventId));
+      const open = (r: PeriodRow) => !r.settledBy;
       return {
-        overdue: (overdue.rows as any[]).map((row) => periodRow(row, today, false)),
-        unplanned: (loose.rows as any[]).map((row) => periodRow(row, today, true))
+        overdue: foldSettled(late, lines, added).filter(open),
+        unplanned: foldSettled(stray, lines, added).filter(open)
       };
     } catch (error) { throw translate(error); }
   }

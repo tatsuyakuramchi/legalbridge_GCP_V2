@@ -75,7 +75,8 @@ test("未払金の清算：税込の書き方と、反映の画面で残した�
   assert.deepEqual(n.params?.settlement?.items, [{ paymentId: 3, eventId: null, action: "waive" }]);
   assert.equal(n.params?.settlement?.offset, true);
   assert.equal(canApplyNow(stored), true);
-  assert.equal(canApplyNow({ ...stored, params: { settlement: { mode: "interim" } } }), false);
+  assert.equal(canApplyNow({ ...stored, params: { settlement: { mode: "interim" } } }), true);
+  assert.equal(canApplyNow({ role: "amendment", params: {} }), false);
 });
 
 test("未払の扱いを API の形に（減額は額を添える）", () => {
@@ -93,4 +94,12 @@ test("未払金の清算の反映済み 1 行", () => {
                   totals: [{ currency: "JPY", net: 700 }] }
   }, "清算（未払金）");
   assert.match(s, /支払 2 本を取り消し、3 本を立てた（うち相殺で決済 2 本）。差額 JPY 当社が払う 700/);
+});
+
+test("中間・最終清算の反映済み 1 行", () => {
+  const base = { role: "settlement" as const, effectiveOn: "2026-09-30", note: null, params: {}, appliedAt: "2026-12-11T03:00:00Z" };
+  assert.match(appliedSummary({ ...base, appliedRef: { mode: "interim", throughOn: "2026-09-30", amount: 500000, paymentNo: "PAY-2026-00010", conditions: [{}, {}] } }, "清算（中間）"),
+    /条件 2 本を 2026-09-30 まで清算済みに。清算金 500,000（PAY-2026-00010）$/);
+  assert.match(appliedSummary({ ...base, appliedRef: { mode: "final", throughOn: "2026-12-31", amount: 0, paymentNo: null, conditions: [{}] } }, "清算（最終）"),
+    /清算金 0（支払なし）。条件を完了扱いに$/);
 });

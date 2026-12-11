@@ -9,7 +9,8 @@ import { SearchSelect, type SearchOption } from "./SearchSelect.js";
  * 「未払金を清算する覚書」のように、台帳のどこを動かす根拠かを表す。1 通に複数持てる。
  *
  * 終了・不更新・期間変更は「反映する」で台帳に当てる（第2段階。既存の解除・不更新・合意更新の口を呼ぶ）。
- * 未払金の清算も「反映する」で支払を作り直す（第3段階 3a）。最終清算・中間清算の反映は 3b。
+ * 清算も「反映する」で当てる（第3段階）：未払金の清算は支払の作り直し、中間・最終清算は清算金の支払と
+ * 清算済みの線（最終は条件を閉じる）。
  * 条件変更・地位承継・確認・その他は記録だけ。
  * 定義はサーバ（documents/roles.ts）が /documents/import-status で返す。ここの FALLBACK は
  * 返ってくるまでの表示用。
@@ -70,10 +71,10 @@ export interface StoredRole {
 
 /** 台帳に反映する役割（サーバの APPLICABLE_ROLES と同じ）。ほかは記録だけ。 */
 export const APPLICABLE: RoleKey[] = ["termination", "non_renewal", "term_change", "settlement"];
-/** いま「反映する」を出す役割（清算は未払金の清算だけ。最終・中間は 3b）。 */
+/** 「反映する」を出す役割（サーバの APPLICABLE_ROLES と同じ。清算は型が入っていれば）。 */
 export const APPLY_NOW: RoleKey[] = ["termination", "non_renewal", "term_change"];
 export const canApplyNow = (r: Pick<StoredRole, "role" | "params">) =>
-  APPLY_NOW.includes(r.role) || (r.role === "settlement" && r.params.settlement?.mode === "arrears");
+  APPLY_NOW.includes(r.role) || (r.role === "settlement" && Boolean(r.params.settlement?.mode));
 
 export const blankRole = (role: RoleKey): RoleDraft => ({
   role, effectiveOn: "", note: "", scope: "whole", newEnd: "", mode: "final", amount: "", amountBasis: "net", direction: "out", dueOn: ""
@@ -238,13 +239,13 @@ export function RolePicker(
                   <input inputMode="numeric" value={v.amount} disabled={off} placeholder="空なら未定。0 は債権債務なし"
                          onChange={(e) => patch(v.role, { amount: e.target.value })} />
                 </label>
-                <label className="field">
+                {v.mode === "arrears" && <label className="field">
                   <span>金額の書き方</span>
                   <select value={v.amountBasis} disabled={off} onChange={(e) => patch(v.role, { amountBasis: e.target.value as "net" | "gross" })}>
                     <option value="net">税抜</option>
                     <option value="gross">税込（源泉を引く前）</option>
                   </select>
-                </label>
+                </label>}
                 <label className="field">
                   <span>向き</span>
                   <select value={v.direction} disabled={off} onChange={(e) => patch(v.role, { direction: e.target.value as "in" | "out" })}>
@@ -350,7 +351,7 @@ export function DocumentRolesPanel(
   return (
     <div className="note stack" style={{ gap: 8 }}>
       <b>役割（何のための文書か）</b>
-      <span className="faint">保存しただけでは台帳（契約・条件・支払）は動きません。終了・不更新・期間変更・未払金の清算は保存後に「反映する」で当てます。反映済みの役割は直せません</span>
+      <span className="faint">保存しただけでは台帳（契約・条件・支払）は動きません。終了・不更新・期間変更・清算は保存後に「反映する」で当てます。反映済みの役割は直せません</span>
       <RolePicker value={draft} onChange={setDraft} defs={defs.roles} modes={defs.modes} />
       {error && <div className="alert">{error}</div>}
       <div className="row">
@@ -383,6 +384,11 @@ export function appliedSummary(r: StoredRole, label: string): string {
     const offset = created.filter((c: any) => c.offsetPaidOn).length;
     const totals = Array.isArray(ref.totals) ? ref.totals.map((t: any) => `${t.currency} ${yenSigned(Number(t.net))}`).join("・") : "";
     return `${label}：${when} に反映。支払 ${canceled} 本を取り消し、${created.length} 本を立てた${offset ? `（うち相殺で決済 ${offset} 本）` : ""}${totals ? `。差額 ${totals}` : ""}`;
+  }
+  if (r.role === "settlement" && (ref.mode === "interim" || ref.mode === "final")) {
+    const n = Array.isArray(ref.conditions) ? ref.conditions.length : 0;
+    const amount = ref.amount == null ? "" : `清算金 ${Number(ref.amount).toLocaleString("ja-JP")}${ref.paymentNo ? `（${ref.paymentNo}）` : "（支払なし）"}`;
+    return `${label}：${when} に反映。条件 ${n} 本を ${ref.throughOn ?? ""} まで清算済みに。${amount}${ref.mode === "final" ? "。条件を完了扱いに" : ""}`;
   }
   return `${label}：${when} に反映`;
 }
@@ -429,6 +435,15 @@ export interface ApplyOutcome {
   lines: ApplyLine[]; warnings: string[];
   result: Record<string, unknown> | null; refused: string | null; applied: boolean;
   arrears?: ArrearsPreview;
+  settle?: SettlePreview;
+}
+
+export interface SettlePreview {
+  mode: "interim" | "final"; throughOn: string | null; amount: number | null;
+  paymentDirection: "in" | "out" | null; currency: string | null;
+  lines: Array<{ conditionId: number; label: string; recorded: number; paid: number; unpaid: number; unbilled: number;
+                 openSchedules: number; laterEvents: number; share: number; adjustment: number }>;
+  totals: { recorded: number; paid: number; unpaid: number; unbilled: number; openSchedules: number; adjustment: number };
 }
 
 const targetLabel = (t: ApplyTarget) => `${t.agreementNo ?? `#${t.id}`} ${t.title}`;
@@ -485,6 +500,8 @@ export function RoleApply(
       const ref = (r.result ?? {}) as Record<string, any>;
       onApplied(role === "termination"
         ? `反映しました。解除合意 ${ref.terminationNo ?? ""} を作り、${r.lines.length} 本の条件を ${ref.on ?? ""} で終えました`
+        : role === "settlement" && (ref.mode === "interim" || ref.mode === "final")
+          ? `反映しました。${ref.throughOn ?? ""} まで清算済みにしました${ref.paymentNo ? `。清算金の支払 ${ref.paymentNo} を立てました` : ""}${ref.mode === "final" ? "。条件を完了扱いにしました" : ""}`
         : role === "settlement"
           ? `反映しました。支払 ${(ref.canceled ?? []).length} 本を取り消し、${(ref.created ?? []).length} 本を立てました`
           : `反映しました（${label}）`);
@@ -587,7 +604,8 @@ export function RoleApply(
             </ul>
           </div>
         )}
-        {!a && p.lines.length > 0 && (
+        {p.settle && <SettleTable plan={p.settle} />}
+        {!a && !p.settle && p.lines.length > 0 && (
           <div className="tablewrap">
             <table>
               <thead><tr><th>対象</th><th>いまの終了日</th><th>反映後</th><th></th></tr></thead>
@@ -614,6 +632,50 @@ export function RoleApply(
         </button>
         <button className="btn btn-sm" disabled={busy} onClick={onClose}>やめる</button>
       </div>
+    </div>
+  );
+}
+
+/** 中間清算・最終清算の下見：条件ごとに 基準日までの実績の内訳と、清算金の按分・調整。 */
+function SettleTable({ plan }: { plan: SettlePreview }) {
+  const n = (v: number) => v.toLocaleString("ja-JP");
+  const t = plan.totals;
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <span className="faint">
+        {plan.mode === "final" ? "清算日" : "基準日"} {plan.throughOn ?? "—"} までの実績。未払（支払が立っているもの）は清算金に含めず別に払います
+      </span>
+      <div className="tablewrap">
+        <table>
+          <thead><tr>
+            <th>条件</th><th className="num">実績</th><th className="num">支払済み</th><th className="num">未払（別に払う）</th>
+            <th className="num">支払なし</th><th className="num">清算金</th><th className="num">調整</th><th>予定</th>
+          </tr></thead>
+          <tbody>
+            {plan.lines.map((l) => (
+              <tr key={l.conditionId}>
+                <td>{l.label}</td><td className="num">{n(l.recorded)}</td><td className="num">{n(l.paid)}</td>
+                <td className="num">{n(l.unpaid)}</td><td className="num">{n(l.unbilled)}</td>
+                <td className="num"><b>{n(l.share)}</b></td>
+                <td className="num">{l.adjustment ? `${l.adjustment > 0 ? "+" : ""}${n(l.adjustment)}` : "—"}</td>
+                <td className="faint">{l.openSchedules ? `${l.openSchedules} 回を清算済みに` : ""}{l.laterEvents ? ` 後の実績 ${l.laterEvents} 件` : ""}</td>
+              </tr>
+            ))}
+          </tbody>
+          {plan.lines.length > 1 && (
+            <tfoot><tr>
+              <td>計</td><td className="num">{n(t.recorded)}</td><td className="num">{n(t.paid)}</td><td className="num">{n(t.unpaid)}</td>
+              <td className="num">{n(t.unbilled)}</td><td className="num"><b>{n(plan.amount ?? 0)}</b></td>
+              <td className="num">{t.adjustment ? n(t.adjustment) : "—"}</td><td />
+            </tr></tfoot>
+          )}
+        </table>
+      </div>
+      <b>
+        {(plan.amount ?? 0) > 0
+          ? `清算金の支払を 1 本立てます：${plan.paymentDirection === "in" ? "受け取る" : "払う"} ${plan.currency ?? ""} ${n(plan.amount ?? 0)}（税抜。税・源泉・期日は実績から）`
+          : "清算金 0：支払は立てません"}
+      </b>
     </div>
   );
 }

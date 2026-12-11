@@ -1,3 +1,4 @@
+import { showSettledWarning } from "./settled-warning.js";
 import { useEffect, useRef, useState } from "react";
 import { isGameUsage, openWorkRoyalty } from "./route.js";
 import { PaymentBlock, blockingPaymentsOf, type BlockingPayment } from "./PaymentBlock.js";
@@ -586,7 +587,7 @@ export function ConditionEvents(
         return value === null ? null : Math.round(value);
       };
       const rate = numOf("ratePct");
-      await api.post(`/conditions/${conditionId}/events`, {
+      const made = await api.post(`/conditions/${conditionId}/events`, {
         eventType: f("eventType"),
         occurredOn: f("occurredOn"),
         period: f("period").trim() || null,
@@ -620,6 +621,7 @@ export function ConditionEvents(
         inspectorDept: f("inspectorDept").trim() || null,
         inspectorName: f("inspectorName").trim() || null
       });
+      showSettledWarning(made);
       setAdding(false); load(); onChanged();
     } catch (e) { setError((e as ApiError).message); }
     finally { setBusy(false); }

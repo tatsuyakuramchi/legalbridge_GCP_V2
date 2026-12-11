@@ -65,6 +65,7 @@
 \ir 266_intl_license_tables.sql
 \ir 268_pub_collected_lists.sql
 \ir 269_document_roles.sql
+\ir 270_condition_settlements.sql
 \ir 237_condition_period_unit.sql
 \ir 238_condition_period_unit_label.sql
 \ir 224_statement_fee_credit.sql

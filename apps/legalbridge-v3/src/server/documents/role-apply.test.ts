@@ -42,16 +42,15 @@ test("下見は断る理由を返し、確定は同じ理由で投げる。ど�
   assert.equal(database.find("UPDATE document_roles"), undefined);
 });
 
-test("反映済み・中間清算（3b）・記録だけの役割は断る", async () => {
+test("反映済み・記録だけの役割は断る。中間清算は 270 が要る", async () => {
   const applied = await new DocumentRoleApplyService(db(issued,
     { role: "termination", effective_on: "2026-12-31", params: {}, note: null, applied_at: new Date("2026-12-01T00:00:00Z") }))
     .preview(7, "termination", {}, "a");
   assert.match(applied.refused ?? "", /反映済み/);
-  const settle = await new DocumentRoleApplyService(db(issued,
-    { role: "settlement", effective_on: null, params: { settlement: { mode: "interim" } }, note: null, applied_at: null }))
-    .preview(7, "settlement", {}, "a");
-  assert.match(settle.refused ?? "", /3b/);
-  assert.equal(settle.roleLabel, "清算（中間）");
+  // 中間清算は 270（清算済みの線の台帳）が無ければ流すよう言う（偽の DB には表が無い）
+  await assert.rejects(() => new DocumentRoleApplyService(db(issued,
+    { role: "settlement", effective_on: "2026-09-30", params: { settlement: { mode: "interim", amount: 0 } }, note: null, applied_at: null }))
+    .preview(7, "settlement", {}, "a"), /270_condition_settlements/);
   const amend = await new DocumentRoleApplyService(db(issued,
     { role: "amendment", effective_on: null, params: {}, note: null, applied_at: null }))
     .preview(7, "amendment", {}, "a");
