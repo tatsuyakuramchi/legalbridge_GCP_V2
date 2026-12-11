@@ -364,6 +364,7 @@ test("許諾セット：定額の行は flat_amount・計算方式 fixed で、�
 test("業務委託の明細：1 行＝条件 1 本。行の納期・契約形式・帰属・単位が条件に入り、受注者帰属なら利用許諾条件も立つ", async () => {
   const db: FakeDatabase = new FakeDatabase((t, params) => {
     if (t.includes("FROM parties WHERE id = $1")) return [{ id: 3, name: "ブエノデザイン" }];
+    if (t.includes("AS source_title FROM works")) return [{ title: "J-TAG", source_title: null }];
     if (t.includes("SELECT title FROM works")) return [{ title: "J-TAG" }];
     if (t.includes("FROM works WHERE id")) return [{ id: 5, title: "J-TAG" }];
     if (t.includes("current_value")) return [{ current_value: 1 }];

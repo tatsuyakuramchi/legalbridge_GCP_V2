@@ -1566,9 +1566,10 @@ export class ConditionWriteService {
     // 業務委託（委託料）の条件名は 作品名（原作名）_業務名。同じ名前があれば _2, _3 …（naming.ts）。
     if (input.kind === "service" && name) {
       const work = input.workId
-        ? (await client.query("SELECT title FROM works WHERE id = $1", [input.workId])).rows[0] as { title?: string } | undefined
+        ? (await client.query("SELECT title, to_jsonb(w) ->> 'source_title' AS source_title FROM works w WHERE w.id = $1",
+                              [input.workId])).rows[0] as { title?: string; source_title?: string | null } | undefined
         : undefined;
-      name = serviceConditionNameFor(work?.title ?? null, name);
+      name = serviceConditionNameFor(work?.title ?? null, name, work?.source_title ?? null);
       const same = await client.query(
         "SELECT name FROM conditions WHERE status <> 'void' AND (name = $1 OR left(name, length($1) + 1) = $1 || '_')", [name]);
       name = withSerial(name, (same.rows as Array<{ name: string }>).map((r) => r.name));

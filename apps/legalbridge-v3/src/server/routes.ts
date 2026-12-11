@@ -84,6 +84,7 @@ import { normalizeArrearsOptions, normalizeRoles, ROLE_DEFS, SETTLEMENT_MODE_DEF
 import { hasRoleTable, replaceRoles, rolesOf } from "./documents/role-store.js";
 import { DocumentRoleApplyService } from "./documents/role-apply.js";
 import { PdfStore } from "./documents/pdf-store.js";
+import { listTemplateCatalog, sampleHtml } from "./documents/template-catalog.js";
 import { DocumentImportService } from "./documents/import-service.js";
 import { GoogleMatterDriveFolderService, LocalMatterDriveFolderService } from "./documents/drive-folder.js";
 import { MatterFolderStorageService } from "./matters/drive-folder-service.js";
@@ -5213,6 +5214,29 @@ export function createRoutes(database: Transactable) {
 
   router.get("/document-templates", asyncRoute(async (_req, res) => {
     res.json({ templates: await documents.listTemplates() });
+  }));
+
+  // ひな形の一覧（監査・設定 › ひな形）とサンプル PDF（documents/template-catalog.ts）。
+  router.get("/template-catalog", asyncRoute(async (_req, res) => {
+    res.json({ templates: await listTemplateCatalog(database) });
+  }));
+  const sampleFor = (key: string) => sampleHtml({
+    preview: (x) => issues.preview(x as any) as any,
+    source: (k) => documents.templateSource(database, { templateKey: k }),
+    partials: () => documents.partials()
+  }, key);
+  router.get("/template-catalog/:key/sample", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    res.type("html").send((await sampleFor(String(req.params.key))).html);
+  }));
+  router.get("/template-catalog/:key/sample.pdf", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const key = String(req.params.key);
+    const { html, label } = await sampleFor(key);
+    const buffer = await pdf.render(html);
+    const name = `見本_${label}.pdf`;
+    res.type("application/pdf")
+       .setHeader("content-disposition",
+         `inline; filename="sample-${key}.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`);
+    res.send(buffer);
   }));
 
   router.get("/documents", asyncRoute(async (req, res) => {

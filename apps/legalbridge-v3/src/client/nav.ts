@@ -95,6 +95,8 @@ export const NAV: NavSection[] = [
       { label: "監査記録", to: ops("audit"), group: "記録", hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" },
       { label: "定型文", to: ops("snippets"), group: "設定", hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
       { label: "計算書の表示", to: ops("statement-models"), group: "設定", hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
+      // 出せる文書のひな形の一覧とサンプル PDF（client/TemplateCatalog.tsx）。
+      { label: "ひな形", to: ops("templates"), group: "設定", hint: "このシステムから出せる文書のひな形の一覧と、ひな形ごとのサンプル PDF" },
       { label: "外部連携", to: ops("integrations"), group: "設定", hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
       { label: "片づけ", to: ops("leftovers"), group: "設定", hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
       { label: "設定", to: ops("settings"), group: "設定", adminOnly: true, hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" }

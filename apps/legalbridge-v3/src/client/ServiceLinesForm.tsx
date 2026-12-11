@@ -142,6 +142,18 @@ export function ServiceLinesForm(
   const licMode = lic.mode;
   const licenseWorkId = [...new Set(lines.filter((l) => l.kind === "service" && (l.ownership || ownership) === "contractor")
     .map((l) => (l.workId === "" ? workId : l.workId === "none" ? "" : l.workId)).filter(Boolean))][0] ?? "";
+  /** 作品ごとの原作名（works.source_title）。条件名「作品名（原作名）_業務名」の見本に使う。 */
+  const [sourceByWork, setSourceByWork] = useState<Record<string, string | null>>({});
+  const namedWorkIds = [...new Set(lines.filter((l) => l.kind === "service")
+    .map((l) => (l.workId === "" ? workId : l.workId === "none" ? "" : l.workId)).filter(Boolean))].join(",");
+  useEffect(() => {
+    for (const id of namedWorkIds.split(",").filter(Boolean)) {
+      if (id in sourceByWork) continue;
+      api.get<{ sourceTitle?: string | null }>(`/works/${id}`)
+        .then((r) => setSourceByWork((p) => ({ ...p, [id]: r.sourceTitle ?? null })))
+        .catch(() => setSourceByWork((p) => ({ ...p, [id]: null })));
+    }
+  }, [namedWorkIds]);
   /** 作品ごとの構成要素（パート）。受注者帰属の行で選ぶ（A-078）。 */
   const [partsByWork, setPartsByWork] = useState<Record<string, Array<{ id: number; name: string; partRole: string }>>>({});
   const contractorWorkIds = [...new Set(lines.filter((l) => l.kind === "service" && (l.ownership || ownership) === "contractor")
@@ -460,8 +472,8 @@ export function ServiceLinesForm(
                   <td style={{ minWidth: 200 }}>{cell(l, "name", { placeholder: "TOP ページ デザイン費用" })}
                     {/* 業務委託の条件名は 作品名（原作名）_業務名。同じ名前があれば登録のときに _2, _3 …（naming.ts）。 */}
                     {l.kind === "service" && (() => {
-                      const w = l.workId === "none" ? "" : l.workId ? workName(l.workId) ?? "" : workId ? workName(workId) ?? "" : "";
-                      const made = serviceConditionNameFor(w, l.name || title);
+                      const wid = l.workId === "none" ? "" : l.workId || workId || "";
+                      const made = serviceConditionNameFor(wid ? workName(wid) ?? "" : "", l.name || title, wid ? sourceByWork[wid] ?? null : null);
                       return made ? <div className="faint" style={{ fontSize: 11 }}>条件名：{made}（重なれば _2）</div> : null;
                     })()}</td>
                   {l.kind === "service" ? (<>
