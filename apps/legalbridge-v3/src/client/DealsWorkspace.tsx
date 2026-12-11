@@ -79,7 +79,7 @@ export function DealsWorkspace(
 ) {
   const readOnly = useReadOnly();
   /** 変更合意書のフォームを開いている条件。 */
-  const [amendFor, setAmendFor] = useState<number | null>(null);
+  const [amendFor, setAmendFor] = useState<{ conditionId: number; eventId: number | null } | null>(null);
   /** 取引管理の画面の切り替え：回の一覧（これまで）／定期払い（月次）。埋め込み（scope あり）では回の一覧だけ。 */
   const [screen, setScreen] = useState<"rounds" | "periodic">(() => {
     try { return !scope && localStorage.getItem("deals.screen") === "periodic" ? "periodic" : "rounds"; } catch { return "rounds"; }
@@ -310,7 +310,7 @@ export function DealsWorkspace(
         </div></div>
       )}
 
-      {amendFor !== null && <FeeAmendmentDialog conditionIds={[amendFor]} onOpenDocument={onOpenDocument} onClose={() => setAmendFor(null)} />}
+      {amendFor !== null && <FeeAmendmentDialog conditionIds={[amendFor.conditionId]} eventIds={[amendFor.eventId]} onOpenDocument={onOpenDocument} onClose={() => setAmendFor(null)} />}
       {running && (
         <ClosingRun scheduleIds={[...selected]} onOpenDocument={onOpenDocument}
                     onRan={() => void load()} onDone={() => { setRunning(false); setSelected(new Set()); }}
@@ -514,9 +514,15 @@ export function DealsWorkspace(
                           まとめて作る
                         </label>
                       )}
-                      {/* 検収・支払が済んだ定額・単価×数量の回（「仕様が決まっている」台帳の品目は単価×数量が多い）：報酬を後から増減する変更合意書（増額→兼支払通知書／減額→兼請求書）。 */}
-                      {r.direction === "in" && (r.pricingModel === "fixed" || r.pricingModel === "unit_rate") && (r.documentNo || paid) && !readOnly && (
-                        <div><button className="linky" style={{ fontSize: 12 }} onClick={() => setAmendFor(r.conditionId)}
+                      {/* 検収・支払が済んだ回：報酬を後から増減する変更合意書（増額→兼支払通知書／減額→兼請求書）。
+                          定額・単価×数量（「仕様が決まっている」台帳の品目は単価×数量が多い）は条件の金額を直す。
+                          定期払い・レベニューシェアはその回（実績）だけを直す（以後の回の月額・料率は変えない）。 */}
+                      {r.direction === "in" && (r.pricingModel === "fixed" || r.pricingModel === "unit_rate"
+                        || ((r.pricingModel === "subscription" || r.pricingModel === "revenue_rate") && r.eventId !== null))
+                        && (r.documentNo || paid) && !readOnly && (
+                        <div><button className="linky" style={{ fontSize: 12 }}
+                                     onClick={() => setAmendFor({ conditionId: r.conditionId,
+                                       eventId: r.pricingModel === "subscription" || r.pricingModel === "revenue_rate" ? r.eventId : null })}
                                      title="この条件の報酬を後から増額・減額する変更合意書を作ります">報酬の変更合意書</button></div>
                       )}
                       {(r.pricingModel === "revenue_rate" || r.rule.mode === "term_bound") && r.step === "event" && r.scheduleId && !r.skipped && r.action !== "wait" && (

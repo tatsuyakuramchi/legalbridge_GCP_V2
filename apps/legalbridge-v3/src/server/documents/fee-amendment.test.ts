@@ -151,3 +151,32 @@ test("単価×数量の条件：合計は単価×数量、紙に内訳、決定�
   await applyFeeAmendment(db, deps, 1, "u");
   assert.deepEqual(calls, ['econ 7 {"unitAmount":32000,"quantity":12,"flatAmount":384000}', "event 7 24000"]);
 });
+
+test("定期払い・レベニューシェア：その回だけを変える（条件は直さず、調整の実績にその回の期間を写す）", async () => {
+  const manual = { _amend: { lines: [{ conditionId: 11, name: "保守（2026年11月分）", beforeMinor: 50000, afterMinor: 65000,
+    eventId: 301, roundLabel: "2026年11月分", roundModel: "subscription", reason: "作業量の増加", taxCategory: "taxable" }] },
+    支払期日: "2027-01-31" };
+  const v = feeAmendmentPatch(corp, manual);
+  assert.match(v.faLines[0].detail, /定期払いのうち「2026年11月分」の分だけ/);
+  assert.match(v.faTerm1, /以後の回の報酬（金額・料率）は変更しない/);
+  assert.equal(v.faTotalStr, "16,500円");
+  assert.match(renderDocumentHtml(BODY, { ...v, DOC_NO: "X", documentDate: "2026-12-20" }), /以後の回の報酬/);
+  assert.equal(amendOf(manual).lines[0]!.eventId, 301);
+  const calls: string[] = [];
+  const deps: FeeAmendmentDeps = {
+    updateEconomics: async (id) => { calls.push(`econ ${id}`); return {}; },
+    addEvent: async (id, ev) => { calls.push(`event ${id} ${ev.amount} ${ev.period}`); return { id: 90 }; },
+    linkDocument: async (id, ids, doc) => { calls.push(`link ${id} ${ids.join(",")} ${doc}`); return {}; },
+    paymentFromEvents: async (ids) => { calls.push(`pay ${ids.join(",")}`); return {}; },
+    refund: async () => ({})
+  };
+  const db = { query: async (sql: string) => /FROM documents WHERE id/.test(sql)
+    ? { rows: [{ document_no: "A", manual_inputs: manual, issued_on: "2026-12-20" }] }
+    : { rows: [{ id: 11, status: "active", pricing_model: "subscription", flat_amount: 50000 }] } } as any;
+  await applyFeeAmendment(db, deps, 5, "u");
+  assert.deepEqual(calls, ["event 11 15000 2026年11月分", "link 11 90 5", "pay 90"]);
+});
+
+test("ふつうの条件の紙の合意事項 1 は従来どおり", () => {
+  assert.equal(feeAmendmentPatch(corp, manualOf(260000)).faTerm1, "原契約に定める上記業務の報酬額を、上記「変更後」の額に変更する。");
+});

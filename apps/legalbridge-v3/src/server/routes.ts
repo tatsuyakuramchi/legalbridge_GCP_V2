@@ -4203,13 +4203,18 @@ export function createRoutes(database: Transactable) {
     // 単価×数量の条件：変更後の単価（円）と数量。合計はその積（fee-amendment.ts）。
     afterUnitMinor: z.coerce.number().int().min(0).nullable().optional(),
     afterQuantity: z.coerce.number().positive().max(1e9).nullable().optional(),
+    // 定期払い・レベニューシェアの条件：変える回（支払済みの実績）。その回だけを変える。
+    eventId: z.coerce.number().int().positive().nullable().optional(),
     reason: z.string().trim().max(200)
   })).min(1).max(50);
   const amendDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal(""));
   router.get("/fee-amendments/preview", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
-    const input = z.object({ conditionIds: z.string().regex(/^\d+(,\d+)*$/) }).parse(req.query ?? {});
+    // eventIds は conditionIds と同じ並び（定期払い・レベニューシェアの回。ほかは 0 か空）。
+    const input = z.object({ conditionIds: z.string().regex(/^\d+(,\d+)*$/),
+                             eventIds: z.string().regex(/^\d*(,\d*)*$/).optional() }).parse(req.query ?? {});
     const ids = input.conditionIds.split(",").map(Number).slice(0, 50);
-    res.json(await previewFeeAmendment(database, ids));
+    const evs = (input.eventIds ?? "").split(",").map((x) => (Number(x) > 0 ? Number(x) : null));
+    res.json(await previewFeeAmendment(database, ids, evs));
   }));
   router.post("/fee-amendments", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const input = z.object({

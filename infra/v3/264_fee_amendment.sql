@@ -114,7 +114,7 @@ DECLARE
 
 <p class="sec">合意事項</p>
 <ol class="terms">
-  <li>原契約に定める上記業務の報酬額を、上記「変更後」の額に変更する。</li>
+  <li>{{faTerm1}}</li>
   {{#if faIsIncrease}}
   <li>甲は、差額に消費税を加えた額を、後記の支払通知書のとおり乙に支払う。</li>
   {{else}}

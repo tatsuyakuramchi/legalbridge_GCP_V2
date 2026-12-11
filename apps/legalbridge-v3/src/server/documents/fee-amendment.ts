@@ -53,6 +53,15 @@ export interface AmendLine {
   afterQuantity?: number | null;
   /** 定額の条件で、単価・数量の控え（flat_amount と別に持っている）を変更後に合わせ直すか。 */
   keepsFlat?: boolean;
+  /**
+   * 回ごとの変更（月額などの定期払い・レベニューシェア）：支払済みの 1 回の実績。条件の月額・料率は変えず、
+   * その回の報酬だけを増減する（以後の回は変わらない。以後を変えるのは支払前の変更の書面）。
+   */
+  eventId?: number | null;
+  /** その回の名前（実績の期間。「2026年11月分」）。調整の実績の期間にも写す。 */
+  roundLabel?: string | null;
+  /** 回ごとの変更の元の計算方式（subscription / revenue_rate）。 */
+  roundModel?: "subscription" | "revenue_rate" | null;
 }
 
 /** 下書きの _amend。 */
@@ -83,6 +92,13 @@ export function unitDetail(l: AmendLine): string {
   return `単価×数量　${yen(l.beforeUnitMinor ?? 0)}円 × ${qtyStr(l.beforeQuantity ?? 1)} → ${yen(l.afterUnitMinor ?? 0)}円 × ${qtyStr(l.afterQuantity ?? 1)}`;
 }
 
+/** 回ごとの変更の内訳（紙の品目の下に出す）。 */
+export function roundDetail(l: AmendLine): string {
+  if (!l.eventId) return "";
+  const what = l.roundModel === "revenue_rate" ? "レベニューシェア" : "定期払い";
+  return `${what}のうち${l.roundLabel ? `「${l.roundLabel}」` : "この回"}の分だけの変更（以後の回の${l.roundModel === "revenue_rate" ? "料率" : "金額"}は変わりません）`;
+}
+
 /** 単価×数量の合計（円未満は四捨五入）。 */
 export const unitTotal = (unit: number | null | undefined, qty: number | null | undefined): number =>
   Math.round(Number(unit ?? 0) * Number(qty ?? 1));
@@ -102,7 +118,10 @@ export function amendOf(manual: Data | null | undefined): AmendInput {
       pricingModel: l.pricingModel === "unit_rate" ? "unit_rate" as const : "fixed" as const,
       beforeUnitMinor: numOrNull(l.beforeUnitMinor), beforeQuantity: numOrNull(l.beforeQuantity),
       afterUnitMinor: numOrNull(l.afterUnitMinor), afterQuantity: numOrNull(l.afterQuantity),
-      keepsFlat: l.keepsFlat === true
+      keepsFlat: l.keepsFlat === true,
+      eventId: numOrNull(l.eventId),
+      roundLabel: l.roundLabel == null ? null : text(l.roundLabel) || null,
+      roundModel: l.roundModel === "subscription" || l.roundModel === "revenue_rate" ? l.roundModel : null
     })).filter((l: AmendLine) => Number.isInteger(l.conditionId) && l.conditionId > 0),
     baseNo: text(raw.baseNo) || null,
     origin: raw.origin ?? null,
@@ -168,7 +187,7 @@ export function feeAmendmentPatch(context: Data, manual: Data = {}): Data {
     settledParts.push(`支払済 ${yen(Number(settled.paidMinor))}円（税込${settled.paidOn ? `・${jpDate(text(settled.paidOn))}` : ""}）`);
   }
   const lines = amend.lines.map((l, i) => ({
-    no: i + 1, name: l.name, reason: l.reason, detail: unitDetail(l),
+    no: i + 1, name: l.name, reason: l.reason, detail: unitDetail(l) || roundDetail(l),
     beforeStr: yen(l.beforeMinor), afterStr: yen(l.afterMinor), diffStr: signed(l.afterMinor - l.beforeMinor)
   }));
   const range = lines.length > 1 ? `No.1〜${lines.length}` : "No.1";
@@ -177,6 +196,11 @@ export function feeAmendmentPatch(context: Data, manual: Data = {}): Data {
   const bank = isIncrease ? bankLine(context.bank) : text(company.bankInfo);
   return {
     faIsIncrease: isIncrease,
+    faTerm1: amend.lines.length && amend.lines.every((l) => l.eventId)
+      ? "原契約に定める上記の回の報酬額を、上記「変更後」の額に変更する。以後の回の報酬（金額・料率）は変更しない。"
+      : amend.lines.some((l) => l.eventId)
+      ? "原契約に定める上記業務の報酬額（回の記載があるものは、その回の報酬額に限る）を、上記「変更後」の額に変更する。"
+      : "原契約に定める上記業務の報酬額を、上記「変更後」の額に変更する。",
     faKen: isIncrease ? "兼 支払通知書" : "兼 請求書",
     faHeadNote: isIncrease ? "報酬額の変更（追加報酬）" : "報酬額の変更（減額）",
     faLowerTitle: isIncrease ? "支払通知書" : "請求書",
@@ -291,6 +315,43 @@ export interface AmendLineInput {
   conditionId: number; afterMinor: number; reason: string;
   /** 単価×数量の条件は、変更後の単価と数量で渡す（合計はその積）。 */
   afterUnitMinor?: number | null; afterQuantity?: number | null;
+  /** 定期払い・レベニューシェアの条件は、支払済みの回（実績）を選ぶ。その回だけを変える。 */
+  eventId?: number | null;
+}
+
+const ROUND_MODELS = ["subscription", "revenue_rate"];
+const isRoundModel = (c: Data): boolean => ROUND_MODELS.includes(String(c.pricing_model));
+
+/**
+ * 回のいまの額：選んだ実績と、同じ系列・同じ期間の生きている調整（前の変更合意書）の合計。
+ * 期間の無い実績はその実績の額だけ。
+ */
+async function roundOf(q: Queryable, conditionId: number, eventId: number): Promise<{ total: number; label: string | null; occurredOn: string | null; eventType: string; eventId: number } | null> {
+  const ev = (await q.query(
+    `SELECT e.id, e.event_type, e.period, e.amount, e.status, to_char(e.occurred_on, 'YYYY-MM-DD') AS occurred_on
+       FROM condition_events e
+      WHERE e.id = $2 AND e.condition_id IN ${SERIES("$1")}`, [conditionId, eventId])).rows[0] as Data | undefined;
+  if (!ev || ev.status !== "active") return null;
+  // 前の変更合意書の調整の行を選んだときは、元の回（同じ期間の調整でない実績）に戻す。
+  if (String(ev.event_type) === "adjustment") {
+    const base = (await q.query(
+      `SELECT e.id, e.period, to_char(e.occurred_on, 'YYYY-MM-DD') AS occurred_on
+         FROM condition_events e
+        WHERE e.condition_id IN ${SERIES("$1")} AND e.status = 'active' AND e.event_type <> 'adjustment'
+          AND (e.period = $2 OR e.period IS NULL)
+        ORDER BY e.id`, [conditionId, str(ev.period) ?? ""])).rows as Data[];
+    const hit = base.find((b) => (str(b.period) ?? (str(b.occurred_on) ? `${jpDate(String(b.occurred_on))}の回` : null)) === str(ev.period));
+    return hit ? roundOf(q, conditionId, Number(hit.id)) : null;
+  }
+  // 期間の無い実績（売上の報告など）は「2026年12月10日の回」。調整の実績にも同じ名前を写すので、次の変更で足し合わせられる。
+  const label = str(ev.period) ?? (str(ev.occurred_on) ? `${jpDate(String(ev.occurred_on))}の回` : null);
+  if (!label) return { total: Math.round(Number(ev.amount ?? 0)), label, occurredOn: str(ev.occurred_on) ?? null, eventType: String(ev.event_type), eventId: Number(ev.id) };
+  const sum = (await q.query(
+    `SELECT COALESCE(sum(e.amount), 0) AS total
+       FROM condition_events e
+      WHERE e.condition_id IN ${SERIES("$1")} AND e.status = 'active'
+        AND (e.id = $2 OR (e.event_type = 'adjustment' AND e.period = $3))`, [conditionId, eventId, label])).rows[0] as Data | undefined;
+  return { total: Math.round(Number(sum?.total ?? 0)), label, occurredOn: str(ev.occurred_on) ?? null, eventType: String(ev.event_type), eventId: Number(ev.id) };
 }
 
 /** いまの条件の金額（定額は flat_amount、単価×数量は単価×数量）。 */
@@ -333,15 +394,36 @@ async function buildAmend(q: Queryable, input: AmendDraftInput): Promise<{ amend
     const c = await currentVersion(q, l.conditionId);
     if (!c) throw new DomainError("NOT_FOUND", `条件 ${l.conditionId} の有効な版が見つかりません`);
     if (String(c.direction) !== "in") throw new DomainError("VALIDATION", `「${c.name}」は当社が払う条件ではありません`);
-    if (String(c.pricing_model) !== "fixed" && String(c.pricing_model) !== "unit_rate") {
-      throw new DomainError("VALIDATION", `「${c.name}」は定額・単価×数量の条件ではありません。変更合意書は定額と単価×数量の報酬を扱えます`);
+    const round = isRoundModel(c);
+    if (String(c.pricing_model) !== "fixed" && String(c.pricing_model) !== "unit_rate" && !round) {
+      throw new DomainError("VALIDATION", `「${c.name}」は変更合意書で扱えない計算方式です（定額・単価×数量・定期払い・レベニューシェアを扱えます）`);
+    }
+    if (round && !l.eventId) {
+      throw new DomainError("VALIDATION", `「${c.name}」は${String(c.pricing_model) === "revenue_rate" ? "レベニューシェア" : "定期払い"}の条件です。変える回（支払済みの実績）を選んでください`);
     }
     if (String(c.currency ?? "JPY") !== "JPY") throw new DomainError("VALIDATION", `「${c.name}」は円建てではありません`);
     const party = Number(c.counterparty_id);
     if (partyId !== null && partyId !== party) throw new DomainError("VALIDATION", "相手先の違う条件は 1 枚にできません");
     partyId = party;
-    if (ids.includes(Number(c.id))) continue;
-    ids.push(Number(c.id));
+    if (round) {
+      const r = await roundOf(q, Number(c.id), Number(l.eventId));
+      if (!r) throw new DomainError("NOT_FOUND", `「${c.name}」の選んだ回（実績 ${l.eventId}）が見つかりません（取り消した実績は選べません）`);
+      if (lines.some((x) => x.conditionId === Number(c.id) && x.eventId === r.eventId)) continue;
+      if (!ids.includes(Number(c.id))) ids.push(Number(c.id));
+      const label = r.label;
+      // 紙の品目名：条件名（回）。回の名前が条件名で始まっていれば（「保守 2026-11」）条件名を外す。
+      const cname = String(c.name ?? "");
+      const shown = label && cname && label.startsWith(cname) ? label.slice(cname.length).trim() || label : label;
+      lines.push({
+        conditionId: Number(c.id), name: `${cname}${shown ? `（${shown}）` : ""}`,
+        beforeMinor: r.total, afterMinor: Math.round(Number(l.afterMinor)), reason: text(l.reason), taxCategory: str(c.tax_category),
+        pricingModel: "fixed", eventId: r.eventId, roundLabel: label,
+        roundModel: String(c.pricing_model) as "subscription" | "revenue_rate"
+      });
+      continue;
+    }
+    if (lines.some((x) => x.conditionId === Number(c.id) && !x.eventId)) continue;
+    if (!ids.includes(Number(c.id))) ids.push(Number(c.id));
     lines.push(lineFor(c, l));
   }
   // 原契約：系列に繋いだ決定済みの発注書のうち最新。無ければ条件に控えた発注番号。
@@ -357,6 +439,8 @@ async function buildAmend(q: Queryable, input: AmendDraftInput): Promise<{ amend
   const first = await currentVersion(q, ids[0]!);
   const poNo = str(po?.document_no) ?? str(first?.order_no);
   // 検収：系列の実績を結んだ決済文書のうち最新。支払：系列に割り当てた支払済みの合計。
+  // 回ごとの変更だけの紙は、選んだ回の実績に絞る（ほかの月の検収・支払を載せない）。
+  const roundEvents = lines.every((l) => l.eventId) ? lines.map((l) => Number(l.eventId)) : null;
   const insp = (await q.query(
     `SELECT d.document_no, to_char(d.issued_at AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD') AS issued_on
        FROM condition_events e
@@ -366,15 +450,17 @@ async function buildAmend(q: Queryable, input: AmendDraftInput): Promise<{ amend
       WHERE e.condition_id IN (SELECT x.id FROM conditions x WHERE x.id = ANY($1::bigint[])
                                   OR x.series_id IN (SELECT COALESCE(y.series_id, y.id) FROM conditions y WHERE y.id = ANY($1::bigint[])))
         AND e.status = 'active' AND d.status ${LIVE_DOC} AND t.template_key IN ${INSPECTION_TEMPLATES}
-      ORDER BY d.issued_at DESC NULLS LAST, d.id DESC LIMIT 1`, [ids])).rows[0] as Data | undefined;
+        AND ($2::bigint[] IS NULL OR e.id = ANY($2::bigint[]))
+      ORDER BY d.issued_at DESC NULLS LAST, d.id DESC LIMIT 1`, [ids, roundEvents])).rows[0] as Data | undefined;
   const paid = (await q.query(
     `SELECT COALESCE(sum(p.amount + p.tax_amount), 0) AS total, to_char(max(p.paid_on), 'YYYY-MM-DD') AS paid_on
        FROM payments p
       WHERE p.status = 'paid' AND p.direction = 'out'
         AND p.id IN (SELECT al.payment_id FROM payment_allocations al
                       WHERE al.condition_id IN (SELECT x.id FROM conditions x WHERE x.id = ANY($1::bigint[])
-                                  OR x.series_id IN (SELECT COALESCE(y.series_id, y.id) FROM conditions y WHERE y.id = ANY($1::bigint[]))))`,
-    [ids])).rows[0] as Data | undefined;
+                                  OR x.series_id IN (SELECT COALESCE(y.series_id, y.id) FROM conditions y WHERE y.id = ANY($1::bigint[])))
+                        AND ($2::bigint[] IS NULL OR al.event_id = ANY($2::bigint[])))`,
+    [ids, roundEvents])).rows[0] as Data | undefined;
   return {
     conditionIds: ids,
     amend: {
@@ -428,17 +514,18 @@ export async function updateFeeAmendmentDraft(
     if (row.status !== "draft") throw new DomainError("CONFLICT", "決定した変更合意書は直せません。訂正版を作ってください");
     const manual = (row.manual_inputs ?? {}) as Data;
     const amend = amendOf(manual);
-    const byId = new Map(input.lines.map((l) => [Number(l.conditionId), l]));
-    // 明細の行（条件）は作ったときのまま。足す・外すなら作り直す（変更前・原契約の控えが行ごとにあるため）。
-    const missing = amend.lines.filter((l) => !byId.has(l.conditionId));
-    const extra = input.lines.filter((l) => !amend.lines.some((a) => a.conditionId === Number(l.conditionId)));
+    const keyOf = (conditionId: number, eventId: number | null | undefined) => `${conditionId}:${eventId ?? ""}`;
+    const byId = new Map(input.lines.map((l) => [keyOf(Number(l.conditionId), l.eventId), l]));
+    // 明細の行（条件・回）は作ったときのまま。足す・外すなら作り直す（変更前・原契約の控えが行ごとにあるため）。
+    const missing = amend.lines.filter((l) => !byId.has(keyOf(l.conditionId, l.eventId)));
+    const extra = input.lines.filter((l) => !amend.lines.some((a) => keyOf(a.conditionId, a.eventId) === keyOf(Number(l.conditionId), l.eventId)));
     if (missing.length || extra.length) {
       throw new DomainError("VALIDATION", "明細の条件が下書きと違います。条件を足す・外すときは変更合意書を作り直してください");
     }
     amend.lines = amend.lines
-      .filter((l) => byId.has(l.conditionId))
+      .filter((l) => byId.has(keyOf(l.conditionId, l.eventId)))
       .map((l) => {
-        const v = byId.get(l.conditionId)!;
+        const v = byId.get(keyOf(l.conditionId, l.eventId))!;
         if (l.pricingModel === "unit_rate") {
           const unit = Math.round(Number(v.afterUnitMinor ?? l.afterUnitMinor ?? 0));
           const qty = Number(v.afterQuantity ?? l.afterQuantity ?? 1);
@@ -468,6 +555,15 @@ export async function assertFeeAmendmentApplicable(q: Queryable, manual: Data | 
   for (const l of amendOf(manual ?? {}).lines) {
     const c = await currentVersion(q, l.conditionId);
     if (!c) throw new DomainError("CONFLICT", `「${l.name}」の有効な版がありません`);
+    if (l.eventId) {
+      const r = await roundOf(q, Number(c.id), l.eventId);
+      if (!r) throw new DomainError("CONFLICT", `「${l.name}」の回の実績が取り消されています。変更合意書を作り直してください`);
+      if (r.total !== l.beforeMinor) {
+        throw new DomainError("CONFLICT",
+          `「${l.name}」の回の金額が下書きを作ったあとに変わっています（変更前 ${yen(l.beforeMinor)}円 → いま ${yen(r.total)}円）。変更合意書を作り直してください`);
+      }
+      continue;
+    }
     if (currentTotal(c) !== l.beforeMinor) {
       throw new DomainError("CONFLICT",
         `「${l.name}」の金額が下書きを作ったあとに変わっています（変更前 ${yen(l.beforeMinor)}円 → いま ${yen(currentTotal(c))}円）。変更合意書を作り直してください`);
@@ -477,7 +573,7 @@ export async function assertFeeAmendmentApplicable(q: Queryable, manual: Data | 
 
 export interface FeeAmendmentDeps {
   updateEconomics(id: number, patch: { flatAmount?: number; unitAmount?: number; quantity?: number }, actor: string): Promise<{ revisedTo?: number }>;
-  addEvent(conditionId: number, input: { eventType: "adjustment"; occurredOn: string; amount: number; note: string }, actor: string): Promise<{ id: number }>;
+  addEvent(conditionId: number, input: { eventType: "adjustment"; occurredOn: string; amount: number; note: string; period?: string | null }, actor: string): Promise<{ id: number }>;
   linkDocument(conditionId: number, eventIds: number[], documentId: number, actor: string): Promise<unknown>;
   paymentFromEvents(eventIds: number[], actor: string, options: { dueOn?: string | null }): Promise<unknown>;
   refund(input: { direction: "in"; conditionId: number; eventId: number; amount: number; taxAmount: number; dueOn: string | null; note: string }, actor: string): Promise<unknown>;
@@ -507,15 +603,22 @@ export async function applyFeeAmendment(
     const current = await currentVersion(q, l.conditionId);
     if (!current) throw new DomainError("CONFLICT", `「${l.name}」の有効な版がありません`);
     // 定額は金額、単価×数量は単価と数量を直す（合計の控え flat_amount を持っている条件は合わせ直す）。
-    const patch = l.pricingModel === "unit_rate"
-      ? { unitAmount: l.afterUnitMinor ?? 0, quantity: l.afterQuantity ?? 1, ...(l.keepsFlat ? { flatAmount: l.afterMinor } : {}) }
-      : { flatAmount: l.afterMinor };
-    const revised = await deps.updateEconomics(Number(current.id), patch, actor);
-    const conditionId = revised.revisedTo ?? Number(current.id);
+    // 回ごとの変更（定期払い・レベニューシェア）は条件を直さない（以後の回の月額・料率はそのまま）。
+    let conditionId = Number(current.id);
+    if (!l.eventId) {
+      const patch = l.pricingModel === "unit_rate"
+        ? { unitAmount: l.afterUnitMinor ?? 0, quantity: l.afterQuantity ?? 1, ...(l.keepsFlat ? { flatAmount: l.afterMinor } : {}) }
+        : { flatAmount: l.afterMinor };
+      const revised = await deps.updateEconomics(Number(current.id), patch, actor);
+      conditionId = revised.revisedTo ?? Number(current.id);
+    }
     const diff = l.afterMinor - l.beforeMinor;
+    // 回ごとの変更は、調整の実績にその回の期間を写す（回の一覧で同じ回に並び、次の変更の「変更前」に足される）。
+    // 予定の回（schedule）には結ばない：その回はもう実績で埋まっている。
     const ev = await deps.addEvent(conditionId, {
       eventType: "adjustment", occurredOn: effectiveOn, amount: diff,
-      note: `変更合意書 ${no}：${l.reason}`
+      note: `変更合意書 ${no}：${l.reason}`,
+      ...(l.eventId && l.roundLabel ? { period: l.roundLabel } : {})
     }, actor);
     await deps.linkDocument(conditionId, [ev.id], documentId, actor);
     eventIds.push(ev.id);
@@ -536,9 +639,11 @@ export async function applyFeeAmendment(
 }
 
 /** フォームの下ごしらえ：選んだ条件のいまの額・原契約・検収と支払（変更後は変更前と同じで返す）。 */
-export async function previewFeeAmendment(q: Queryable, conditionIds: number[]): Promise<AmendInput & { partyName: string | null }> {
+export async function previewFeeAmendment(
+  q: Queryable, conditionIds: number[], eventIds: Array<number | null> = []
+): Promise<AmendInput & { partyName: string | null }> {
   try {
-    const built = await buildAmend(q, { lines: conditionIds.map((id) => ({ conditionId: id, afterMinor: 0, reason: "" })) });
+    const built = await buildAmend(q, { lines: conditionIds.map((id, i) => ({ conditionId: id, afterMinor: 0, reason: "", eventId: eventIds[i] ?? null })) });
     for (const l of built.amend.lines) {
       l.afterMinor = l.beforeMinor;
       if (l.pricingModel === "unit_rate") { l.afterUnitMinor = l.beforeUnitMinor; l.afterQuantity = l.beforeQuantity; }
