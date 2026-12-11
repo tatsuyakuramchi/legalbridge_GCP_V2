@@ -891,6 +891,7 @@ DECLARE
   html constant text := $tpl$<!-- intl_license_invoice r1 -->
 <!--
   請求書（海外翻訳出版の初刷定額。intl_license_invoice）r1。ライセンス契約（intl_license_master）の別紙 A-1 の書式。
+  見た目は別紙 A-1 の書式（v23）にそろえる（黒帯の表題・ロゴ・請求元／請求先の枠・黒見出しの品目表と空き行・振込先の並び）。
   品目は作品追加覚書の作品（台帳 v3.intl_license_works）から種を入れ、手で直せる。源泉税は控除後の振込額を注記する。
   英文と和文を持ち、「出力する言語」で出し分ける。差し込みは intlLicensePatch。本番へは infra/v3/264 が運ぶ。
 -->
@@ -902,141 +903,146 @@ DECLARE
 <style>
   @page {
     size: A4 portrait;
-    margin: 13mm 14mm 16mm;
-    @bottom-left {
-      content: "Invoice {{docNo}}";
-      font: 6.5pt Arial, "Noto Sans CJK JP", sans-serif; color: #777; vertical-align: top; padding-top: 3mm;
+    margin: 12mm 15mm 14mm;
+    @top-right {
+      content: "{{#if masterNo}}LICENSE AGREEMENT {{masterNo}} / {{/if}}EXHIBIT A-1 / INVOICE";
+      font: 6.5pt "Noto Sans JP", "Noto Sans CJK JP", sans-serif; color: #777; vertical-align: bottom; padding-bottom: 2mm;
     }
     @bottom-right {
-      content: counter(page) " / " counter(pages);
-      font: 6.5pt Arial, "Noto Sans CJK JP", sans-serif; color: #777; vertical-align: top; padding-top: 3mm;
+      content: "{{#if masterNo}}{{masterNo}}  {{/if}}Exhibit A-1  Invoice {{docNo}}";
+      font: 6.5pt "Noto Sans JP", "Noto Sans CJK JP", sans-serif; color: #777; vertical-align: top; padding-top: 3mm;
     }
   }
   * { box-sizing: border-box; }
-  body { font-family: Arial, Helvetica, "Noto Sans CJK JP", "Noto Sans JP", sans-serif; font-size: 8.6pt; line-height: 1.5; color: #222; margin: 0; }
-  .ja { font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", sans-serif; }
+  body { font-family: "Noto Sans JP", "Noto Sans CJK JP", Arial, sans-serif; font-size: 8.6pt; line-height: 1.55; color: #111; margin: 0;
+         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .ja-start { break-before: page; page-break-before: always; }
-  .meta { font-size: 8pt; color: #555; text-align: right; line-height: 1.5; }
-  .meta b { font-family: monospace; font-weight: 600; color: #333; }
-  h1 { font-size: 17pt; margin: 2px 0 2px; letter-spacing: .06em; text-align: center; }
-  .sub { text-align: center; font-size: 9.5pt; color: #444; margin-bottom: 8px; }
-  .lead { font-size: 7.8pt; color: #555; text-align: center; margin-bottom: 8px; }
-  .box { background: #f3f3f3; padding: 8px 10px; margin-bottom: 12px; }
-  .box .grid { display: grid; grid-template-columns: 50% 50%; row-gap: 1px; font-size: 8.4pt; }
-  .box .lbl { font-weight: 700; color: #444; }
-  .box .pre { margin-top: 6px; padding-top: 6px; border-top: 1px solid #ddd; color: #444; font-size: 8pt; text-align: justify; }
-  h2 { break-after: avoid; font-size: 10.5pt; border-left: 4px solid #222; padding-left: 7px; margin: 14px 0 6px; }
-  .kv { display: grid; grid-template-columns: 27% 73%; row-gap: 4px; margin: 0 0 4px 6px; }
-  .kv .k { color: #555; font-weight: 700; }
-  .kv .v { white-space: pre-line; }
-  .chap { break-after: avoid; font-weight: 700; color: #555; font-size: 8.4pt; margin: 9px 0 2px; }
-  .art { margin: 0 0 3px; text-align: justify; orphans: 3; widows: 3; }
-  .art b { font-weight: 700; }
-  .art .p { display: block; padding-left: 1.5em; text-indent: -1.5em; break-inside: avoid; margin-top: 2px; }
-  .art .i { display: block; padding-left: 3.4em; text-indent: -1.9em; break-inside: avoid; margin-top: 1px; }
-  .special { white-space: pre-wrap; }
-  .sig { break-inside: avoid; display: grid; grid-template-columns: 1fr 1fr; border: 1px solid #ccc; margin-top: 6px; }
-  .sig > div { padding: 8px 10px; position: relative; min-height: 46mm; }
-  .sig > div + div { border-left: 1px solid #ccc; }
-  .sig .t { font-weight: 700; margin-bottom: 4px; }
-  .sig .f { font-size: 7.2pt; color: #666; margin-top: 4px; }
-  .sig .v { width: 62%; white-space: pre-line; }
-  .sig .seal { position: absolute; right: 12px; top: 30px; width: 64px; height: 64px; border: 1px solid #ccc; font-size: 7pt; color: #777; display: flex; align-items: center; justify-content: center; text-align: center; }
-  .sched { break-before: page; page-break-before: always; }
-  .sched-hd { font-size: 7.4pt; color: #777; text-align: right; letter-spacing: .04em; }
-  table.t { width: 100%; border-collapse: collapse; font-size: 7.8pt; margin: 4px 0 6px; }
-  table.t th, table.t td { border: 1px solid #bbb; padding: 3px 5px; vertical-align: top; text-align: left; }
-  table.t th { background: #f0f0f0; font-weight: 700; }
-  .note { font-size: 7.4pt; color: #555; white-space: pre-line; }
-  .inv-top { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: start; }
-  .inv-meta { border-collapse: collapse; font-size: 8pt; }
-  .inv-meta td { border: 1px solid #bbb; padding: 2px 6px; }
-  .inv-meta td:first-child { background: #f0f0f0; font-weight: 700; }
-  .addr { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0; font-size: 8.2pt; white-space: pre-line; }
-  table.t td.num, table.t th.num { text-align: right; white-space: nowrap; }
-  table.t tr.total td { font-weight: 700; background: #fafafa; }
+  .no { text-align: right; font-size: 8.6pt; margin: 0 12% 3px 0; }
+  .no span { margin-left: 1.2em; }
+  .title { background: #000; color: #fff; text-align: center; font-size: 17pt; font-weight: 400; letter-spacing: .03em; padding: 3px 0 4px; }
+  .head { display: grid; grid-template-columns: 1fr 41%; gap: 10px; margin-top: 6px; align-items: start; }
+  .logo img { height: 62px; margin: 14px 0 0 10px; }
+  .date { display: grid; grid-template-columns: 1fr 1fr; text-align: center; font-weight: 700; margin: 8px 0 12px; }
+  .date span + span { font-weight: 400; }
+  table.terms { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: center; font-size: 8.2pt; }
+  table.terms col.m { width: 36%; }
+  table.terms th { background: #000; color: #fff; font-weight: 700; padding: 3px 4px; border: 1px solid #000; text-align: center; }
+  table.terms td { border: 1px solid #000; padding: 5px 4px; white-space: nowrap; }
+  .parties { display: grid; grid-template-columns: 37% 63%; margin: 22px 0 14px; font-size: 8.2pt; align-items: stretch; }
+  .from { border: 1.5px solid #000; padding: 9px 7px; white-space: pre-line; line-height: 1.75; }
+  .from b { font-size: 9pt; }
+  .billed { display: grid; grid-template-columns: auto 1fr; margin-left: 14px; }
+  .billed .lbl { padding: 3px 4px 0 0; white-space: nowrap; }
+  .billed .box { border: 1.5px solid #000; padding: 3px 7px 8px; white-space: pre-line; line-height: 1.75; min-height: 100%; }
+  .billed .box b { font-size: 9.6pt; }
+  .billed .attn { font-weight: 700; text-decoration: underline; }
+  .subject { margin: 6px 0 2px; font-size: 8.4pt; }
+  .subject .k { margin-right: 1em; }
+  table.items { width: 100%; border-collapse: collapse; font-size: 8.4pt; }
+  table.items th { background: #000; color: #fff; font-weight: 400; padding: 4px 6px; text-align: center; }
+  table.items th:first-child { text-align: left; }
+  table.items td { border: 1px solid #000; padding: 5px 6px; height: 2.45em; }
+  table.items col.q { width: 10%; } table.items col.u { width: 17%; } table.items col.a { width: 18%; }
+  table.items td.c { text-align: center; } table.items td.r { text-align: right; white-space: nowrap; }
+  table.items tr.total td { border: 2.5px solid #000; font-weight: 700; font-size: 9.2pt; height: 2.9em; }
+  table.items tr.total td.lbl { text-align: center; }
+  .tax { font-size: 7.4pt; color: #444; margin-top: 3px; }
+  .remit { font-weight: 700; font-size: 9pt; margin: 10px 0 6px; }
+  .fx { font-size: 8pt; margin: 6px 0 0; }
+  .staff { margin: 0 0 12px; }
+  .staff u { text-underline-offset: 2px; }
+  .bank-h { font-weight: 700; margin: 6px 0 2px; }
+  .bank { white-space: pre-line; line-height: 1.75; }
+  .fine { font-size: 7.2pt; color: #666; margin-top: 10px; line-height: 1.6; white-space: pre-line; }
 </style>
 </head>
 <body>
 
 {{#if showEn}}
 <section class="en">
-<div class="inv-top">
-  <div><h1 style="text-align:left">INVOICE</h1></div>
-  <table class="inv-meta">
-    <tr><td>Invoice No.</td><td>{{docNo}}</td></tr>
-    <tr><td>Date of Issue</td><td>{{#if issueEn}}{{issueEn}}{{else}}[●]{{/if}}</td></tr>
-    <tr><td>Payment</td><td>Bank transfer</td></tr>
-    <tr><td>Due Date</td><td>{{#if dueEn}}{{dueEn}}{{else}}[●]{{/if}} (JST)</td></tr>
-  </table>
+<div class="no">Invoice No.<span>{{docNo}}</span></div>
+<div class="title">INVOICE</div>
+<div class="head">
+  <div class="logo"><img alt="" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAg0AAADVCAIAAABbiFSoAAAACXBIWXMAAAsSAAALEgHS3X78AAAgAElEQVR42u2deWBTVb7HT9M0adN0SZekTZfQnRaKLGWzQBURyqKjIiqKC/gsTxyZkYGnM8+Z4Tn4xKniPMeRAZ4wvBE3FgWRFmSVHQoFCi1N2nRN2rRNkzRJszRN3x+dYZRWzM3NcpN8P39q7+Xec3Lv957zW75BAwMDBAAAAPgRWBgCAAAA0AkAAADQCQAAANAJAAAA0AkAAADQCQAAANAJAAAA0AkAAADQCQAAANAJAAAAADoBAAAAOuEL2Ox2DAIAADoBhqeiXf91vQbjAACAToBhUBmty8rrzDasJwAA0AkwBLPNvrS8rtNkw1AAAKATYBjWnGis7DBiHAAA0AkwDJuutu+SqjEOAADoBBiGE826N862YBwAANAJMAzNPZYXD9fbYS8LAIBOgKEYrP1PH5BqLP0YCgAAdAIMw8qjcqnGjHEAAEAnwDCUXlCUNWgxDgAA6AQYhoMNmg2XlBgHAAB0AgyDTGNacViOcQAAQCfAMOgstqcPyHrRnAMAAJ0AZLhesMsP1Tf1WDAUAADoBBiGdWdbT7T2YBwAANAJMAw7a7s2XVNhHAAA0AkwDJUqw+rjjRgHAAB0ApDhjSUO1lnRnQMAAJ0AZLjY9b8drGs39mEoAADQCUCGM5ZoqlDBWAIAAJ0Aw7H9esdnN7swDgAA6AQYhlOtut+casI4AACgE4AMayyx4rAcoWsAAHQCkGGNJZaWyTpNNgwFAAA6AchwsevG6m4TxgEAAJ0Aw7ChQvFVXTfGAQAAnQDDcKRJ+24FjCUAANAJQIY3lig5VI/YNQAAOgHI8LHr8joYSwAAAgo2hoBQMJaoq9eaMRTA6Z+QTGPuNtsIIdzgoCxBWBQXDyCATvgRpReVR1t6fK474ee1XSvHizF93uW0omdrlep4S89ti9H8ON7jI+Oeyo0PZWNlD6ATPs6XUvX7l9t8TiQW7qut15o7evvWTZNgEr2C0mBZc7zxx74wqrp6q041f1DZ9k7RiPsk0RguAJ3wVao6jatPNBJfi7c/fUA2aL/6UVWHztL/3r0j2Cz/+WhVm/reONvi+N8Xpwnmpgk8/8t56hvpTxZjthv7lhyQrb07ZfldCXjcbvsZf1BJ4fts8cj4KeII37rHtaebNRZHy3UnJvCX5AmhE4w0lvC12LVMY1q49+b3X0+7pGqjtX/znAy/kQpjn/2LWrXjf58SwfWwTsi1ZkdE4l/vizMtbFbQ8/kiPHS36OjtozTLUxIjfE4n9ss1CoPV8b/3ik5gV5T8VOy6vpXKLDJQJAYpa9SWHKy32ZGs5aFfzgsH66i2dfnd6eZKlQGjBwjyYn2I1081n283+IFIQCo8zPYbnU60dbEPEEqbaQBAJ7zMx9Ud2290+tAFn1P2FO+qvvM3LKTCM2y80u7kJLYZKtqxpADQCV+gol3/6ndNviUST30jcySOUtaofeJrqcHaj1l224/HoKCxV7lHpsYYAugEYX4u47LyOh9qzuG4SAxyWqlfvL8WUuEmLtOLMZxT6jGGADrBaMw2+3NldT5kLHGiWUdJJP7xzasyQircRIOOVtG+b+VNAOgECUxjiaquXl+52n116icPSJ1L24VUuAmaWdR6zAiATjCZDyvbdknVPiQSL9IzXoVUuANuMK3HKoITjDEE0AnC2A2cN8+3Bo5IDHK5w3gJOfsuJTM6lM7hyXwOxhBAJ5iIXGt+4VufMZb4uLrDJSLBCiIbZ6UXpUThB+BCxov4dA73uYpiAJ0gAWMsIfOVfeFNV9vXnGiiLxI8Nmv3gzkPZsbiB+BaChL4STTWBI9kYUYAdIJ5LD9UJ9WYfWJDedPV9rVnXFCyy2OzdszPmiKOxOy7gxfHOtnRb5wwvCCBjwEE0AlmUXpBQcdYgsMKeqdIApEA3+fZUfF5MWFObAO+UZiC0QPQCWZxQN694ZKSzhnWz5CMFfI903/YJSIRH8b+/IFsiIRbYbNYW+ZkCrjUFppvFKYWJCA4AaATTKJG3fvykQaan42Lc+OJJzoSNm26pnKJSOz+2Ui8jDxAenTojvnZ8WGOtu5fe3cKmooD6ARhmtHNUnrGEpMT+OumpXpGJD6q6nCVSGQJwvC79wzjRPzyR/NmpvzE0i0hPOTjeVkwKQLwsyMMNJYYtHtz+p27abaTtj/GPrvj17n2TAtEwncR87k7FuScVvRsuaY62Qp/bACd8B3WnW09TaPbGiuIbC3OFIU7mfuodczm0Ga3lxysL2vU0r/fjOjQ3Q/mOH3BgCaFSZGFSZE2u71Gbeqx9hNCgoNIbiwvigtDSQCdYCSf1nTS3Ot/e4bE3Vv8EAm/DG7nx4djHABBfILhVKoMr9EzlnhiZJy7LWohEgAA6IR3UBmtz5bJrDRKmfPjeG9Nl7i7OPz58jqXiESBKBwiAQDAvhOFj/Sl5bSMJeLD2H+bm+nWkKPB2r94f22FyugSkfh0QQ7fnbXiNerem92mRp2lscfc3GPRWfp7ftj7JDyEFRPKFvJCxHyOJJKbGR2WH49NeUYg7TbdUPdWq3vlWnObsa+jt09jtn0/zJ7E54SHsIS8kLSo0Mzo0JyYsLHCcL+fO6XBIuSFOJefAp3wB1451ljZYaQTu/5wVrqYzw1wkbjSYTjWrDuj1F9WGZ3LKpZEcCcl8qeKI2YkRyZFcPEQEg/mgh9q1B5v0Z1W6NXmn/hgGrRulWrMpxT/yvhIj+IWJkXelxpVlBLl6zlaVZ3Gs0r99a7eOq25ucdy24BwWEHxvJCUCE6WICxbEDY5kR/IsaVA0YmPqlQ0jSXeKEydluzevqpvnmtxiUhMTuB/PD/btSJxpcOwS6reX69R9fbRPFWT3tKkt+yUqgkh+XG8uWnRj+XE+aVgfFzdcbGdQs/2/5mZ7qaV9AG55ota9bEWHc32kXKdRa7r/Ht1J4/NKk6LfiQr9j5JtG9NyokW3d667vIGjcZyp76fVvuAwmBVGKzn2gy32rjdL4many6YPSI60BYcAaETp1p1vzvdTOcMD2XGeKBWlqYP2iBzR0RvnpPhqt+x2WbfWdv19+pON3n8VXX1VnX1/vGi8p6UyKfz4v3sCbzYbviiVu1FndBZbDuqOzdfU9FX96G/1T2y7j2y7iQ+p2SM6JlRQoYvL8w2+//d6Nh8TaVw1lZWb+0fvOX4MPbTecKSu0SBs4Pq//fZ3GMpOUTLWCIvJqy0aIRP3KwLRWLwufqgss0zVuHHW3qOt/RIIji/mCBelBOLDWL607f5WvsHle3u7pavMFh/f6blnQrlL8cnLssXMVAtbHb7jurOdyuUrvold5psGy4pt1SpXsgXvTw+MRBqJFn+byxRJrvzAvPOCLjB2+Zm8X3BitKFIvFpTeekj6/+/kyLZ0SC/GtLyrrqeOO0T6r2SLvwric0ultO/7TqrfMKj1mq6K39fzjXOvWTa0ybuKpO45yd1a+dbHb5L1lv7d9wSTn906rTrT0E6wmfZuVReXW3iZ7dW0ZqJNcnGlmvm5ZKXySqOo2vftdEJ+DvErV46UjDpze73pwmyY5BoxFCKfP7P040HmrSeeVfbzf2vXSkYbdUXXrPCLdmfDjI+5eVb19QuNWkstVgfWx/7S/Hi9dMSrrzX75zUfFuhZLmP/dFrZrSTuad2fVgTmFSZKCvJzZUKMoaaFUhvDopqSjVBzxBn88Xrp8xgqZI2Oz20guK4t3V3hWJW5xS6O/feePDyjab3U6AAxxp0t77+XVvicQtjrb03PP5jS+lauLVjYRl5bK3zis84GRsHyAbLimXlcn8+IfqtzpxsEFTepGWes9Ni145XuwTIrFumoR+FGfe7poNl5SMcgi32gf+cK510b5atamPgDtq/FvnW5ccoLXFSly6J7PiiPy17xq98uoczC+n+Y1IlbJGbcnBen+VCv/UCZnGtOKwnM4ZsgWh77snSdG1vDQ2gb5IHGnSztp5w00ZTfQ512a4SWPzkASAu/uzB2TvX25j2oVtv9H5xNdSg2dt511YhOScVEAnfAOdxUbTWCKCE7yt2Adi12vvTnl9Kl2bzO3XO54pk+mt/QQQnwxILN5fS8e4162cVurn76lWGa3EQ+uqAW+JxC2peOt8K3TCN4wl6rVmOif588y09OhQht9pEp9D39lm3dmW1042MWqvCVASiYX7vPladASpxrxwX61npOKPFxReH433L7cdadIS6ASTWX9ecYJemtqqCeI5aYJAeMu8fqrpL1fa8bb13XXzwn21ND+JPEO91rxwX63O4vYc6y6zjQn3u/pEo8G/Fuh+pRM7a7tovvhmpkT+ZH6b34iES2zyAPFSTGLJN1KfEIlbUrHkG2mApK61G/veuaggqJ8gjOzqRdNYIiM6dNPszED4HW+62g6R8GlWHWtg+HbTUCpUxleONf75vvRAmKBt1zueGRWfHv2v6p9ITnASf5gO/21GCkYHPDZLEOqylzY3OCiwdEJltD5TJqMTu+axWVtmZ/hE3TWhXay79kyLa8+ZLQgdGRM2MoaXEB7y/bJEm31AabA29VhkGtPVzl6nW+sA8sPCoK/lGpecisMKGi8KHysMz4vlifkcIS+EG/yPPYYWvaWjt69Fb7naYTzfZlC7Yktnl1RdIAp/drTIuwM4eNcFCfxsQZj4n+9uncWmNPRJNabzbXqpxkw/pXvLNdVbM0bc+i8ldyWUDBdQLPj7VcefiwUZgv/xRh4m229i1+1GWin27907IjeW5/evmBp178tHGlxyqsGOobNSo2dKohxsiKbQW4616A436b5t0iJ47hynW3vol/VyWEELMgTz0wUzU6N/rD3RbW0IatS95Q2aHTVdNMX+d6dbpoojvVVmnxsT9syo+Eez4+78RajQW3bL1P97TUWn28cnNV2vTU72j16B/nAPa040nafSvXkoK8cnPpgZSwJgU5tmxvCth23paOHDWbFUl19JEdwlecIleUK1qe/zm13u6GNK/D12/fOjcjoSG8EJfiFftCxfGBsWQm3SY3m5sbxXCpIONWg2Xm2/1W3biQ/tF7+tP7goz8OtHpP5nN9OTXbwMU+K4K4cLy4Zk7C1SvWny23OZY1b7QO7pGoP9JkmiGMTB1r8f3aTVuuxouTINRPFgfCW+e2ppqYeC6G3v/TRnIyjj49+epSQzh5dbFjIinGJFU+P2XDPiPgw2NsRx7MP6Kybl+TGnX0yf82kJKoi8X1mpwm+fCh30/3pyXwn/XSru02br6o8OW5LcuOPPT6a6rdgKJu1Ylzi4UWjxgmddCj6SqYmyHciDDCWeJVe7DqZz/nLrPRA6GJ9sEHzGY0OYjw2a+3dKUceGzUvPcZli1kWa3Fu/JknxywfI2IFEUB+ymBnl7TbuWMTwkN2PZBTek8aHYX4Pg9mxh57fPSj2U6uwt+tUHqmooIVRN6fmVZ6zwinP2tSI7l7fjZy7oho50L3Cr2FQCeIV51sVxymtQbnsVlbizNd9eQQZu84vX6qmY6L6rHHRy+/K8EdgsrnBK8tTN3/cK4kEh6o5A5BuN+cbHLa3/DwolGFyZEun7g/35deWiRxQuN7bfZ151rcPWg8NuuTedmLcuJonieUzdo8J2NyAt+JY7/zi67jLN998T1XVkezp/z6GZIA8bx975Ky1dnw4/Ixoi8fGunu5urjRPzDi0bNlkQRMBxbqzrkOotzriS7fpbjvo+hJXnCT+Zl86h79eyRdcu1JreuJN67d4Sr+j2zWayPijMTwkOc8DSEThDvxa4bafatWz5GRP9Dg/iIo9//XlM596SVFknWFqZ6Zl+OzwnePi/7+XwhVIEMCV9/UNnmdRPcH6MoNWr73Eyqqwr7AHnvktJ9V/WrArFrk1Niw0LenJZK9ahLKugE8Zr9yFd13XTOMDmB//rU5AB5y5RebLVS355jBZGNs9KX5Hn6rb1umuS3UwJlahxkR3WnE0vnQnGEB0RikGnJUX+6N82JJUVzj1tKyqck8lcVuL6xwrz0mCmJ1Haf6rRmP6hCZ/miGcvbF2jVxCeEh2yanREgDsxyrWmPzBlN/WBmurdyhVeMS1w+RkQAIYQQs83+16vtTiRofFSc6ckf+aKcOKprQfsA2eqGvgAcVpD7itGWjqZ8jw06C3TCw28984v0YtccVtDWOZmicE6AvGU2Xml3YrjWTBQ/nO3NgpK1hakPZcYQQMjX9d1UFxOsILJ5dobnK7zW3p2SR7GA7ovaLrPNxZ/b/z42wX3htHnpAgGXWupUh+8XCbF8K3ZN3ylh/QzJOBE/QF4xalOfE266syVR7lizU6W0aEQezLEJ2Xad8hf3z8cleuVHzmax/jQzjVKgQmPpP9qsde1iYsXYBLfe43SKmWPNPVhPeJDlh+poNsh8YmTc4tz4wHnFfH6zi2pkIiE85H1mdGrjc4I33p/BCezCihp1L1W7ckkE55UJXqsbzY8Pf3JkHMUlhSuL0R7LiXX3QmpCwHxo+p5OvHW+laZp1zhheGmRJKBm9/NaypXq66dLmNORJjsm7NXAaPP+YziRr/GbKcmhbG8+16snJlFS95OtPS7celqY7fYkxgyKJmY0W89BJxxlX52apv1vfBh7m2fDeoQBjdaptr2clxbNNI+mkrtE2YJQEqhQbfyQGxPm9U5lonDO06PiKdXcnVa4phgtghM8RRzh7hsUU2xY0j8wAJ3wxPvulWONNCtuthYHUOx6kP0UW0+zgsh/Mi8hlc1iBeySQtptatZTq4580Z1b8xTUnWK62nEX+Xvf7X6RIISEhwQT7DsRhkVil9FucfpGYWpBQkSgTe2xZh2lv38kK+b7tirMYV56zMiADGgfb6E2gwJu8AMZjEgSS40MvSeFQrDXVeuJkUh8CECdGDSWaKXX7/7R7Fj/aO1LKBo3Ua1XXzE2kbG3Ewg9uIZyRqmnpvTZsd6NTPzws4PC9ldNt8klhtJoERaIOvH6qebTFB+V28iP45UWjQjAeaXaLWBKIj8QbJr8WycWpDOo4mRumoBSqtp1em14QIDqxKc1ndtvdNI5g4Ab/Le5mcz5wvIkZ5UGilkisXgYCMNKSimVCsWGsqeIGbS5yucET6LSYBU6AZ2gTEW7fvWJRpqx642zMsT8AF2HXu8yUhqruQxLcwJU35tFKZFMuwVKUeV6d/aOBX6oEyqjdVl5HU3/5P+cnOyqlsK+yA01haduTBwvMAMATIZqSenEBMYVf42h0rTfD5ogQSeIJ7ueLS2nayzxUGbMinGJATupalMfpS2LwqRIPAlMo47i9/VYIeOcVAqoSFeDzoxJh04Qx40lqDYquI28mLDAjF3fooWi1eJ4UTieBMI4u0YrxZRQHgOz1KIdbpnXRe/TEASQTmy62r5LqqZZkLllTqbTXriB+YrJEiDrnIFiT2ESRbwQZuZrpERwHa/K9gOfBuiE2znRrHvjbAvt2HV6enQoCXT7M2qp6GlRyDpnHMa+fj+YQUotLpSGPsw7dIL8lLFEPc3Y9a8KxPdJojGplPqOxYayA6rtla+gpSL2MaFsZt5FFDcYUwmdIK4yllhaLtNY+unV9UQzwTWBCVDqOxaY9SV+BmM3WoU85NFBJ1zEyqNyqp1NyZBOv+/PTMd0AsAouMEsKvulCGVDJ36E0guKsgZahlY8NmtbcaDHrgHwdZhjfAKYpRMHGzQbLilpnuTDWenI2AGAgVj6kcIEnSB0PR1XHJbTPMmqCeI56DnxQyKpLK00Ziz2gbvo6EUKE3SC0MndtC2lbSxRlBz5SkEiZpEMKSIhVNzEsC/MQKKpZAo191iY2hoAPy3oBHHeWOL58romej9uSSR30+wM5HQS2r6MaJnAQCiZpnUzdVFIqeQzFe4R0Invs+5sK01jicHYNQJfLtGJK/QapQB3kBhOIaO0VW9l5l009aC7H3TCKXbWdm26pqJ5kvfuHQFfHUK7WcIgl1XQCeLTlQe9NrvSwLg3skxjormxDAJUJypVhtXHG2meZPkY0YOZ8NUhdyidS6fSyOEMvbUdcM+ikJrYV3X2Ms9FxoB5hE4QZ4wlDtZZ6XXnKBRHvD41GTNHXNfaT2GwVnViScEsqFo9X2be5uFZKt8fEah/gk4QQmx2+9LyOkqth4aSzOcgdu0Ikyi61uyt68agMQqqrf0utDFuUfhdaw9xTzI38FudWHOiiaaxBIcVtLU4E85rDulEIjWr5F1SNbo6M4rRcdTCbxfaDQZrP3Ou/5xSr0LxBHSCEtuvd3x2s4vmSdbPkOTHw1GHOOZuxuNRafCn6u07INdg3JiDKJxDqYTCPkDKGhg0g3vr1JhE6AQFTrXqfnOqieZJnh0Vvzg3HhPmIGwWa3oyNTfTP11qIwy107AFZvhkMsVFIXM2D802+24ZdjKhE4RCpeiKw3KaxhKTE/jrpqVitigxSxJF6e9ruk17pF0MvJHNV1U9TNpR8RjjKVpeH2vRqYyMKKT47GannuKUoQN54OqEwdq/tEzWSa92PyE8BLFr4owhh4DDCqJ0yFvnFWaGJbw391g+qGwLzBm8O4naitA+QLZe7/D6Zdvs9r9eaSeUO5AH4ZkNUJ1YdayhuttE08p0y+wMUTgHU0Wou9hTXVK0Gqzrz7cy6i5+/V0jzURq36UggS+g6Ae37XqH17t1bb/R2cTU+nDAOJ3YUKH4mnZo9O0ZkoKECMyTczxJPaKzpUp1jjFld9uvq4629ATyDN6bSk3p9db+D6l/yxOXBpPevajAowedcIgjTdp3K+gaSzwxMm5JnhCT5DT3SaIlERyqexclh+qYsM1d1Wn83emWAJ/B+emUe+b/9Uq7F9vHvn6qiaaBMQgUnZBpTCWH6mnuFuTH8UqLJJghmrxwVwLVQzpNtqXldd5NxlcZrc+UyQJ2x+kWM1OjeRQNzK32gV8clXvlag/Iu3dJu2FmB50gDsWuaRtLxIex/zY3E7Fr+jyVGx8fRvkJrOwwvnS43luVdyqjdeG+Wpql+8RfWnU9khVD9ahzbYbNVz29+yTXmn95rJE4b3qKeuyA0Qmb3f5vB+vqtWaasesPZ6VT7YMGfuxF84sJYicOPNSkKzlY7/n0p0GRoPkT8iulz3OmbOi/zracatURD4YlnimT6a3YcYJOOEDpReWJVrqBxzcKU6clR2FuXMWzo+KpRikGKWvULtp3U23q82QnaogEub20nj9OSLkNgX2AlByql2lMHrhCg7V/yTdSzBp0wiG+lKrfv0w31f3R7Njn80WYGOLS2uw3pzsZ6alQGYt3VVeqDJ7Z3Z6/pwavm6H8fFyCE0dpLP0L9950t1QYrP2L99dWwMIEOkEcy05ZfaKR5knyYsLemo7YNXFH4tPcEdHOHdtqsC74subDyjb3hSsM1v5ff9f4/MF6bFwMy7z0mNyYMCcO7DTZFu69eU7Z474qyOLd1RAJ6ARx1FiCduxawA3eNjeLj/bC7mHd9FSBs6FC+wD5w7nW+764cVrh+jfOHmnX9M+q/najE3N0B1ZPFDt3YKfJtnBfrTvC2gfk3bN23nDV+i8mFPlOfq0TNrt9+aH6VoOVZux646wMGKkTd/qjrZ9Ba60m1Zgf3Vf7XJnMVT5lB+TdMz+//tKRBqQ2ObKkmCjiE2dl/vdnWh7+qkaudc0elNrU9/KReteu/8JD8IHIXNiu6KzQfJ72i+PVSUlFQ0pPTzTrfkV7L4t4oqGNb6T5P5gZe7JV/3ENrS/3g43ag43accLwJ3PjHsiIcSLtXaG37K3r3lHTKdd5rhysvEHTovfEP7d4ZPwUsVs6CLxdJJm184bTv7VzbYbpn11fOlr48rhEpxvh6Cy2j6pUf72qwg4hdIICH1d30HzvEELmpkWvHC8eupf18lE5zR6C4DbempF6Q91bSdsjs7LDWNlhfPW7prvFEdOTIiclRoyO491hz1BnsV3pMF5o0x9t1l3xhpPzDbXphtoTyT9TEiPcpBO5sbwX8kWbrqmcPoN9gHxU1bHteseCdMFjOXFFKZGOlyhVdRp3S9Wf3OyCQkAnCEWfdP2r39E1lsgWhL4/M33oXtZLhyESbsl92lacWby72iVbPfYBckqhP6X4Rz8oES8kLYor5IWE/rOEWGfpV5v6GnQWtRlT6QJem5x8rEUn1Zhpztq+es2+eg2PzZqeHDkpgZ8TE5YbG3ZbxZLZZm/QmWUa88V2w6FGTTNa+0EnnEBpsCwrr6O54xLBCd5WPEzs+r2KttNKPaaHuMco7YsHcn72ZY3L+/CoevtgdUncXDX51/szFuyp6XVF/WOvzT64i3jrv0RzgwfjBD3WfqwbAKEZxzbb7M+V1dH/3t84Kz09OpQMCUv86bISc+M+sgRhW4szqTYOAkwgN5ZHMx/hDmgt/QqDVWGwQiSAC3TilWMNVV10d5lXTRDfJ4keNiwR8P3f3M4UceSO+VmQCl9kUU7cyvGJfnZT0egD6Gc68WFl21e0nXhnpkSumZREEJbwqlSUP5rnRJdA4HV+PTn5iZFxTL5CATf48exYQiEvFp8sfqQTJ5p1b9K2PMuIDt00O3Pof0dYgnh8A6r80bw8p2p9gXcpLZI4XWPvbuLD2Hsfzp0shsNYQOqEXGt+4Vu6xhI8NmvL7IyhsWuEJYiX6u/2Ppz7AHU/HE8C72QyXOra5jkZz+czzsgrLybs20WjsgT4+AhInTBY+5eWu6B18Hv3jsiN5RGEJRgDnxO8eU7m+umpDAxX8Nis9dNTp4gjMU3DSsW6aZJfT05iMUZHH8qM2ftwLgztA1cnlh+qo5m4TQhZOT7xwcxYhCUYyLOjRWUL85xoYe0+Jor4ZQvznh2N/sF3fqbE/zc3S+Btnx9WEPmvu1M23p+BFm2BqxOlFxT0He2LkiPXDNfO7MMr7QhLMIHsmLADC/NKZ0i8/tKJD2OXzpDseyQ3G7ET4lA/4GOPj56Z4rVVV3oUt3xhXskPTXYt/XZMTXmv0FIAAAeUSURBVADpxL469YZLdCMHyXzOptkZQ/sEnFPq376gwEwwhyWjhGefGrNibALHG9sZEZzgVRPEJxfnLxklxFwQKuWTOxbk/OW+NA8nsLGCyIqxCUceG50ff/tKtAs7BCRg6rFr1L2v0LC9Jf/cZd5anDm0Z5za1Pfi4XqEJZhGFJf926kpJWNEG6+0e6ylT3wY++k8Ycldoiik0jvLI9lxs0cINl5p31LliVZ9UxL5/z1dMjTcCAJLJ9SmvqW0jSUIIetnSIZ+bhBCXjosR09pJn+iri1MXT0xaZe065OaLvqVlT/2QXq3OOLJ3Pi5aYJQ1P0RF2QlrJmUVHKX6KMq1d+ud7gp7JcbE/ba5KTZI+6UJueZBr3A+zrxcXVnYnhIYngInX9jenLkopxhaoJOtOgs/fYpifxAG/TkH3GrzogOdXw04sNCPPbeeW606LnRIpnGtL++u6xB6xLB4LCCpoojitOi75dEJ0XAd8T1K8JVBUkrxycekGv2yLqPNeusLlq2T0uKeCFfNDtN4Eh3H8dPK+SFYNYYS9DAADZ9AKFqX3hGob/cYbzSYajVmB3f30iP4mYJwsYLwyck8CeI+Fg9eAyDtb+sQXOyteeMUq9wylIsNYLzUFbso9mxjhdGPPxVzbk2R51pdj2YU5iE7GfoBPBf2WjQmduMfUZrf/sP+8XGhbG5wazUSK6QF5IWxXXc7QC4D6XBcqXDWKc113abmnssbca+NuMwiw0emyWJ5I4Vho+J581IjkyPppx4Nvnjq453I4dOEP/2swMk4MMYqKsiPlWBf5vVxCDNPZbv7wLRX+25vHE9gE4AALyJa93pzTY7mpOTAO8rDgAAd6ADjlXQCQAAIEiKJdh3AgB4g+Yey+Qd1ygd8qsC8eqJScy5BZ0FxdhYTwAA3IYTxQQ2hnU10CGIDZ0AALgPJ3KN2oxWRt2Cc1UaADoBACAO+0UHU6xi6WNYlQY1neDCiwo6AQAg7tx6qqPtDeNabnabKN4vSnCgEwAAKqRFhVL6e4XRyqjQcS1lnUB/J+gEAIAKWYJQqodUtBsYcvFVnUZKTaajucFo9gWdAABQIz+OsgHtkWYdQy7+LEV7SqqLJwCdAACQsULK5j8H5BqGXPy3TVpKfz86Dk5H0AkAAKHabSk0iU8ttKvq7TvV2kOY0Hae4noiLxYu6NAJAAB1ZiRT7rP99+oOr1/2bqmaas3fBBEf0w2dAABQZpYkiuoh++UaudbkxWu22e1br1PTKgE3eFhTZACdAAD8BDNTo3kUs4DsA2T9eYUXr3lnrZpqJfa9qVGYa+gEAIA4173jkawYqkd9Ldec9lKUwmDt/+NFyip1Twp0AjoBAHCWp/LinTjql8caDN7wCHrnoqKdYvsQHps1N02AiYZOAACIs9mx/ALqMd5Wg3XNiUYPX+qRJu2mayqqR81PF/A5wZho6AQAwHleHCty4qiv6ro3VHguUCHTmF4+InfiwGdGCTHF0AkAAC3mpcfkxjhTXlB6UbnpajvxSMHE0wdkGuqGEwUifkECMmKhEwAA2vxhWqpzB6490+LuVYVMYyreXd3UY/HYUglAJwAAt1OYFPlAupPB3tKLymXlMje1kv1Sqi7eVd3ulPXFRBF/XnoMJtcnCBoYGMAoAMBwlAbLPZ/f0DubxZQQHrJ+umSO6zKLlAbL6yebyxq1Tp/h64dHFiREYGahEwAAl/FpTeeq4410zjAtKeLVSck0QwIqo/XPlW1/v9FppeHI/URO7Hsz0zGn0AkAgIspOVj3Ne2msOOE4U/mxs1NE8SGhVCqoTvarNtbpy5v1NrpvTMSwkOOPz46isvGhEInAADE5QXPxbur67UusDhlBZExcbwp4ohxQn5aFFfM59wmG809lo5eq0xjlmpMFe2Gyx1Gu4teFZ/Nzy5Crw7oBACAuC2/6Gdf1jiRhMoQVk0Qr5mUhHkkyHcCABB3+aGGbS3O5PmmS+hsSRREAjoBAHA7U8SRW+dksoJ87LILROF/mZWB6YNOAAA8QVFq1OcLsn1oVVEgCv90QQ5aORHEJwAAnuScsqfkUH2nyUYgEgA6AQAYFrnWvLRcJtWYCYNjEn+ZlQGRgE4AAIgXk2V/fbJpl1TNtAtjBZFfjkd2E3QCAMAM9tWpX/uuiTn5sgnhIR/MTC9MjsTUQCcAAExBber77anmL+u6vX4lS3LjXp+agopr6AQAgDAyuK3/73OtF1UGr/zrUxL5v5uaMk4EVwnoBACA2RyQd2+5pjrXZvCkQqyemFSYhI0m6AQAwHe40mHYWtXxjVzTa7O76Z/gsVnz0wXL8oVjhVhDQCcAAMRXE6LKGjTfyDUnW3tcJRg8NuuelMjiNMHcNAFyXqETAAA/wWyzX1IZzih6rnb2XlIZtBSTo0S8kLHC8PHC8AkJ/MmJfDYL3RygEwAA4uf5UTKNqUVvbTNae/vsbUbr9/8vN5gl5IVEc9lCXkhqJCctKhT5S9AJAAAAgKAPIAAAAOgEAAAA6AQAAADoBAAAAOgEAAAA6AQAAADoBAAAAOgEAAAA6AQAAAAAnQAAAACdAAAAAJ0AAAAAnQAAAOBN/h/XD7hbYzuo6gAAAABJRU5ErkJggg=="></div>
+  <div>
+    <div class="date"><span>Date</span><span>{{#if issueEn}}{{issueEn}}{{else}}[●]{{/if}}</span></div>
+    <table class="terms"><colgroup><col class="m"><col></colgroup><tr><th>Terms</th><th>Due Date</th></tr>
+      <tr><td>Wire Transfer</td><td>{{#if dueEn}}{{dueEn}}{{else}}[●]{{/if}} (JST)</td></tr></table>
+  </div>
 </div>
-<div class="addr">
-  <div><b>{{lorNameEn}}</b>
+<div class="parties">
+  <div class="from"><b>{{lorNameEn}}</b>
 {{lorAddrEn}}{{#if lorPhone}}
-Tel: {{lorPhone}}{{/if}}{{#if lorCorpNo}}
-Corporate No.: {{lorCorpNo}}{{/if}}</div>
-  <div><b>Bill to: {{leeNameEn}}</b>
+
+Phone: {{lorPhone}}{{/if}}{{#if lorCorpNo}}
+Corporate Registration Number: {{lorCorpNo}}{{/if}}</div>
+  <div class="billed"><div class="lbl">Billed to:</div><div class="box"><b>{{leeNameEn}}</b>
 {{leeAddr}}{{#if billToAttn}}
-Attn: {{billToAttn}}{{/if}}{{#if billToEmail}}
+<span class="attn">{{billToAttn}}{{#if billToSole}} (sole proprietor){{/if}}</span>{{/if}}{{#if billToEmail}}
 E-mail: {{billToEmail}}{{/if}}{{#if leeRegNo}}
-Registration No.: {{leeRegNo}}{{/if}}</div>
+Business registration no.: {{leeRegNo}}{{/if}}</div></div>
 </div>
-<div class="kv"><div class="k">Subject</div><div class="v">{{subjectEn}}</div></div>
-<table class="t">
-  <tr><th>Description</th><th class="num">Quantity</th><th class="num">Unit Price ({{currencyCode}})</th><th class="num">Amount ({{currencyCode}})</th></tr>
-  {{#each items}}<tr><td>{{descriptionEn}}</td><td class="num">{{quantity}}</td><td class="num">{{unitPrice}}</td><td class="num">{{amount}}</td></tr>{{/each}}
-  <tr class="total"><td colspan="3">Total</td><td class="num">{{total}}</td></tr>
-<tr><td colspan="4" class="note">Japanese consumption tax: exempt (export transaction under Article 7 of the Consumption Tax Act of Japan).</td></tr>
+<div class="subject"><span class="k">Product Title</span>{{subjectEn}}</div>
+<table class="items">
+  <colgroup><col><col class="q"><col class="u"><col class="a"></colgroup>
+  <tr><th>Description of Item</th><th>Quantity</th><th>Unit Price({{currencyCode}})</th><th>Sub Total({{currencyCode}})</th></tr>
+  {{#each items}}<tr><td>{{descriptionEn}}</td><td class="c">{{quantity}}</td><td class="r">{{unitPrice}}</td><td class="r">{{amount}}</td></tr>{{/each}}
+  {{#each blankRows}}<tr><td></td><td></td><td></td><td></td></tr>{{/each}}
+  <tr class="total"><td class="lbl">TOTAL</td><td></td><td></td><td class="r">{{total}}</td></tr>
 </table>
-{{#if fxFixed}}<div class="note">Converted into {{payCode}} at 1 {{currencyCode}} = {{fxRate}} {{payCode}} ({{fxSourceEn}} on {{fxDateEn}}, Article 6.3): {{totalPay}}.</div>{{/if}}
-{{#if withholding}}<div class="note">* Please remit {{#if fxFixed}}{{netPay}}, after deducting withholding tax ({{withholdingPct}}) of {{withholdingPay}}{{else}}{{netAmount}}, after deducting withholding tax ({{withholdingPct}}) of {{withholdingAmount}}{{/if}}, and send us the official tax receipt within sixty (60) days (Article 6.4).</div>{{else}}<div class="note">* Please remit {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} without deduction.</div>{{/if}}
-<div class="note">Any amount not paid by the due date bears late payment interest at {{interestPct}} per annum from the due date until the date of actual payment (Article 6.5 of the License Agreement).</div>
-{{#if staffEn}}<div class="note">Contact: {{staffEn}}</div>{{/if}}
-<h2>Bank Account</h2>
-<div class="kv"><div class="k">Account</div><div class="v">{{#if bankEn}}{{bankEn}}{{else}}[●]{{/if}}</div>
-<div class="k">Payment Currency</div><div class="v">{{payEn}}{{#if convert}}{{#unless fxFixed}} — please convert the {{currencyCode}} amount above into {{payCode}} at {{fxSourceEn}}{{#if crossViaJpy}} (cross rate through Japanese Yen){{/if}} on the invoice date ({{issueEn}}), and state that rate and the {{payCode}} amount in your remittance advice{{/unless}}. Conversion costs are borne by the payer (Article 6.3){{/if}}</div></div>
-<div class="note">Quantity = Minimum Guarantee Copies; Unit Price = Retail Price × Print Royalty Rate, as set out in the Work Addendum. All remittance and intermediary bank charges are borne by the payer (Article 6.3).{{#if remarksEn}}
+<div class="tax">Japanese consumption tax: exempt (export transaction under Article 7 of the Consumption Tax Act of Japan).</div>
+{{#if fxFixed}}<div class="fx">Converted into {{payCode}} at 1 {{currencyCode}} = {{fxRate}} {{payCode}} ({{fxSourceEn}} on {{fxDateEn}}, Article 6.3): {{totalPay}}.</div>{{/if}}
+{{#if withholding}}<div class="remit">*Please remit {{#if fxFixed}}{{netPay}}, after deducting the {{withholdingPay}}{{else}}{{netAmount}}, after deducting the {{withholdingAmount}}{{/if}} in withholding tax ({{withholdingPct}}), and send us the official tax receipt within sixty (60) days (Article 6.4).</div>{{else}}<div class="remit">*Please remit {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} without deduction.</div>{{/if}}
+{{#if staffNameEn}}<div class="staff"><u>{{staffNameEn}}</u>{{#if staffOrgEn}}, {{staffOrgEn}}{{/if}}</div>{{else}}{{#if staffEn}}<div class="staff">{{staffEn}}</div>{{/if}}{{/if}}
+<div class="bank-h">Bank Account:</div>
+<div class="bank">{{#if bankEn}}{{bankEn}}{{else}}[●]{{/if}}
+Currency of remittance: {{payEn}}{{#if convert}}{{#unless fxFixed}} (please convert the {{currencyCode}} amount above into {{payCode}} at {{fxSourceEn}}{{#if crossViaJpy}} (cross rate through Japanese Yen){{/if}} on the invoice date ({{issueEn}}), and state that rate and the {{payCode}} amount in your remittance advice; conversion costs are borne by the payer){{/unless}}{{/if}} (Article 6.3)</div>
+<div class="fine">Quantity = Minimum Guarantee Copies; Unit Price = Retail Price × Print Royalty Rate, as set out in the Work Addendum. One line per Licensed Work.
+All remittance and intermediary bank charges are borne by the payer (Article 6.3). Any amount not paid by the due date bears late payment interest at {{interestPct}} per annum from the due date until the date of actual payment (Article 6.5).{{#if remarksEn}}
 {{remarksEn}}{{/if}}</div>
 </section>
 {{/if}}
 
 {{#if showJa}}
 <section class="ja{{#if showEn}} ja-start{{/if}}">
-<div class="inv-top">
-  <div><h1 style="text-align:left">請求書（INVOICE）{{#if showEn}}<span style="font-size:9pt">参考訳</span>{{/if}}</h1></div>
-  <table class="inv-meta">
-    <tr><td>請求書番号</td><td>{{docNo}}</td></tr>
-    <tr><td>発行日</td><td>{{#if issueJa}}{{issueJa}}{{else}}[●]{{/if}}</td></tr>
-    <tr><td>支払方法</td><td>銀行振込</td></tr>
-    <tr><td>支払期限</td><td>{{#if dueJa}}{{dueJa}}{{else}}[●]{{/if}}（日本時間）</td></tr>
-  </table>
+<div class="no">請求書番号<span>{{docNo}}</span></div>
+<div class="title">請求書（INVOICE）{{#if showEn}}<span style="font-size:8.5pt"> 参考訳</span>{{/if}}</div>
+<div class="head">
+  <div class="logo"><img alt="" src="data:image/png;base64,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"></div>
+  <div>
+    <div class="date"><span>発行日</span><span>{{#if issueJa}}{{issueJa}}{{else}}[●]{{/if}}</span></div>
+    <table class="terms"><colgroup><col class="m"><col></colgroup><tr><th>支払方法</th><th>支払期限</th></tr>
+      <tr><td>銀行振込</td><td>{{#if dueJa}}{{dueJa}}{{else}}[●]{{/if}}（日本時間）</td></tr></table>
+  </div>
 </div>
-<div class="addr">
-  <div><b>{{lorNameJa}}</b>
+<div class="parties">
+  <div class="from"><b>{{lorNameJa}}</b>
 {{lorAddrJa}}{{#if lorPhone}}
+
 電話：{{lorPhone}}{{/if}}{{#if lorCorpNo}}
 法人番号：{{lorCorpNo}}{{/if}}</div>
-  <div><b>請求先：{{leeNameJa}}</b>
+  <div class="billed"><div class="lbl">請求先：</div><div class="box"><b>{{leeNameJa}}</b>
 {{leeAddr}}{{#if billToAttn}}
-{{billToAttn}} 様{{/if}}{{#if billToEmail}}
+<span class="attn">{{billToAttn}} 様</span>{{/if}}{{#if billToEmail}}
 E-mail：{{billToEmail}}{{/if}}{{#if leeRegNo}}
-登録番号：{{leeRegNo}}{{/if}}</div>
+事業者登録番号：{{leeRegNo}}{{/if}}</div></div>
 </div>
-<div class="kv"><div class="k">件名</div><div class="v">{{subjectJa}}</div></div>
-<table class="t">
-  <tr><th>品目</th><th class="num">数量</th><th class="num">単価（{{currencyCode}}）</th><th class="num">小計（{{currencyCode}}）</th></tr>
-  {{#each items}}<tr><td>{{descriptionJa}}</td><td class="num">{{quantity}}</td><td class="num">{{unitPrice}}</td><td class="num">{{amount}}</td></tr>{{/each}}
-  <tr class="total"><td colspan="3">合計</td><td class="num">{{total}}</td></tr>
-<tr><td colspan="4" class="note">消費税：免税（消費税法第 7 条の輸出取引等）</td></tr>
+<div class="subject"><span class="k">件名</span>{{subjectJa}}</div>
+<table class="items">
+  <colgroup><col><col class="q"><col class="u"><col class="a"></colgroup>
+  <tr><th>品目</th><th>数量</th><th>単価（{{currencyCode}}）</th><th>小計（{{currencyCode}}）</th></tr>
+  {{#each items}}<tr><td>{{descriptionJa}}</td><td class="c">{{quantity}}</td><td class="r">{{unitPrice}}</td><td class="r">{{amount}}</td></tr>{{/each}}
+  {{#each blankRows}}<tr><td></td><td></td><td></td><td></td></tr>{{/each}}
+  <tr class="total"><td class="lbl">合計</td><td></td><td></td><td class="r">{{total}}</td></tr>
 </table>
-{{#if fxFixed}}<div class="note">{{fxDateJa}}の{{fxSourceJa}}（1 {{currencyCode}} = {{fxRate}} {{payCode}}）による{{payCode}}換算額：{{totalPay}}（第 6 条第 3 項）</div>{{/if}}
-{{#if withholding}}<div class="note">※源泉税（{{withholdingPct}}）{{#if fxFixed}}{{withholdingPay}} を控除した {{netPay}}{{else}}{{withholdingAmount}} を控除した {{netAmount}}{{/if}} をお振込みください。納税証明は支払後 60 日以内にお送りください（第 6 条第 4 項）。</div>{{else}}<div class="note">※ {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} を控除なくお振込みください。</div>{{/if}}
-<div class="note">支払期限までにお支払いのない金額には、支払期限から実際の支払日まで年 {{interestPct}} の遅延損害金が発生します（ライセンス契約第 6 条第 5 項）。</div>
-{{#if staffJa}}<div class="note">{{staffJa}}</div>{{/if}}
-<h2>振込先</h2>
-<div class="kv"><div class="k">口座</div><div class="v">{{#if bankJa}}{{bankJa}}{{else}}[●]{{/if}}</div>
-<div class="k">送金通貨</div><div class="v">{{payJa}}{{#if convert}}（{{#unless fxFixed}}上記の {{currencyCode}} 建ての金額を、請求日（{{issueJa}}）の{{fxSourceJa}}{{#if crossViaJpy}}（日本円を介したクロスレート）{{/if}}で {{payCode}} に換算してお振込みください。適用レートと換算後の金額を送金通知にご記載ください。{{/unless}}換算費用は支払者の負担です。第 6 条第 3 項）{{/if}}</div></div>
-<div class="note">数量＝最低保証部数、単価＝販売定価×紙版印税率（作品追加覚書の記載による）。送金手数料及び中継銀行手数料は支払者の負担とする（第 6 条第 3 項）。{{#if remarksJa}}
+<div class="tax">消費税：免税（消費税法第 7 条の輸出取引等）</div>
+{{#if fxFixed}}<div class="fx">{{fxDateJa}}の{{fxSourceJa}}（1 {{currencyCode}} = {{fxRate}} {{payCode}}）による{{payCode}}換算額：{{totalPay}}（第 6 条第 3 項）</div>{{/if}}
+{{#if withholding}}<div class="remit">※源泉税（{{withholdingPct}}）{{#if fxFixed}}{{withholdingPay}} を控除した {{netPay}}{{else}}{{withholdingAmount}} を控除した {{netAmount}}{{/if}} をお振込みください。納税証明は支払後 60 日以内にお送りください（第 6 条第 4 項）。</div>{{else}}<div class="remit">※ {{#if fxFixed}}{{totalPay}}{{else}}{{total}}{{/if}} を控除なくお振込みください。</div>{{/if}}
+{{#if staffNameJa}}<div class="staff"><u>{{staffNameJa}}</u>{{#if staffOrgJa}}（{{staffOrgJa}}）{{/if}}</div>{{else}}{{#if staffJa}}<div class="staff">{{staffJa}}</div>{{/if}}{{/if}}
+<div class="bank-h">振込先：</div>
+<div class="bank">{{#if bankJa}}{{bankJa}}{{else}}[●]{{/if}}
+送金通貨：{{payJa}}{{#if convert}}{{#unless fxFixed}}（上記の {{currencyCode}} 建ての金額を、請求日（{{issueJa}}）の{{fxSourceJa}}{{#if crossViaJpy}}（日本円を介したクロスレート）{{/if}}で {{payCode}} に換算してお振込みください。適用レートと換算後の金額を送金通知にご記載ください。換算費用は支払者の負担です）{{/unless}}{{/if}}（第 6 条第 3 項）</div>
+<div class="fine">数量＝最低保証部数、単価＝販売定価×紙版印税率（作品追加覚書の記載による）。許諾作品ごとに 1 行を記載する。送金手数料及び中継銀行手数料は支払者の負担とする（第 6 条第 3 項）。支払期限までにお支払いのない金額には、支払期限から実際の支払日まで年 {{interestPct}} の遅延損害金が発生します（第 6 条第 5 項）。{{#if remarksJa}}
 {{remarksJa}}{{/if}}</div>
 </section>
 {{/if}}

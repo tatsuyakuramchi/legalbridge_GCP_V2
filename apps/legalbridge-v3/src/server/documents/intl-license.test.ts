@@ -137,7 +137,9 @@ test("請求書：台帳の作品から品目の種を作り、源泉税を控�
   assert.ok(!intlLicenseWarnings(INTL_LICENSE_INVOICE_KEY, ctx, {}).some((w) => w.message.includes("品目がありません")));
   const html = strip(renderDocumentHtml(INVOICE, values));
   assert.ok(!html.includes("{{"));
-  assert.ok(html.includes("withholding tax (10%) of KRW 175,000"));
+  assert.ok(html.includes("Please remit KRW 1,575,000, after deducting the KRW 175,000 in withholding tax (10%)"));
+  // 書式（別紙 A-1）：品目の表は 7 行（1 品目＋空き 6 行）。
+  assert.equal((values.blankRows as unknown[]).length, 6);
   assert.ok(html.includes("Work Addendum No. ARC-LWA-2026-0001"));
 });
 

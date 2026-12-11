@@ -297,8 +297,10 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
   txt(F.fxSourceEn, "換算レートの公表元（英語）", G.fee, { default: FX_SOURCE_EN, helpText: "既定は三菱UFJ銀行の TTM。米ドル払いで算定通貨が円以外なら円を介したクロスレート" }),
   txt(F.fxSourceJa, "換算レートの公表元（日本語）", G.fee, { default: FX_SOURCE_JA }),
   txt(F.bankEn, "受取口座（英語）", G.fee, { type: "textarea", required: true,
-    helpText: "例：Beneficiary: (当社の英語名) / Bank: (銀行名), (支店名) Branch / SWIFT: (SWIFT コード) / A/C No. (口座番号)" }),
-  txt(F.bankJa, "受取口座（日本語）", G.fee, { type: "textarea", helpText: "空なら英語と同じ" }),
+    helpText: "1 行に 1 項目で入れると、契約書・請求書も同じ並びで出る。例：Beneficiary name: … ／ Beneficiary bank: … ／ Branch name: … ／ "
+      + "Bank address: … ／ SWIFT code/BIC code: … ／ Account number: …（各行）" }),
+  txt(F.bankJa, "受取口座（日本語）", G.fee, { type: "textarea",
+    helpText: "空なら英語と同じ。例：受取人名・銀行名・支店名・銀行所在地・SWIFT／BIC コード・口座番号を 1 行ずつ" }),
 
   txt(F.withholdingPct, "源泉税率（%。租税条約上の税率）", G.tax, {
     helpText: "空なら取引先の条約税率、それも無ければ所在国の既定。最新の租税条約で必ず確かめる。0 なら源泉なしの書き方になる" }),
@@ -987,6 +989,7 @@ function invoicePatch(context: Data, manual: Data): Data {
   const primary = contacts.find((c: Data) => c?.role === "primary") ?? {};
   const parties = partiesPatch(context, manual);
   const ref = [s.addendumNo ? `Work Addendum No. ${s.addendumNo}` : "", s.masterNo ? `License Agreement ${s.masterNo}, Article 6.1(a)` : ""];
+  const attn = pick(F.billToAttn) || text(primary.name) || (parties.leeIndividual ? text(parties.leeName) : "");
   return {
     ...parties,
     docNo: pick(F.docNo) || text(context.document?.number),
@@ -997,7 +1000,14 @@ function invoicePatch(context: Data, manual: Data): Data {
     lorCorpNo: pick(F.lorCorpNo) || text(company.corporateNo),
     staffEn: pick(F.staffEn) || joinContact([owner.nameEn || owner.name, owner.departmentEn]),
     staffJa: pick(F.staffJa) || [owner.name, owner.department ? `（${text(company.name)} ${owner.department}）` : ""].filter(Boolean).join(""),
-    billToAttn: pick(F.billToAttn) || text(primary.name) || (parties.leeIndividual ? parties.leeName : ""),
+    // 書式（別紙 A-1）は担当者の氏名に下線を引き、部署・会社名を後ろに続ける。欄で直したときは直した文をそのまま出す。
+    staffNameEn: pick(F.staffEn) ? "" : text(owner.nameEn || owner.name),
+    staffOrgEn: pick(F.staffEn) ? "" : [text(owner.departmentEn), text(company.nameEn)].filter(Boolean).join(", "),
+    staffNameJa: pick(F.staffJa) ? "" : text(owner.name),
+    staffOrgJa: pick(F.staffJa) ? "" : [text(company.name), text(owner.department)].filter(Boolean).join(" "),
+    billToAttn: attn,
+    billToSole: Boolean(parties.leeIndividual) && attn === text(parties.leeName),
+    masterNo: s.masterNo,
     billToEmail: pick(F.billToEmail) || text(primary.email) || text(cp.email),
     currencyCode: s.currency, currencyEn: currencyOf(s.currency).en, currencyJa: currencyOf(s.currency).ja,
     items: items.map((i) => ({
@@ -1005,6 +1015,8 @@ function invoicePatch(context: Data, manual: Data): Data {
       quantity: i.quantity !== null ? i.quantity.toLocaleString("en-US") : "",
       unitPrice: i.unitPrice !== null ? money(i.unitPrice, s.currency) : "", amount: i.amount !== null ? money(i.amount, s.currency) : ""
     })),
+    // 書式は品目の表を 7 行で組む（作品が少ないときは空き行で埋める）。
+    blankRows: Array.from({ length: Math.max(0, 7 - items.length) }, () => ({})),
     total: money(total, s.currency), totalNumber: total,
     withholding: whAmount > 0, withholdingPct: wh !== null ? pct(wh) : "", withholdingAmount: money(whAmount, s.currency),
     netAmount: money(roundCurrency(total - whAmount, s.currency), s.currency),
