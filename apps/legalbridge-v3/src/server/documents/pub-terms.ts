@@ -58,7 +58,16 @@ export const PUB_TERMS_MULTI_KEY = "pub_license_terms_multi";
  */
 export const PUB_TERMS_V5_KEY = "pub_license_terms_v5";
 export const PUB_TERMS_V5_ANNEX_KEY = "pub_license_terms_v5_annex";
-export const PUB_TERMS_V5_KEYS: readonly string[] = [PUB_TERMS_V5_KEY, PUB_TERMS_V5_ANNEX_KEY];
+/**
+ * 出版・収録作品リスト方式（画集・アンソロジー。documents/pub-collected.ts）。対象出版物（書目）は V5 の条件書と同じく
+ * 条件明細から組み、収録する著作物は別紙「収録作品リスト」に置いて、改訂リストで足し引きする。
+ * 条件書版は基本契約V5 の下、独立版は基本契約なし（一般条項を本文に持つ）。
+ */
+export const PUB_COLLECTED_TERMS_KEY = "pub_collected_terms_v5";
+export const PUB_COLLECTED_LICENSE_KEY = "pub_collected_license";
+export const PUB_COLLECTED_KEYS: readonly string[] = [PUB_COLLECTED_TERMS_KEY, PUB_COLLECTED_LICENSE_KEY];
+export const isPubCollectedTemplate = (templateKey: string): boolean => PUB_COLLECTED_KEYS.includes(templateKey);
+export const PUB_TERMS_V5_KEYS: readonly string[] = [PUB_TERMS_V5_KEY, PUB_TERMS_V5_ANNEX_KEY, ...PUB_COLLECTED_KEYS];
 export const isPubTermsV5 = (templateKey: string): boolean => PUB_TERMS_V5_KEYS.includes(templateKey);
 export const PUB_TERMS_KEYS: readonly string[] = [PUB_TERMS_KEY, PUB_TERMS_ANNEX_KEY, PUB_TERMS_MULTI_KEY, ...PUB_TERMS_V5_KEYS];
 /** 作品ごとに番号を持つ条件書か。 */
@@ -83,7 +92,9 @@ export const PUB_TERMS_TEMPLATE_HINT: Record<string, string> = {
   [PUB_TERMS_ANNEX_KEY]: "作品が多いとき向け。条文を先に読み切れるよう、一覧は末尾の別紙1に出る",
   [PUB_TERMS_MULTI_KEY]: "作品ごとに個別利用許諾番号を振る形（A4 横）。料率・期間が同じ作品を 1 枚にまとめる",
   [PUB_TERMS_V5_KEY]: `基本契約V5の相手先向け。作品が少ないとき（一覧が01に出る。${PUB_TITLES_ANNEX_HINT} 点あたりまで）`,
-  [PUB_TERMS_V5_ANNEX_KEY]: "基本契約V5の相手先向け。作品が多いとき（一覧は末尾の別紙1に出る）"
+  [PUB_TERMS_V5_ANNEX_KEY]: "基本契約V5の相手先向け。作品が多いとき（一覧は末尾の別紙1に出る）",
+  [PUB_COLLECTED_TERMS_KEY]: "画集・アンソロジー向け（基本契約V5の相手先）。書目は条件明細から、収録する作品は別紙「収録作品リスト」。決定後は改訂リストで足し引きする",
+  [PUB_COLLECTED_LICENSE_KEY]: "画集・アンソロジー向け（基本契約なしの単発の取引）。一般条項を本文に持つ。収録する作品は別紙「収録作品リスト」"
 };
 
 /** 一覧の行の欄。画面の行編集（LineItems の pub_titles）と本文が同じ名前を読む。 */
@@ -849,6 +860,8 @@ export function pubTermsWarnings(context: Data, templateKey: string = PUB_TERMS_
   // どちらのひな形で出すか。作品が多いのに一覧を前に置くと、条文が何ページも
   // 後ろに行く。逆に数点で別紙にすると、1点のために別紙が1枚増える。
   const count = pubTitleSeeds(context).length;
+  // 収録作品リスト方式は一覧の形が決まっている（書目は少なく、作品は別紙）。形式の勧めは出さない。
+  if (isPubCollectedTemplate(templateKey)) return out;
   if (!isPubTermsAnnex(templateKey) && count > PUB_TITLES_ANNEX_HINT) {
     out.push({ kind: "other",
       message: `対象の作品が ${count} 点あります。一覧が条文の前に何ページも続くので、`
