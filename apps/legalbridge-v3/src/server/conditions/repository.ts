@@ -1,3 +1,4 @@
+import { withSettledLines } from "./settled-line.js";
 import type { Queryable, Transactable } from "../core/db.js";
 import { readPubFeeMode } from "../documents/pub-lump.js";
 import { dateStr, int, num, str } from "../core/db.js";
@@ -107,7 +108,7 @@ export class ConditionRepository {
     try {
       const r = await this.database.query(
         `SELECT ${SUMMARY_COLUMNS} ${SUMMARY_JOINS} WHERE c.id = ANY($1::bigint[]) ORDER BY c.id`, [ids]);
-      return r.rows.map(mapSummary);
+      return await withSettledLines(this.database, r.rows.map(mapSummary), (x) => x.id);
     } catch (error) { throw translate(error); }
   }
 
@@ -148,7 +149,7 @@ export class ConditionRepository {
           LIMIT $${params.length}`,
         params
       );
-      return result.rows.map(mapSummary);
+      return await withSettledLines(this.database, result.rows.map(mapSummary), (x) => x.id);
     } catch (error) { throw translate(error); }
   }
 
@@ -193,8 +194,9 @@ export class ConditionRepository {
       this.shares(id)
     ]);
 
+    const [summary] = await withSettledLines(this.database, [mapSummary(row)], (x) => x.id);
     return {
-      ...mapSummary(row),
+      ...summary,
       agreementId: int(row.agreement_id),
       agreementTitle: str(row.agreement_title),
       parentId: int(row.parent_id),

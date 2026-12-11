@@ -1,4 +1,5 @@
 import { DocPeek } from "./DocPeek.js";
+import { FALLBACK_ROLES, RoleBadges } from "./DocumentRoles.js";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ListCount, ListLimit, ListSearch, useDebounced } from "./ListTools.js";
 import { StatusTag, SettlementTag } from "./labels.js";
@@ -84,7 +85,7 @@ const searchMattersForList = async (q: string): Promise<SearchOption[]> => {
 /** 一覧の絞り込み。人が見る段階（下書き → 決定 → 送信）に、繋ぎ直し用の1つを足す。 */
 const SCOPES = [
   ["all", "すべて"], ["draft", "下書き"], ["decided", "決定済み"], ["sent", "送信済み"],
-  ["unlinked", "条件明細なし"]
+  ["unlinked", "条件明細なし"], ["role_pending", "役割の反映待ち"]
 ] as const;
 type Scope = (typeof SCOPES)[number][0];
 interface Integrations {
@@ -468,9 +469,11 @@ export function DocumentsWorkspace(
    * どれかを見るのに、毎回 200 件の一覧から目で探していた。
    */
   const [listMatter, setListMatter] = useState("");
+  /** 役割で絞る（終了・清算…。docs/document-roles.md）。空は絞らない。 */
+  const [listRole, setListRole] = useState("");
   const [listMatterLabel, setListMatterLabel] = useState<string | null>(null);
 
-  useEffect(() => { void reload(); }, [search, scope, batchId, listMatter]);
+  useEffect(() => { void reload(); }, [search, scope, batchId, listMatter, listRole]);
 
   /**
    * 他の画面から文書を指定して来たとき。
@@ -517,9 +520,11 @@ export function DocumentsWorkspace(
         api.get<{ documents: DocumentRow[] }>(`/documents?${new URLSearchParams({
           ...(search.trim() ? { q: search.trim() } : {}),
           ...(scope === "unlinked" ? { unlinked: "1" } : {}),
+          ...(scope === "role_pending" ? { rolePending: "1" } : {}),
           ...(scope === "draft" || scope === "decided" || scope === "sent" ? { phase: scope } : {}),
           ...(batchId ? { batchId: String(batchId) } : {}),
-          ...(listMatter ? { matterId: listMatter } : {})
+          ...(listMatter ? { matterId: listMatter } : {}),
+          ...(listRole ? { role: listRole } : {})
         })}`),
         // 出版の条件書は条件 170 本で1通になる。既定の 200 では台帳の新しい順に
         // 切られて、載せたい条件が候補に出てこない。
@@ -716,7 +721,7 @@ export function DocumentsWorkspace(
   const isLicenseTerms = specFresh
     && (spec?.lines ?? []).some((l) => l.name === "v3_conds");
   const [stmtPeriod, setStmtPeriod] = useState("");
-  const [stmt, setStmt] = useState<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string;
+  const [stmt, setStmt] = useState<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; settledWarnings?: string[];
                                      shares?: StatementShares[] } | null>(null);
   /**
    * 共著の取り分（A-068）。選んだ条件に取り分があるとき、この計算書の受取人。
@@ -1020,7 +1025,7 @@ export function DocumentsWorkspace(
   useEffect(() => {
     if (!isStatement || !stmtEntries.length) { setStmt(null); setStmtError(null); return; }
     let live = true;
-    api.post<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; shares?: StatementShares[] }>("/statement-documents/preview", {
+    api.post<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; shares?: StatementShares[]; settledWarnings?: string[] }>("/statement-documents/preview", {
       entries: stmtEntries.map((e) => ({ ...e, period: stmtPeriod.trim() || null, payeePartyId })),
       supersedesId: reviseCtx?.ids[0] ?? null, supersedesExtraIds: reviseCtx?.ids.slice(1) ?? [],
       // 直した見出し（製品名・対象契約）を試算にも効かせる。ここを渡さないと、
@@ -2151,7 +2156,7 @@ export function DocumentsWorkspace(
                   )}
                   {stmtError && <div className="alert">{stmtError}</div>}
                   {stmt
-                    ? <StatementBreakdown lines={stmt.lines} totals={stmt.totals} />
+                    ? <StatementBreakdown lines={stmt.lines} totals={stmt.totals} warnings={stmt.settledWarnings} />
                     : !stmtError && (
                       <div className="note">
                         条件明細と、その条件の実績を選ぶと、取引モデルごとの内訳と合計が出ます。
@@ -2380,7 +2385,17 @@ export function DocumentsWorkspace(
                       search={searchMattersForList} placeholder="案件で絞る" />
                   </span>
                 )}
+                <select value={listRole} aria-label="役割で絞る" onChange={(e) => setListRole(e.target.value)}>
+                  <option value="">役割で絞る</option>
+                  {FALLBACK_ROLES.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
+                </select>
               </div>
+              {scope === "role_pending" && (
+                <div className="faint" style={{ marginTop: 7 }}>
+                  終了・不更新・期間変更・清算の役割を付けたが、まだ台帳に当てていない文書。
+                  1件ずつ開いて「反映する」で当ててください（清算の反映は第3段階で足します）。
+                </div>
+              )}
               {scope === "unlinked" && (
                 <div className="faint" style={{ marginTop: 7 }}>
                   条件明細が繋がっていない文書。取り込んだ書類は、どの取引から出たものか
@@ -2455,7 +2470,7 @@ export function DocumentsWorkspace(
                             )}
                           </td>
                           <td>
-                            {d.templateLabel ?? "—"}
+                            {d.templateLabel ?? "—"} <RoleBadges roles={d.roles} />
                             <div className="faint">{d.counterparty ?? "相手先なし"}</div>
                           </td>
                           <td><Refs doc={d} onOpen={onOpen} /></td>

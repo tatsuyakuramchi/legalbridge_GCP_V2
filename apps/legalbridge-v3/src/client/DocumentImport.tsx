@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { SignAfterField, SignNext, signDocOf, useSignReady, type SignDoc } from "./SignNext.js";
+import { RolePicker, rolesPayload, useRoleDefs, type RoleDraft } from "./DocumentRoles.js";
 
 /**
  * システムの外で作られた文書の登録（取込文書）。
@@ -26,6 +27,9 @@ const FALLBACK_KINDS: ImportKind[] = [
   { kind: "覚書", prefix: "MOU" }, { kind: "念書", prefix: "LOU" }, { kind: "通知書", prefix: "NTC" },
   { kind: "利用許諾契約書", prefix: "LIC" }, { kind: "その他", prefix: "IMP" }
 ];
+
+/** 役割の欄を開いた状態で出す種別（覚書・念書・通知書は、何のための文書かを残したいことが多い）。 */
+const ROLE_KIND = /覚書|念書|通知書|合意書/;
 
 /** 相手から受け取る種類（サーバの既定と同じ。documents/import-service.ts isInboundKind）。 */
 const INBOUND_KIND = /請求書|発注請書|請書|納品書|見積書|領収書|報告書|受領書/;
@@ -106,6 +110,12 @@ export function DocumentImport(
   const signOn = offerSign && sign.canSign && (signAfter ?? !inboundOn);
   /** 登録した直後に開いている送る画面。 */
   const [signing, setSigning] = useState<SignDoc | null>(null);
+  /** 文書の役割（終了・清算…。docs/document-roles.md）。 */
+  const roleDefs = useRoleDefs(open);
+  const [roles, setRoles] = useState<RoleDraft[]>([]);
+  /** 役割の欄を開いているか。触るまでは種別から決める。 */
+  const [rolesOpen, setRolesOpen] = useState<boolean | null>(null);
+  const rolesShown = rolesOpen ?? (roles.length > 0 || ROLE_KIND.test(v.documentKind));
 
   function pick(next: File | null) {
     setFile(next);
@@ -132,6 +142,7 @@ export function DocumentImport(
       if (matterId) params.set("matterId", String(matterId));
       if (agreementId) params.set("agreementId", String(agreementId));
       if (requestId) params.set("requestId", String(requestId));
+      if (roles.length) params.set("roles", JSON.stringify(rolesPayload(roles)));
 
       const r = await api.postRaw<{ id: number; documentNo: string }>(
         `/documents/import?${params}`, file, file.type || "application/octet-stream");
@@ -139,6 +150,7 @@ export function DocumentImport(
       setDone(r.documentNo); setReserved(null);
       setMode("closed"); setFile(null);
       setV({ ...v, title: "", note: "", counterpartyDocNo: "" });
+      setRoles([]); setRolesOpen(null);
       setSignAfter(null);
       if (picker.current) picker.current.value = "";
       if (next) { setSigning(next); return; }
@@ -155,11 +167,13 @@ export function DocumentImport(
         title: v.title.trim(), documentKind: v.documentKind,
         conditionIds: linkIds,
         matterId: matterId ?? null, agreementId: agreementId ?? null, requestId: requestId ?? null,
-        counterpartyDocNo: v.counterpartyDocNo.trim() || null
+        counterpartyDocNo: v.counterpartyDocNo.trim() || null,
+        roles: rolesPayload(roles)
       });
       setReserved(r); setDone(null);
       setMode("closed");
       setV({ ...v, title: "", counterpartyDocNo: "" });
+      setRoles([]); setRolesOpen(null);
       onDone();
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); }
@@ -228,6 +242,17 @@ export function DocumentImport(
     </label>
   );
 
+  const rolesField = (
+    <div className="stack" style={{ gap: 6 }}>
+      <label className="row" style={{ gap: 6 }}>
+        <input type="checkbox" checked={rolesShown} onChange={(e) => setRolesOpen(e.target.checked)} />
+        <b>役割</b>
+        <span className="faint">何のための文書か（終了・不更新・期間変更・清算…）。複数選べます。登録しただけでは台帳は動きません（終了・不更新・期間変更は、文書の画面の「反映する」で当てます）</span>
+      </label>
+      {rolesShown && <RolePicker value={roles} onChange={setRoles} defs={roleDefs.roles} modes={roleDefs.modes} />}
+    </div>
+  );
+
   if (mode === "reserve") {
     return (
       <div className="stack" style={{ gap: 8 }}>
@@ -245,6 +270,7 @@ export function DocumentImport(
           </label>
           {theirNoField}
         </div>
+        {rolesField}
         {error && <div className="alert">{error}</div>}
         <div className="row">
           <button className="btn primary btn-sm" disabled={busy || !v.title.trim()}
@@ -300,6 +326,7 @@ export function DocumentImport(
           <small className="faint">当社が出した文書（発注書・検収書・計算書など）なら外す。外すと支払文書で送付・受領を追います</small>
         </label>
       </div>
+      {rolesField}
       {offerSign && sign.canSign && <SignAfterField checked={signOn} onChange={setSignAfter} />}
       {error && <div className="alert">{error}</div>}
       <div className="row">

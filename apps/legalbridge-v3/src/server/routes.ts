@@ -1,3 +1,4 @@
+import { settledEventWarnings } from "./conditions/settled-line.js";
 import { licenseFeeKindLabel } from "./conditions/license-draft.js";
 import express, { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
@@ -79,6 +80,9 @@ import { DocumentStorageService } from "./documents/storage-service.js";
 import { GoogleDriveStorage, MemoryDriveStorage, type DriveStorage } from "./documents/drive-storage.js";
 import { LocalFileStorage } from "./documents/local-file-storage.js";
 import { IMPORT_KINDS } from "./documents/import-kinds.js";
+import { normalizeArrearsOptions, normalizeRoles, ROLE_DEFS, SETTLEMENT_MODE_DEFS } from "./documents/roles.js";
+import { hasRoleTable, replaceRoles, rolesOf } from "./documents/role-store.js";
+import { DocumentRoleApplyService } from "./documents/role-apply.js";
 import { PdfStore } from "./documents/pdf-store.js";
 import { listTemplateCatalog, sampleHtml } from "./documents/template-catalog.js";
 import { DocumentImportService } from "./documents/import-service.js";
@@ -5061,7 +5065,9 @@ export function createRoutes(database: Transactable) {
     counterpartyDocNo: z.string().trim().max(120).optional(),
     inbound: z.enum(["0", "1"]).optional(),
     /** 1 なら契約（agreementId）の番号をそのまま文書番号にする。 */
-    sameNoAsAgreement: z.enum(["0", "1"]).optional()
+    sameNoAsAgreement: z.enum(["0", "1"]).optional(),
+    /** 文書の役割（JSON の配列。documents/roles.ts）。 */
+    roles: z.string().max(20000).optional()
   });
   router.post("/documents/import",
     requireRole("admin", "legal"), requireWritable,
@@ -5077,6 +5083,7 @@ export function createRoutes(database: Transactable) {
         counterpartyDocNo: q.counterpartyDocNo ?? null,
         inbound: q.inbound === undefined ? null : q.inbound === "1",
         useAgreementNo: q.sameNoAsAgreement === "1",
+        roles: normalizeRoles(q.roles),
         file: {
           filename: q.filename ?? q.title,
           mimeType: String(req.headers["content-type"] ?? "").split(";")[0].trim(),
@@ -5098,7 +5105,8 @@ export function createRoutes(database: Transactable) {
     matterId: z.coerce.number().int().positive().nullable().optional(),
     agreementId: z.coerce.number().int().positive().nullable().optional(),
     requestId: z.coerce.number().int().positive().nullable().optional(),
-    counterpartyDocNo: z.string().trim().max(120).nullable().optional()
+    counterpartyDocNo: z.string().trim().max(120).nullable().optional(),
+    roles: z.array(z.unknown()).max(20).optional()
   });
   router.post("/documents/reserve", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
@@ -5106,8 +5114,56 @@ export function createRoutes(database: Transactable) {
       res.status(201).json(await documentImports.reserve({
         title: b.title, documentKind: b.documentKind ?? "", templateKey: b.templateKey ?? null, conditionIds: b.conditionIds ?? [],
         matterId: b.matterId ?? null, agreementId: b.agreementId ?? null, requestId: b.requestId ?? null,
-        counterpartyDocNo: b.counterpartyDocNo ?? null
+        counterpartyDocNo: b.counterpartyDocNo ?? null,
+        roles: normalizeRoles(b.roles ?? [])
       }, actor(res)));
+    }));
+  /**
+   * 文書の役割（終了・不更新・期間変更・清算…。docs/document-roles.md）。
+   * 取込文書もひな形の文書も付けられる。反映済みの役割は直せない。
+   */
+  router.get("/documents/:id/roles", asyncRoute(async (req, res) => {
+    res.json({ ready: await hasRoleTable(database), roles: await rolesOf(database, Number(req.params.id)) });
+  }));
+  router.put("/documents/:id/roles", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const b = z.object({ roles: z.array(z.unknown()).max(20) }).parse(req.body ?? {});
+      const roles = normalizeRoles(b.roles);
+      res.json({ roles: await inTransaction(database, (client) =>
+        replaceRoles(client, Number(req.params.id), roles, actor(res))) });
+    }));
+  /**
+   * 役割を台帳に反映する（第2段階：終了・不更新・期間変更）。preview は同じ処理を走らせて戻す。
+   * agreementId は当てる契約の選び直し（文書と条件から 1 本に決まらないとき）。
+   */
+  const roleApplies = new DocumentRoleApplyService(database);
+  const roleApplyBody = z.object({
+    agreementId: z.coerce.number().int().positive().nullable().optional(),
+    settlement: z.unknown().optional()
+  }).transform((b) => ({
+    agreementId: b.agreementId,
+    // 未払金の清算：画面で選んだ扱い（形は役割の清算と同じ口で確かめる）
+    settlement: b.settlement === undefined || b.settlement === null ? undefined : normalizeArrearsOptions(b.settlement)
+  }));
+  // 中間清算・最終清算の取り消し（下見と確定）。役割は未反映に戻る。
+  router.post("/documents/:id/roles/settlement/cancel-preview", requireRole("admin", "legal"),
+    asyncRoute(async (req, res) => {
+      res.json(await roleApplies.cancelPreview(Number(req.params.id), actor(res)));
+    }));
+  router.post("/documents/:id/roles/settlement/cancel", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const b = z.object({ reason: z.string().trim().min(1, "取り消しの理由は必須です").max(500) }).parse(req.body ?? {});
+      res.json(await roleApplies.cancel(Number(req.params.id), b.reason, actor(res)));
+    }));
+  router.post("/documents/:id/roles/:role/preview", requireRole("admin", "legal"),
+    asyncRoute(async (req, res) => {
+      const b = roleApplyBody.parse(req.body ?? {});
+      res.json(await roleApplies.preview(Number(req.params.id), String(req.params.role), b, actor(res)));
+    }));
+  router.post("/documents/:id/roles/:role/apply", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const b = roleApplyBody.parse(req.body ?? {});
+      res.json(await roleApplies.apply(Number(req.params.id), String(req.params.role), b, actor(res)));
     }));
   // 取り込んだ文書の名前・種別を直す（番号・ファイルはそのまま）。
   router.put("/documents/:id/imported-meta", requireRole("admin", "legal"), requireWritable,
@@ -5152,7 +5208,8 @@ export function createRoutes(database: Transactable) {
   // 取り込みが使える状態か。設定されていないボタンを画面に出さないため。
   // 種別と接頭辞もここで返す（画面と採番で同じ表を使う）。
   router.get("/documents/import-status", (_req, res) => {
-    res.json({ configured: documentImports.configured, kinds: IMPORT_KINDS });
+    res.json({ configured: documentImports.configured, kinds: IMPORT_KINDS,
+                roles: ROLE_DEFS, settlementModes: SETTLEMENT_MODE_DEFS });
   });
 
   router.get("/document-templates", asyncRoute(async (_req, res) => {
@@ -5195,6 +5252,9 @@ export function createRoutes(database: Transactable) {
       partyId: req.query.partyId ? Number(req.query.partyId) : undefined,
       relatedTo: Number(req.query.relatedTo) > 0 ? Number(req.query.relatedTo) : undefined,
       workId: Number(req.query.workId) > 0 ? Number(req.query.workId) : undefined,
+      // 役割で絞る（role=termination など。pending=1 で未反映だけ）。
+      role: req.query.role ? String(req.query.role) : undefined,
+      rolePending: String(req.query.rolePending ?? "") === "1",
       limit: Number(req.query.limit) > 0 ? Number(req.query.limit) : undefined
     }) });
   }));
@@ -6281,7 +6341,8 @@ export function createRoutes(database: Transactable) {
     requireRole("admin", "legal"),
     asyncRoute(async (req, res) => {
       const input = calculationSchema.parse(req.body ?? {});
-      res.json(await royalty.preview({ conditionId: Number(req.params.id), ...input }));
+      res.json({ ...(await royalty.preview({ conditionId: Number(req.params.id), ...input })),
+                 settledWarnings: await settledEventWarnings(database, input.eventIds) });
     }));
 
   // 確定。発行済みの計算書（文書）に結び付ける。金額は必ず計算し直す。
@@ -6393,6 +6454,8 @@ export function createRoutes(database: Transactable) {
       res.json({
         lines: applyLineLabels(await statementLines(previews, input), input.manualInputs ?? {}),
         totals: bundleTotals(previews),
+        // 清算済みの線（中間・最終清算）より前の実績を載せるなら二重請求の確認（止めない）。
+        settledWarnings: await settledEventWarnings(database, input.entries.flatMap((e) => e.eventIds ?? [])),
         // 前金・後金の説明（報告の備考）。計算書の備考に出す。
         stageNotes: stageNotesOf(previews.flatMap((p) => p.events ?? [])),
         // 共著の取り分（A-068）。受取人を選ぶ前は全体の額で、取り分ごとの内訳を添える。

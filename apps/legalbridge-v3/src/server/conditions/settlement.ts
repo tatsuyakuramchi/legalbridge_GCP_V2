@@ -54,6 +54,8 @@ export interface ConditionSettlement {
   closedReason: string | null;
   /** 閉じた種類。null＝完了扱い、archived＝過去分（追跡しない）。 */
   closedKind?: "archived" | null;
+  /** 清算済みの線（中間・最終清算。270。conditions/settled-line.ts の withSettledLines が足す）。 */
+  settledThrough?: { throughOn: string; mode: "interim" | "final"; documentNo: string | null } | null;
 }
 
 export interface SettlementFacts {
