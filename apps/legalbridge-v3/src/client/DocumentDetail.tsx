@@ -7,6 +7,7 @@ import { DocumentEvents } from "./DocumentEvents.js";
 import { DocumentSend } from "./DocumentSend.js";
 import { DocumentAttachFile } from "./DocumentImport.js";
 import { api, ApiError } from "./api.js";
+import { CollectedListPanel } from "./CollectedListPanel.js";
 
 const SENT_VIA_LABEL: Record<string, string> = {
   gmail: "メール", cloudsign: "CloudSign", post: "郵送", hand: "手渡し", email_other: "別のメール",
@@ -388,6 +389,12 @@ export function DocumentDetail(
       {(doc.status === "issued" || doc.status === "superseded") && (
         <DocumentEvents documentId={doc.id} documentNo={doc.documentNo}
                         conditions={doc.conditions} onChanged={onChanged} />
+      )}
+
+      {/* 画集（収録作品リスト方式）：別紙の版（改訂リストの作成・受領の記録・別紙だけの PDF）。 */}
+      {(doc.templateKey === "pub_collected_terms_v5" || doc.templateKey === "pub_collected_license")
+        && doc.status !== "draft" && doc.status !== "void" && (
+        <CollectedListPanel documentId={doc.id} canEdit={doc.status === "issued" && isAdmin !== false} />
       )}
 
       <LegacyLinks documentId={doc.id} onOpen={onOpen} />

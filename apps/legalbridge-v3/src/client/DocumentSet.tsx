@@ -5,6 +5,11 @@ import { SendMany } from "./SendMany.js";
 import { useDebounced } from "./ListTools.js";
 import { SearchSelect, staffOptions } from "./SearchSelect.js";
 import { canonicalField, expandShared } from "../server/documents/field-synonyms.js";
+import { CollectedWorksEditor } from "./CollectedWorks.js";
+
+/** 画集（収録作品リスト方式）のひな形。収録作品の表をこのフォームで入れる。 */
+const isCollectedKey = (key: string) => key.startsWith("pub_collected_");
+type WorkRows = Array<Record<string, unknown>>;
 
 /**
  * 文書をまとめて作る（1 つのフォーム）。
@@ -64,6 +69,8 @@ export function DocumentSet({
   ]);
   const [shared, setShared] = useState<Record<string, string>>({});
   const [own, setOwn] = useState<Record<string, Record<string, string>>>({});
+  // 画集の収録作品（文書ごと）。文字の欄ではないので own と分けて持つ。
+  const [works, setWorks] = useState<Record<string, WorkRows>>({});
   const [previews, setPreviews] = useState<Record<string, Preview | { error: string }>>({});
   const [tab, setTab] = useState<string>("master");
   const [busy, setBusy] = useState(false);
@@ -90,12 +97,13 @@ export function DocumentSet({
   ], [makeMaster, masterKey, active.map((d) => `${d.uid}:${d.templateKey}:${d.conditionIds.join(",")}`).join("|")]);
   // 共通の欄は組の名前で持ち、文書に渡すときに組のすべての欄の名前へ開く。
   const inputsFor = (u: string) => ({ ...expandShared(shared), ...(own[u] ?? {}),
+                                      ...(works[u]?.length ? { cw_works: works[u] } : {}),
                                       ...(ownerStaffId ? { _ownerStaffId: ownerStaffId } : {}) });
   const agreementForPreview = (role: Role, key: string) =>
     role === "master" ? null : masterMode === "existing" && !/terms/.test(key) ? existingId : null;
 
   // プレビュー（必須の欄・入力欄・本文）。打つたびではなく少し待ってから。
-  const inputsJson = useDebounced(JSON.stringify({ shared, own, plan, existingId, masterMode, ownerStaffId }), 600);
+  const inputsJson = useDebounced(JSON.stringify({ shared, own, works, plan, existingId, masterMode, ownerStaffId }), 600);
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -310,7 +318,7 @@ export function DocumentSet({
         {/* 文書ごとの欄 */}
         {tabs.map((t) => {
           const p = previews[t.uid];
-          const fields = p && !("error" in p) ? p.fields.filter((f) => !sharedNames.has(canonicalField(f.name))) : [];
+          const fields = p && !("error" in p) ? p.fields.filter((f) => !sharedNames.has(canonicalField(f.name)) && f.name !== "cw_works") : [];
           const miss = p && !("error" in p) ? p.missing.length : 0;
           return (
             <details key={t.uid} open={miss > 0}>
@@ -321,6 +329,11 @@ export function DocumentSet({
                         onClick={() => setOwn((o) => ({ ...o, [t.uid]: { ...(o[mainOf(t.templateKey)!] ?? {}), ...(o[t.uid] ?? {}) } }))}>
                   本体と同じ値を入れる（入れていない欄だけ）
                 </button>
+              )}
+              {isCollectedKey(t.templateKey) && (
+                // 画集の収録作品。点数が多いので詰めた表（貼り付け・CSV の取り込みつき）で入れる。1 行以上ないと決定できない。
+                <CollectedWorksEditor rows={works[t.uid] ?? []}
+                  onChange={(rows) => setWorks((w) => ({ ...w, [t.uid]: rows }))} />
               )}
               {p && "error" in p ? <div className="alert">{p.error}</div>
                 : <DocumentFields fields={fields} manual={own[t.uid] ?? {}} candidates={p?.candidates ?? []} partyId={partyId}

@@ -31,6 +31,8 @@ import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix
 import { materializeSettlementRows } from "./settlement-conditions.js";
 import { materializeSecondaryUseRows, withSecondaryUseWorks } from "./secondary-use-conditions.js";
 import { materializeIntlLicenseRows, recordIntlLicense, withIntlLicenseData } from "./intl-license-store.js";
+import { recordInitialList } from "./pub-collected-store.js";
+import { requireCollectedWorks } from "./pub-collected.js";
 import { applyRefNoMode, loadCounterpartyNos, refNoModeOf, type RefNoMode } from "./cite-no.js";
 import { ConditionWriteService } from "../conditions/write-service.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, type TaxRounding } from "../core/rounding.js";
@@ -232,6 +234,7 @@ export class DocumentIssueService {
         { ...suggested, ...first.values });
       const binding = bindVariables(withImpliedVariables(template.templateKey, template.variables), context, manual,
         { templateKey: template.templateKey, computed, suggested });
+      requireCollectedWorks(template.templateKey, manual as Record<string, unknown>, binding.missing);
       // 候補は文脈そのものから作る。ひな形の宣言には依らない。
       const partials = await this.repository.partials();
       // 文案は宣言済みの項目なら bindVariables が入れている（手入力が勝つ）。
@@ -648,6 +651,7 @@ export class DocumentIssueService {
           { ...suggested, ...first.values });
         const binding = bindVariables(withImpliedVariables(template.templateKey, template.variables), context, manual,
           { templateKey: template.templateKey, computed, suggested });
+        requireCollectedWorks(template.templateKey, manual as Record<string, unknown>, binding.missing);
         assertComplete(binding);
         // r7 の発注書（A-xxx）：業績連動だけで、前払保証も制作報酬も無い品目は発行しない
         // （受領日から 60 日以内に払う額が無い。docs/v3-outsourcing-orders.md）。
@@ -772,6 +776,11 @@ export class DocumentIssueService {
           issuedOn, conditionIds, supersedesId: int(row.supersedes_id)
         }, actor);
 
+        // 画集（収録作品リスト方式）：別紙の収録作品を Rev.0 として台帳に残す（以後の改訂リストの起点）。
+        const collectedList = await recordInitialList(client, {
+          documentId, templateKey: template.templateKey, manual: (manual as Record<string, unknown>) ?? {}, issuedOn
+        }, actor);
+
         // 発注書は基本契約の下の個別契約（基本契約が無ければ単体契約）。決定した瞬間に器を立て、
         // 載せた条件明細はその器のものになる（基本契約は条件明細ではなく個別契約を持つ）。
         const isPurchaseOrder = template.templateKey === "purchase_order" || template.templateKey === "intl_purchase_order";
@@ -804,6 +813,7 @@ export class DocumentIssueService {
                     ...(auto ? { agreement: auto } : {}),
                     ...(renumbered ? { agreementRenumbered: renumbered } : {}),
                     ...(intlRecord ? { intlLicense: intlRecord } : {}),
+                    ...(collectedList ? { collectedList } : {}),
                     ...(intl.created.length ? { intlLicenseConditions: intl.created } : {}),
                     ...(workTerms ? { workAgreements: workTerms } : {}),
                     ...(coveredTerms.length ? { supersededTerms: coveredTerms } : {}),

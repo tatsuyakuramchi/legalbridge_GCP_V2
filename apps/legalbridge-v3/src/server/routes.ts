@@ -54,6 +54,7 @@ import { draftInputFromOrder, OrderSettlementService } from "./documents/from-or
 import { WorkRepository } from "./works/repository.js";
 import { checkAgainstEnvelope } from "./works/envelope.js";
 import { DocumentRepository } from "./documents/repository.js";
+import { PubCollectedLists } from "./documents/pub-collected-store.js";
 import { DocumentIssueService } from "./documents/issue-service.js";
 import { DocumentSendService } from "./documents/send-service.js";
 import { MailDraftService } from "./documents/mail-draft.js";
@@ -6198,6 +6199,42 @@ export function createRoutes(database: Transactable) {
        .setHeader("content-disposition",
          `inline; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
     res.send(file.data);
+  }));
+
+  // ---- 収録作品リスト（画集・収録作品リスト方式の別紙の版。documents/pub-collected-store.ts） ----
+  const collectedLists = new PubCollectedLists(database, documents, pdf);
+  router.get("/documents/:id/collected-list", asyncRoute(async (req, res) => {
+    res.json(await collectedLists.state(Number(req.params.id)));
+  }));
+  const collectedWorkSchema = z.object({
+    book_no: z.string().max(20).optional().default(""), title: z.string().max(500).optional().default(""),
+    first_pub: z.string().max(500).optional().default(""), holder: z.string().max(500).optional().default(""),
+    form: z.string().max(100).optional().default(""), note: z.string().max(1000).optional().default("")
+  });
+  router.post("/documents/:id/collected-list", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const input = z.object({ rev: z.coerce.number().int().min(1).nullable().optional(),
+                               works: z.array(collectedWorkSchema).max(5000), note: z.string().max(2000) }).parse(req.body ?? {});
+      res.json(await collectedLists.saveRevision(Number(req.params.id), input, actor(res)));
+    }));
+  router.put("/documents/:id/collected-list/:rev/exchange", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const input = z.object({ sentBy: z.enum(["licensor", "licensee"]), method: z.string().max(200).default(""),
+                               receivedAt: z.string().trim().max(10).nullable().transform((v) => v || null) }).parse(req.body ?? {});
+      res.json(await collectedLists.recordExchange(Number(req.params.id), Number(req.params.rev), input, actor(res)));
+    }));
+  router.delete("/documents/:id/collected-list/:rev", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      res.json(await collectedLists.deleteRevision(Number(req.params.id), Number(req.params.rev), actor(res)));
+    }));
+  router.get("/documents/:id/collected-list/:rev/html", asyncRoute(async (req, res) => {
+    res.type("html").send((await collectedLists.listHtml(Number(req.params.id), Number(req.params.rev))).html);
+  }));
+  router.get("/documents/:id/collected-list/:rev/pdf", asyncRoute(async (req, res) => {
+    const out = await collectedLists.listPdf(Number(req.params.id), Number(req.params.rev));
+    res.type("application/pdf")
+       .setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(`${out.fileName}.pdf`)}`);
+    res.send(Buffer.from(out.pdf));
   }));
 
   router.get("/documents/:id/pdf", asyncRoute(async (req, res) => {

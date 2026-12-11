@@ -24,6 +24,7 @@ import {
   badTermMonths, isLicenseMasterTemplate, licenseMasterTermOf, termMonthsOf, licenseMasterTermPatch, licenseMasterTermProblems, licenseMasterTermSuggestions
 } from "./license-master-term.js";
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
+import { CW_WORKS_FIELD, collectedPatch, collectedWarnings, isPubCollectedTemplate } from "./pub-collected.js";
 import { intlLicenseLineFields, intlLicensePatch, intlLicenseSeeds, intlLicenseWarnings, isIntlLicenseTemplate } from "./intl-license.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticePatch, sublicenseNoticeWarnings } from "./sublicense-notice.js";
 import { feeAmendmentPatch, feeAmendmentWarnings, isFeeAmendmentTemplate } from "./fee-amendment.js";
@@ -116,6 +117,8 @@ export function lineFieldsFor(templateKey: string): string[] {
     return ["v3_conds", "v3_lcs", "v3_sublicensees", "v3_calc_base_rows", "v3_special_extras"];
   }
   // 出版の条件書は「対象著作物の一覧」1つ。作品1点が1行で、紙・電子の条件が畳まれる。
+  // 画集（収録作品リスト方式）は、書目の一覧に加えて別紙の収録作品の表。
+  if (isPubCollectedTemplate(templateKey)) return [PUB_TITLES_FIELD, CW_WORKS_FIELD];
   if (isPubTermsTemplate(templateKey)) return [PUB_TITLES_FIELD];
   // 二次利用追加条件書は「許諾する二次利用」の表 1 つ。1 行が 1 つの利用で、決定のときに条件明細になる。
   if (isSecondaryUseTemplate(templateKey)) return [SUT_USES_FIELD];
@@ -134,7 +137,9 @@ export function seedLines(templateKey: string, context: Ctx): Record<string, Row
   if (isLicenseTermsTemplate(templateKey)) return licenseTermsSeeds(context) as Record<string, Row[]>;
   if (isIntlLicenseTemplate(templateKey)) return intlLicenseSeeds(templateKey, context);
   if (isPubTermsTemplate(templateKey)) {
-    return { [PUB_TITLES_FIELD]: withPubRateDigits(isPubTermsV5(templateKey), () => pubTitleSeeds(context)) as Row[] };
+    const titles = withPubRateDigits(isPubTermsV5(templateKey), () => pubTitleSeeds(context)) as Row[];
+    // 画集：収録作品の表は種が無い（空の表から入れる・貼り付ける）。
+    return isPubCollectedTemplate(templateKey) ? { [PUB_TITLES_FIELD]: titles, [CW_WORKS_FIELD]: [] } : { [PUB_TITLES_FIELD]: titles };
   }
   const out: Record<string, Row[]> = {};
   // 海外版の発注書は行の契約種別も英語で持たせる（編集欄にも英語で出る）。
@@ -895,7 +900,10 @@ export function buildTemplateContext(
     return { ...common, ...licenseTermsPatch(context, { ...manual, ...bound }) };
   }
   if (isPubTermsTemplate(templateKey)) {
-    return { ...common, ...pubTermsPatch(context, { ...manual, ...bound }, { v5: isPubTermsV5(templateKey), keepOrder: isPubTermsMulti(templateKey) }) };
+    const pub = pubTermsPatch(context, { ...manual, ...bound }, { v5: isPubTermsV5(templateKey), keepOrder: isPubTermsMulti(templateKey) });
+    // 画集（収録作品リスト方式）：欄（第三者権利・監修・送信時期・特約の箇条）と別紙の Rev.0 を足す。
+    if (isPubCollectedTemplate(templateKey)) return { ...common, ...pub, ...collectedPatch(templateKey, { ...manual, ...bound }, pub) };
+    return { ...common, ...pub };
   }
   if (isLicenseMasterV5Template(templateKey)) {
     return { ...common, ...licenseMasterV5Patch(context, { ...manual, ...bound }) };
@@ -1796,6 +1804,10 @@ function templateWarningsBase(templateKey: string, context: Ctx, manual: Record<
   if (isIntlLicenseTemplate(templateKey)) return intlLicenseWarnings(templateKey, context, manual);
   if (isSublicenseNoticeTemplate(templateKey)) return sublicenseNoticeWarnings(templateKey, context, manual);
   if (isFeeAmendmentTemplate(templateKey)) return feeAmendmentWarnings(context, manual);
+  if (isPubCollectedTemplate(templateKey)) {
+    const values = pubTermsPatch(context, manual, { v5: true });
+    return [...version, ...pubTermsWarnings(context, templateKey), ...collectedWarnings(templateKey, manual, values)];
+  }
   if (isPubTermsTemplate(templateKey)) {
     return isPubTermsMulti(templateKey)
       ? [...version, ...pubTermsWarnings(context, templateKey), ...pubTermsMultiWarnings(context, manual)]
@@ -1829,7 +1841,7 @@ function templateWarningsBase(templateKey: string, context: Ctx, manual: Record<
 }
 
 /** V5 の個別条件書（著作物利用許諾基本契約書V5 の条を指す）。 */
-const V5_TERMS_KEYS = new Set(["individual_license_terms_v5", "pub_license_terms_v5", "pub_license_terms_v5_annex"]);
+const V5_TERMS_KEYS = new Set(["individual_license_terms_v5", "pub_license_terms_v5", "pub_license_terms_v5_annex", "pub_collected_terms_v5"]);
 /** V5 より前の個別条件書（旧基本契約の下で使うもの）。 */
 const LEGACY_TERMS_KEYS = new Set(["individual_license_terms_v3", "individual_license_terms_v4",
   "pub_license_terms_v3", "pub_license_terms_v3_annex", "pub_license_terms_multi"]);

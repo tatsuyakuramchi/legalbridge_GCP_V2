@@ -11,6 +11,7 @@ import { LICENSE_MASTER_V5_VARIABLES, isLicenseMasterV5Template } from "./licens
 import { SERVICE_MASTER_VARIABLES, isServiceMasterTemplate } from "./service-master.js";
 import { SECONDARY_USE_VARIABLES, isSecondaryUseTemplate } from "./secondary-use.js";
 import { intlLicenseVariables, isIntlLicenseTemplate } from "./intl-license.js";
+import { collectedVariables, isPubCollectedTemplate } from "./pub-collected.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticeVariables } from "./sublicense-notice.js";
 import { FEE_AMENDMENT_VARIABLES, isFeeAmendmentTemplate } from "./fee-amendment.js";
 import { printedDocumentNumber, showRevisionOf } from "./numbering.js";
@@ -241,6 +242,8 @@ function variablesFor(templateKey: string, declared: TemplateVariable[]): Templa
   }
   // V5 の条件書（出版・ボードゲーム）の署名欄は、記名を自動で刷り、署名でも押印でもよい枠（ハイブリッド）。
   // 選ぶのは出すか出さないかだけ（基本契約と一括で署名するときは「表示しない」）。
+  // 収録作品リスト方式（画集）：V5 の欄から本文に無いものを外し、この方式の欄を足す（pub-collected.ts）。
+  if (isPubCollectedTemplate(templateKey)) return collectedVariables(templateKey, PUB_TERMS_VARIABLES.map(v5SignatureField));
   if (isPubTermsV5(templateKey)) return PUB_TERMS_VARIABLES.map(v5SignatureField);
   if (isPubTermsTemplate(templateKey)) return PUB_TERMS_VARIABLES;
   if (isLicenseMasterV5Template(templateKey)) return LICENSE_MASTER_V5_VARIABLES;
