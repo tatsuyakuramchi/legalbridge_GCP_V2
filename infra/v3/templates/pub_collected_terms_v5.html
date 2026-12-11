@@ -1,0 +1,232 @@
+<!-- pub_collected_terms_v5 r1 -->
+<!--
+  個別利用許諾条件書V5・出版（収録作品リスト方式。pub_collected_terms_v5）。画集・アンソロジーなど、1 冊に多数の著作物を収録する出版物用。
+  著作物利用許諾基本契約書V5（license_master_v5）の個別条件書。本番へは infra/v3/267 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
+  条文は法務部の引継ぎ資料（pub-collected-works ARC-PUBT-L）のまま。差し込みは pubTermsPatch＋collectedPatch（documents/pub-collected.ts）の値。
+  末尾の別紙「収録作品リスト」は、listOnly のときだけ単体で出る（改訂リストの送付用。documents/pub-collected-store.ts）。
+-->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>{{docNo}} 個別利用許諾条件書（出版・収録作品リスト方式）</title>
+<style>
+  @page { size: A4; margin: 14mm 14mm 16mm 14mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Noto Sans CJK JP", "Noto Sans JP", sans-serif; font-size: 8.6pt; line-height: 1.55; color: #222; margin: 0; }
+  .runhead { text-align: right; font-size: 6.5pt; letter-spacing: .08em; color: #888; margin-bottom: 4mm; }
+  h1 { font-size: 20pt; margin: 0; letter-spacing: .04em; }
+  .sub { font-size: 8pt; letter-spacing: .12em; color: #666; margin: 1mm 0 3mm; }
+  .meta { display: flex; justify-content: space-between; border-top: 1.4px solid #222; border-bottom: 1px solid #bbb; padding: 1.5mm 0; font-size: 8pt; margin-bottom: 3mm; }
+  .meta b { font-size: 6.5pt; letter-spacing: .1em; color: #666; margin-right: 3mm; font-weight: 500; }
+  .parties { display: flex; gap: 6mm; margin-bottom: 3mm; }
+  .parties > div { flex: 1; }
+  .plabel { font-size: 6.5pt; letter-spacing: .1em; color: #666; border-bottom: 1px solid #bbb; margin-bottom: 1mm; }
+  .pname { font-weight: 700; }
+  p.lead { margin: 2mm 0 3mm; }
+  h2 { font-size: 10pt; margin: 5mm 0 1.5mm; padding-bottom: 1mm; border-bottom: 1px solid #222; break-after: avoid; }
+  h2 .no { margin-right: 2.5mm; }
+  h2 .en { font-size: 6.5pt; letter-spacing: .12em; color: #777; font-weight: 400; margin-left: 2mm; }
+  table { width: 100%; border-collapse: collapse; }
+  table.kv td { border-bottom: 1px solid #ddd; padding: 1.2mm 1.5mm; vertical-align: top; }
+  table.kv td.k { width: 24mm; background: #f2f2f2; font-weight: 700; white-space: nowrap; }
+  table.list { font-size: 8pt; }
+  table.list th { background: #f2f2f2; font-weight: 700; text-align: left; padding: 1.2mm 1.5mm; border-bottom: 1px solid #999; }
+  table.list td { padding: 1.2mm 1.5mm; border-bottom: 1px solid #ddd; vertical-align: top; }
+  table.list tr.subrow td { border-bottom: 1px solid #bbb; color: #444; font-size: 7.6pt; padding-top: 0; }
+  tr, td { break-inside: avoid; }
+  .note { font-size: 7.6pt; color: #444; }
+  ol.tok { margin: 0; padding-left: 4.5mm; }
+  /* 署名欄：クラウドサイン入力用に12pt・広い行間 */
+  .sign { display: flex; gap: 6mm; margin-top: 6mm; break-inside: avoid; }
+  .sign > div { flex: 1; }
+  .sign table td { font-size: 12pt; line-height: 2.2; padding: 1.5mm 2mm; border-bottom: 1px solid #ccc; vertical-align: middle; }
+  .sign table td.k { width: 26mm; font-size: 9pt; color: #555; }
+  .seal { float: right; width: 15mm; height: 15mm; border: 1px solid #bbb; border-radius: 50%; text-align: center; line-height: 15mm; font-size: 8pt; color: #aaa; }
+  .foot { text-align: right; font-size: 6.5pt; color: #888; margin-top: 4mm; }
+  .annex { break-before: page; }
+  .annex-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.4px solid #222; padding-bottom: 1.5mm; margin-bottom: 2mm; }
+  .annex-head h1 { font-size: 15pt; }
+  .rev { font-size: 9pt; }
+  .rev b { font-size: 6.5pt; letter-spacing: .1em; color: #666; font-weight: 500; margin: 0 1.5mm 0 4mm; }
+</style>
+</head>
+<body>
+
+{{#unless listOnly}}
+<div class="runhead">ARC-LICENSE / INDIVIDUAL TERMS / PUBLISHING / COLLECTED WORKS</div>
+<h1>個別利用許諾条件書</h1>
+<div class="sub">INDIVIDUAL LICENSE TERMS ／ 出版・収録作品リスト方式</div>
+<div class="meta">
+  <span><b>ISSUED</b>{{formatDateDot signDate}}</span>
+  <span><b>NO.</b>{{docNo}}</span>
+  <span>{{#if agreementNo}}<b>MASTER</b>{{agreementNo}}{{/if}}</span>
+</div>
+
+<div class="parties">
+  <div>
+    <div class="plabel">LICENSOR ／ 許諾者（甲）</div>
+    <div class="pname">{{licensorName}}</div>
+    <div>{{licensorAddress}}</div>
+    {{#if licensorRep}}<div>{{licensorRep}}</div>{{/if}}
+    {{#if licensorInvoiceNo}}<div>登録番号 {{licensorInvoiceNo}}</div>{{/if}}
+  </div>
+  <div>
+    <div class="plabel">LICENSEE ／ 被許諾者（乙）</div>
+    <div class="pname">{{licenseeName}}</div>
+    <div>{{licenseeAddress}}</div>
+    {{#if licenseeRep}}<div>{{licenseeRep}}</div>{{/if}}
+    {{#if licenseeInvoiceNo}}<div>登録番号 {{licenseeInvoiceNo}}</div>{{/if}}
+  </div>
+</div>
+
+<p class="lead">甲と乙は、両者間の著作物利用許諾基本契約書{{#if agreementNo}}（{{agreementNo}}）{{/if}}（以下「基本契約」という。）に基づき、以下のとおり個別の利用許諾条件を定める。本条件書（別紙を含む。）は基本契約と一体をなし、本条件書に定めのない事項は基本契約による。</p>
+
+<h2><span class="no">01</span>対象出版物<span class="en">LICENSED PUBLICATIONS</span></h2>
+<p class="note">一覧の1行が対象出版物1点。各対象出版物に収録する著作物は、別紙「収録作品リスト」（第02条により改訂したものを含む。）に定める。紙・電子の料率と独占区分は、それぞれの媒体について甲乙間で合意した条件を示す（電子の料率の算定の基礎は第05条による）。「—」はその媒体の許諾が無いことを示す。許諾期間は対象出版物ごとに同じNo.の下の行に示す（第04条）。</p>
+<table class="list">
+  <tr><th style="width:6mm">No.</th><th style="width:32mm">対象出版物名</th><th style="width:42mm">原著作物（収録の範囲）</th><th style="width:26mm">著作権表示</th><th>第三者権利</th><th style="width:17mm">紙<br>料率／独占</th><th style="width:17mm">電子<br>料率／独占</th></tr>
+  {{#each titles}}
+  <tr>
+    <td>{{no}}</td><td><b>{{#if edition}}{{edition}}{{else}}{{title}}{{/if}}</b></td><td>{{#if edition}}{{title}}{{/if}}</td><td>{{copyright}}</td><td>{{thirdParty}}</td><td>{{printRate}}{{#if hasPrint}}／{{printExclusivity}}{{/if}}</td><td>{{digitalRate}}{{#if hasDigital}}／{{digitalExclusivity}}{{/if}}</td>
+  </tr>
+  <tr class="subrow"><td></td><td colspan="6">許諾期間 {{#if hasTerm}}{{term}}{{else}}—{{/if}}{{#if noteBrief}} ／ 備考 {{noteBrief}}{{else}}{{#if note}} ／ 備考 {{note}}{{/if}}{{/if}}</td></tr>
+  {{/each}}
+  {{#unless titles.length}}<tr><td></td><td colspan="6">（対象出版物がありません。条件明細を選んでください）</td></tr>{{/unless}}
+</table>
+
+<h2><span class="no">02</span>収録作品リスト<span class="en">COLLECTED WORKS LIST</span></h2>
+<table class="kv">
+  <tr><td class="k">対象著作物</td><td>本条件書の対象著作物（基本契約第2条第1号の「本著作物」をいう。）は、別紙「収録作品リスト」に記載された著作物とする。別紙に記載のない著作物の利用は、基本契約第3条第4項により許諾されない。</td></tr>
+  <tr><td class="k">リストの改訂</td><td>甲または乙は、収録作品を追加し、削除し、または差し替えるときは、改訂番号および日付を付した改訂後の収録作品リスト（以下「改訂リスト」という。）をPDFその他の電磁的記録により（電子メールに添付して送信する方法を含む。）相手方に送信する。改訂リストは、相手方が受領した時（第12条の通知先の電子メールアドレスに到達した時を含む。）に甲乙間で合意されたものとし、基本契約第3条第4項の書面による合意があったものとする。改訂リストは、本条件書の署名欄への署名または記名押印を要しない。</td></tr>
+  <tr><td class="k">送信の時期</td><td>乙は、{{listTiming}}に改訂リストを送信する。改訂リストの内容に異議がある当事者は、修正した改訂リストを「リストの改訂」の方法により相手方に送信する。</td></tr>
+  <tr><td class="k">最終の合意</td><td>本条件書締結時の別紙および本条により合意された収録作品リストが複数あるときは、日付が最も新しいものを最終の合意とし、それ以前のものに代わる。日付が同一のものが複数あるときは、改訂番号が最も大きいものによる。</td></tr>
+  <tr><td class="k">許諾料との関係</td><td>許諾料は対象出版物ごとに第05条により算定し、収録作品の数の増減によって変動しない。ただし、第01条の一覧の備考欄に収録点数に応じた定めがあるときは、その定めによる。</td></tr>
+  <tr><td class="k">削除した作品</td><td>改訂リストにより削除された作品について、乙は、当該改訂リストの受領の日以後、新たな複製および新たな配信の開始をしない。ただし、受領の日までに製造した在庫の販売、および受領の日までに電子書籍を購入した者に対する再ダウンロードその他の利用の維持を妨げない。</td></tr>
+  <tr><td class="k">リストの管理</td><td>各当事者は、送信し、または受領した改訂リストを保管する。乙は、別紙の改訂履歴に各改訂リストの日付、改訂番号および送受信の記録を記載する。</td></tr>
+  <tr><td class="k">新たな出版物</td><td>続刊、増補版、新装版その他の新たな対象出版物は、本条によらず、第08条（改訂版・新版）により新たな条件書または第01条の一覧への追加の合意による。</td></tr>
+</table>
+
+<h2><span class="no">03</span>許諾内容<span class="en">LICENSE SCOPE</span></h2>
+<table class="kv">
+  <tr><td class="k">紙媒体出版</td><td>対象出版物の複製・頒布（乙の子会社その他の出版社に再許諾して行わせることを含む）。独占・非独占の別は第01条の一覧の「紙」欄による。</td></tr>
+  <tr><td class="k">電子書籍配信</td><td>主要電子書店における配信（DRM付き。電子書籍の配信事業者に再許諾して行わせることを含む）。独占・非独占の別は第01条の一覧の「電子」欄による。「電子」欄が「—」の対象出版物は対象外とする。</td></tr>
+  <tr><td class="k">再許諾</td><td>紙媒体出版・電子書籍配信の再許諾は、本条件書の許諾の範囲（地域・言語・媒体）内で行い、甲の個別の事前承諾を要しない。乙は、再許諾先を甲に通知し、再許諾先の行為について甲に対し責任を負う。</td></tr>
+  <tr><td class="k">販促・広告利用</td><td>対象出版物の販売促進に必要な範囲での書影・収録作品の一部の利用。</td></tr>
+  <tr><td class="k">二次利用</td><td>翻訳版の出版・配信、映像化・商品化、原画展その他の二次利用は本条件書の対象外とし、別途合意による。</td></tr>
+</table>
+
+<h2><span class="no">04</span>許諾期間・地域・言語<span class="en">TERM / TERRITORY / LANGUAGE</span></h2>
+<table class="kv">
+  <tr><td class="k">許諾期間</td><td>対象出版物ごとに第01条の一覧の「許諾期間」の行による。</td></tr>
+  <tr><td class="k">更新</td><td>期間満了の3か月前までにいずれの当事者からも書面による終了の通知がない場合、同一条件で{{renewPeriod}}ごとに自動更新する。</td></tr>
+  <tr><td class="k">地域</td><td>{{region}}</td></tr>
+  <tr><td class="k">言語</td><td>{{language}}</td></tr>
+</table>
+
+<h2><span class="no">05</span>許諾料<span class="en">ROYALTY</span></h2>
+<table class="kv">
+  <tr><td class="k">紙媒体出版</td><td>乙又は再許諾先が発行する対象出版物の税抜定価 × 印税対象部数 × 料率（第01条の一覧の「紙」欄）。印税対象部数は刷部数とし、見本・献本・破損分を除く。初版部数その他の個別の取り決めは一覧の備考欄による。</td></tr>
+  <tr><td class="k">電子書籍配信</td><td>乙が再許諾先その他の配信事業者から受領した金額（税抜）× 料率（第01条の一覧の「電子」欄）。「受領した金額」とは、再許諾先その他の配信事業者から当該対象出版物の電子書籍配信の対価として乙が現実に受領した額をいい、消費税相当額を含まない。</td></tr>
+</table>
+
+<h2><span class="no">06</span>支払時期・方法<span class="en">PAYMENT</span></h2>
+<table class="kv">
+  <tr><td class="k">紙媒体出版</td><td>{{#if v5PrintPayText}}{{v5PrintPayText}}{{else}}刷ごとに、当該刷の刊行日（増刷は発行日）を含む月の翌月末日までに支払う。{{/if}}</td></tr>
+  <tr><td class="k">電子書籍配信</td><td>{{#if v5DigitalPayText}}{{v5DigitalPayText}}{{else}}毎年1月1日〜3月31日、4月1日〜6月30日、7月1日〜9月30日及び10月1日〜12月31日を集計期間とし、乙は、各集計期間について再許諾先（配信事業者）から受領した報告に基づき、当該集計期間の翌四半期の末日までに支払う。{{/if}}</td></tr>
+  <tr><td class="k">消費税・源泉</td><td>上記金額は税抜とし、消費税（{{taxRate}}%）を別途加算する。{{#if withholding}}乙は法令に基づき所得税及び復興特別所得税を源泉徴収し、その残額を支払う。{{else}}源泉徴収は行わない。{{/if}}</td></tr>
+  <tr><td class="k">報告</td><td>乙は支払の際、対象出版物ごとの刷部数・定価・ダウンロード数・配信価格（受領した金額を基準とするものはその額）を記載した明細を甲に提出する。</td></tr>
+  <tr><td class="k">振込先</td><td>{{#if hasBank}}{{BANK_INFO}} {{/if}}振込手数料は乙の負担とする。</td></tr>
+</table>
+
+<h2><span class="no">07</span>権利処理・著作権表示<span class="en">RIGHTS / CREDIT</span></h2>
+<table class="kv">
+  {{#if thirdPartyByLicensee}}
+  <tr><td class="k">第三者の権利</td><td>第01条の一覧の「第三者権利」欄または別紙の「権利者」欄に甲以外の者が記載された権利については、乙が自らその権利者の許諾を取得し、甲はこれに協力する。甲は、当該権利者に対する対価の支払について責任を負わない。</td></tr>
+  <tr><td class="k">表明保証の範囲</td><td>基本契約第15条第1項は、甲が対象著作物について有する権利の範囲に限り適用する。</td></tr>
+  {{else}}
+  <tr><td class="k">第三者の権利</td><td>第01条の一覧の「第三者権利」欄または別紙の「権利者」欄に甲以外の者が記載された権利について、当該第三者の権利処理は甲が行い、甲は当該第三者に対する対価の支払について乙に責任が及ばないことを保証する。</td></tr>
+  {{/if}}
+  <tr><td class="k">著作権表示</td><td>乙は対象出版物の奥付その他甲乙が合意した位置に、一覧の「著作権表示」欄の表示を行う。収録作品ごとの表示が必要な場合は別紙の備考欄による。</td></tr>
+</table>
+
+<h2><span class="no">08</span>出版に関する定め<span class="en">PUBLISHING TERMS</span></h2>
+<p class="note">本条は、基本契約第3条第5項に定める事業別条項（出版）とし、変更するときは第11条（特約事項）に定める。</p>
+<table class="kv">
+  <tr><td class="k">紙媒体の権利の形</td><td>第01条の一覧の「紙」欄が非独占の対象出版物は非独占の利用許諾、独占の対象出版物は独占的利用許諾とする。ただし、同一覧の備考欄または第11条（特約事項）に「出版権設定」とある対象出版物は、甲は乙に著作権法第80条第1項第1号の出版権を設定する。</td></tr>
+  <tr><td class="k">出版権の内容</td><td>出版権を設定した対象出版物について、出版権の存続期間は当該対象出版物の許諾期間とする。著作権法第81条の出版の時期および継続出版の義務は、同条ただし書の別段の定めとして、基本契約第10条（販売）および第11条（販売終了）による。乙は、改めて複製しようとするときは、その都度あらかじめ甲に通知する（同法第82条第2項）。甲は、乙が同法第80条第3項により第三者に複製または公衆送信を許諾することを承諾する。甲は出版権の設定の登録に協力し、出版権が消滅したときは乙が抹消の登録に協力する。</td></tr>
+  <tr><td class="k">電子書籍・貸与</td><td>電子書籍は、第01条の一覧の「電子」欄に独占と明示した対象出版物を除き非独占の利用許諾とし、乙は適切な技術的保護手段を施す。乙は、紙媒体出版物の貸与および図書館等による電子書籍の貸出について、管理団体を通じて許諾し、使用料を受領することができる。甲への配分は第11条（特約事項）に定め、定めがないときは乙が受領した使用料に当該対象出版物の紙・電子の料率を乗じた額とする。</td></tr>
+  <tr><td class="k">素材の提供・返却</td><td>甲は、収録作品の画像データその他の素材を、甲乙が別に定める期日および方法により乙に提供する。原画その他の有体物を乙に貸与するときは、乙は善良な管理者の注意をもって保管し、使用後速やかに甲に返却する。</td></tr>
+  <tr><td class="k">改訂版・新版</td><td>誤植・誤記の訂正、組版・装丁・判型・色調の変更その他の軽微な修正、および第02条による収録作品の改訂は本条件書による。書名の変更、増補、改訂版、新装版その他の新たな版は、甲の承諾を得て、新たな条件書による。甲が改訂版等を第三者から出版しようとするときは、乙に優先交渉の機会を与える。</td></tr>
+</table>
+
+<h2><span class="no">09</span>監修<span class="en">SUPERVISION</span></h2>
+<table class="kv">
+  <tr><td class="k">監修の対象</td><td>基本契約第9条第3項の監修の対象は、{{supervision}}とする。</td></tr>
+</table>
+
+<h2><span class="no">10</span>旧合意との関係<span class="en">PRIOR AGREEMENTS</span></h2>
+<p>対象著作物に関する甲乙間の従前の合意（覚書・電子メールその他形式を問わない）の扱いは、基本契約第27条により第11条（特約事項）に定める。定めのない従前の合意は存続し、本条件書と抵触する部分は本条件書が優先する。本条件書と基本契約が矛盾する場合は本条件書が優先する。</p>
+
+<h2><span class="no">11</span>特約事項<span class="en">SPECIAL TERMS</span></h2>
+<ol class="tok">
+  {{#each specialItems}}<li>{{this}}</li>{{/each}}
+  <li>本条件書は電子署名により締結し、電磁的記録をもって原本とする。</li>
+</ol>
+
+<h2><span class="no">12</span>通知先<span class="en">NOTICES</span></h2>
+<table class="kv">
+  <tr><td class="k">甲</td><td>{{licensorContact}}</td></tr>
+  <tr><td class="k">乙</td><td>{{licenseeContact}}</td></tr>
+</table>
+
+{{#if showSignature}}
+<div class="sign">
+  <div>
+    <div class="plabel">LICENSOR ／ 許諾者（甲）</div>
+    <table>
+      <tr><td class="k">署名日</td><td></td></tr>
+      <tr><td class="k">記名</td><td>{{licensorName}}{{#if licensorRep}}<br>{{licensorRep}}{{/if}}<span class="seal">印</span></td></tr>
+      <tr><td class="k">署名／押印</td><td></td></tr>
+    </table>
+  </div>
+  <div>
+    <div class="plabel">LICENSEE ／ 被許諾者（乙）</div>
+    <table>
+      <tr><td class="k">署名日</td><td></td></tr>
+      <tr><td class="k">記名</td><td>{{licenseeName}}{{#if licenseeRep}}<br>{{licenseeRep}}{{/if}}<span class="seal">印</span></td></tr>
+      <tr><td class="k">署名／押印</td><td></td></tr>
+    </table>
+  </div>
+</div>
+{{/if}}
+{{/unless}}
+
+<!-- ===== 別紙：収録作品リスト（リスト単体出力時はこのページのみ出力） ===== -->
+<section{{#unless listOnly}} class="annex"{{/unless}}>
+  <div class="runhead">ARC-LICENSE / INDIVIDUAL TERMS / ANNEX</div>
+  <div class="annex-head">
+    <h1>別紙　収録作品リスト</h1>
+    <div class="rev"><b>TERMS NO.</b>{{docNo}}<b>REV.</b>{{listRev}}<b>日付</b>{{listDate}}</div>
+  </div>
+  <p class="note">本別紙は {{docNo}}（以下「本条件書」という。）の別紙であり、本条件書第02条により改訂し、日付が最も新しいもの（日付が同一のときは改訂番号が最も大きいもの）を最終の合意とする。「権利者」欄に甲以外の者が記載された作品の権利処理は、本条件書第07条による。</p>
+  <table class="list">
+    <tr><th style="width:9mm">No.</th><th style="width:12mm">書目</th><th>作品名</th><th>初出（媒体・番号・発行年）</th><th>権利者</th><th style="width:22mm">収録形態</th><th>備考</th></tr>
+    {{#each listWorks}}
+    <tr><td>{{no}}</td><td>{{bookNo}}</td><td>{{title}}</td><td>{{firstPub}}</td><td>{{holder}}</td><td>{{form}}</td><td>{{note}}</td></tr>
+    {{/each}}
+  </table>
+  <p class="note" style="margin-top:2mm">収録点数：{{listCount}}点（書目欄の数字は第01条の一覧のNo.を示す）</p>
+
+  <h2 style="margin-top:6mm">改訂履歴<span class="en">REVISION HISTORY</span></h2>
+  <table class="list">
+    <tr><th style="width:14mm">Rev.</th><th style="width:26mm">日付</th><th>改訂内容</th><th style="width:52mm">送受信（送信者→受領者・受領日）</th></tr>
+    {{#each listHistory}}
+    <tr><td>{{rev}}</td><td>{{date}}</td><td>{{note}}</td><td>{{exchange}}</td></tr>
+    {{/each}}
+  </table>
+  <div class="foot">{{docNo}} 別紙 収録作品リスト Rev.{{listRev}}</div>
+</section>
+
+</body>
+</html>

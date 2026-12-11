@@ -32,8 +32,9 @@ import { STATEMENT_DETAIL_LINES, statementDetailOn } from "../server/documents/s
 import type { DocumentRefs } from "../server/agreements/party-map.js";
 import { REF_NO_MODES, refNoModeOf } from "../server/documents/cite-no.js";
 import { FeeAmendmentDialog } from "./FeeAmendmentDialog.js";
+import { CollectedWorksEditor } from "./CollectedWorks.js";
 
-/** 海外翻訳出版のライセンス契約（基本契約・作品追加覚書・請求書）：何をどの順に入れるか。 */
+/** 海外翻訳出版のライセンス契約（基本契約・作品追加覚書・請求書）・画集の契約：何をどの順に入れるか。 */
 const INTL_GUIDES: Record<string, { title: string; steps: string[] }> = {
   intl_license_master: { title: "ライセンス契約書（海外翻訳出版）", steps: [
     "「III. ライセンシー」で種別と所在国を選ぶ。所在国を選ぶと、算定通貨・源泉税率・個人情報保護法令・仲裁機関の既定が入る",
@@ -46,6 +47,20 @@ const INTL_GUIDES: Record<string, { title: string; steps: string[] }> = {
     "印税率・最低保証部数が空なら基本契約の値。電子版を許諾しない作品は「電子版」を「含めない」にする",
     "署名は電子契約が原則。署名済み PDF の交換にするのは、当社が認めたときだけ",
     "決定すると、作品ごとに紙版・電子版の条件明細ができる。初刷定額は請求書（初刷定額）の品目の種になる"
+  ] },
+  pub_collected_terms_v5: { title: "個別利用許諾条件書V5（出版・収録作品リスト方式）", steps: [
+    "① で画集（対象出版物）の条件明細を選ぶ。書目ごとの紙・電子の料率と独占、許諾期間は条件明細から入る",
+    "「対象著作物」の行で、対象出版物名（画集の書名）・原著作物（収録の範囲）・著作権表示・第三者権利を入れる",
+    "「収録作品」に作品を 1 行ずつ入れる。Excel の範囲をコピーして「表から貼り付け」か、CSV を読む",
+    "「第三者の権利の処理」を選ぶ（当社が版元・商標権者の許諾を取るなら「乙が処理する」）。甲の通知先にはメールアドレスが要る",
+    "決定すると別紙が Rev.0 になる。以後の追加・削除は、文書の「収録作品リスト」で改訂リストを作り、受領日を記録する"
+  ] },
+  pub_collected_license: { title: "著作物利用許諾契約書（出版・収録作品リスト方式・独立版）", steps: [
+    "基本契約を結ばない単発の取引用。① で画集（対象出版物）の条件明細を選ぶ",
+    "「対象著作物」の行で、対象出版物名・原著作物・著作権表示・第三者権利を入れる",
+    "「収録作品」に作品を 1 行ずつ入れる（表から貼り付け・CSV も可）",
+    "「第三者の権利の処理」「監修の対象」「改訂リストの送信時期」を確かめる。甲の通知先にはメールアドレスが要る",
+    "決定すると別紙が Rev.0 になる。以後の追加・削除は、文書の「収録作品リスト」で改訂リストを作り、受領日を記録する"
   ] },
   intl_license_invoice: { title: "請求書（海外翻訳出版・初刷定額）", steps: [
     "「請求の品目」には作品追加覚書の作品から初刷定額が入る。覚書の番号を選び直せる。手でも直せる",
@@ -715,7 +730,7 @@ export function DocumentsWorkspace(
    */
   const [addressee, setAddressee] = useState<{ id: number; name: string } | null>(null);
   /** 出版条件書：選んだ条件の取り分（受取人を選ぶ材料）。 */
-  const isPubTerms = /^pub_license_terms/.test(templateKey);
+  const isPubTerms = /^pub_(license_terms|collected)/.test(templateKey);
   /** 表（明細の行）を入力欄より先に出すひな形。二次利用追加条件書は表が本体（作品・料率は表で入れる）。 */
   // 海外翻訳出版のライセンス契約（基本契約・作品追加覚書・請求書）も条件を選ばない（作品・品目は表で入れる）。
   const linesFirst = templateKey === "secondary_use_terms" || isIntlLicenseTemplate(templateKey);
@@ -1443,7 +1458,11 @@ export function DocumentsWorkspace(
     .filter((l) => l.name !== STATEMENT_DETAIL_LINES || statementDetailOn(manual))
     // 海外翻訳出版：オフにした条項の表は出さない。
     .filter((l) => !isIntlLicenseTemplate(templateKey) || intlLicenseFieldShown(templateKey, l.name, manual))
-    .map((l) => (
+    .map((l) => l.name === "cw_works" ? (
+    // 画集の収録作品は点数が多いので、詰めた表（貼り付け・CSV の取り込みつき）で入れる。
+    <CollectedWorksEditor key={l.name} rows={(lines[l.name] ?? l.rows) as Row[]}
+      onChange={(rows) => setLines((prev) => ({ ...prev, [l.name]: rows }))} />
+  ) : (
     <LineItemsEditor key={l.name} name={l.name} seed={l.rows}
       ledger={l.name === "pub_titles" ? { pending: ledgerPending, set: (p) => { setLedgerPending(p); setTouched(true); } } : undefined}
       rows={lines[l.name] ?? null} intl={templateKey === "intl_purchase_order"}
