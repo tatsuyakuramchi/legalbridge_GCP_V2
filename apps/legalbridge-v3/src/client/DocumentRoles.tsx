@@ -52,6 +52,8 @@ export interface RoleDraft {
   amountBasis: "net" | "gross";
   direction: "out" | "in";
   dueOn: string;
+  /** 対象の条件（空なら既定：文書に繋いだ条件、清算はそれも無ければ契約の有効な条件すべて）。 */
+  conditionIds: number[];
   /** 反映済み（直せない）。 */
   applied?: boolean;
   /** 反映済みの行の params（送るときそのまま返す）。 */
@@ -77,7 +79,8 @@ export const canApplyNow = (r: Pick<StoredRole, "role" | "params">) =>
   APPLY_NOW.includes(r.role) || (r.role === "settlement" && Boolean(r.params.settlement?.mode));
 
 export const blankRole = (role: RoleKey): RoleDraft => ({
-  role, effectiveOn: "", note: "", scope: "whole", newEnd: "", mode: "final", amount: "", amountBasis: "net", direction: "out", dueOn: ""
+  role, effectiveOn: "", note: "", scope: "whole", newEnd: "", mode: "final", amount: "", amountBasis: "net", direction: "out", dueOn: "",
+  conditionIds: []
 });
 
 export const draftOf = (r: StoredRole): RoleDraft => ({
@@ -89,6 +92,7 @@ export const draftOf = (r: StoredRole): RoleDraft => ({
   amountBasis: r.params.settlement?.amountBasis === "gross" ? "gross" : "net",
   direction: r.params.settlement?.direction ?? "out",
   dueOn: r.params.settlement?.dueOn ?? "",
+  conditionIds: r.params.conditionIds ?? [],
   applied: Boolean(r.appliedAt),
   rawParams: r.params as Record<string, unknown>
 });
@@ -100,6 +104,7 @@ export function rolesPayload(drafts: RoleDraft[]): Array<Record<string, unknown>
     const params: Record<string, unknown> = {};
     if (d.role === "termination" || d.role === "term_change") params.scope = d.scope;
     if (d.role === "term_change" && d.newEnd) params.newEnd = d.newEnd;
+    if (usesConditions(d) && d.conditionIds.length) params.conditionIds = d.conditionIds;
     if (d.role === "settlement") {
       const amount = d.amount.replace(/[,，\s]/g, "");
       params.settlement = {
@@ -118,6 +123,93 @@ export function rolesPayload(drafts: RoleDraft[]): Array<Record<string, unknown>
     }
     return { role: d.role, effectiveOn: d.effectiveOn || null, params, note: d.note.trim() || null };
   });
+}
+
+/** 対象の条件を選ぶ役割か（清算はいつも。終了・期間変更は範囲が「選んだ条件だけ」のとき）。 */
+export const usesConditions = (d: Pick<RoleDraft, "role" | "scope">) =>
+  d.role === "settlement" || ((d.role === "termination" || d.role === "term_change") && d.scope === "conditions");
+
+/** 対象の条件の候補（GET /document-roles/conditions）。 */
+export interface ConditionChoice {
+  id: number; conditionNo: string | null; name: string; status: string; termEnd: string | null;
+  agreementNo: string | null; linked: boolean;
+}
+/** 候補をどこから聞くか。文書の画面は documentId、登録の前は agreementId・conditionIds。 */
+export interface ConditionSource { documentId?: number | null; agreementId?: number | null; conditionIds?: number[] }
+
+function useConditionChoices(source: ConditionSource | undefined, open: boolean): ConditionChoice[] | null {
+  const [list, setList] = useState<ConditionChoice[] | null>(null);
+  const key = source ? `${source.documentId ?? ""}|${source.agreementId ?? ""}|${(source.conditionIds ?? []).join(",")}` : "";
+  useEffect(() => {
+    if (!open || !source) return;
+    let live = true;
+    const q = new URLSearchParams();
+    if (source.documentId) q.set("documentId", String(source.documentId));
+    if (source.agreementId) q.set("agreementId", String(source.agreementId));
+    if (source.conditionIds?.length) q.set("conditionIds", source.conditionIds.join(","));
+    api.get<{ conditions: ConditionChoice[] }>(`/document-roles/conditions?${q}`)
+      .then((r) => { if (live) setList(r.conditions); })
+      .catch(() => { if (live) setList([]); });
+    return () => { live = false; };
+  }, [open, key]);
+  return list;
+}
+
+/** 対象の条件のチェック。何も選ばなければ既定（言葉で出す）。 */
+function ConditionChecklist(
+  { draft, choices, disabled, onChange }: {
+    draft: RoleDraft; choices: ConditionChoice[] | null; disabled: boolean; onChange: (ids: number[]) => void;
+  }
+) {
+  if (choices === null) return <small className="faint">対象にできる条件を読んでいます…</small>;
+  const chosen = new Set(draft.conditionIds);
+  // 選んである条件が候補に無い（契約を外した・閉じた）ときも見えるように残す
+  const missing = draft.conditionIds.filter((id) => !choices.some((c) => c.id === id));
+  const linked = choices.filter((c) => c.linked);
+  const fallback = draft.role === "settlement"
+    ? (linked.length ? `文書に繋いだ条件（${linked.length} 本）` : "当てる契約の有効な条件すべて")
+    : (linked.length ? `文書に繋いだ条件（${linked.length} 本）` : "なし（反映のときに断られます。条件を選んでください）");
+  if (!choices.length && !missing.length) {
+    return <small className="faint">選べる条件がありません（文書を契約か条件に繋ぐと、ここで選べます）。選ばなければ：{fallback}</small>;
+  }
+  const toggle = (id: number, on: boolean) =>
+    onChange(on ? [...draft.conditionIds, id] : draft.conditionIds.filter((x) => x !== id));
+  const allIds = choices.filter((c) => c.status === "active").map((c) => c.id);
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <span>対象の条件</span>
+        <small className="faint">
+          {chosen.size ? `${chosen.size} 本を選択` : `選ばなければ：${fallback}`}
+        </small>
+        {!disabled && allIds.length > 1 && (
+          <button type="button" className="linky" onClick={() => onChange(allIds)}>すべて選ぶ</button>
+        )}
+        {!disabled && chosen.size > 0 && (
+          <button type="button" className="linky" onClick={() => onChange([])}>選択を外す</button>
+        )}
+      </div>
+      <div className="stack" style={{ gap: 2, maxHeight: 220, overflowY: "auto" }}>
+        {choices.map((c) => (
+          <label key={c.id} className="row" style={{ gap: 6 }}>
+            <input type="checkbox" checked={chosen.has(c.id)} disabled={disabled}
+                   onChange={(e) => toggle(c.id, e.target.checked)} />
+            <span>{c.conditionNo ?? `#${c.id}`} {c.name}</span>
+            {c.agreementNo && <small className="faint">{c.agreementNo}</small>}
+            {c.termEnd && <small className="faint">〜{c.termEnd}</small>}
+            {c.status !== "active" && <small className="faint">（有効でない）</small>}
+            {c.linked && <span className="tag ghost">文書に繋いだ条件</span>}
+          </label>
+        ))}
+        {missing.map((id) => (
+          <label key={id} className="row" style={{ gap: 6 }}>
+            <input type="checkbox" checked disabled={disabled} onChange={() => toggle(id, false)} />
+            <span>#{id}</span><small className="faint">（候補に無い条件）</small>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 /** 役割と清算の型の定義（サーバから一度だけ）。 */
@@ -156,10 +248,13 @@ export function RoleBadges(
  * 役割を選んで、役割ごとの値を入れる欄。登録・番号取り・文書の画面で同じものを使う。
  */
 export function RolePicker(
-  { value, onChange, defs, modes }: {
+  { value, onChange, defs, modes, conditionSource }: {
     value: RoleDraft[]; onChange: (next: RoleDraft[]) => void; defs: RoleDef[]; modes: ModeDef[];
+    /** 対象の条件の候補をどこから聞くか。無ければ条件は選べない（既定のまま）。 */
+    conditionSource?: ConditionSource;
   }
 ) {
+  const choices = useConditionChoices(conditionSource, value.some(usesConditions));
   const has = (k: RoleKey) => value.some((v) => v.role === k);
   const toggle = (k: RoleKey, on: boolean) => {
     if (on) onChange([...value, blankRole(k)]);
@@ -214,7 +309,7 @@ export function RolePicker(
                   <span>範囲</span>
                   <select value={v.scope} disabled={off} onChange={(e) => patch(v.role, { scope: e.target.value as "whole" | "conditions" })}>
                     <option value="whole">契約全体</option>
-                    <option value="conditions">文書に繋いだ条件だけ</option>
+                    <option value="conditions">選んだ条件だけ</option>
                   </select>
                 </label>
               )}
@@ -223,7 +318,7 @@ export function RolePicker(
                   <span>範囲</span>
                   <select value={v.scope} disabled={off} onChange={(e) => patch(v.role, { scope: e.target.value as "whole" | "conditions" })}>
                     <option value="whole">契約の終了日（合意更新）</option>
-                    <option value="conditions">文書に繋いだ条件の終了日だけ</option>
+                    <option value="conditions">選んだ条件の終了日だけ</option>
                   </select>
                 </label>
               )}
@@ -264,6 +359,10 @@ export function RolePicker(
                        onChange={(e) => patch(v.role, { note: e.target.value })} />
               </label>
             </div>
+            {conditionSource && usesConditions(v) && (
+              <ConditionChecklist draft={v} choices={choices} disabled={off}
+                                  onChange={(ids) => patch(v.role, { conditionIds: ids })} />
+            )}
             {v.role === "settlement" && v.mode === "arrears" && (
               <small className="faint">未払 1 件ずつの扱い（払う・減額・免除・まとめる・相殺）は、台帳に反映するときに選びます</small>
             )}
@@ -322,8 +421,10 @@ export function DocumentRolesPanel(
           {stored.length
             ? <RoleBadges roles={stored.map((r) => ({ role: r.role, label: labelOf(r), applied: Boolean(r.appliedAt) }))} />
             : <span className="faint">なし</span>}
-          {stored.map((r) => r.effectiveOn && (
-            <span key={`d-${r.role}`} className="faint">{labelOf(r)} {r.effectiveOn}</span>
+          {stored.map((r) => (r.effectiveOn || r.params.conditionIds?.length) && (
+            <span key={`d-${r.role}`} className="faint">
+              {labelOf(r)} {r.effectiveOn ?? ""}{r.params.conditionIds?.length ? `（対象の条件 ${r.params.conditionIds.length} 本）` : ""}
+            </span>
           ))}
           {editable && (
             <button type="button" className="linky" onClick={() => { setDraft(stored.map(draftOf)); setEditing(true); setAppliedMsg(null); }}>
@@ -363,7 +464,7 @@ export function DocumentRolesPanel(
     <div className="note stack" style={{ gap: 8 }}>
       <b>役割（何のための文書か）</b>
       <span className="faint">保存しただけでは台帳（契約・条件・支払）は動きません。終了・不更新・期間変更・清算は保存後に「反映する」で当てます。反映済みの役割は直せません</span>
-      <RolePicker value={draft} onChange={setDraft} defs={defs.roles} modes={defs.modes} />
+      <RolePicker value={draft} onChange={setDraft} defs={defs.roles} modes={defs.modes} conditionSource={{ documentId }} />
       {error && <div className="alert">{error}</div>}
       <div className="row">
         <button className="btn btn-sm primary" disabled={busy} onClick={() => void save()}>{busy ? "保存中…" : "保存"}</button>

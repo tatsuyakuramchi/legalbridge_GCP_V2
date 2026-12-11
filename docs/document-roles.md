@@ -102,6 +102,16 @@ v3.condition_settlements (
 3. 断るとき：反映していない、未払金の清算、清算金の支払が支払済み（先に支払の画面で外す）、同じ条件に後の清算がある（後のものから順に）。
 4. 別の理由で閉じている条件は開け直さない（警告）。
 
+## 対象の条件（複数の条件にまたがる覚書）
+
+役割の欄の「対象の条件」で、反映する条件を選ぶ（`params.conditionIds`）。出すのは、清算（いつも）と、終了・期間変更で範囲が「選んだ条件だけ」のとき。
+
+- 候補は `GET /document-roles/conditions`。当てる契約（選んだ契約 → 文書の契約 → 文書に繋いだ条件の契約。補助文書・解除合意は親へ上がる）と子の個別契約の**有効な条件**に、文書に繋いだ条件を足したもの。文書に繋いだ条件には札「文書に繋いだ条件」。
+- 文書の画面の「直す」は `documentId` で、登録・番号取りの前は `agreementId`・`conditionIds`（登録元の契約・条件）で聞く。契約にも条件にも繋がっていなければ候補は無い（選ばずに既定で反映する）。
+- **選ばなければ既定**：文書に繋いだ条件。清算はそれも無ければ当てる契約の有効な条件すべて。終了・期間変更（選んだ条件だけ）はそれも無ければ反映のときに断る。
+- 条件の詳細から登録した覚書でも、同じ契約のほかの条件を選べる（「5 本のうち 3 本だけ清算する」など）。
+- 反映の下見は選んだ条件だけを並べる。清算金は選んだ条件の支払の無い実績の比で按分する。
+
 ## 反映（第 2 段階：終了・不更新・期間変更）
 
 `documents/role-apply.ts`（`DocumentRoleApplyService`）。文書の画面の「「<役割>」を台帳に反映する」から。
@@ -160,6 +170,7 @@ v3.document_roles (
 |---|---|
 | `POST /documents/import?roles=<JSON>` | 登録と一緒に役割を付ける（ファイルを生で受けるので、付随する値はクエリ） |
 | `POST /documents/reserve` `{ roles: [...] }` | 番号取りと一緒に役割を付ける |
+| `GET /document-roles/conditions?documentId=` または `?agreementId=&conditionIds=1,2` | 対象の条件の候補 `{ agreements, conditions: [{ id, conditionNo, name, status, termEnd, agreementNo, linked }] }` |
 | `GET /documents/:id/roles` | `{ ready, roles }`（ready は 269 があるか） |
 | `PUT /documents/:id/roles` `{ roles: [...] }` | 入れ替え（渡したものが全部） |
 | `GET /documents?role=<role>&rolePending=1` | 役割で絞る／未反映だけ。一覧の各行に `roles`（バッジ） |

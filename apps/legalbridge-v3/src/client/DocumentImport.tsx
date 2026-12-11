@@ -249,7 +249,8 @@ export function DocumentImport(
         <b>役割</b>
         <span className="faint">何のための文書か（終了・不更新・期間変更・清算…）。複数選べます。登録しただけでは台帳は動きません（終了・不更新・期間変更は、文書の画面の「反映する」で当てます）</span>
       </label>
-      {rolesShown && <RolePicker value={roles} onChange={setRoles} defs={roleDefs.roles} modes={roleDefs.modes} />}
+      {rolesShown && <RolePicker value={roles} onChange={setRoles} defs={roleDefs.roles} modes={roleDefs.modes}
+                                    conditionSource={agreementId || linkIds.length ? { agreementId: agreementId ?? null, conditionIds: linkIds } : undefined} />}
     </div>
   );
 
