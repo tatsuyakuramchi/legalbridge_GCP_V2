@@ -36,7 +36,9 @@ export const TERMS_TEMPLATE_KEYS = new Set([
   // V5（著作物利用許諾基本契約書V5 の個別条件書）
   "individual_license_terms_v5", "pub_license_terms_v5", "pub_license_terms_v5_annex",
   // 二次利用追加条件書。決定のときに利用の行から作った条件を、この紙の個別契約（基本契約の下）に寄せる。
-  "secondary_use_terms"
+  "secondary_use_terms",
+  // 作品追加覚書（海外翻訳出版）。作品ごとに作った OUT の条件を、この紙の個別契約（ライセンス契約の下）に寄せる。
+  "intl_license_addendum"
 ]);
 
 export interface AutoAgreementInput {
@@ -477,7 +479,8 @@ export async function applyToWorkAgreements(
  * 出版許諾契約書（pub_master_*）は基本契約を兼ねる 1 通なので同じ扱い。
  */
 export const MASTER_TEMPLATE_KEYS = new Set([
-  "license_master_v5", "license_master", "service_master", "pub_master_individual", "pub_master_corporate"
+  "license_master_v5", "license_master", "service_master", "pub_master_individual", "pub_master_corporate",
+  "intl_license_master"
 ]);
 
 /** システムが採番した基本契約の番号（ARC-HYB-2026-0001 など）。外部で付けた番号（紙の契約の番号）は動かさない。 */

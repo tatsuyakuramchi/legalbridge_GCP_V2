@@ -418,6 +418,7 @@ export function App() {
     agreement: (id) => openEntity("agreement", id),
     composeContract: (agreement, partyId, templateKey) =>
       startCompose([], [], null, templateKey, null, null, null, agreementFlow(agreement), partyId, agreement.id),
+    composeForParty: (partyId, templateKey) => startCompose([], [], null, templateKey, null, null, null, null, partyId, null),
     // 流れの帯を付けないので、作業テーブルの①（要る文書を決める）に条件を渡して開く。
     composeTerms: (conditionIds, templateKey) => startCompose(conditionIds, [], null, templateKey ?? null),
     document: (id) => openEntity("document", id)

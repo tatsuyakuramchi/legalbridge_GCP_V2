@@ -367,6 +367,43 @@ export const SUT_USE_COLUMNS: Column[] = [
   { name: "terms_no", label: "出版の個別条件書の番号（01）", helpText: "例：ARC-PUBT-2026-0041。無ければ空" }
 ];
 
+/**
+ * 海外翻訳出版のライセンス契約（documents/intl-license.ts）。列の名前は addendumWorks / invoiceItems が読む名前と一対一。
+ */
+/** 作品追加覚書：追加する作品 1 つが 1 行。決定のときに紙版・電子版の OUT の条件になる。 */
+export const ILA_WORK_COLUMNS: Column[] = [
+  { name: "work_id", label: "作品（台帳）", type: "work", helpText: "条件はこの作品に付く。著作権表示が空なら作品の登録から写す" },
+  { name: "original_title", label: "原題（紙に出す題名）", helpText: "空なら台帳の作品名" },
+  { name: "authors", label: "著者・制作者" },
+  { name: "copyright", label: "著作権表示" },
+  { name: "print_price", label: "販売定価（紙版）", type: "number", helpText: "契約の通貨の主単位（KRW なら ウォン）" },
+  { name: "digital_price", label: "販売定価（電子版）", type: "number" },
+  { name: "print_rate", label: "紙版印税率（%）", type: "number", helpText: "空なら基本契約の印税率" },
+  { name: "digital", label: "電子版", type: "select",
+    options: [{ value: "", label: "含める（基本契約どおり）" }, { value: "含めない", label: "含めない（紙版のみ）" }],
+    helpText: "基本契約で電子版を含めるときだけ効く。含めないと電子版の条件を作らず、覚書に「電子版：許諾しない」と出る" },
+  { name: "digital_rate", label: "電子版印税率（%）", type: "number", helpText: "空なら基本契約の印税率" },
+  { name: "mg_copies", label: "最低保証部数", type: "number", helpText: "空なら基本契約の部数。初刷定額＝販売定価×紙版印税率×この部数" },
+  { name: "note_en", label: "注記（英語）" },
+  { name: "note_ja", label: "注記（日本語）" }
+];
+const ilaWorkSubtitle = (row: Row): string => {
+  const price = num(row.print_price); const rate = num(row.print_rate); const mg = num(row.mg_copies);
+  return [show(row.work_title) && show(row.original_title) && show(row.work_title) !== show(row.original_title) ? `原題 ${show(row.original_title)}` : "",
+    price && rate && mg ? `初刷定額 ${(price * rate / 100 * mg).toLocaleString("ja-JP")}`
+      : price ? "初刷定額は基本契約の印税率・部数で計算" : "",
+    Number(row.print_condition_id) > 0 ? "条件あり" : "決定のときに条件を作る"].filter(Boolean).join("・");
+};
+
+/** 請求書：品目 1 つが 1 行。作品追加覚書の作品から種が入る。 */
+export const ILI_ITEM_COLUMNS: Column[] = [
+  { name: "description_en", label: "品目（英語）" },
+  { name: "description_ja", label: "品目（日本語）" },
+  { name: "quantity", label: "数量", type: "number", helpText: "初刷定額なら最低保証部数" },
+  { name: "unit_price", label: "単価", type: "number", helpText: "初刷定額なら 販売定価×紙版印税率" },
+  { name: "amount", label: "小計", type: "number", computed: true, helpText: "数量×単価から入る。手で直せば手の値" }
+];
+
 const sutUseSubtitle = (row: Row): string =>
   [show(row.work_title), row.actor === "sublicense" ? "再許諾" : "自社",
    row.actor !== "sublicense" && row.maker === "licensor" ? "制作：許諾者（自ら提供）"
@@ -408,6 +445,11 @@ export const LINE_SECTIONS: Record<string, {
            hint: "「行を足す」で、利用（商品化・映像化・データ販売など）を 1 行ずつ入れる。自社で行う分と再許諾する分は行を分ける。"
                + "自社の行は、作る者（当社／許諾者）と数量（製造数量／販売数量）を選ぶ。"
                + "決定すると、行ごとに条件明細（自社＝自社製造・自社販売、再許諾＝再許諾）ができて、この紙に結び付く" },
+  ila_works: { title: "許諾作品（決定のときに条件になる）", columns: ILA_WORK_COLUMNS, subtitle: ilaWorkSubtitle,
+           hint: "追加する作品を 1 行ずつ。印税率・最低保証部数が空なら基本契約の値。決定すると作品ごとに紙版・電子版の OUT の条件ができ、"
+               + "この覚書の個別契約（ライセンス契約の下）に載る。請求書（初刷定額）の品目の種になる" },
+  ili_items: { title: "請求の品目", columns: ILI_ITEM_COLUMNS,
+           hint: "作品追加覚書の作品から初刷定額の行が入る（覚書の番号を欄で選べる）。手で直せる" },
   items: { title: "発注明細", columns: ITEM_COLUMNS, intl: INTL_ITEM_COLUMNS, subtitle: foldedSubtitle,
            hint: "予定明細（無ければ条件の総額）から組んだ行。帰属先・支払方法・納期・支払日はここで入れる。"
                + "定期支払は同じ内容の回を1行にまとめ、数量を回数として出す（額の違う回はそこで分かれる）" },
@@ -482,6 +524,10 @@ export function LineItemsEditor(
         // 数量が小数だと端数が出る。金額は円の整数なので行ごとに四捨五入する。
         if (q !== null && u !== null) row.amount_ex_tax = roundAmount(q * u);
       }
+      if ((col.name === "quantity" || col.name === "unit_price") && name === "ili_items") {
+        const q = num(row.quantity); const u = num(row.unit_price);
+        if (q !== null && u !== null) row.amount = Math.round(q * u * 100) / 100;
+      }
       return row;
     });
     onChange(next);
@@ -539,7 +585,9 @@ export function LineItemsEditor(
         {current.map((row, i) => (
           <div key={i} className="line-card">
             <div className="row" style={{ marginBottom: 6 }}>
-              <b>{i + 1}. {show(row.item_name ?? row.title ?? row.expense_name ?? row.fee_name ?? row.category) || "（名前なし）"}</b>
+              <b>{i + 1}. {show(row.item_name ?? row.title ?? row.expense_name ?? row.fee_name ?? row.category)
+                // 海外翻訳出版：覚書の作品は台帳の作品名・原題、請求書の品目は品目名。
+                || show(row.work_title) || show(row.original_title) || show(row.description_ja) || show(row.description_en) || "（名前なし）"}</b>
               {section.subtitle && section.subtitle(row) && (
                 <span className="faint" style={{ marginLeft: 8 }}>{section.subtitle(row)}</span>
               )}

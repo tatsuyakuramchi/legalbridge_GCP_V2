@@ -40,10 +40,13 @@ const SOURCE_LABEL =
  */
 export function kindFor(name: string, label: string, type?: string): Candidate["kind"] | null {
   if (type === "date") return "date";
-  if (type === "number") return "amount";
   const s = `${name} ${label}`;
-  if (/日|期日|年月日/.test(s) && !/氏名|名前/.test(label)) return "date";
-  if (/額|金額|価格|料金|税/.test(s)) return "amount";
+  // 率・日数・部数は数でも金額ではない（「印税率」「源泉税率」の「税」で金額にしない）。
+  const notAmount = /率|%|％|日数|部数/.test(label);
+  if (type === "number") return notAmount ? null : "amount";
+  // 「日本語」の「日」は日付ではない。日数の欄も日付ではない。
+  if (/日|期日|年月日/.test(s.replace(/日本/g, "")) && !/氏名|名前|日数/.test(label)) return "date";
+  if (/額|金額|価格|料金|税/.test(s) && !notAmount) return "amount";
   if (/名|者|部署|内容|件名|住所|番号/.test(s)) return "text";
   return null;
 }

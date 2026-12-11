@@ -346,6 +346,21 @@ export function AgreementsWorkspace(
                       二次利用追加条件書を作る
                     </button>
                   )}
+                  {/* 基本契約（許諾 OUT）：海外翻訳出版の作品追加覚書・初刷定額の請求書をこの契約から作る。 */}
+                  {(a.kind === "master" || !a.kind) && a.direction === "out" && !a.terminatedOn && onComposeContract && a.counterparty && (
+                    <>
+                      <button className="btn btn-sm" disabled={readOnly}
+                              title="ライセンス契約（海外翻訳出版）に作品を追加する覚書を作る。決定すると作品ごとに紙版・電子版の条件ができる"
+                              onClick={() => onComposeContract({ id: a.id, label: a.agreementNo ?? a.title }, a.counterparty!.id, "intl_license_addendum")}>
+                        作品追加覚書を作る
+                      </button>
+                      <button className="btn btn-sm" disabled={readOnly}
+                              title="作品追加覚書の初刷定額の請求書（英文＋和文）を作る"
+                              onClick={() => onComposeContract({ id: a.id, label: a.agreementNo ?? a.title }, a.counterparty!.id, "intl_license_invoice")}>
+                        請求書（初刷定額）を作る
+                      </button>
+                    </>
+                  )}
                   <span className="faint">締結の記録は、文書からでも契約からでもできます</span>
                 </div>
 
