@@ -14,7 +14,7 @@ test("今ある画面はすべてどこかの項目から開ける（古い URL�
   }
   const opsTabs = ALL_HUBS.flatMap((h) => h.tabs).filter((t) => t.to.view === "ops").map((t) => t.to.sub).sort();
   assert.deepEqual(opsTabs, ["audit", "audit-report", "contracts", "deadlines", "exports", "fixes", "imports", "integrations",
-                             "leftovers", "quality", "sending", "settings", "snippets", "statement-models"].sort(),
+                             "leftovers", "quality", "sending", "settings", "snippets", "statement-models", "templates"].sort(),
     "運用のタブはどれも 1 回だけ、どこかの項目に入る");
 });
 
