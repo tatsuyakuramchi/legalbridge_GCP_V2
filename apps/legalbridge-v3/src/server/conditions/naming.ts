@@ -139,12 +139,17 @@ export const SERVICE_NAME_SEPARATOR = "_";
  *
  *   作品名（原作名）_業務名
  *
+ * 原作名は作品の項目の原作名（works.source_title）。空か作品名と同じなら括弧は付けない（作品名_業務名）。
  * 作品が無ければ業務名だけ。業務名が作品名で始まっていれば重ねない（区切りは _ に揃える）。
  * 同じ名前の条件がすでにあれば、末尾に _2, _3 … を付ける（withSerial）。
  */
-export function serviceConditionNameFor(workTitle: string | null | undefined, taskName: string): string {
+export function serviceConditionNameFor(workTitle: string | null | undefined, taskName: string,
+                                        sourceTitle?: string | null): string {
   const task = String(taskName ?? "").trim();
-  const work = String(workTitle ?? "").trim();
+  const title = String(workTitle ?? "").trim();
+  // 選んだ作品に原作名（works.source_title）があり、作品名と違えば括弧で添える：作品名（原作名）。
+  const source = String(sourceTitle ?? "").trim();
+  const work = title && source && source !== title ? `${title}（${source}）` : title;
   if (!work) return task;
   if (!task) return work;
   if (task === work) return task;

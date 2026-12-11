@@ -61,3 +61,10 @@ test("業務委託の条件名：作品名_業務名、重なれば _2, _3", () 
   assert.equal(withSerial("ito_絵", ["ito_絵"]), "ito_絵_2");
   assert.equal(withSerial("ito_絵", ["ito_絵", "ito_絵_2", "ito_絵_4"]), "ito_絵_3");
 });
+
+test("業務委託の条件名：選んだ作品に原作名があれば 作品名（原作名）_業務名", () => {
+  assert.equal(serviceConditionNameFor("SS大富豪 デラックス", "パッケージデザイン", "SS大富豪"), "SS大富豪 デラックス（SS大富豪）_パッケージデザイン");
+  assert.equal(serviceConditionNameFor("SS大富豪", "パッケージデザイン", "SS大富豪"), "SS大富豪_パッケージデザイン", "原作名が作品名と同じなら括弧なし");
+  assert.equal(serviceConditionNameFor("SS大富豪", "パッケージデザイン", ""), "SS大富豪_パッケージデザイン");
+  assert.equal(serviceConditionNameFor("DX", "DX（原）_ロゴ", "原"), "DX（原）_ロゴ", "作り直しで重ねない");
+});
