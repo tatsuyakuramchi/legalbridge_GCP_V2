@@ -130,3 +130,36 @@ export function outConditionNameFor(input: OutNamingInput): string {
           String(input.partyName ?? "").trim()]
     .filter(Boolean).join(NAME_SEPARATOR);
 }
+
+/** 業務委託の条件名の区切り。 */
+export const SERVICE_NAME_SEPARATOR = "_";
+
+/**
+ * 業務委託（委託料）の条件名。
+ *
+ *   作品名（原作名）_業務名
+ *
+ * 作品が無ければ業務名だけ。業務名が作品名で始まっていれば重ねない（区切りは _ に揃える）。
+ * 同じ名前の条件がすでにあれば、末尾に _2, _3 … を付ける（withSerial）。
+ */
+export function serviceConditionNameFor(workTitle: string | null | undefined, taskName: string): string {
+  const task = String(taskName ?? "").trim();
+  const work = String(workTitle ?? "").trim();
+  if (!work) return task;
+  if (!task) return work;
+  if (task === work) return task;
+  // 「作品名 相手先」「作品名｜業務」のように作品名で始まる名前は、区切りを _ に揃える（作品名を重ねない）。
+  const rest = task.startsWith(work) && /^[\s_｜|]/.test(task.slice(work.length))
+    ? task.slice(work.length).replace(/^[\s_｜|]+/, "") : task;
+  return rest ? `${work}${SERVICE_NAME_SEPARATOR}${rest}` : work;
+}
+
+/** すでにある名前と重なれば _2, _3 … を付ける（空いている最小の番号）。 */
+export function withSerial(name: string, existing: Iterable<string>): string {
+  const taken = new Set(Array.from(existing, (s) => String(s ?? "").trim()));
+  if (!taken.has(name)) return name;
+  for (let n = 2; ; n++) {
+    const next = `${name}${SERVICE_NAME_SEPARATOR}${n}`;
+    if (!taken.has(next)) return next;
+  }
+}

@@ -387,7 +387,7 @@ test("業務委託の明細：1 行＝条件 1 本。行の納期・契約形式
   const inserts = db.all("INSERT INTO conditions");
   assert.equal(inserts.length, 4, "委託料 2 本＋実費 1 本＋利用許諾 1 本");
   const [top, panel, expense, license] = inserts.map((q) => q.params);
-  assert.equal(top[4], "TOP デザイン"); assert.equal(top[13], "2026-11-14", "納期は行ごと（delivery_due）");
+  assert.equal(top[4], "J-TAG_TOP デザイン", "業務委託の条件名は 作品名_業務名"); assert.equal(top[13], "2026-11-14", "納期は行ごと（delivery_due）");
   assert.equal(top[37], "式", "単位");
   assert.equal(panel[29], "準委任", "行の契約形式が既定に勝つ"); assert.equal(panel[26], "contractor");
   assert.equal(expense[21], "exempt", "実費は非課税");

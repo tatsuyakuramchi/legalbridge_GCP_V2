@@ -10,7 +10,7 @@ import { roundAmount } from "../core/rounding.js";
 import { readContractForm } from "./contract-form.js";
 import type { ConditionScope, LicenseFeeBasis } from "../core/model.js";
 import { PUB_MEDIA_LABEL, pubMediaOf, type PubMedia } from "../core/pub-media.js";
-import { conditionNameFor } from "./naming.js";
+import { conditionNameFor, serviceConditionNameFor, withSerial } from "./naming.js";
 import { autoRenewBlocksTermRewrite } from "./renewal.js";
 import { conditionUsageLabel, isSublicensingUsage, pubMediaOfUsage, usageOfPubMedia,
          type ConditionUsageType } from "../core/condition-usage.js";
@@ -1562,7 +1562,17 @@ export class ConditionWriteService {
 
   async createWithin(client: Queryable, input: ConditionInput, actor: string)
     : Promise<{ id: number; conditionNo: string | null }> {
-    const name = String(input.name ?? "").trim();
+    let name = String(input.name ?? "").trim();
+    // 業務委託（委託料）の条件名は 作品名（原作名）_業務名。同じ名前があれば _2, _3 …（naming.ts）。
+    if (input.kind === "service" && name) {
+      const work = input.workId
+        ? (await client.query("SELECT title FROM works WHERE id = $1", [input.workId])).rows[0] as { title?: string } | undefined
+        : undefined;
+      name = serviceConditionNameFor(work?.title ?? null, name);
+      const same = await client.query(
+        "SELECT name FROM conditions WHERE status <> 'void' AND (name = $1 OR left(name, length($1) + 1) = $1 || '_')", [name]);
+      name = withSerial(name, (same.rows as Array<{ name: string }>).map((r) => r.name));
+    }
     const pricing = input.pricingModel ?? "none";
     const flatAmount = flatAmountOf(input);
     // 決済の型（A-071）。型に要る値だけ保存する。空なら未設定（004 の移行規則で埋まる）。
