@@ -19,7 +19,7 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- pub_collected_terms_v5 r1 -->
+  html constant text := $tpl$<!-- pub_collected_terms_v5 r2 -->
 <!--
   個別利用許諾条件書V5・出版（収録作品リスト方式。pub_collected_terms_v5）。画集・アンソロジーなど、1 冊に多数の著作物を収録する出版物用。
   著作物利用許諾基本契約書V5（license_master_v5）の個別条件書。本番へは infra/v3/267 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
@@ -70,6 +70,7 @@ DECLARE
   .annex-head h1 { font-size: 15pt; }
   .rev { font-size: 9pt; }
   .rev b { font-size: 6.5pt; letter-spacing: .1em; color: #666; font-weight: 500; margin: 0 1.5mm 0 4mm; }
+  .pending { border: 0.3mm solid #999; padding: 4mm; margin: 3mm 0; font-size: 10pt; }
 </style>
 </head>
 <body>
@@ -231,6 +232,9 @@ DECLARE
     <div class="rev"><b>TERMS NO.</b>{{docNo}}<b>REV.</b>{{listRev}}<b>日付</b>{{listDate}}</div>
   </div>
   <p class="note">本別紙は {{docNo}}（以下「本条件書」という。）の別紙であり、本条件書第02条により改訂し、日付が最も新しいもの（日付が同一のときは改訂番号が最も大きいもの）を最終の合意とする。「権利者」欄に甲以外の者が記載された作品の権利処理は、本条件書第07条による。</p>
+  {{#if listPending}}
+  <p class="pending">収録作品は、甲乙別途協議のうえ、本条件書第02条による改訂リストにより定める。</p>
+  {{else}}
   <table class="list">
     <tr><th style="width:9mm">No.</th><th style="width:12mm">書目</th><th>作品名</th><th>初出（媒体・番号・発行年）</th><th>権利者</th><th style="width:22mm">収録形態</th><th>備考</th></tr>
     {{#each listWorks}}
@@ -238,6 +242,7 @@ DECLARE
     {{/each}}
   </table>
   <p class="note" style="margin-top:2mm">収録点数：{{listCount}}点（書目欄の数字は第01条の一覧のNo.を示す）</p>
+  {{/if}}
 
   <h2 style="margin-top:6mm">改訂履歴<span class="en">REVISION HISTORY</span></h2>
   <table class="list">
@@ -291,7 +296,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- pub_collected_terms_v5 r1 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- pub_collected_terms_v5 r2 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'pub_collected_terms_v5';
@@ -315,7 +320,7 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- pub_collected_license r1 -->
+  html constant text := $tpl$<!-- pub_collected_license r2 -->
 <!--
   著作物利用許諾契約書（出版・収録作品リスト方式・独立版。pub_collected_license）。基本契約なしで単独で完結する画集・アンソロジー用。
   本番へは infra/v3/267 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
@@ -369,6 +374,7 @@ DECLARE
   .art h3 { font-size: 9pt; margin: 3mm 0 .8mm; break-after: avoid; }
   .art p { margin: 0 0 .8mm; text-align: justify; }
   .art p.indent { padding-left: 4mm; }
+  .pending { border: 0.3mm solid #999; padding: 4mm; margin: 3mm 0; font-size: 10pt; }
 </style>
 </head>
 <body>
@@ -586,6 +592,9 @@ DECLARE
     <div class="rev"><b>AGREEMENT NO.</b>{{docNo}}<b>REV.</b>{{listRev}}<b>日付</b>{{listDate}}</div>
   </div>
   <p class="note">本別紙は {{docNo}}（以下「本契約」という。）の別紙であり、本契約第4条により改訂し、日付が最も新しいもの（日付が同一のときは改訂番号が最も大きいもの）を最終の合意とする。「権利者」欄に甲以外の者が記載された作品の権利処理は、本契約第15条第3項による。</p>
+  {{#if listPending}}
+  <p class="pending">収録作品は、甲乙別途協議のうえ、本契約第4条による改訂リストにより定める。</p>
+  {{else}}
   <table class="list">
     <tr><th style="width:9mm">No.</th><th style="width:12mm">書目</th><th>作品名</th><th>初出（媒体・番号・発行年）</th><th>権利者</th><th style="width:22mm">収録形態</th><th>備考</th></tr>
     {{#each listWorks}}
@@ -593,6 +602,7 @@ DECLARE
     {{/each}}
   </table>
   <p class="note" style="margin-top:2mm">収録点数：{{listCount}}点（書目欄の数字は要目の一覧のNo.を示す）</p>
+  {{/if}}
 
   <h2 style="margin-top:6mm">改訂履歴<span class="en">REVISION HISTORY</span></h2>
   <table class="list">
@@ -646,7 +656,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- pub_collected_license r1 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- pub_collected_license r2 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'pub_collected_license';
