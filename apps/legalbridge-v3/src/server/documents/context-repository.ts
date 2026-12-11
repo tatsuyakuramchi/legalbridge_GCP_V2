@@ -212,7 +212,11 @@ export class DocumentContextRepository {
       const related = input.conditionIds.length
         ? await this.relatedDocuments(client, input.conditionIds) : [];
       // 過去の発注を整理して取り込んだ台帳の条件なら、もとの発注書の番号（旧発注番号）。検収書・通知書の発注番号に添える。
-      const legacyOrderNos = input.conditionIds.length ? await this.legacyOrderNos(client, input.conditionIds) : [];
+      const legacyByCondition = input.conditionIds.length ? await this.legacyOrderNos(client, input.conditionIds) : [];
+      const legacyOrderNos = [...new Set(legacyByCondition.map((x) => x.no))].sort();
+      // 条件ごとの旧発注番号。台帳をまたぐ検収書で、選んだ旧番号をその台帳の行だけに出すため。
+      const legacyOrderNosByCondition: Record<string, string[]> = {};
+      for (const x of legacyByCondition) (legacyOrderNosByCondition[String(x.conditionId)] ??= []).push(x.no);
       const backlogKey = matterId ? await this.backlogKey(client, matterId) : null;
       // 作品の取得条件。条件書の「構成要素」はここから並ぶ（許諾できる上限を
       // 決めているのは作品の取得条件なので、書類に並ぶのもそれ）。
@@ -287,6 +291,8 @@ export class DocumentContextRepository {
         related,
         /** 旧発注番号（過去の発注を取り込んだ台帳が引用している、もとの発注書の番号）。 */
         legacyOrderNos,
+        /** 条件（id）ごとの旧発注番号。 */
+        legacyOrderNosByCondition,
         /** 案件に繋がっている Backlog 課題のキー。 */
         backlogKey,
         /**
@@ -498,9 +504,9 @@ export class DocumentContextRepository {
    * 台帳に旧文書を結んでいなくても、条件がもとの単体契約（以前の発注書を契約として登録したもの）に載っていて、
    * その番号が台帳の発注番号と違えば、その番号を旧番号として扱う（台帳から発注書を出し直しても、もとの番号が紙から消えない）。
    */
-  private async legacyOrderNos(client: Queryable, conditionIds: number[]): Promise<string[]> {
+  private async legacyOrderNos(client: Queryable, conditionIds: number[]): Promise<Array<{ conditionId: number; no: string }>> {
     const r = await client.query(
-      `SELECT DISTINCT COALESCE(o.supersedes_document_no, pd.document_no) AS legacy_no
+      `SELECT DISTINCT w.id AS condition_id, COALESCE(o.supersedes_document_no, pd.document_no) AS legacy_no
          FROM conditions w
          JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(w.series_id, w.id)
          JOIN order_lines ol ON ol.condition_id = x.id
@@ -508,7 +514,7 @@ export class DocumentContextRepository {
          LEFT JOIN documents pd ON pd.id = o.supersedes_document_id
         WHERE w.id = ANY($1::bigint[]) AND COALESCE(o.supersedes_document_no, pd.document_no) IS NOT NULL
        UNION
-       SELECT DISTINCT a.agreement_no AS legacy_no
+       SELECT DISTINCT w.id AS condition_id, a.agreement_no AS legacy_no
          FROM conditions w
          JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(w.series_id, w.id)
          JOIN order_lines ol ON ol.condition_id = x.id
@@ -519,8 +525,9 @@ export class DocumentContextRepository {
           AND COALESCE(a.kind, 'master') IN ('standalone', 'document') AND a.agreement_no IS NOT NULL
           AND COALESCE(a.status, '') NOT IN ('void', 'superseded')
           AND a.agreement_no <> o.order_no AND a.agreement_no NOT LIKE o.order_no || '-%'
-        ORDER BY 1`, [conditionIds]);
-    return (r.rows as Array<Record<string, any>>).map((x) => String(x.legacy_no ?? "").trim()).filter(Boolean);
+        ORDER BY 2`, [conditionIds]);
+    return (r.rows as Array<Record<string, any>>).map((x) => ({ conditionId: Number(x.condition_id), no: String(x.legacy_no ?? "").trim() }))
+      .filter((x) => x.no);
   }
 
   /** 案件に繋がっている Backlog 課題。書類の見出しに出るものがある。 */

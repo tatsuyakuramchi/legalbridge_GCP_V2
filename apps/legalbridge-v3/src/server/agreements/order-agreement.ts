@@ -108,7 +108,13 @@ export async function ensureAgreementForOrder(
     if ((master as any).kind !== "master") throw new DomainError("VALIDATION", "発注書の親には基本契約を選んでください");
     const party = (await client.query("SELECT resolved_id FROM v_party_resolved WHERE party_id = $1", [partyId])).rows[0] as any;
     if (party && Number((master as any).resolved_id) !== Number(party.resolved_id)) {
-      throw new DomainError("VALIDATION", "基本契約と条件明細の相手先が違います");
+      if (input.masterId !== undefined) {
+        throw new DomainError("VALIDATION", `基本契約 ${str((master as any).agreement_no) ?? `#${masterId}`} と条件明細の相手先が違います。`
+          + "名義を変えた発注なら、発注台帳の内容タブで新しい名義の基本契約を選ぶか、基本契約なしにしてください");
+      }
+      // 条件の契約の根（前の器の親など）から引いた基本契約が別の相手先のもの＝名義を変えたあと。前の名義の基本契約は引き継がない。
+      masterId = null;
+      master = null;
     }
   }
   const kind: "supplement" | "standalone" = master ? "supplement" : "standalone";

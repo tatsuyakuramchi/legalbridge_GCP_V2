@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  spanningOrderNos,
   accountTypeLabel, bankInfoLine, buildTemplateContext, calcMethodOf, deliveryLinesFrom,
   lineFieldsFor, orderLinesFrom, rewardLabelOf, seedLines, splitSpec, suggestionsFor, summarizeDates, taxRateFor, templateWarnings, statementLabelRows
 } from "./template-context.js";
@@ -400,6 +401,24 @@ test("発注書の文書も控えも無ければ、条件が載っている単�
     events: [ev(9, 1), ev(10, 2)]
   } as any)) as Array<Record<string, any>>;
   assert.deepEqual(chosen.map((l) => l.order_no), ["ARC-PO-2026-0100", "ARC-PO-2026-0100"]);
+});
+
+test("発注書をまたいだ検収書：選んだ番号（旧番号）はその発注の行だけ。ほかの行はその行の発注書の番号。見出しは両方", () => {
+  const ev = (id: number, conditionId: number) => ({ id, conditionId, occurredOn: "2026-12-10", amount: 5000, schedule: null });
+  const base = {
+    conditions: [condition({ id: 1 }), condition({ id: 2 })],
+    related: [{ conditionId: 1, templateKey: "purchase_order", documentNo: "ARC-PO-2026-1175" },
+              { conditionId: 2, templateKey: "purchase_order", documentNo: "ARC-PO-2026-1180" }],
+    legacyOrderNosByCondition: { "1": ["ARC-PO-2026-1142"] },
+    events: [ev(9, 1), ev(10, 2)]
+  };
+  const auto = deliveryLinesFrom(ctx(base as any)) as Array<Record<string, any>>;
+  assert.deepEqual(auto.map((l) => l.order_no), ["ARC-PO-2026-1175", "ARC-PO-2026-1180"]);
+  assert.equal(spanningOrderNos(ctx(base as any)), undefined, "選んでいなければいままでどおり");
+  const chosen = { ...base, parentPoNo: "ARC-PO-2026-1142" };
+  const lines = deliveryLinesFrom(ctx(chosen as any)) as Array<Record<string, any>>;
+  assert.deepEqual(lines.map((l) => l.order_no), ["ARC-PO-2026-1142", "ARC-PO-2026-1180"]);
+  assert.equal(spanningOrderNos(ctx(chosen as any)), "ARC-PO-2026-1142・ARC-PO-2026-1180");
 });
 
 test("控えも発注書も無ければ空のまま", () => {

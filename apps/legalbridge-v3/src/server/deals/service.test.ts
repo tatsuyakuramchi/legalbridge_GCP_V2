@@ -47,5 +47,13 @@ test("発注台帳の検収・支払タブ：台帳の明細の条件だけに�
   await new DealsService(fake, () => new Date("2026-10-21T00:00:00Z")).list({ orderId: 5 }, "all");
   const q = fake.queries.find((x) => x.text.includes("order_lines ol"));
   assert.ok(q, "台帳の明細で絞る");
-  assert.ok(q!.params.includes(5));
+  assert.ok(q!.params.some((x) => Array.isArray(x) && x.length === 1 && x[0] === 5));
+});
+
+test("発注台帳の検収・支払タブ：同じ相手先のほかの台帳も並べる（orderIds）", async () => {
+  const fake = new FakeDatabase(() => []);
+  await new DealsService(fake, () => new Date("2026-10-21T00:00:00Z")).list({ orderId: 5, orderIds: [7, 5] }, "all");
+  const q = fake.queries.find((x) => x.text.includes("ol.order_id = ANY("));
+  assert.ok(q, "台帳の明細で絞る（何冊でも）");
+  assert.ok(q!.params.some((x) => Array.isArray(x) && JSON.stringify(x) === "[5,7]"), "重ねて渡しても 1 回ずつ");
 });

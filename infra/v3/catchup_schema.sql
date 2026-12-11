@@ -62,7 +62,7 @@
 \ir 248_event_lump_seq.sql
 \ir 251_condition_series_options.sql
 \ir 252_event_out_rate.sql
-\ir 265_intl_license_tables.sql
+\ir 266_intl_license_tables.sql
 \ir 237_condition_period_unit.sql
 \ir 238_condition_period_unit_label.sql
 \ir 224_statement_fee_credit.sql

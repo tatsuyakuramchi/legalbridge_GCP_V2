@@ -340,11 +340,11 @@ const TARGETS = [
 --              WHERE d.template_key = 'secondary_use_terms' AND v.template_id = d.id AND v.version_no = （前の版番号）;`
   },
   {
-    no: "264", key: "intl_license_master", label: "ライセンス契約書（海外翻訳出版）",
+    no: "265", key: "intl_license_master", label: "ライセンス契約書（海外翻訳出版）",
     body: "templates/intl_license_master.html", mark: "<!-- intl_license_master r1 -->",
     // 採番は基本契約と同じ LIC（ARC-LIC-年-連番）。基本契約の番号の揃え（alignMasterNumber）にそのまま乗る。
     prefix: "LIC", categoryFrom: "license_master",
-    out: "264_intl_license_templates.sql",
+    out: "265_intl_license_templates.sql",
     variables: [],
     title: "ライセンス契約書（海外翻訳出版。intl_license_master）r1 の登録",
     intro: `--   当社＝ライセンサー、海外の出版社＝ライセンシー（OUT）の翻訳出版の基本契約。英文正本＋和文参考訳を 1 通に持ち、
@@ -352,13 +352,13 @@ const TARGETS = [
 --   ・言語・国・通貨・印税率・最低保証部数・期間・源泉税率・仲裁機関・振込先は入力項目（国を選ぶと通貨・仲裁機関・源泉税率の既定が入る）
 --   ・電子版／販売促進ツール／クラウドファンディング／既存契約の承継（第16条・別表1）はオン・オフ。許諾料の号の記号と項番号は詰める
 --   ・項目はコード（apps/legalbridge-v3/src/server/documents/intl-license.ts）が持つ。この SQL は本文だけを運ぶ
---   ・発行すると基本契約（agreements, kind=master, OUT）と条件（v3.intl_license_terms）を記録する（265 の表）`
+--   ・発行すると基本契約（agreements, kind=master, OUT）と条件（v3.intl_license_terms）を記録する（266 の表）`
   },
   {
-    no: "264", key: "intl_license_addendum", label: "作品追加覚書（海外翻訳出版）",
+    no: "265", key: "intl_license_addendum", label: "作品追加覚書（海外翻訳出版）",
     body: "templates/intl_license_addendum.html", mark: "<!-- intl_license_addendum r1 -->",
     prefix: "LWA", categoryFrom: "pub_license_terms_v3",
-    out: "264_intl_license_templates.sql",
+    out: "265_intl_license_templates.sql",
     variables: [],
     title: "作品追加覚書（海外翻訳出版。intl_license_addendum）r1 の登録",
     intro: `--   ライセンス契約書（intl_license_master）の別紙 A。1 通で 1 つ以上の作品を許諾作品に追加する（行＝作品）。
@@ -367,15 +367,32 @@ const TARGETS = [
 --   ・採番は LWA（ARC-LWA-年-連番）`
   },
   {
-    no: "264", key: "intl_license_invoice", label: "請求書（海外翻訳出版・初刷定額）",
+    no: "265", key: "intl_license_invoice", label: "請求書（海外翻訳出版・初刷定額）",
     body: "templates/intl_license_invoice.html", mark: "<!-- intl_license_invoice r1 -->",
     prefix: "LIV", categoryFrom: "royalty_statement",
-    out: "264_intl_license_templates.sql",
+    out: "265_intl_license_templates.sql",
     variables: [],
     title: "請求書（海外翻訳出版・初刷定額。intl_license_invoice）r1 の登録",
     intro: `--   ライセンス契約書（intl_license_master）の別紙 A-1。作品追加覚書の初刷定額を請求する（英文＋和文）。
 --   ・品目は作品追加覚書の作品（v3.intl_license_works）から種を入れ、手で直せる。源泉税は控除後の振込額を注記する
 --   ・採番は LIV（ARC-LIV-年-連番）`
+  }
+  ,{
+    // 変更合意書（報酬額の変更）。上段が合意書、下段が 増額→支払通知書（兼 仕入明細書）／減額→請求書（返還）。
+    no: "264", key: "fee_amendment", label: "変更合意書（報酬額の変更）",
+    body: "templates/fee_amendment.html", mark: 'data-layout="fee-amendment-r1',
+    prefix: "AMD",
+    // 分類は国内の検収書と同じ（文書の一覧・送付・経理提出で決済文書と同じ扱い）。
+    categoryFrom: "inspection_certificate",
+    out: "264_fee_amendment.sql",
+    variables: [],
+    title: "変更合意書（報酬額の変更。fee_amendment）の登録",
+    intro: `--   検収・支払が済んだ定額の条件の報酬を、後から増やす／減らすときの書面（server/documents/fee-amendment.ts）。
+--   ・上段が変更合意書（甲乙の署名欄・電子印影の枠）、下段が 増額 → 支払通知書（兼 仕入明細書）／減額 → 請求書。
+--   ・減額は返還だけ。ほかの支払と相殺しない（取適法）。返還は入金待ち（payments.direction = in）として追う。
+--   ・番号は原契約（発注書）の番号に枝番 -A1, -A2 …。原契約の番号が無ければ AMD の連番（ARC-AMD-年-連番）。
+--   ・決定すると、条件の金額を変更後に直し（新しい版）、差額を「調整」の実績に立てて結び、増額は支払を起こす。
+--   ・項目はコードが持つ（variables は空）。`
   }
 ];
 

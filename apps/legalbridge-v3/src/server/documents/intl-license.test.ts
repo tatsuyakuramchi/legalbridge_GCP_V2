@@ -13,7 +13,7 @@ import {
 
 /**
  * 海外翻訳出版のライセンス契約（基本契約・作品追加覚書・請求書）。本文は infra/v3/templates/intl_license_*.html、
- * 本番へは infra/v3/264 が運ぶ。見張るのは：SQL が本文と同じこと、オプションの出し分け（号の記号・項番号の詰め）、
+ * 本番へは infra/v3/265 が運ぶ。見張るのは：SQL が本文と同じこと、オプションの出し分け（号の記号・項番号の詰め）、
  * 言語の出し分け、初刷定額と源泉税の計算、差し込みの穴（{{ や [●] の残り）。
  */
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -39,8 +39,8 @@ const baseManual = {
 
 const strip = (html: string) => html.replace(/<!--[\s\S]*?-->/g, "").replace(/<style>[\s\S]*?<\/style>/g, "");
 
-test("264 の SQL は templates の本文 3 本をそのまま運ぶ", () => {
-  const sql = infra("264_intl_license_templates.sql");
+test("265 の SQL は templates の本文 3 本をそのまま運ぶ", () => {
+  const sql = infra("265_intl_license_templates.sql");
   for (const [key, body] of [[INTL_LICENSE_MASTER_KEY, MASTER], [INTL_LICENSE_ADDENDUM_KEY, ADDENDUM], [INTL_LICENSE_INVOICE_KEY, INVOICE]] as const) {
     assert.ok(sql.includes(`$tpl$${body.trimEnd()}\n$tpl$`), `${key} の本文が SQL と同じ`);
     assert.ok(sql.includes(`VALUES ('${key}',`), `${key} を登録する`);

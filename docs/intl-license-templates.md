@@ -10,9 +10,9 @@ ARC-LIC-2026-9002（v23、韓国語版 TRPG の個別取引）を下敷きにし
 | 作品追加覚書（海外翻訳出版） | `intl_license_addendum` | LWA | 別紙 A。1 通で 1 つ以上の作品を追加する |
 | 請求書（海外翻訳出版・初刷定額） | `intl_license_invoice` | LIV | 別紙 A-1。初刷定額の請求（源泉税の控除後の振込額を注記） |
 
-- 本文：`infra/v3/templates/intl_license_*.html`（`infra/v3/264_intl_license_templates.sql` が運ぶ。`node infra/v3/tools/make-template-sql.mjs` で作り直す）
+- 本文：`infra/v3/templates/intl_license_*.html`（`infra/v3/265_intl_license_templates.sql` が運ぶ。`node infra/v3/tools/make-template-sql.mjs` で作り直す）
 - 項目・差し込み・警告：`apps/legalbridge-v3/src/server/documents/intl-license.ts`（項目はコードが持つ。SQL の variables は空）
-- 台帳：`apps/legalbridge-v3/src/server/documents/intl-license-store.ts`、表は `infra/v3/265_intl_license_tables.sql`（`catchup_schema.sql` に入っている）
+- 台帳：`apps/legalbridge-v3/src/server/documents/intl-license-store.ts`、表は `infra/v3/266_intl_license_tables.sql`（`catchup_schema.sql` に入っている）
 
 ## 言語
 
@@ -152,7 +152,7 @@ ARC-LIC-2026-9002（v23、韓国語版 TRPG の個別取引）を下敷きにし
   2. 文書の契約が個別契約なら、その覚書。
   3. 基本契約なら、いちばん新しい覚書。
 
-265 を流していない環境では何も足さない。そのときも紙は項目の値と既定で出る。
+266 を流していない環境では何も足さない。そのときも紙は項目の値と既定で出る。
 
 ## 画面
 

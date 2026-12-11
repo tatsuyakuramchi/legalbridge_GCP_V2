@@ -1,14 +1,14 @@
 -- =====================================================================
--- 265_intl_license_tables.sql（ops sql / Cloud Shell の psql / Cloud SQL Studio 用）
+-- 266_intl_license_tables.sql（ops sql / Cloud Shell の psql / Cloud SQL Studio 用）
 --
---   海外翻訳出版のライセンス契約（264 のひな形 intl_license_master / intl_license_addendum / intl_license_invoice）の台帳。
+--   海外翻訳出版のライセンス契約（265 のひな形 intl_license_master / intl_license_addendum / intl_license_invoice）の台帳。
 --     v3.intl_license_terms … 基本契約 1 本の取引条件（言語・地域・通貨・印税率・最低保証部数・期間・源泉税率・振込先・オプション）。
 --                             ライセンス契約書を決定したときに入る（agreements の行は変えず、横に持つ）。作品追加覚書・請求書の既定になる。
 --     v3.intl_license_works … 作品追加覚書で追加した作品 1 つ＝1 行。紙版・電子版の OUT の条件（conditions）を指し、
 --                             販売定価・印税率・最低保証部数・初刷定額を持つ。請求書（別紙 A-1）の品目の種になる。
 --   金額は通貨の主単位（KRW 1,750,000 なら 1750000、USD 12.50 なら 12.50）。条件の金額（最小通貨単位）とは別に、紙の値をそのまま残す。
 --
---   足すだけ。既存の表は変えない。何度流しても同じ結果。ローカルは docker compose run --rm ops sql /v3/265_intl_license_tables.sql
+--   足すだけ。既存の表は変えない。何度流しても同じ結果。ローカルは docker compose run --rm ops sql /v3/266_intl_license_tables.sql
 --   （catchup_schema.sql にも入っているので、デプロイの migrate・ops upgrade でも当たる）
 -- =====================================================================
 
@@ -57,7 +57,7 @@ ALTER TABLE v3.intl_license_terms DROP CONSTRAINT IF EXISTS intl_license_terms_p
 ALTER TABLE v3.intl_license_terms ADD CONSTRAINT intl_license_terms_pay_currency_check
   CHECK (pay_currency IN ('JPY', 'USD', 'EUR'));
 COMMENT ON TABLE v3.intl_license_terms IS
-  '海外翻訳出版のライセンス契約（intl_license_master）の取引条件。基本契約 1 本に 1 行。作品追加覚書・請求書の既定。265';
+  '海外翻訳出版のライセンス契約（intl_license_master）の取引条件。基本契約 1 本に 1 行。作品追加覚書・請求書の既定。266';
 
 CREATE TABLE IF NOT EXISTS v3.intl_license_works (
   id                    bigserial PRIMARY KEY,
@@ -91,7 +91,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS intl_license_works_line_uq ON v3.intl_license_
 CREATE INDEX IF NOT EXISTS intl_license_works_master_idx ON v3.intl_license_works (master_agreement_id) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS intl_license_works_work_idx ON v3.intl_license_works (work_id) WHERE status = 'active';
 COMMENT ON TABLE v3.intl_license_works IS
-  '作品追加覚書（intl_license_addendum）で追加した作品。紙版・電子版の OUT 条件と初刷定額。請求書の品目の種。265';
+  '作品追加覚書（intl_license_addendum）で追加した作品。紙版・電子版の OUT 条件と初刷定額。請求書の品目の種。266';
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON v3.intl_license_terms, v3.intl_license_works TO legalbridge_v3_runtime;
 GRANT USAGE, SELECT ON SEQUENCE v3.intl_license_terms_id_seq, v3.intl_license_works_id_seq TO legalbridge_v3_runtime;

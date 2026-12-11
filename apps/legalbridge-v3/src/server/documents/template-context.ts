@@ -26,6 +26,7 @@ import {
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
 import { intlLicenseLineFields, intlLicensePatch, intlLicenseSeeds, intlLicenseWarnings, isIntlLicenseTemplate } from "./intl-license.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticePatch, sublicenseNoticeWarnings } from "./sublicense-notice.js";
+import { feeAmendmentPatch, feeAmendmentWarnings, isFeeAmendmentTemplate } from "./fee-amendment.js";
 import { isLicenseTermsTemplate, licenseTermsPatch, licenseTermsSeeds,
          licenseTermsSuggestions } from "./license-terms.js";
 import { PUB_TITLES_FIELD, isPubTermsMulti, isPubTermsTemplate, isPubTermsV5, pubTermsMultiWarnings, pubTermsPatch, pubTermsSuggestions,
@@ -74,7 +75,7 @@ const CONTRACT_REF_INSPECTION_KEYS = new Set(["inspection_certificate", "accepta
  */
 export function inspectionContractRef(context: Ctx, manual: Record<string, unknown>): string | undefined {
   if (String(manual.parent_po_number ?? "").trim()) return undefined;
-  const poNo = resolveLegacyVariable("parent_po_number", context);
+  const poNo = spanningOrderNos(context) ?? resolveLegacyVariable("parent_po_number", context);
   const masterNo = contextMasterAgreement(context)?.no;
   return contractRefText(masterNo, poNo == null ? null : String(poNo)) || undefined;
 }
@@ -249,8 +250,43 @@ export function splitSpec(text: unknown): { spec_head: string; spec_body: string
  */
 function orderNoFor(context: Ctx, conditionId: unknown): string | null {
   // 人が入れた番号が先。文書の画面で選んだ・打った番号（見出しの発注番号と同じもの）。
+  // ただし台帳（発注書）をまたいで条件をまとめた検収書では、選んだ番号はその番号の発注の行だけに出す。
+  // 全部の行に出すと、別の発注書の行まで同じ発注番号になる（2026-12-10）。
   const chosen = String((context as { parentPoNo?: unknown }).parentPoNo ?? "").trim();
-  if (chosen) return chosen;
+  if (chosen) {
+    if (!spansOrders(context)) return chosen;
+    const own = autoOrderNoFor(context, conditionId);
+    if (!own || own === chosen || own.split("・").includes(chosen) || legacyNosFor(context, conditionId).includes(chosen)) return chosen;
+    return own;
+  }
+  return autoOrderNoFor(context, conditionId);
+}
+
+/** 条件（id）の旧発注番号（その条件が載っている台帳が引用しているもとの発注書）。 */
+function legacyNosFor(context: Ctx, conditionId: unknown): string[] {
+  const map = ((context as { legacyOrderNosByCondition?: Record<string, string[]> }).legacyOrderNosByCondition ?? {});
+  return map[String(conditionId)] ?? [];
+}
+
+/** 載っている条件の発注番号（人が選んだ番号を除く自動の番号）が 2 つ以上＝発注書をまたいだ検収書。 */
+function spansOrders(context: Ctx): boolean {
+  const ids = ((context.conditions ?? []) as Ctx[]).map((c) => c.id);
+  return new Set(ids.map((id) => autoOrderNoFor(context, id)).filter(Boolean)).size > 1;
+}
+
+/**
+ * 発注書をまたいだ検収書の見出しの発注番号：行ごとの番号（選んだ番号はその発注の行だけ）を重複なく並べる。
+ * またいでいなければ undefined（いままでどおり）。
+ */
+export function spanningOrderNos(context: Ctx): string | undefined {
+  if (!String((context as { parentPoNo?: unknown }).parentPoNo ?? "").trim() || !spansOrders(context)) return undefined;
+  const ids = ((context.conditions ?? []) as Ctx[]).map((c) => c.id);
+  const nos = [...new Set(ids.map((id) => orderNoFor(context, id)).filter((x): x is string => Boolean(x)))];
+  return nos.length ? nos.join("・") : undefined;
+}
+
+/** 人が選んだ番号を見ない、条件の自動の発注番号（条件の控え → 作った発注書 → 単体契約）。 */
+function autoOrderNoFor(context: Ctx, conditionId: unknown): string | null {
   // 次に、条件に控えた外部の発注番号。相手の発注書の番号をここに控える。
   // 移行した条件は発注書が V1・V2 側にあるので、ここが埋まっていないと空欄になる。
   const condition = (context.conditions ?? []).find((c: Ctx) => c.id === conditionId);
@@ -837,7 +873,8 @@ export function buildTemplateContext(
   if (INSPECTION_KEYS.has(templateKey)) {
     const block = inspectionBlock(context, manual, Number(common.taxRate));
     if (templateKey === INTL_INSPECTION_KEY) {
-      return { ...common, ...block, ...intlInspectionExtras(context, block) };
+      const spanning = String(manual.parent_po_number ?? "").trim() ? undefined : spanningOrderNos(context);
+      return { ...common, ...block, ...intlInspectionExtras(context, block), ...(spanning ? { parent_po_number: spanning } : {}) };
     }
     const ref = CONTRACT_REF_INSPECTION_KEYS.has(templateKey)
       ? withLegacyOrderNo(inspectionContractRef(context, manual), context, manual) : undefined;
@@ -879,6 +916,10 @@ export function buildTemplateContext(
   }
   if (isSublicenseNoticeTemplate(templateKey)) {
     return { ...common, ...sublicenseNoticePatch(templateKey, context, { ...manual, ...bound }) };
+  }
+  // 変更合意書（報酬額の変更）。fee-amendment.ts
+  if (isFeeAmendmentTemplate(templateKey)) {
+    return { ...common, ...feeAmendmentPatch(context, { ...manual, ...bound }) };
   }
   if (isStatementTemplate(templateKey)) {
     const patch = royaltyStatementPatch(context, manual, Number(common.taxRate));
@@ -1754,6 +1795,7 @@ function templateWarningsBase(templateKey: string, context: Ctx, manual: Record<
   if (isSecondaryUseTemplate(templateKey)) return secondaryUseWarnings(context, manual);
   if (isIntlLicenseTemplate(templateKey)) return intlLicenseWarnings(templateKey, context, manual);
   if (isSublicenseNoticeTemplate(templateKey)) return sublicenseNoticeWarnings(templateKey, context, manual);
+  if (isFeeAmendmentTemplate(templateKey)) return feeAmendmentWarnings(context, manual);
   if (isPubTermsTemplate(templateKey)) {
     return isPubTermsMulti(templateKey)
       ? [...version, ...pubTermsWarnings(context, templateKey), ...pubTermsMultiWarnings(context, manual)]

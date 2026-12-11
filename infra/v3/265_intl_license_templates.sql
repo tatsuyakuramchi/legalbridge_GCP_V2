@@ -1,18 +1,18 @@
 -- =====================================================================
--- 264 ライセンス契約書（海外翻訳出版。intl_license_master）r1 の登録
+-- 265 ライセンス契約書（海外翻訳出版。intl_license_master）r1 の登録
 --
 --   当社＝ライセンサー、海外の出版社＝ライセンシー（OUT）の翻訳出版の基本契約。英文正本＋和文参考訳を 1 通に持ち、
 --   「出力する言語」で英文のみ／和文のみにもできる。ARC-LIC-2026-9002（v23）を下敷きに、取引に固有の値を項目に出した汎用版：
 --   ・言語・国・通貨・印税率・最低保証部数・期間・源泉税率・仲裁機関・振込先は入力項目（国を選ぶと通貨・仲裁機関・源泉税率の既定が入る）
 --   ・電子版／販売促進ツール／クラウドファンディング／既存契約の承継（第16条・別表1）はオン・オフ。許諾料の号の記号と項番号は詰める
 --   ・項目はコード（apps/legalbridge-v3/src/server/documents/intl-license.ts）が持つ。この SQL は本文だけを運ぶ
---   ・発行すると基本契約（agreements, kind=master, OUT）と条件（v3.intl_license_terms）を記録する（265 の表）
+--   ・発行すると基本契約（agreements, kind=master, OUT）と条件（v3.intl_license_terms）を記録する（266 の表）
 --
 --   本文は infra/v3/templates/intl_license_master.html（このファイルは infra/v3/tools/make-template-sql.mjs が組み立てる）。
 --   何度流しても同じ（未登録なら登録、登録済みで本文が同じなら何もしない、本文が違えば新しい版）。
 --
 --   実行: Cloud SQL Studio にそのまま貼る／ローカルは
---         docker compose run --rm ops sql /v3/264_intl_license_templates.sql
+--         docker compose run --rm ops sql /v3/265_intl_license_templates.sql
 --   止めるとき: UPDATE v3.document_templates SET is_active = false WHERE template_key = 'intl_license_master';
 -- =====================================================================
 
@@ -27,7 +27,7 @@ DECLARE
   「出力する言語」で出し分ける（showEn / showJa）。差し込みは intlLicensePatch（apps/legalbridge-v3/src/server/documents/intl-license.ts）。
   オプション（電子版・販売促進ツール・クラウドファンディング）で条項を出し分け、許諾料の号の記号
   （fee.* / item.*）・存続条項・みなし承認の対象外の一覧・第12条の項番号はパッチが詰めて渡す。
-  本番へは infra/v3/264 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
+  本番へは infra/v3/265 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
 -->
 <!DOCTYPE html>
 <html lang="en">
@@ -585,16 +585,16 @@ BEGIN
     UPDATE v3.document_templates SET number_prefix = COALESCE(number_prefix, 'LIC'), is_active = true WHERE id = tpl_id;
   END IF;
   IF cur IS NOT DISTINCT FROM html THEN
-    RAISE NOTICE '264: ライセンス契約書（海外翻訳出版）は登録済み（本文も同じ）。何もしません';
+    RAISE NOTICE '265: ライセンス契約書（海外翻訳出版）は登録済み（本文も同じ）。何もしません';
     RETURN;
   END IF;
   SELECT COALESCE(max(version_no), 0) + 1 INTO next_no
     FROM v3.document_template_versions WHERE template_id = tpl_id;
   INSERT INTO v3.document_template_versions (template_id, version_no, html_source, variables, comment, created_by)
-  VALUES (tpl_id, next_no, html, vars, '264: ライセンス契約書（海外翻訳出版）', 'sql:264')
+  VALUES (tpl_id, next_no, html, vars, '265: ライセンス契約書（海外翻訳出版）', 'sql:265')
   RETURNING id INTO new_id;
   UPDATE v3.document_templates SET current_version_id = new_id WHERE id = tpl_id;
-  RAISE NOTICE '264: ライセンス契約書（海外翻訳出版）を版 % として登録しました（版id %）', next_no, new_id;
+  RAISE NOTICE '265: ライセンス契約書（海外翻訳出版）を版 % として登録しました（版id %）', next_no, new_id;
 END
 $do$;
 
@@ -609,7 +609,7 @@ SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t
  WHERE t.template_key = 'intl_license_master';
 
 -- =====================================================================
--- 264 作品追加覚書（海外翻訳出版。intl_license_addendum）r1 の登録
+-- 265 作品追加覚書（海外翻訳出版。intl_license_addendum）r1 の登録
 --
 --   ライセンス契約書（intl_license_master）の別紙 A。1 通で 1 つ以上の作品を許諾作品に追加する（行＝作品）。
 --   ・初刷定額＝販売定価×紙版印税率×最低保証部数。言語・地域・期間・印税率・通貨の既定は基本契約の記録から入る
@@ -620,7 +620,7 @@ SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t
 --   何度流しても同じ（未登録なら登録、登録済みで本文が同じなら何もしない、本文が違えば新しい版）。
 --
 --   実行: Cloud SQL Studio にそのまま貼る／ローカルは
---         docker compose run --rm ops sql /v3/264_intl_license_templates.sql
+--         docker compose run --rm ops sql /v3/265_intl_license_templates.sql
 --   止めるとき: UPDATE v3.document_templates SET is_active = false WHERE template_key = 'intl_license_addendum';
 -- =====================================================================
 
@@ -632,7 +632,7 @@ DECLARE
 <!--
   作品追加覚書（海外翻訳出版。intl_license_addendum）r1。ライセンス契約（intl_license_master）の別紙 A の書式。
   1 通で 1 つ以上の作品を追加する（行＝作品）。英文正本と和文参考訳を持ち、「出力する言語」で出し分ける。
-  差し込みは intlLicensePatch（apps/legalbridge-v3/src/server/documents/intl-license.ts）。本番へは infra/v3/264 が運ぶ。
+  差し込みは intlLicensePatch（apps/legalbridge-v3/src/server/documents/intl-license.ts）。本番へは infra/v3/265 が運ぶ。
 -->
 <!DOCTYPE html>
 <html lang="en">
@@ -846,16 +846,16 @@ BEGIN
     UPDATE v3.document_templates SET number_prefix = COALESCE(number_prefix, 'LWA'), is_active = true WHERE id = tpl_id;
   END IF;
   IF cur IS NOT DISTINCT FROM html THEN
-    RAISE NOTICE '264: 作品追加覚書（海外翻訳出版）は登録済み（本文も同じ）。何もしません';
+    RAISE NOTICE '265: 作品追加覚書（海外翻訳出版）は登録済み（本文も同じ）。何もしません';
     RETURN;
   END IF;
   SELECT COALESCE(max(version_no), 0) + 1 INTO next_no
     FROM v3.document_template_versions WHERE template_id = tpl_id;
   INSERT INTO v3.document_template_versions (template_id, version_no, html_source, variables, comment, created_by)
-  VALUES (tpl_id, next_no, html, vars, '264: 作品追加覚書（海外翻訳出版）', 'sql:264')
+  VALUES (tpl_id, next_no, html, vars, '265: 作品追加覚書（海外翻訳出版）', 'sql:265')
   RETURNING id INTO new_id;
   UPDATE v3.document_templates SET current_version_id = new_id WHERE id = tpl_id;
-  RAISE NOTICE '264: 作品追加覚書（海外翻訳出版）を版 % として登録しました（版id %）', next_no, new_id;
+  RAISE NOTICE '265: 作品追加覚書（海外翻訳出版）を版 % として登録しました（版id %）', next_no, new_id;
 END
 $do$;
 
@@ -870,7 +870,7 @@ SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t
  WHERE t.template_key = 'intl_license_addendum';
 
 -- =====================================================================
--- 264 請求書（海外翻訳出版・初刷定額。intl_license_invoice）r1 の登録
+-- 265 請求書（海外翻訳出版・初刷定額。intl_license_invoice）r1 の登録
 --
 --   ライセンス契約書（intl_license_master）の別紙 A-1。作品追加覚書の初刷定額を請求する（英文＋和文）。
 --   ・品目は作品追加覚書の作品（v3.intl_license_works）から種を入れ、手で直せる。源泉税は控除後の振込額を注記する
@@ -880,7 +880,7 @@ SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t
 --   何度流しても同じ（未登録なら登録、登録済みで本文が同じなら何もしない、本文が違えば新しい版）。
 --
 --   実行: Cloud SQL Studio にそのまま貼る／ローカルは
---         docker compose run --rm ops sql /v3/264_intl_license_templates.sql
+--         docker compose run --rm ops sql /v3/265_intl_license_templates.sql
 --   止めるとき: UPDATE v3.document_templates SET is_active = false WHERE template_key = 'intl_license_invoice';
 -- =====================================================================
 
@@ -893,7 +893,7 @@ DECLARE
   請求書（海外翻訳出版の初刷定額。intl_license_invoice）r1。ライセンス契約（intl_license_master）の別紙 A-1 の書式。
   見た目は別紙 A-1 の書式（v23）にそろえる（黒帯の表題・ロゴ・請求元／請求先の枠・黒見出しの品目表と空き行・振込先の並び）。
   品目は作品追加覚書の作品（台帳 v3.intl_license_works）から種を入れ、手で直せる。源泉税は控除後の振込額を注記する。
-  英文と和文を持ち、「出力する言語」で出し分ける。差し込みは intlLicensePatch。本番へは infra/v3/264 が運ぶ。
+  英文と和文を持ち、「出力する言語」で出し分ける。差し込みは intlLicensePatch。本番へは infra/v3/265 が運ぶ。
 -->
 <!DOCTYPE html>
 <html lang="en">
@@ -1071,16 +1071,16 @@ BEGIN
     UPDATE v3.document_templates SET number_prefix = COALESCE(number_prefix, 'LIV'), is_active = true WHERE id = tpl_id;
   END IF;
   IF cur IS NOT DISTINCT FROM html THEN
-    RAISE NOTICE '264: 請求書（海外翻訳出版・初刷定額）は登録済み（本文も同じ）。何もしません';
+    RAISE NOTICE '265: 請求書（海外翻訳出版・初刷定額）は登録済み（本文も同じ）。何もしません';
     RETURN;
   END IF;
   SELECT COALESCE(max(version_no), 0) + 1 INTO next_no
     FROM v3.document_template_versions WHERE template_id = tpl_id;
   INSERT INTO v3.document_template_versions (template_id, version_no, html_source, variables, comment, created_by)
-  VALUES (tpl_id, next_no, html, vars, '264: 請求書（海外翻訳出版・初刷定額）', 'sql:264')
+  VALUES (tpl_id, next_no, html, vars, '265: 請求書（海外翻訳出版・初刷定額）', 'sql:265')
   RETURNING id INTO new_id;
   UPDATE v3.document_templates SET current_version_id = new_id WHERE id = tpl_id;
-  RAISE NOTICE '264: 請求書（海外翻訳出版・初刷定額）を版 % として登録しました（版id %）', next_no, new_id;
+  RAISE NOTICE '265: 請求書（海外翻訳出版・初刷定額）を版 % として登録しました（版id %）', next_no, new_id;
 END
 $do$;
 

@@ -8,6 +8,7 @@ import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { ClosingRun } from "./ClosingRun.js";
 import { EventEntryForm, type ReportImport } from "./EventEntryForm.js";
 import { PeriodicWorkspace } from "./PeriodicWorkspace.js";
+import { FeeAmendmentDialog } from "./FeeAmendmentDialog.js";
 import type { DealAction, DealRow, DealsList, DealsView } from "../server/deals/service.js";
 
 /**
@@ -60,9 +61,13 @@ export function composeGroups(rows: Array<Pick<DealRow, "eventId" | "conditionId
 }
 
 export function DealsWorkspace(
-  { scope, onOpenCondition, onOpenDocument, onIssueDocument, onComposeDocument, onOpenMatter }: {
+  { scope, onOpenCondition, onOpenDocument, onIssueDocument, onComposeDocument, onOpenMatter, rowTag }: {
+    /** 行の条件名の横に添える印（発注台帳の検収・支払タブで、どの台帳の行かを出す）。 */
+    rowTag?: (conditionId: number) => string | null;
     /** 案件・相手先・作品に絞って埋め込むとき。 */
-    scope?: { partyId?: number; matterId?: number; workId?: number; conditionId?: number; orderId?: number };
+    scope?: { partyId?: number; matterId?: number; workId?: number; conditionId?: number; orderId?: number;
+      /** 一緒に並べるほかの発注台帳（発注台帳の検収・支払タブで、同じ相手先の台帳をまとめるとき）。 */
+      orderIds?: number[] };
     onOpenCondition: (id: number) => void;
     onOpenDocument: (id: number) => void;
     /** 決済文書を作る：作業テーブルへ（この回を渡す）。 */
@@ -73,6 +78,8 @@ export function DealsWorkspace(
   }
 ) {
   const readOnly = useReadOnly();
+  /** 変更合意書のフォームを開いている条件。 */
+  const [amendFor, setAmendFor] = useState<{ conditionId: number; eventId: number | null } | null>(null);
   /** 取引管理の画面の切り替え：回の一覧（これまで）／定期払い（月次）。埋め込み（scope あり）では回の一覧だけ。 */
   const [screen, setScreen] = useState<"rounds" | "periodic">(() => {
     try { return !scope && localStorage.getItem("deals.screen") === "periodic" ? "periodic" : "rounds"; } catch { return "rounds"; }
@@ -105,11 +112,12 @@ export function DealsWorkspace(
     if (scope?.workId) p.set("workId", String(scope.workId));
     if (scope?.conditionId) p.set("conditionId", String(scope.conditionId));
     if (scope?.orderId) p.set("orderId", String(scope.orderId));
+    if (scope?.orderIds?.length) p.set("orderIds", scope.orderIds.join(","));
     if (kind) p.set("kind", kind);
     if (q.trim()) p.set("q", q.trim());
     try { setData(await api.get<DealsList>(`/deals?${p}`)); setError(null); }
     catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
-  }, [view, partyId, scope?.matterId, scope?.workId, scope?.conditionId, scope?.orderId, kind, q]);
+  }, [view, partyId, scope?.matterId, scope?.workId, scope?.conditionId, scope?.orderId, scope?.orderIds?.join(","), kind, q]);
   useEffect(() => { void load(); }, [load]);
 
   const rowKey = (r: DealRow) => r.scheduleId ? `s${r.scheduleId}` : r.eventId ? `e${r.eventId}` : `c${r.conditionId}`;
@@ -302,6 +310,7 @@ export function DealsWorkspace(
         </div></div>
       )}
 
+      {amendFor !== null && <FeeAmendmentDialog conditionIds={[amendFor.conditionId]} eventIds={[amendFor.eventId]} onOpenDocument={onOpenDocument} onClose={() => setAmendFor(null)} />}
       {running && (
         <ClosingRun scheduleIds={[...selected]} onOpenDocument={onOpenDocument}
                     onRan={() => void load()} onDone={() => { setRunning(false); setSelected(new Set()); }}
@@ -430,7 +439,8 @@ export function DealsWorkspace(
                     <td>{canSel && <input type="checkbox" checked={sel} aria-label={`${r.conditionName} を選ぶ`}
                                           onChange={() => setSelected((x) => { const n = new Set(x); if (sel) n.delete(r.scheduleId!); else n.add(r.scheduleId!); return n; })} />}</td>
                     <td>
-                      <div><button className="linky" style={{ fontWeight: 700 }} onClick={() => onOpenCondition(r.conditionId)}>{r.conditionName}</button></div>
+                      <div><button className="linky" style={{ fontWeight: 700 }} onClick={() => onOpenCondition(r.conditionId)}>{r.conditionName}</button>
+                        {rowTag?.(r.conditionId) && <span className="tag code" style={{ marginLeft: 6 }}>{rowTag(r.conditionId)}</span>}</div>
                       <div className="faint">
                         {r.party?.name ?? "—"} ・ <span className={`tag ${r.direction === "in" ? "in" : "out"}`}>{r.direction === "in" ? "IN 払う（取得）" : "OUT 受け取る（許諾）"}</span>
                         ・ {r.kind === "service" || r.kind === "expense" || r.kind === "fee" ? "業務委託" : "ライセンス"}
@@ -503,6 +513,17 @@ export function DealsWorkspace(
                                  onChange={() => setPicked((x) => { const n = new Set(x); if (n.has(r.eventId!)) n.delete(r.eventId!); else n.add(r.eventId!); return n; })} />
                           まとめて作る
                         </label>
+                      )}
+                      {/* 検収・支払が済んだ回：報酬を後から増減する変更合意書（増額→兼支払通知書／減額→兼請求書）。
+                          定額・単価×数量（「仕様が決まっている」台帳の品目は単価×数量が多い）は条件の金額を直す。
+                          定期払い・レベニューシェアはその回（実績）だけを直す（以後の回の月額・料率は変えない）。 */}
+                      {r.direction === "in" && (r.pricingModel === "fixed" || r.pricingModel === "unit_rate"
+                        || ((r.pricingModel === "subscription" || r.pricingModel === "revenue_rate") && r.eventId !== null))
+                        && (r.documentNo || paid) && !readOnly && (
+                        <div><button className="linky" style={{ fontSize: 12 }}
+                                     onClick={() => setAmendFor({ conditionId: r.conditionId,
+                                       eventId: r.pricingModel === "subscription" || r.pricingModel === "revenue_rate" ? r.eventId : null })}
+                                     title="この条件の報酬を後から増額・減額する変更合意書を作ります">報酬の変更合意書</button></div>
                       )}
                       {(r.pricingModel === "revenue_rate" || r.rule.mode === "term_bound") && r.step === "event" && r.scheduleId && !r.skipped && r.action !== "wait" && (
                         <button className="linky" style={{ marginLeft: 8 }} disabled={readOnly || busy === key} onClick={() => void skip(r)}>今回は無し</button>
