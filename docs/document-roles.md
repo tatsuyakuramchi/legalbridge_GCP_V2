@@ -12,7 +12,7 @@
 |---|---|---|
 | `termination` 終了 | 合意解約書・解除の覚書 | `AgreementService.terminate`（契約全体／選んだ条件。解除合意 `-T01` ができる） |
 | `non_renewal` 不更新 | 更新しない旨の通知 | `AgreementService.decline` |
-| `term_change` 期間変更 | 延長・合意更新の覚書 | `AgreementService.renew`／条件だけなら `ConditionWriteService.renewTerm` |
+| `term_change` 期間変更 | 延長・合意更新の覚書 | 範囲「契約」→ `AgreementService.renew`／範囲「条件だけ」→ `ConditionWriteService.renewTerm` |
 | `settlement` 清算 | 下の 3 つの型 | 下を参照 |
 | `amendment` 条件変更 | 料率・金額・範囲の変更 | 自動では反映しない（料率変更の文書などへの導線） |
 | `succession` 地位承継 | 契約上の地位の移転 | `/agreements/:id/successions` への導線 |
@@ -67,6 +67,39 @@
 | 条件の進み具合（`settlement.ts`） | 料率の条件に「<日付>まで清算済み」 |
 | デイリー・期限一覧 | 線より前の予定は催促しない |
 
+## 反映（第 2 段階：終了・不更新・期間変更）
+
+`documents/role-apply.ts`（`DocumentRoleApplyService`）。文書の画面の「「<役割>」を台帳に反映する」から。
+
+- **下見と確定は同じ処理**。下見は最後まで走らせて ROLLBACK する（`bundle-service.ts` の試算と同じ作り）。断る言葉も結果の行も確定と同じになる。
+- 既存の口（`terminate`・`decline`・`renew`・`renewTerm`）は自分でトランザクションを張るので、`PinnedDatabase` で 1 本の接続に乗せる。反映の印（`applied_at`・`applied_ref`）と同じトランザクションに入り、途中で断られたら何も残らない。
+- 文書と役割の行は `FOR UPDATE`。2 人が同時に押しても 1 回しか当たらない。
+- 監査は既存の口がそれぞれ残し（`agreement.terminate` など）、加えて `document.role_apply` を残す。
+
+### 当てる契約
+1. 画面で選び直した契約（候補から、または「ほかの契約を探す」）
+2. 文書の契約（`documents.agreement_id`）
+3. 文書に繋いだ条件の契約（1 本に決まるときだけ）
+
+補助文書（個別契約・覚書 `-S`）・解除合意（`-T`）・文書だけの契約に付いていれば、親の基本契約・単体契約へ上がる。2 本以上に分かれたら勝手に選ばず「どの契約に当てるかを選んでください」と断る。期間変更で範囲が「条件だけ」のときは契約は要らない。
+
+### 役割ごと
+| 役割 | 要るもの | すること |
+|---|---|---|
+| 終了 | 終了日。範囲が「条件だけ」なら条件（役割の `conditionIds`、無ければ文書に繋いだ条件） | `terminate`。解除合意 `-T01` を立て（`source_url` は文書のファイル）、条件の終了日を解除日にし、解除日より後の実績の無い予定を取り消す。契約全体なら契約を「解除」に。理由は「<文書番号>「<件名>」（終了）に基づく」 |
+| 不更新 | 決めた日 | `decline`。いまの期間は満了まで有効。自動更新でない契約・解除済み・不更新済みは警告 |
+| 期間変更（契約） | 変更日・新しい終了日 | `renew`（合意による更新）。文書がその契約の補助文書として登録されていれば `ref_agreement_id` に入れる。条件の終了日は変えない |
+| 期間変更（条件だけ） | 新しい終了日 | 条件ごとに `renewTerm`。支払が立っている条件は改訂（新版）で伸ばす。自動更新の条件・いまより前の日付は `renewTerm` が断る |
+
+### 断るとき
+- 決定済みでない文書（番号だけ取った下書きは、ファイルを付けて決定済みにしてから）・無効にした文書
+- 反映済みの役割（反映の取り消しは無い。解除そのものに取り消しが無いため）
+- 清算（第 3 段階）、条件変更・地位承継・確認・その他（記録だけ）
+- 要る日付が入っていない、当てる契約が決まらない、既存の口が断った（その言葉のまま出す）
+
+### 反映待ち
+一覧の「役割の反映待ち」（`rolePending=1`）は、台帳に反映する役割（終了・不更新・期間変更・清算）で未反映のものを持つ文書。記録だけの役割は数えない。バッジは 反映済み＝塗り、未反映＝枠（「・未反映」）、記録だけ＝灰色の枠。
+
 ## データ
 
 `infra/v3/269_document_roles.sql`（`catchup_schema.sql` に入っている。戻すときは `269_document_roles_rollback.sql`）
@@ -96,7 +129,8 @@ v3.document_roles (
 | `PUT /documents/:id/roles` `{ roles: [...] }` | 入れ替え（渡したものが全部） |
 | `GET /documents?role=<role>&rolePending=1` | 役割で絞る／未反映だけ。一覧の各行に `roles`（バッジ） |
 | `GET /documents/import-status` | 役割と清算の型の定義（`roles`・`settlementModes`）も返す |
-| （第 2・3 段階）`POST /documents/:id/roles/:role/preview`・`/apply` | 反映のプレビューと確定 |
+| `POST /documents/:id/roles/:role/preview` `{ agreementId? }` | 反映の下見（走らせて戻す）。`{ target, candidates, lines, warnings, result, refused }` |
+| `POST /documents/:id/roles/:role/apply` `{ agreementId? }` | 反映の確定。断るときは 400 で下見と同じ言葉 |
 
 役割の検査は `documents/roles.ts`（`normalizeRoles`）。台帳は `documents/role-store.ts`。
 
@@ -108,8 +142,9 @@ v3.document_roles (
 
 ## 進め方
 
-1. **第 1 段階：記録と表示**（この変更）… 表・登録／番号取りでの指定・文書の画面で直す・バッジ・絞り込み
-2. 第 2 段階：終了・不更新・期間変更の反映（既存の口を呼ぶだけ）
+1. **第 1 段階：記録と表示**（済）… 表・登録／番号取りでの指定・文書の画面で直す・バッジ・絞り込み
+2. **第 2 段階：終了・不更新・期間変更の反映**（済）… 下見と確定・当てる契約の選び直し・反映待ちの一覧
 3. 第 3 段階：清算の反映
    - 3a 未払金の清算（既存の支払の口の組み合わせ。相殺を含む）
    - 3b 中間清算・最終清算（`condition_settlements` と、各画面が清算済みの線を見る）
+   - 最終清算で条件を `closed_kind = 'settled'` で閉じるには、`conditions_closed_kind_chk`（いまは `archived` だけ）を広げる

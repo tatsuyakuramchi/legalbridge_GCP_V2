@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blankRole, draftOf, rolesPayload, type StoredRole } from "./DocumentRoles.js";
+import { appliedSummary, blankRole, draftOf, rolesPayload, type StoredRole } from "./DocumentRoles.js";
 import { normalizeRoles } from "../server/documents/roles.js";
 import { sameRole } from "../server/documents/role-store.js";
 
@@ -44,4 +44,21 @@ test("未反映の役割を読み直して保存しても中身は変わらな�
   };
   const [n] = normalizeRoles(rolesPayload([draftOf(stored)]));
   assert.ok(sameRole({ effectiveOn: stored.effectiveOn, params: stored.params }, n));
+});
+
+test("期間変更は範囲（契約の終了日／条件の終了日だけ）を持つ", () => {
+  const [p] = rolesPayload([{ ...blankRole("term_change"), scope: "conditions", newEnd: "2028-03-31", effectiveOn: "2026-12-15" }]);
+  const [n] = normalizeRoles([p]);
+  assert.equal(n.params?.scope, "conditions");
+  assert.equal(n.params?.newEnd, "2028-03-31");
+  assert.equal(normalizeRoles([{ role: "term_change", params: { newEnd: "2028-03-31" } }])[0].params?.scope, "whole");
+});
+
+test("反映済みの要約：何を作り、どこに当てたか", () => {
+  const base = { effectiveOn: "2026-12-31", note: null, appliedAt: "2026-12-11T01:00:00Z", params: {} } as const;
+  assert.equal(appliedSummary({ ...base, role: "termination",
+    appliedRef: { agreementNo: "ARC-SVC-2025-0001", on: "2026-12-31", scope: "whole", terminationNo: "ARC-SVC-2025-0001-T01" } }, "終了"),
+    "終了：2026-12-11 に反映。ARC-SVC-2025-0001 を 2026-12-31 で解除（解除合意 ARC-SVC-2025-0001-T01）");
+  assert.match(appliedSummary({ ...base, role: "term_change",
+    appliedRef: { scope: "conditions", newEnd: "2028-03-31", conditions: [{}, {}] } }, "期間変更"), /条件 2 本の終了日を 2028-03-31 に/);
 });

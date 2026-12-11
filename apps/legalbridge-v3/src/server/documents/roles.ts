@@ -63,6 +63,13 @@ export const SETTLEMENT_MODE_DEFS: Array<{ key: SettlementMode; label: string; h
 const ROLE_KEYS = new Set<string>(ROLE_DEFS.map((r) => r.key));
 const MODE_KEYS = new Set<string>(SETTLEMENT_MODE_DEFS.map((m) => m.key));
 
+/**
+ * 台帳に反映する役割。ほかは記録だけ（反映待ちに数えない）。
+ * 清算は第3段階で反映を足す（それまでは反映待ちのまま残る）。
+ */
+export const APPLICABLE_ROLES: DocumentRoleKey[] = ["termination", "non_renewal", "term_change", "settlement"];
+export const isApplicableRole = (key: string): boolean => (APPLICABLE_ROLES as string[]).includes(key);
+
 export const roleLabel = (key: string): string => ROLE_DEFS.find((r) => r.key === key)?.label ?? key;
 export const settlementModeLabel = (key: string): string =>
   SETTLEMENT_MODE_DEFS.find((m) => m.key === key)?.label ?? key;
@@ -89,7 +96,10 @@ export interface SettlementParams {
 }
 
 export interface RoleParams {
-  /** termination：whole 契約ごと／conditions 選んだ条件だけ。 */
+  /**
+   * termination：whole 契約ごと／conditions 選んだ条件だけ。
+   * term_change：whole 契約の終了日（合意更新）／conditions 条件の終了日だけ。
+   */
   scope?: "whole" | "conditions";
   /** termination・settlement：対象の条件（空なら文書に繋いだ条件）。 */
   conditionIds?: number[];
@@ -202,6 +212,8 @@ export function normalizeRoles(raw: unknown): DocumentRoleInput[] {
     if (role === "term_change") {
       const end = date(p.newEnd, "新しい終了日");
       if (end) params.newEnd = end;
+      params.scope = p.scope === "conditions" ? "conditions" : "whole";
+      if (cond) params.conditionIds = cond;
     }
     if (role === "settlement") {
       params.settlement = settlementParams(p.settlement);

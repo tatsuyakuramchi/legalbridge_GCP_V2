@@ -81,6 +81,7 @@ import { LocalFileStorage } from "./documents/local-file-storage.js";
 import { IMPORT_KINDS } from "./documents/import-kinds.js";
 import { normalizeRoles, ROLE_DEFS, SETTLEMENT_MODE_DEFS } from "./documents/roles.js";
 import { hasRoleTable, replaceRoles, rolesOf } from "./documents/role-store.js";
+import { DocumentRoleApplyService } from "./documents/role-apply.js";
 import { PdfStore } from "./documents/pdf-store.js";
 import { DocumentImportService } from "./documents/import-service.js";
 import { GoogleMatterDriveFolderService, LocalMatterDriveFolderService } from "./documents/drive-folder.js";
@@ -5128,6 +5129,22 @@ export function createRoutes(database: Transactable) {
       const roles = normalizeRoles(b.roles);
       res.json({ roles: await inTransaction(database, (client) =>
         replaceRoles(client, Number(req.params.id), roles, actor(res))) });
+    }));
+  /**
+   * 役割を台帳に反映する（第2段階：終了・不更新・期間変更）。preview は同じ処理を走らせて戻す。
+   * agreementId は当てる契約の選び直し（文書と条件から 1 本に決まらないとき）。
+   */
+  const roleApplies = new DocumentRoleApplyService(database);
+  const roleApplyBody = z.object({ agreementId: z.coerce.number().int().positive().nullable().optional() });
+  router.post("/documents/:id/roles/:role/preview", requireRole("admin", "legal"),
+    asyncRoute(async (req, res) => {
+      const b = roleApplyBody.parse(req.body ?? {});
+      res.json(await roleApplies.preview(Number(req.params.id), String(req.params.role), b, actor(res)));
+    }));
+  router.post("/documents/:id/roles/:role/apply", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const b = roleApplyBody.parse(req.body ?? {});
+      res.json(await roleApplies.apply(Number(req.params.id), String(req.params.role), b, actor(res)));
     }));
   // 取り込んだ文書の名前・種別を直す（番号・ファイルはそのまま）。
   router.put("/documents/:id/imported-meta", requireRole("admin", "legal"), requireWritable,

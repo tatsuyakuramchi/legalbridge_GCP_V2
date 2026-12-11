@@ -85,7 +85,7 @@ const searchMattersForList = async (q: string): Promise<SearchOption[]> => {
 /** 一覧の絞り込み。人が見る段階（下書き → 決定 → 送信）に、繋ぎ直し用の1つを足す。 */
 const SCOPES = [
   ["all", "すべて"], ["draft", "下書き"], ["decided", "決定済み"], ["sent", "送信済み"],
-  ["unlinked", "条件明細なし"]
+  ["unlinked", "条件明細なし"], ["role_pending", "役割の反映待ち"]
 ] as const;
 type Scope = (typeof SCOPES)[number][0];
 interface Integrations {
@@ -520,6 +520,7 @@ export function DocumentsWorkspace(
         api.get<{ documents: DocumentRow[] }>(`/documents?${new URLSearchParams({
           ...(search.trim() ? { q: search.trim() } : {}),
           ...(scope === "unlinked" ? { unlinked: "1" } : {}),
+          ...(scope === "role_pending" ? { rolePending: "1" } : {}),
           ...(scope === "draft" || scope === "decided" || scope === "sent" ? { phase: scope } : {}),
           ...(batchId ? { batchId: String(batchId) } : {}),
           ...(listMatter ? { matterId: listMatter } : {}),
@@ -2389,6 +2390,12 @@ export function DocumentsWorkspace(
                   {FALLBACK_ROLES.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
                 </select>
               </div>
+              {scope === "role_pending" && (
+                <div className="faint" style={{ marginTop: 7 }}>
+                  終了・不更新・期間変更・清算の役割を付けたが、まだ台帳に当てていない文書。
+                  1件ずつ開いて「反映する」で当ててください（清算の反映は第3段階で足します）。
+                </div>
+              )}
               {scope === "unlinked" && (
                 <div className="faint" style={{ marginTop: 7 }}>
                   条件明細が繋がっていない文書。取り込んだ書類は、どの取引から出たものか

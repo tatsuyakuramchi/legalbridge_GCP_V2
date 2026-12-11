@@ -46,7 +46,7 @@ export interface DocumentRow {
   /** 相手方が付けた文書番号の控え（A-072）。 */
   counterpartyDocNo?: string | null;
   /** 役割（終了・清算（中間）…）。一覧で引いたときだけ入る。docs/document-roles.md */
-  roles?: Array<{ role: string; label: string; applied: boolean }>;
+  roles?: Array<{ role: string; label: string; applied: boolean; applicable?: boolean }>;
   /** 人が見る段階。下書き → 決定済み → 送信済み（退いた版・無効はそのまま）。 */
   phase: "draft" | "decided" | "sent" | "superseded" | "void";
   sentAt: string | null;
@@ -192,7 +192,7 @@ export function DocumentDetail(
         </div>
         <div className="panel-bd stack">
           {/* 役割（何のための文書か。終了・清算…）。docs/document-roles.md */}
-          <DocumentRolesPanel documentId={doc.id} editable={doc.status !== "void"} />
+          <DocumentRolesPanel key={doc.id} documentId={doc.id} editable={doc.status !== "void"} onChanged={onChanged} />
           <div className={`state ${doc.phase}`}>
             <span className="mark" />
             <span className="txt">

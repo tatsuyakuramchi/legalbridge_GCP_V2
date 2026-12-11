@@ -16,7 +16,7 @@ import { isSublicenseNoticeTemplate, sublicenseNoticeVariables } from "./sublice
 import { FEE_AMENDMENT_VARIABLES, isFeeAmendmentTemplate } from "./fee-amendment.js";
 import { printedDocumentNumber, showRevisionOf } from "./numbering.js";
 import { hasRoleTable, rolesFor } from "./role-store.js";
-import { roleBadge } from "./roles.js";
+import { APPLICABLE_ROLES, isApplicableRole, roleBadge } from "./roles.js";
 import { DEFAULT_TAX_ROUNDING, TAX_ROUNDING_INPUT, TAX_ROUNDING_LABEL } from "../core/rounding.js";
 
 export interface DocumentSummary {
@@ -73,8 +73,11 @@ export interface DocumentSummary {
   inbound: boolean;
   /** 一括作成の束。CSV から作った文書だけ持つ。 */
   batchId: number | null;
-  /** 役割（終了・清算（中間）…）の短い名前と、反映済みか。269 が無ければ空。一覧で引いたときだけ入る。 */
-  roles?: Array<{ role: string; label: string; applied: boolean }>;
+  /**
+   * 役割（終了・清算（中間）…）の短い名前、反映済みか、台帳に反映する役割か（記録だけの役割は false）。
+   * 269 が無ければ空。一覧で引いたときだけ入る。
+   */
+  roles?: Array<{ role: string; label: string; applied: boolean; applicable: boolean }>;
 }
 
 export type DocumentPhase = "draft" | "decided" | "sent" | "superseded" | "void";
@@ -321,7 +324,7 @@ export class DocumentRepository {
     ids?: number[];
     /** 役割で絞る（termination・settlement…）。 */
     role?: string;
-    /** 役割の反映待ち（未反映の役割を持つ文書）だけ。 */
+    /** 役割の反映待ち（台帳に反映する役割で、未反映のものを持つ文書）だけ。 */
     rolePending?: boolean;
   } = {}) {
     const where: string[] = [];
@@ -386,7 +389,10 @@ export class DocumentRepository {
       if (!(await hasRoleTable(this.database))) return [];
       const cond: string[] = ["dr.document_id = d.id"];
       if (query.role) { params.push(query.role); cond.push(`dr.role = $${params.length}`); }
-      if (query.rolePending) cond.push("dr.applied_at IS NULL");
+      if (query.rolePending) {
+        params.push(APPLICABLE_ROLES);
+        cond.push(`dr.applied_at IS NULL AND dr.role = ANY($${params.length}::text[])`);
+      }
       where.push(`EXISTS (SELECT 1 FROM document_roles dr WHERE ${cond.join(" AND ")})`);
     }
     params.push(Math.min(Math.max(query.limit ?? 200, 1), 500));
@@ -400,7 +406,8 @@ export class DocumentRepository {
       const roles = await rolesFor(this.database, list.map((d) => d.id));
       for (const d of list) {
         const rs = roles.get(d.id);
-        if (rs?.length) d.roles = rs.map((x) => ({ role: x.role, label: roleBadge(x), applied: Boolean(x.appliedAt) }));
+        if (rs?.length) d.roles = rs.map((x) => ({ role: x.role, label: roleBadge(x), applied: Boolean(x.appliedAt),
+                                     applicable: isApplicableRole(x.role) }));
       }
       return list;
     } catch (error) { throw translate(error); }

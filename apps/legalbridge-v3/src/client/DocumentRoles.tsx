@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
+import { SearchSelect, type SearchOption } from "./SearchSelect.js";
 
 /**
  * 文書の役割（何のための文書か）。docs/document-roles.md
@@ -7,7 +8,8 @@ import { api, ApiError } from "./api.js";
  * 種別（覚書・念書・通知書…）は文書の形。役割はその中身で、「終了のための覚書」
  * 「未払金を清算する覚書」のように、台帳のどこを動かす根拠かを表す。1 通に複数持てる。
  *
- * 第1段階は記録と表示だけ。反映（解除・不更新・期間変更・清算を台帳に当てる）は後から足す。
+ * 終了・不更新・期間変更は「反映する」で台帳に当てる（第2段階。既存の解除・不更新・合意更新の口を呼ぶ）。
+ * 清算の反映は第3段階。条件変更・地位承継・確認・その他は記録だけ。
  * 定義はサーバ（documents/roles.ts）が /documents/import-status で返す。ここの FALLBACK は
  * 返ってくるまでの表示用。
  */
@@ -58,8 +60,14 @@ export interface StoredRole {
             settlement?: { mode: SettlementMode; throughOn?: string | null; amount?: number | null;
                            direction?: "in" | "out" | null; dueOn?: string | null } };
   appliedAt: string | null;
+  appliedBy?: string | null;
   appliedRef?: Record<string, unknown> | null;
 }
+
+/** 台帳に反映する役割（サーバの APPLICABLE_ROLES と同じ）。ほかは記録だけ。 */
+export const APPLICABLE: RoleKey[] = ["termination", "non_renewal", "term_change", "settlement"];
+/** いま「反映する」を出す役割（清算は第3段階）。 */
+export const APPLY_NOW: RoleKey[] = ["termination", "non_renewal", "term_change"];
 
 export const blankRole = (role: RoleKey): RoleDraft => ({
   role, effectiveOn: "", note: "", scope: "whole", newEnd: "", mode: "final", amount: "", direction: "out", dueOn: ""
@@ -82,7 +90,7 @@ export function rolesPayload(drafts: RoleDraft[]): Array<Record<string, unknown>
   return drafts.map((d) => {
     if (d.applied) return { role: d.role, effectiveOn: d.effectiveOn || null, params: d.rawParams ?? {}, note: d.note.trim() || null };
     const params: Record<string, unknown> = {};
-    if (d.role === "termination") params.scope = d.scope;
+    if (d.role === "termination" || d.role === "term_change") params.scope = d.scope;
     if (d.role === "term_change" && d.newEnd) params.newEnd = d.newEnd;
     if (d.role === "settlement") {
       const amount = d.amount.replace(/[,，\s]/g, "");
@@ -114,16 +122,18 @@ export function useRoleDefs(open: boolean): { roles: RoleDef[]; modes: ModeDef[]
 const modeShort = (m: SettlementMode) => (m === "final" ? "最終" : m === "interim" ? "中間" : "未払金");
 
 /** 一覧・見出しのバッジ。 */
-export function RoleBadges({ roles }: { roles?: Array<{ role: string; label: string; applied: boolean }> }) {
+export function RoleBadges(
+  { roles }: { roles?: Array<{ role: string; label: string; applied: boolean; applicable?: boolean }> }
+) {
   if (!roles?.length) return null;
   return (
     <>
-      {roles.map((r) => (
-        <span key={r.role} className={`tag ${r.applied ? "ok" : "ghost warn"}`}
-              title={r.applied ? "台帳に反映済み" : "役割を記録しただけ（台帳には未反映）"}>
-          {r.label}
-        </span>
-      ))}
+      {roles.map((r) => {
+        const applicable = r.applicable ?? APPLICABLE.includes(r.role as RoleKey);
+        const cls = r.applied ? "ok" : applicable ? "ghost warn" : "ghost";
+        const title = r.applied ? "台帳に反映済み" : applicable ? "台帳には未反映（文書の画面の「反映する」で当てる）" : "記録だけの役割";
+        return <span key={r.role} className={`tag ${cls}`} title={title}>{r.label}{!r.applied && applicable ? "・未反映" : ""}</span>;
+      })}
     </>
   );
 }
@@ -196,6 +206,15 @@ export function RolePicker(
               )}
               {v.role === "term_change" && (
                 <label className="field">
+                  <span>範囲</span>
+                  <select value={v.scope} disabled={off} onChange={(e) => patch(v.role, { scope: e.target.value as "whole" | "conditions" })}>
+                    <option value="whole">契約の終了日（合意更新）</option>
+                    <option value="conditions">文書に繋いだ条件の終了日だけ</option>
+                  </select>
+                </label>
+              )}
+              {v.role === "term_change" && (
+                <label className="field">
                   <span>新しい終了日</span>
                   <input type="date" value={v.newEnd} disabled={off} onChange={(e) => patch(v.role, { newEnd: e.target.value })} />
                 </label>
@@ -245,6 +264,9 @@ export function DocumentRolesPanel(
   const [draft, setDraft] = useState<RoleDraft[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** 反映の下見を開いている役割。 */
+  const [applying, setApplying] = useState<RoleKey | null>(null);
+  const [appliedMsg, setAppliedMsg] = useState<string | null>(null);
 
   function load() {
     api.get<{ ready: boolean; roles: StoredRole[] }>(`/documents/${documentId}/roles`)
@@ -269,19 +291,38 @@ export function DocumentRolesPanel(
   };
 
   if (!editing) {
+    const pending = stored.filter((r) => !r.appliedAt && APPLY_NOW.includes(r.role));
     return (
-      <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-        <span className="faint">役割</span>
-        {stored.length
-          ? <RoleBadges roles={stored.map((r) => ({ role: r.role, label: labelOf(r), applied: Boolean(r.appliedAt) }))} />
-          : <span className="faint">なし</span>}
-        {stored.map((r) => r.effectiveOn && (
-          <span key={`d-${r.role}`} className="faint">{labelOf(r)} {r.effectiveOn}</span>
+      <div className="stack" style={{ gap: 6 }}>
+        <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <span className="faint">役割</span>
+          {stored.length
+            ? <RoleBadges roles={stored.map((r) => ({ role: r.role, label: labelOf(r), applied: Boolean(r.appliedAt) }))} />
+            : <span className="faint">なし</span>}
+          {stored.map((r) => r.effectiveOn && (
+            <span key={`d-${r.role}`} className="faint">{labelOf(r)} {r.effectiveOn}</span>
+          ))}
+          {editable && (
+            <button type="button" className="linky" onClick={() => { setDraft(stored.map(draftOf)); setEditing(true); setAppliedMsg(null); }}>
+              {stored.length ? "直す" : "付ける"}
+            </button>
+          )}
+          {editable && pending.map((r) => (
+            <button key={`a-${r.role}`} type="button" className="btn btn-sm" disabled={applying !== null}
+                    onClick={() => { setApplying(r.role); setAppliedMsg(null); }}>
+              「{labelOf(r)}」を台帳に反映する
+            </button>
+          ))}
+        </div>
+        {stored.filter((r) => r.appliedAt).map((r) => (
+          <span key={`s-${r.role}`} className="faint">{appliedSummary(r, labelOf(r))}</span>
         ))}
-        {editable && (
-          <button type="button" className="linky" onClick={() => { setDraft(stored.map(draftOf)); setEditing(true); }}>
-            {stored.length ? "直す" : "付ける"}
-          </button>
+        {appliedMsg && <div className="note ok">{appliedMsg}</div>}
+        {applying && (
+          <RoleApply documentId={documentId} role={applying}
+                     label={labelOf(stored.find((r) => r.role === applying)!)}
+                     onClose={() => setApplying(null)}
+                     onApplied={(msg) => { setApplying(null); setAppliedMsg(msg); load(); onChanged?.(); }} />
         )}
       </div>
     );
@@ -289,12 +330,138 @@ export function DocumentRolesPanel(
   return (
     <div className="note stack" style={{ gap: 8 }}>
       <b>役割（何のための文書か）</b>
-      <span className="faint">記録するだけで、台帳（契約・条件・支払）はまだ動きません。反映済みの役割は直せません</span>
+      <span className="faint">保存しただけでは台帳（契約・条件・支払）は動きません。終了・不更新・期間変更は保存後に「反映する」で当てます。反映済みの役割は直せません</span>
       <RolePicker value={draft} onChange={setDraft} defs={defs.roles} modes={defs.modes} />
       {error && <div className="alert">{error}</div>}
       <div className="row">
         <button className="btn btn-sm primary" disabled={busy} onClick={() => void save()}>{busy ? "保存中…" : "保存"}</button>
         <button className="btn btn-sm" disabled={busy} onClick={() => { setEditing(false); setError(null); }}>やめる</button>
+      </div>
+    </div>
+  );
+}
+
+/** 反映済みの役割の 1 行（何を作り、どこに当てたか）。 */
+export function appliedSummary(r: StoredRole, label: string): string {
+  const ref = (r.appliedRef ?? {}) as Record<string, any>;
+  const when = r.appliedAt ? r.appliedAt.slice(0, 10) : "";
+  const no = ref.agreementNo ?? (ref.agreementId ? `#${ref.agreementId}` : null);
+  if (r.role === "termination") {
+    return `${label}：${when} に反映。${no ?? ""} を ${ref.on ?? ""} で${ref.scope === "conditions" ? "一部の条件だけ" : ""}解除（解除合意 ${ref.terminationNo ?? "—"}）`;
+  }
+  if (r.role === "non_renewal") return `${label}：${when} に反映。${no ?? ""} は ${ref.currentEnd ?? "いまの期間"} の満了で終わる（更新しない）`;
+  if (r.role === "term_change") {
+    if (ref.scope === "conditions") {
+      const n = Array.isArray(ref.conditions) ? ref.conditions.length : 0;
+      return `${label}：${when} に反映。条件 ${n} 本の終了日を ${ref.newEnd ?? ""} に`;
+    }
+    return `${label}：${when} に反映。${no ?? ""} の終了日 ${ref.from ?? "—"} → ${ref.newEnd ?? ""}`;
+  }
+  return `${label}：${when} に反映`;
+}
+
+interface ApplyLine { label: string; from: string | null; to: string | null; note?: string | null }
+interface ApplyTarget { id: number; agreementNo: string | null; title: string }
+export interface ApplyOutcome {
+  role: RoleKey; roleLabel: string; documentNo: string | null;
+  target: ApplyTarget | null; candidates: ApplyTarget[];
+  lines: ApplyLine[]; warnings: string[];
+  result: Record<string, unknown> | null; refused: string | null; applied: boolean;
+}
+
+const targetLabel = (t: ApplyTarget) => `${t.agreementNo ?? `#${t.id}`} ${t.title}`;
+
+const searchAgreements = async (q: string): Promise<SearchOption[]> => {
+  const r = await api.get<{ agreements: Array<{ id: number; agreementNo: string | null; title: string; kind: string; counterparty: { name: string } }> }>(
+    `/agreements?q=${encodeURIComponent(q)}`);
+  return r.agreements.filter((a) => a.kind === "master" || a.kind === "standalone")
+    .map((a) => ({ value: String(a.id), label: `${a.agreementNo ?? `#${a.id}`} ${a.title}`, hint: a.counterparty?.name ?? null }));
+};
+
+/**
+ * 反映の下見と確定。下見はサーバで同じ処理を走らせて戻したもの（断る言葉も結果も確定と同じ）。
+ * 解除などは取り消せないので、何が変わるかを並べてから押させる。
+ */
+export function RoleApply(
+  { documentId, role, label, onClose, onApplied }: {
+    documentId: number; role: RoleKey; label: string; onClose: () => void; onApplied: (msg: string) => void;
+  }
+) {
+  const [agreementId, setAgreementId] = useState<number | null>(null);
+  const [preview, setPreview] = useState<ApplyOutcome | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLoading(true); setError(null);
+    api.post<ApplyOutcome>(`/documents/${documentId}/roles/${role}/preview`, { agreementId })
+      .then(setPreview)
+      .catch((e) => setError(e instanceof ApiError ? e.message : String(e)))
+      .finally(() => setLoading(false));
+  }, [documentId, role, agreementId]);
+
+  async function apply() {
+    setBusy(true); setError(null);
+    try {
+      const r = await api.post<ApplyOutcome>(`/documents/${documentId}/roles/${role}/apply`, { agreementId });
+      const ref = (r.result ?? {}) as Record<string, any>;
+      onApplied(role === "termination"
+        ? `反映しました。解除合意 ${ref.terminationNo ?? ""} を作り、${r.lines.length} 本の条件を ${ref.on ?? ""} で終えました`
+        : `反映しました（${label}）`);
+    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+
+  const p = preview;
+  return (
+    <div className="note stack" style={{ gap: 8 }}>
+      <b>「{label}」を台帳に反映する</b>
+      {loading && <span className="faint">下見を作っています…</span>}
+      {p && (<>
+        <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span className="faint">当てる契約</span>
+          {p.target ? <b>{targetLabel(p.target)}</b> : <span className="warn">決まっていません</span>}
+          {p.candidates.length > 1 && (
+            <select value={agreementId ?? ""} aria-label="当てる契約"
+                    onChange={(e) => setAgreementId(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">文書・条件から選ぶ</option>
+              {p.candidates.map((c) => <option key={c.id} value={c.id}>{targetLabel(c)}</option>)}
+            </select>
+          )}
+          <span style={{ minWidth: 260 }}>
+            <SearchSelect value={agreementId ? String(agreementId) : ""} search={searchAgreements}
+                          placeholder="ほかの契約を探す"
+                          valueLabel={p.target && agreementId === p.target.id ? targetLabel(p.target) : null}
+                          onChange={(value) => setAgreementId(value ? Number(value) : null)} />
+          </span>
+        </div>
+        {p.lines.length > 0 && (
+          <div className="tablewrap">
+            <table>
+              <thead><tr><th>対象</th><th>いまの終了日</th><th>反映後</th><th></th></tr></thead>
+              <tbody>
+                {p.lines.map((l, i) => (
+                  <tr key={i}><td>{l.label}</td><td>{l.from ?? "—"}</td><td>{l.to ?? "—"}</td><td className="faint">{l.note ?? ""}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {p.warnings.length > 0 && (
+          <ul className="faint" style={{ margin: 0, paddingLeft: 18 }}>
+            {p.warnings.map((w, i) => <li key={i}>{w}</li>)}
+          </ul>
+        )}
+        {p.refused && <div className="alert">{p.refused}</div>}
+      </>)}
+      {error && <div className="alert">{error}</div>}
+      <div className="row">
+        <button className="btn btn-sm primary" disabled={busy || loading || !p || Boolean(p.refused)}
+                onClick={() => void apply()}>
+          {busy ? "反映中…" : "反映する（取り消せません）"}
+        </button>
+        <button className="btn btn-sm" disabled={busy} onClick={onClose}>やめる</button>
       </div>
     </div>
   );
