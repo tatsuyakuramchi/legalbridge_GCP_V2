@@ -288,6 +288,8 @@ export function DocumentRolesPanel(
   /** 反映の下見を開いている役割。 */
   const [applying, setApplying] = useState<RoleKey | null>(null);
   const [appliedMsg, setAppliedMsg] = useState<string | null>(null);
+  /** 中間・最終清算の取り消しを開いているか。 */
+  const [canceling, setCanceling] = useState(false);
 
   function load() {
     api.get<{ ready: boolean; roles: StoredRole[] }>(`/documents/${documentId}/roles`)
@@ -336,8 +338,17 @@ export function DocumentRolesPanel(
           ))}
         </div>
         {stored.filter((r) => r.appliedAt).map((r) => (
-          <span key={`s-${r.role}`} className="faint">{appliedSummary(r, labelOf(r))}</span>
+          <span key={`s-${r.role}`} className="faint">
+            {appliedSummary(r, labelOf(r))}
+            {editable && canCancel(r) && !canceling && (
+              <>　<button type="button" className="linky" onClick={() => { setCanceling(true); setAppliedMsg(null); }}>清算を取り消す</button></>
+            )}
+          </span>
         ))}
+        {canceling && (
+          <SettlementCancel documentId={documentId} onClose={() => setCanceling(false)}
+                            onDone={(msg) => { setCanceling(false); setAppliedMsg(msg); load(); onChanged?.(); }} />
+        )}
         {appliedMsg && <div className="note ok">{appliedMsg}</div>}
         {applying && (
           <RoleApply documentId={documentId} role={applying}
@@ -392,6 +403,10 @@ export function appliedSummary(r: StoredRole, label: string): string {
   }
   return `${label}：${when} に反映`;
 }
+
+/** 取り消せる反映（中間・最終清算）。未払金の清算は支払の画面で直す。 */
+export const canCancel = (r: Pick<StoredRole, "role" | "appliedAt" | "appliedRef">) =>
+  r.role === "settlement" && Boolean(r.appliedAt) && ["interim", "final"].includes(String(r.appliedRef?.mode ?? ""));
 
 /** 当社から見た額（払う＝正）を言葉に。 */
 export const yenSigned = (n: number) =>
@@ -676,6 +691,66 @@ function SettleTable({ plan }: { plan: SettlePreview }) {
           ? `清算金の支払を 1 本立てます：${plan.paymentDirection === "in" ? "受け取る" : "払う"} ${plan.currency ?? ""} ${n(plan.amount ?? 0)}（税抜。税・源泉・期日は実績から）`
           : "清算金 0：支払は立てません"}
       </b>
+    </div>
+  );
+}
+
+/**
+ * 中間清算・最終清算の取り消し。下見（何が戻るか・断る理由）を見せ、理由を入れて確定する。
+ * 清算金の支払・調整の実績を取り消し、清算済みの線を消し、最終清算で閉じた条件を開け直す。役割は未反映に戻る。
+ */
+export function SettlementCancel(
+  { documentId, onClose, onDone }: { documentId: number; onClose: () => void; onDone: (msg: string) => void }
+) {
+  const [preview, setPreview] = useState<ApplyOutcome | null>(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.post<ApplyOutcome>(`/documents/${documentId}/roles/settlement/cancel-preview`, {})
+      .then(setPreview).catch((e) => setError(e instanceof ApiError ? e.message : String(e)));
+  }, [documentId]);
+  async function run() {
+    setBusy(true); setError(null);
+    try {
+      const r = await api.post<ApplyOutcome>(`/documents/${documentId}/roles/settlement/cancel`, { reason: reason.trim() });
+      const ref = (r.result ?? {}) as Record<string, any>;
+      onDone(`清算を取り消しました${(ref.canceledPayments ?? []).length ? `（支払 ${(ref.canceledPayments as string[]).join("・")} を取り消し）` : ""}。役割は未反映に戻りました`);
+    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  const p = preview;
+  return (
+    <div className="note stack" style={{ gap: 8 }}>
+      <b>清算を取り消す</b>
+      {!p && !error && <span className="faint">下見を作っています…</span>}
+      {p && p.lines.length > 0 && (
+        <div className="tablewrap">
+          <table>
+            <thead><tr><th>条件</th><th>いま</th><th>取り消すと</th><th></th></tr></thead>
+            <tbody>{p.lines.map((l, i) => (
+              <tr key={i}><td>{l.label}</td><td>{l.from ?? "—"}</td><td>{l.to ?? "—"}</td><td className="faint">{l.note ?? ""}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+      {p && p.warnings.length > 0 && (
+        <ul className="faint" style={{ margin: 0, paddingLeft: 18 }}>{p.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
+      )}
+      {p?.refused && <div className="alert">{p.refused}</div>}
+      {p && !p.refused && (
+        <label className="field">
+          <span>取り消す理由</span>
+          <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="覚書の金額を直すため など" />
+        </label>
+      )}
+      {error && <div className="alert">{error}</div>}
+      <div className="row">
+        <button className="btn btn-sm primary" disabled={busy || !p || Boolean(p.refused) || !reason.trim()} onClick={() => void run()}>
+          {busy ? "取り消し中…" : "清算を取り消す"}
+        </button>
+        <button className="btn btn-sm" disabled={busy} onClick={onClose}>やめる</button>
+      </div>
     </div>
   );
 }

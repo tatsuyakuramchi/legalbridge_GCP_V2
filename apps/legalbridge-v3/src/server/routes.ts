@@ -1,3 +1,4 @@
+import { settledEventWarnings } from "./conditions/settled-line.js";
 import { licenseFeeKindLabel } from "./conditions/license-draft.js";
 import express, { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
@@ -5143,6 +5144,16 @@ export function createRoutes(database: Transactable) {
     // 未払金の清算：画面で選んだ扱い（形は役割の清算と同じ口で確かめる）
     settlement: b.settlement === undefined || b.settlement === null ? undefined : normalizeArrearsOptions(b.settlement)
   }));
+  // 中間清算・最終清算の取り消し（下見と確定）。役割は未反映に戻る。
+  router.post("/documents/:id/roles/settlement/cancel-preview", requireRole("admin", "legal"),
+    asyncRoute(async (req, res) => {
+      res.json(await roleApplies.cancelPreview(Number(req.params.id), actor(res)));
+    }));
+  router.post("/documents/:id/roles/settlement/cancel", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const b = z.object({ reason: z.string().trim().min(1, "取り消しの理由は必須です").max(500) }).parse(req.body ?? {});
+      res.json(await roleApplies.cancel(Number(req.params.id), b.reason, actor(res)));
+    }));
   router.post("/documents/:id/roles/:role/preview", requireRole("admin", "legal"),
     asyncRoute(async (req, res) => {
       const b = roleApplyBody.parse(req.body ?? {});
@@ -6306,7 +6317,8 @@ export function createRoutes(database: Transactable) {
     requireRole("admin", "legal"),
     asyncRoute(async (req, res) => {
       const input = calculationSchema.parse(req.body ?? {});
-      res.json(await royalty.preview({ conditionId: Number(req.params.id), ...input }));
+      res.json({ ...(await royalty.preview({ conditionId: Number(req.params.id), ...input })),
+                 settledWarnings: await settledEventWarnings(database, input.eventIds) });
     }));
 
   // 確定。発行済みの計算書（文書）に結び付ける。金額は必ず計算し直す。
@@ -6418,6 +6430,8 @@ export function createRoutes(database: Transactable) {
       res.json({
         lines: applyLineLabels(await statementLines(previews, input), input.manualInputs ?? {}),
         totals: bundleTotals(previews),
+        // 清算済みの線（中間・最終清算）より前の実績を載せるなら二重請求の確認（止めない）。
+        settledWarnings: await settledEventWarnings(database, input.entries.flatMap((e) => e.eventIds ?? [])),
         // 前金・後金の説明（報告の備考）。計算書の備考に出す。
         stageNotes: stageNotesOf(previews.flatMap((p) => p.events ?? [])),
         // 共著の取り分（A-068）。受取人を選ぶ前は全体の額で、取り分ごとの内訳を添える。

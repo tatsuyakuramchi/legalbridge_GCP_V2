@@ -91,8 +91,16 @@ v3.condition_settlements (
 | 「清算後の追加」の実績 | 畳まない・未払金の清算の未払に数える・次の中間／最終清算の「支払の無い実績」に入れて警告（清算金に入っていない追加かもしれないため、人が片付ける） |
 | 未払金の清算（`role-apply.ts`） | 線より前の支払の無い実績は未払に数えない（覚書で片付いている） |
 | 納期アラート（`jobs/delivery-alert.ts`） | 線より前の納期は知らせない |
+| 文書の発行の下見（`issue-service.ts` の preview）・計算書の試算（`/statement-documents/preview`・`/conditions/:id/royalty-preview`） | 載せる実績が線より前で、清算金で片付けた分（支払の無かった実績・清算金の支払に入った実績）なら警告（止めない。二重請求の確認）。清算の前から自分の支払があった実績（別に払う分）は言わない。「清算後の追加」は別の言葉で。下見の `warnings`／`settledWarnings` |
+| 条件の進み具合（条件の一覧・詳細・取引管理の表） | `settlement.settledThrough`（`withSettledLines` が一覧を引いた後で足す。270 の無い DB でも一覧の SQL は変わらない）。札に「・9/30まで清算済み」（閉じた条件には添えない） |
 
-まだ線を見ていない所（必要になったら足す）：計算書・検収書の発行（線より前の期間なら警告）、条件の一覧の進み具合（`conditions/settlement.ts`）。清算の取り消し（`canceled_at`）の操作もまだ無い（列だけ用意）。
+### 清算の取り消し（3b・済）
+`DocumentRoleApplyService.cancelPreview`／`cancel`。文書の画面の反映済みの 1 行の「清算を取り消す」から（中間・最終清算だけ。未払金の清算で作り直した支払は支払の画面で直す）。
+
+1. 下見で 戻るもの（条件ごとの線・調整の実績・完了扱い・清算金の支払）と断る理由を見せ、理由を入れて確定する。
+2. 確定（1 トランザクション）：清算金の支払を `cancel` → 調整の実績を `void` → その文書の線に `canceled_at`・`canceled_by`・`cancel_reason` → 最終清算で閉じた条件（閉じた理由がその文書の最終清算のもの）を `reopen` → 役割を未反映に戻す（`applied_at` などを空に。前の `applied_ref` は監査 `document.role_cancel` に残す）。覚書の内容を直してもう一度反映できる。
+3. 断るとき：反映していない、未払金の清算、清算金の支払が支払済み（先に支払の画面で外す）、同じ条件に後の清算がある（後のものから順に）。
+4. 別の理由で閉じている条件は開け直さない（警告）。
 
 ## 反映（第 2 段階：終了・不更新・期間変更）
 
@@ -158,6 +166,8 @@ v3.document_roles (
 | `GET /documents/import-status` | 役割と清算の型の定義（`roles`・`settlementModes`）も返す |
 | `POST /documents/:id/roles/:role/preview` `{ agreementId?, settlement? }` | 反映の下見（走らせて戻す）。`{ target, candidates, lines, warnings, result, refused, arrears?, settle? }` |
 | `POST /documents/:id/roles/:role/apply` `{ agreementId?, settlement? }` | 反映の確定。断るときは 400 で下見と同じ言葉 |
+| `POST /documents/:id/roles/settlement/cancel-preview` | 中間・最終清算の取り消しの下見。形は反映の下見と同じ |
+| `POST /documents/:id/roles/settlement/cancel` `{ reason }` | 取り消しの確定。断るときは 400 で下見と同じ言葉 |
 
 `settle`（中間・最終清算）は `{ mode, throughOn, amount, paymentDirection, currency, lines: [{ conditionId, label, recorded, paid, unpaid, unbilled, openSchedules, laterEvents, share, adjustment }], totals }`。
 

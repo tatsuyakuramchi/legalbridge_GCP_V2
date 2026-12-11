@@ -721,7 +721,7 @@ export function DocumentsWorkspace(
   const isLicenseTerms = specFresh
     && (spec?.lines ?? []).some((l) => l.name === "v3_conds");
   const [stmtPeriod, setStmtPeriod] = useState("");
-  const [stmt, setStmt] = useState<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string;
+  const [stmt, setStmt] = useState<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; settledWarnings?: string[];
                                      shares?: StatementShares[] } | null>(null);
   /**
    * 共著の取り分（A-068）。選んだ条件に取り分があるとき、この計算書の受取人。
@@ -1025,7 +1025,7 @@ export function DocumentsWorkspace(
   useEffect(() => {
     if (!isStatement || !stmtEntries.length) { setStmt(null); setStmtError(null); return; }
     let live = true;
-    api.post<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; shares?: StatementShares[] }>("/statement-documents/preview", {
+    api.post<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; shares?: StatementShares[]; settledWarnings?: string[] }>("/statement-documents/preview", {
       entries: stmtEntries.map((e) => ({ ...e, period: stmtPeriod.trim() || null, payeePartyId })),
       supersedesId: reviseCtx?.ids[0] ?? null, supersedesExtraIds: reviseCtx?.ids.slice(1) ?? [],
       // 直した見出し（製品名・対象契約）を試算にも効かせる。ここを渡さないと、
@@ -2156,7 +2156,7 @@ export function DocumentsWorkspace(
                   )}
                   {stmtError && <div className="alert">{stmtError}</div>}
                   {stmt
-                    ? <StatementBreakdown lines={stmt.lines} totals={stmt.totals} />
+                    ? <StatementBreakdown lines={stmt.lines} totals={stmt.totals} warnings={stmt.settledWarnings} />
                     : !stmtError && (
                       <div className="note">
                         条件明細と、その条件の実績を選ぶと、取引モデルごとの内訳と合計が出ます。

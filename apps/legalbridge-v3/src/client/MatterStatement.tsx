@@ -43,7 +43,7 @@ export function MatterStatement(
   const [period, setPeriod] = useState("");
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
   const [templateKey, setTemplateKey] = useState("");
-  const [result, setResult] = useState<{ lines: StatementLine[]; totals: StatementTotals } | null>(null);
+  const [result, setResult] = useState<{ lines: StatementLine[]; totals: StatementTotals; settledWarnings?: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ id: number; documentNo: string | null } | null>(null);
@@ -80,7 +80,7 @@ export function MatterStatement(
   useEffect(() => {
     if (!open || !entries.length) { setResult(null); return; }
     let live = true;
-    api.post<{ lines: StatementLine[]; totals: StatementTotals }>("/statement-documents/preview", {
+    api.post<{ lines: StatementLine[]; totals: StatementTotals; settledWarnings?: string[] }>("/statement-documents/preview", {
       entries: entries.map((e) => ({ ...e, period: period.trim() || null }))
     })
       .then((r) => { if (live) { setResult(r); setError(null); } })
@@ -204,7 +204,7 @@ export function MatterStatement(
             );
           })}
 
-          {result && <StatementBreakdown lines={result.lines} totals={result.totals} />}
+          {result && <StatementBreakdown lines={result.lines} totals={result.totals} warnings={result.settledWarnings} />}
 
           <div className="row">
             <button className="btn primary" disabled={busy || !result || !templateKey}

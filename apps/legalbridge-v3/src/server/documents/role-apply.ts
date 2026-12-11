@@ -23,6 +23,7 @@ import { PinnedDatabase } from "../core/pinned-db.js";
 import { AgreementService } from "../agreements/service.js";
 import { ConditionWriteService } from "../conditions/write-service.js";
 import { PaymentService } from "../payments/service.js";
+import { ConditionEventService } from "../conditions/event-service.js";
 import { hasRoleTable } from "./role-store.js";
 import { hasSettlementTable, LATE_MARK } from "../conditions/settled-line.js";
 import { planSettlement, type SettleCondition, type SettleEvent, type SettlePlan, type SettleSchedule } from "./settle.js";
@@ -112,6 +113,153 @@ export class DocumentRoleApplyService {
   async apply(documentId: number, role: string, input: RoleApplyInput, actor: string): Promise<RoleApplyOutcome> {
     const out = await this.run(documentId, role, input, actor, true);
     if (out.refused) throw new DomainError("VALIDATION", out.refused);
+    return out;
+  }
+
+  /**
+   * 中間清算・最終清算の取り消し（下見）。何が戻るかを並べる。断る理由も確定と同じ。
+   */
+  async cancelPreview(documentId: number, actor: string): Promise<RoleApplyOutcome> {
+    return this.transact((client) => this.cancelInside(client, documentId, null, actor), false);
+  }
+
+  /**
+   * 中間清算・最終清算の取り消し。清算金の支払を取り消し、調整の実績を取り消し、清算済みの線を消し
+   * （canceled_at）、最終清算で閉じた条件を開け直し、役割を未反映に戻す（覚書を直してもう一度反映できる）。
+   * 清算金の支払が支払済み・後の清算がある、なら断る。
+   */
+  async cancel(documentId: number, reason: string, actor: string): Promise<RoleApplyOutcome> {
+    const why = String(reason ?? "").trim();
+    if (!why) throw new DomainError("VALIDATION", "取り消しの理由は必須です");
+    const out = await this.transact((client) => this.cancelInside(client, documentId, why, actor), true);
+    if (out.refused) throw new DomainError("VALIDATION", out.refused);
+    return out;
+  }
+
+  private async transact(fn: (client: Queryable) => Promise<RoleApplyOutcome>, commit: boolean): Promise<RoleApplyOutcome> {
+    const client = await this.database.connect();
+    let committed = false;
+    try {
+      await client.query("BEGIN");
+      const out = await fn(client);
+      if (commit && !out.refused) {
+        await client.query("COMMIT");
+        committed = true;
+        out.applied = true;
+      }
+      return out;
+    } catch (error) {
+      throw translate(error);
+    } finally {
+      if (!committed) { try { await client.query("ROLLBACK"); } catch { /* 握る */ } }
+      (client as Queryable & { release(): void }).release();
+    }
+  }
+
+  private async cancelInside(client: Queryable, documentId: number, reason: string | null, actor: string): Promise<RoleApplyOutcome> {
+    if (!(await hasRoleTable(client))) {
+      throw new DomainError("DB_FORBIDDEN", "役割の台帳がありません。infra/v3/269_document_roles.sql を先に流してください");
+    }
+    const doc = await loadDocument(client, documentId);
+    const role = await loadRole(client, documentId, "settlement");
+    const out: RoleApplyOutcome = {
+      role: role.role, roleLabel: roleBadge(role), documentNo: doc.documentNo,
+      target: null, candidates: [], lines: [], warnings: [], result: null, refused: null, applied: false
+    };
+    const refuse = (why: string) => { out.refused = out.refused ?? why; return out; };
+    if (!role.appliedAt) return refuse("この清算はまだ反映していません");
+    const ref = ((await client.query(
+      "SELECT applied_ref FROM document_roles WHERE document_id = $1 AND role = 'settlement'", [documentId])).rows[0] as any)?.applied_ref ?? {};
+    const mode = String(ref.mode ?? role.params.settlement?.mode ?? "");
+    if (mode !== "interim" && mode !== "final") {
+      return refuse("取り消せるのは中間清算・最終清算だけです（未払金の清算で作り直した支払は、支払の画面で直してください）");
+    }
+    if (!(await hasSettlementTable(client))) return refuse("清算済みの線の台帳がありません（270）");
+    const rows = (await client.query(
+      `SELECT s.id, s.condition_id, s.through_on, s.adjustment_event_id, s.payment_id, s.amount,
+              c.condition_no, c.name, c.closed_at, c.closed_reason,
+              (SELECT d2.document_no FROM condition_settlements s2 JOIN conditions x2 ON x2.id = s2.condition_id
+                 LEFT JOIN documents d2 ON d2.id = s2.document_id
+                WHERE COALESCE(x2.series_id, x2.id) = COALESCE(c.series_id, c.id) AND s2.canceled_at IS NULL
+                  AND s2.id <> s.id AND (s2.through_on > s.through_on OR (s2.through_on = s.through_on AND s2.id > s.id))
+                ORDER BY s2.through_on DESC LIMIT 1) AS later_document_no,
+              EXISTS (SELECT 1 FROM condition_settlements s3 JOIN conditions x3 ON x3.id = s3.condition_id
+                       WHERE COALESCE(x3.series_id, x3.id) = COALESCE(c.series_id, c.id) AND s3.canceled_at IS NULL
+                         AND s3.id <> s.id AND (s3.through_on > s.through_on OR (s3.through_on = s.through_on AND s3.id > s.id))) AS has_later
+         FROM condition_settlements s JOIN conditions c ON c.id = s.condition_id
+        WHERE s.document_id = $1 AND s.canceled_at IS NULL
+        ORDER BY s.id
+          FOR UPDATE OF s`, [documentId])).rows as any[];
+    if (!rows.length) return refuse("取り消す清算済みの線がありません");
+    const later = rows.filter((r) => r.has_later === true);
+    if (later.length) {
+      return refuse(`後の清算（${[...new Set(later.map((r) => r.later_document_no ?? "別の覚書"))].join("・")}）があります。後のものから順に取り消してください`);
+    }
+    const paymentIds = [...new Set(rows.map((r) => int(r.payment_id)).filter((x): x is number => x !== null))];
+    const pays = paymentIds.length ? (await client.query(
+      "SELECT id, payment_no, status, amount FROM payments WHERE id = ANY($1::bigint[])", [paymentIds])).rows as any[] : [];
+    const paid = pays.filter((p) => p.status === "paid");
+    if (paid.length) {
+      return refuse(`清算金の支払 ${paid.map((p) => p.payment_no ?? `#${p.id}`).join("・")} は支払済みです。取り消すなら、先に支払の画面で支払済みを外してください`);
+    }
+    const source = `${doc.documentNo ?? `#${doc.id}`}${doc.title ? `「${doc.title}」` : ""}`;
+    const what = mode === "final" ? "最終清算" : "中間清算";
+    const yen = (n: number) => n.toLocaleString("ja-JP");
+    const closedBy = (r: any) => Boolean(r.closed_at) && String(r.closed_reason ?? "").startsWith(`${source}による最終清算`);
+    out.lines = rows.map((r) => ({
+      label: `${str(r.condition_no) ?? `#${r.condition_id}`} ${String(r.name ?? "")}`.trim(),
+      from: `${dateStr(r.through_on)} まで清算済み（清算金 ${yen(Number(r.amount ?? 0))}）`,
+      to: "線を消す",
+      note: [r.adjustment_event_id ? "調整の実績を取り消す" : null,
+             mode === "final" ? (closedBy(r) ? "完了扱いを取り消す" : null) : null].filter(Boolean).join("・") || null
+    }));
+    for (const p of pays.filter((x) => x.status !== "canceled")) {
+      out.warnings.push(`清算金の支払 ${p.payment_no ?? `#${p.id}`}（${yen(Number(p.amount))}）を取り消します`);
+    }
+    if (mode === "final") {
+      const other = rows.filter((r) => r.closed_at && !closedBy(r));
+      if (other.length) out.warnings.push(`条件 ${other.length} 本は別の理由で閉じているので、開け直しません`);
+    }
+    out.warnings.push("役割は「未反映」に戻ります。覚書の内容を直して、もう一度反映できます");
+
+    const pinned = new PinnedDatabase(client);
+    const why = reason ?? "（下見）";
+    const reasonText = `${source}の${what}を取り消し：${why}`;
+    try {
+      const payments = new PaymentService(pinned);
+      for (const p of pays.filter((x) => x.status !== "canceled")) await payments.cancel(Number(p.id), reasonText, actor);
+      const events = new ConditionEventService(pinned);
+      const voided: number[] = [];
+      for (const r of rows) {
+        const eventId = int(r.adjustment_event_id);
+        if (!eventId) continue;
+        const ev = (await client.query("SELECT condition_id, status FROM condition_events WHERE id = $1", [eventId])).rows[0] as any;
+        if (!ev || ev.status !== "active") continue;
+        await events.void(Number(ev.condition_id), eventId, reasonText, actor);
+        voided.push(eventId);
+      }
+      await client.query(
+        `UPDATE condition_settlements SET canceled_at = now(), canceled_by = $2, cancel_reason = $3
+          WHERE document_id = $1 AND canceled_at IS NULL`, [documentId, actor, why]);
+      const reopened: number[] = [];
+      if (mode === "final") {
+        const writes = new ConditionWriteService(pinned);
+        for (const r of rows.filter(closedBy)) { await writes.reopen(Number(r.condition_id), actor); reopened.push(Number(r.condition_id)); }
+      }
+      out.result = { mode, canceledPayments: pays.filter((x) => x.status !== "canceled").map((p) => p.payment_no ?? `#${p.id}`),
+                     voidedEvents: voided, reopened, conditions: rows.map((r) => Number(r.condition_id)) };
+    } catch (error) {
+      if (error instanceof DomainError && error.code !== "DB_FORBIDDEN") return refuse(error.message);
+      throw error;
+    }
+    await client.query(
+      `UPDATE document_roles SET applied_at = NULL, applied_by = NULL, applied_ref = NULL
+        WHERE document_id = $1 AND role = 'settlement'`, [documentId]);
+    await recordAudit(client, {
+      actor, action: "document.role_cancel", targetType: "document", targetId: documentId,
+      detail: { documentNo: doc.documentNo, role: "settlement", mode, reason: why, appliedAt: role.appliedAt,
+                appliedRef: ref, result: out.result }
+    });
     return out;
   }
 

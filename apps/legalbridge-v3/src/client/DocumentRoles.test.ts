@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appliedSummary, arrearsChoices, blankRole, canApplyNow, draftOf, rolesPayload, type StoredRole } from "./DocumentRoles.js";
+import { appliedSummary, arrearsChoices, blankRole, canApplyNow, canCancel, draftOf, rolesPayload, type StoredRole } from "./DocumentRoles.js";
+import { settledThroughLabel } from "./labels.js";
 import { normalizeRoles } from "../server/documents/roles.js";
 import { sameRole } from "../server/documents/role-store.js";
 
@@ -102,4 +103,19 @@ test("中間・最終清算の反映済み 1 行", () => {
     /条件 2 本を 2026-09-30 まで清算済みに。清算金 500,000（PAY-2026-00010）$/);
   assert.match(appliedSummary({ ...base, appliedRef: { mode: "final", throughOn: "2026-12-31", amount: 0, paymentNo: null, conditions: [{}] } }, "清算（最終）"),
     /清算金 0（支払なし）。条件を完了扱いに$/);
+});
+
+test("取り消せるのは反映済みの中間・最終清算だけ", () => {
+  const base: StoredRole = { role: "settlement", effectiveOn: null, note: null, params: {}, appliedAt: "2026-12-11T00:00:00Z", appliedRef: { mode: "interim" } };
+  assert.equal(canCancel(base), true);
+  assert.equal(canCancel({ ...base, appliedRef: { mode: "final" } }), true);
+  assert.equal(canCancel({ ...base, appliedRef: { mode: "arrears" } }), false);
+  assert.equal(canCancel({ ...base, appliedAt: null }), false);
+  assert.equal(canCancel({ ...base, role: "termination" }), false);
+});
+
+test("進み具合の札に添える清算済みの線", () => {
+  assert.equal(settledThroughLabel("2026-09-30", false, 2026), "・9/30まで清算済み");
+  assert.equal(settledThroughLabel("2025-03-31", true, 2026), "・〜2025/3/31清算済");
+  assert.equal(settledThroughLabel("", false, 2026), "");
 });

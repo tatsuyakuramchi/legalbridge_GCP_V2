@@ -9,6 +9,7 @@
  * 270 を流していない DB では線は無い（どこも従来どおり）。
  */
 
+import type { ConditionSettlement } from "./settlement.js";
 import type { Queryable } from "../core/db.js";
 import { dateStr } from "../core/db.js";
 
@@ -29,6 +30,25 @@ export async function hasSettlementTable(client: Queryable): Promise<boolean> {
   const r = await client.query("SELECT to_regclass('v3.condition_settlements') IS NOT NULL AS ok");
   tableSeen = Boolean((r.rows[0] as { ok?: boolean } | undefined)?.ok);
   return tableSeen;
+}
+
+/**
+ * 条件の一覧の行に線を足す（進み具合の札に「<日付>まで清算済み」を出す）。
+ * 線は別表にあり、270 の無い DB でも一覧の SQL を落とさないよう、引いた後で足す。
+ */
+export async function withSettledLines<T extends { settlement?: ConditionSettlement | null }>(
+  client: Queryable, rows: T[], idOf: (row: T) => number
+): Promise<T[]> {
+  if (!rows.length) return rows;
+  const lines = await settledLines(client, rows.map(idOf));
+  if (!lines.size) return rows;
+  for (const row of rows) {
+    const line = lines.get(idOf(row));
+    if (line && row.settlement) {
+      row.settlement.settledThrough = { throughOn: line.throughOn, mode: line.mode, documentNo: line.documentNo };
+    }
+  }
+  return rows;
 }
 
 /** 条件ごとの線（改訂の全版から）。線の無い条件は入らない。 */
@@ -66,6 +86,46 @@ export async function lateEventIds(client: Queryable, eventIds: Array<number | n
   const r = await client.query(
     "SELECT id FROM condition_events WHERE id = ANY($1::bigint[]) AND starts_with(COALESCE(note, ''), $2)", [ids, LATE_MARK]);
   return new Set((r.rows as any[]).map((x) => Number(x.id)));
+}
+
+/**
+ * 計算書・検収書などを出すときの警告（止めない）。載せる実績が清算済みの線より前で、清算金で片付けた分
+ * （支払の無かった実績・清算金の支払に入った実績）なら、二重に請求・支払しないか確かめてもらう。
+ * 清算の前から自分の支払が立っていた実績（別に払う分）は言わない。「清算後の追加」の実績は別の言葉で。
+ */
+export async function settledEventWarnings(client: Queryable, eventIds: number[] | null | undefined): Promise<string[]> {
+  const ids = [...new Set((eventIds ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (!ids.length || !(await hasSettlementTable(client))) return [];
+  const events = (await client.query(
+    `SELECT e.id, e.condition_id, e.occurred_on, starts_with(COALESCE(e.note, ''), $2) AS late,
+            (SELECT a.payment_id FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+              WHERE a.event_id = e.id AND p.status <> 'canceled' ORDER BY p.id DESC LIMIT 1) AS payment_id
+       FROM condition_events e WHERE e.id = ANY($1::bigint[])`, [ids, LATE_MARK])).rows as any[];
+  const lines = await settledLines(client, events.map((e) => Number(e.condition_id)));
+  const behind = new Map<string, { line: SettledLine; days: string[] }>();
+  const late: string[] = [];
+  for (const e of events) {
+    const line = lines.get(Number(e.condition_id));
+    const day = dateStr(e.occurred_on);
+    if (!line || !behindLine(line, day)) continue;
+    if (e.late === true) { late.push(day!); continue; }
+    // 清算の前から自分の支払が立っていた実績は「別に払う」分。清算金とは重ならない。
+    const paymentId = e.payment_id == null ? null : Number(e.payment_id);
+    if (paymentId && !line.paymentIds?.includes(paymentId)) continue;
+    const key = `${line.documentNo ?? ""}|${line.throughOn}`;
+    const cur = behind.get(key) ?? { line, days: [] };
+    cur.days.push(day!);
+    behind.set(key, cur);
+  }
+  const out: string[] = [];
+  for (const { line, days } of behind.values()) {
+    out.push(`載せる実績 ${days.length} 件（${[...new Set(days)].sort().join("・")}）は ${line.documentNo ?? "清算の覚書"} で ` +
+      `${line.throughOn} まで清算済みです（${line.mode === "final" ? "最終清算" : "中間清算"}）。清算金と二重に請求・支払しないか確かめてください`);
+  }
+  if (late.length) {
+    out.push(`清算後の追加の実績 ${late.length} 件（${[...new Set(late)].sort().join("・")}）を載せています。清算金に入っていないことを確かめてから出してください`);
+  }
+  return out;
 }
 
 /** その日付が線の内側（清算済み）か。 */

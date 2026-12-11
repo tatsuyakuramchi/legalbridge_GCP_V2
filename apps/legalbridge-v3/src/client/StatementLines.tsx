@@ -33,10 +33,13 @@ export const majorMoney = (value: number, currency: string) =>
   new Intl.NumberFormat("ja-JP", { style: "currency", currency }).format(value);
 
 export function StatementBreakdown(
-  { lines, totals }: { lines: StatementLine[]; totals: StatementTotals }
+  { lines, totals, warnings }: { lines: StatementLine[]; totals: StatementTotals;
+    /** 清算済みの線より前の実績を載せているときの確認（止めない）。 */
+    warnings?: string[] }
 ) {
   const yen = (v: number) => majorMoney(v, totals.currency);
-  return (
+  return (<>
+    <SettledNotes warnings={warnings} />
     <div className="tablewrap">
       <table>
         <thead>
@@ -76,5 +79,11 @@ export function StatementBreakdown(
         </tbody>
       </table>
     </div>
-  );
+  </>);
+}
+
+/** 清算済み（中間・最終清算）の線より前の実績を載せるときの確認。 */
+export function SettledNotes({ warnings }: { warnings?: string[] | null }) {
+  if (!warnings?.length) return null;
+  return <div className="note warn">{warnings.map((w, i) => <div key={i}>{w}</div>)}</div>;
 }
