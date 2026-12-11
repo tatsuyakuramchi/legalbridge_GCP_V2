@@ -138,16 +138,69 @@ export const TERRITORY_WORLD = "全世界（許諾言語版に限る）";
 export const TERRITORY_COUNTRY = "相手方の所在国";
 export const REPORT_HALF = "半期（6月30日・12月31日締め）";
 export const REPORT_QUARTER = "四半期（3・6・9・12月末締め）";
-/** 支払通貨は日本円か米ドルに限る。算定通貨と違えば、ライセンシーが送金時に両替して送る。 */
+/** 支払通貨は日本円・米ドル・ユーロに限る。算定通貨と違えば、ライセンシーが送金時に両替して送る。 */
 export const PAY_JPY = "日本円（JPY）";
 export const PAY_USD = "米ドル（USD）";
-export const PAY_CURRENCIES = [PAY_JPY, PAY_USD];
-export type PayCurrency = "JPY" | "USD";
+export const PAY_EUR = "ユーロ（EUR）";
+export const PAY_CURRENCIES = [PAY_JPY, PAY_USD, PAY_EUR];
+export type PayCurrency = "JPY" | "USD" | "EUR";
+/**
+ * 当社の受取口座。支払通貨で決まる（ドル受け・ユーロ受けはきらぼし銀行の外貨口座、
+ * それ以外（円受け。ドル・ユーロ以外の外貨を円に替えて送る分を含む）は三菱UFJ銀行の円口座）。
+ * 契約書・請求書の「受取口座」欄が空ならこれを出す。欄に入れればその文が優先する。
+ */
+export const BANK_ACCOUNTS: Record<PayCurrency, { en: string; ja: string }> = {
+  JPY: {
+    en: ["Beneficiary name: ARCLIGHT INC.",
+      "Beneficiary bank: THE BANK OF MITSUBISHI UFJ, LTD. (MUFG Bank, Ltd.)",
+      "Branch name: KANDA-EKIMAE BRANCH (Branch #010)",
+      "Bank address: 6-3, KANDA KAJI-CHO 3-CHOME, CHIYODA-KU, TOKYO, 101-0045 JAPAN",
+      "SWIFT code/BIC code: BOTKJPJT",
+      "Account number: 010-2245929 (JPY)"].join("\n"),
+    ja: ["受取人名：ARCLIGHT INC.（株式会社アークライト）",
+      "銀行名：株式会社三菱UFJ銀行（MUFG Bank, Ltd.）",
+      "支店名：神田駅前支店（店番 010）",
+      "銀行所在地：〒101-0045 東京都千代田区神田鍛冶町3-6-3",
+      "SWIFT／BIC コード：BOTKJPJT",
+      "口座番号：010-2245929（円建て口座）"].join("\n")
+  },
+  USD: {
+    en: ["Beneficiary name: ARCLIGHT INC.",
+      "Beneficiary bank: Kiraboshi Bank, Ltd.",
+      "Branch name: KANDA-CHUO BRANCH (Branch #013)",
+      "Bank address: 3-3 Kandaogawamachi, Chiyoda-ku, Tokyo-to 101-0052, Japan",
+      "SWIFT code/BIC code: TOMIJPJT",
+      "Account number: 013-7000025 (USD)"].join("\n"),
+    ja: ["受取人名：ARCLIGHT INC.（株式会社アークライト）",
+      "銀行名：株式会社きらぼし銀行（Kiraboshi Bank, Ltd.）",
+      "支店名：神田中央支店（店番 013）",
+      "銀行所在地：〒101-0052 東京都千代田区神田小川町3-3",
+      "SWIFT／BIC コード：TOMIJPJT",
+      "口座番号：013-7000025（米ドル建て口座）"].join("\n")
+  },
+  EUR: {
+    en: ["Beneficiary name: ARCLIGHT INC.",
+      "Beneficiary bank: Kiraboshi Bank, Ltd.",
+      "Branch name: KANDA-CHUO BRANCH (Branch #013)",
+      "Bank address: 3-3 Kandaogawamachi, Chiyoda-ku, Tokyo-to 101-0052, Japan",
+      "SWIFT code/BIC code: TOMIJPJT",
+      "Account number: 013-7000267 (EUR)"].join("\n"),
+    ja: ["受取人名：ARCLIGHT INC.（株式会社アークライト）",
+      "銀行名：株式会社きらぼし銀行（Kiraboshi Bank, Ltd.）",
+      "支店名：神田中央支店（店番 013）",
+      "銀行所在地：〒101-0052 東京都千代田区神田小川町3-3",
+      "SWIFT／BIC コード：TOMIJPJT",
+      "口座番号：013-7000267（ユーロ建て口座）"].join("\n")
+  }
+};
 /** 換算レートの既定：報告期間の末日（初刷定額は請求日）に公表された三菱UFJ銀行の TTM。 */
 export const FX_SOURCE_EN = "the telegraphic transfer middle rate (TTM) published by MUFG Bank, Ltd.";
 export const FX_SOURCE_JA = "株式会社三菱UFJ銀行が公表する対顧客電信売買相場の仲値（TTM）";
 /** 欄・台帳の値を JPY／USD に寄せる（それ以外は JPY）。 */
-export const payCurrencyOf = (v: unknown): PayCurrency => (/USD|米ドル|ドル/.test(String(v ?? "")) ? "USD" : "JPY");
+export const payCurrencyOf = (v: unknown): PayCurrency => {
+  const s = String(v ?? "");
+  return /USD|米ドル|ドル/.test(s) ? "USD" : /EUR|ユーロ/.test(s) ? "EUR" : "JPY";
+};
 
 export const INTL_DEFAULTS = {
   categoryEn: "Publications", categoryJa: "出版物",
@@ -292,15 +345,15 @@ export const INTL_LICENSE_MASTER_VARIABLES: TemplateVariable[] = [
   txt(F.interestPct, "遅延損害金（年%）", G.fee, { default: INTL_DEFAULTS.interestPct }),
   txt(F.auditPct, "監査費用が移る過少払い（%超）", G.fee, { default: INTL_DEFAULTS.auditPct }),
   txt(F.freeCopies, "出版時の見本（部）", G.fee, { default: INTL_DEFAULTS.freeCopies }),
-  opt(F.remit, "支払通貨", G.fee, PAY_CURRENCIES, PAY_JPY,
-    "日本円か米ドルのみ。算定通貨と違えば、報告期間の末日（初刷定額は請求日）の公表レートで換算した額を支払額とする（両替の費用はライセンシー負担）"),
-  txt(F.fxSourceEn, "換算レートの公表元（英語）", G.fee, { default: FX_SOURCE_EN, helpText: "既定は三菱UFJ銀行の TTM。米ドル払いで算定通貨が円以外なら円を介したクロスレート" }),
+  opt(F.remit, "支払通貨（受取口座）", G.fee, PAY_CURRENCIES, PAY_JPY,
+    "円受け・ドル受け・ユーロ受けを選ぶ。受取口座は選んだ通貨の口座が入る（円＝三菱UFJ 神田駅前、ドル・ユーロ＝きらぼし 神田中央）。"
+      + "算定通貨と違えば、報告期間の末日（初刷定額は請求日）の公表レートで換算した額を支払額とする（両替の費用はライセンシー負担）"),
+  txt(F.fxSourceEn, "換算レートの公表元（英語）", G.fee, { default: FX_SOURCE_EN, helpText: "既定は三菱UFJ銀行の TTM。ドル・ユーロ払いで算定通貨が円以外なら円を介したクロスレート" }),
   txt(F.fxSourceJa, "換算レートの公表元（日本語）", G.fee, { default: FX_SOURCE_JA }),
-  txt(F.bankEn, "受取口座（英語）", G.fee, { type: "textarea", required: true,
-    helpText: "1 行に 1 項目で入れると、契約書・請求書も同じ並びで出る。例：Beneficiary name: … ／ Beneficiary bank: … ／ Branch name: … ／ "
-      + "Bank address: … ／ SWIFT code/BIC code: … ／ Account number: …（各行）" }),
-  txt(F.bankJa, "受取口座（日本語）", G.fee, { type: "textarea",
-    helpText: "空なら英語と同じ。例：受取人名・銀行名・支店名・銀行所在地・SWIFT／BIC コード・口座番号を 1 行ずつ" }),
+  txt(F.bankEn, "受取口座（英語・手入力）", G.fee, { type: "textarea",
+    helpText: "空なら支払通貨の口座（1 行に 1 項目）。別の口座にするときだけ入れる" }),
+  txt(F.bankJa, "受取口座（日本語・手入力）", G.fee, { type: "textarea",
+    helpText: "空なら支払通貨の口座。英語だけ入れたときは英語と同じ" }),
 
   txt(F.withholdingPct, "源泉税率（%。租税条約上の税率）", G.tax, {
     helpText: "空なら取引先の条約税率、それも無ければ所在国の既定。最新の租税条約で必ず確かめる。0 なら源泉なしの書き方になる" }),
@@ -380,9 +433,10 @@ export const INTL_LICENSE_INVOICE_VARIABLES: TemplateVariable[] = [
   opt(F.currency, "算定通貨", G.fee, ["", ...CURRENCIES.map(currencyOption)], "", "空なら基本契約・条件の通貨"),
   opt(F.withholdingMode, "源泉税の扱い", G.fee, ["控除後の額の振込を求める", "源泉なし（総額）"], "控除後の額の振込を求める"),
   txt(F.withholdingPct, "源泉税率（%）", G.fee, { helpText: "空なら基本契約の税率" }),
-  opt(F.remit, "支払通貨", G.fee, ["", ...PAY_CURRENCIES], "", "空なら基本契約の支払通貨"),
+  opt(F.remit, "支払通貨（受取口座）", G.fee, ["", ...PAY_CURRENCIES], "",
+    "空なら基本契約の支払通貨。変えると振込先もその通貨の口座になる（円＝三菱UFJ、ドル・ユーロ＝きらぼし）"),
   txt(F.fxRate, "換算レート（算定通貨 1 単位あたりの支払通貨）", G.fee, { helpText: "請求日の公表レート（例：KRW→JPY の TTM が 100 ウォン 10.68 円なら 0.1068）。入れると支払通貨での請求額を出す。空なら先方が請求日のレートで換算" }),
-  txt(F.bankEn, "振込先（英語）", G.fee, { type: "textarea", helpText: "空なら基本契約の受取口座" }),
+  txt(F.bankEn, "振込先（英語）", G.fee, { type: "textarea", helpText: "空なら支払通貨の口座（基本契約と同じ通貨なら基本契約の受取口座）" }),
   txt(F.bankJa, "振込先（日本語）", G.fee, { type: "textarea" }),
   { name: ILI_ITEMS_FIELD, label: "品目", type: "array", group: "IV. 品目" },
   txt(F.remarksEn, "備考（英語）", "V. 備考", { type: "textarea" }),
@@ -477,13 +531,19 @@ export const currencyCode = (v: unknown): string => {
   const m = text(v).match(/^([A-Z]{3})/);
   return m ? m[1]! : "";
 };
+/** 受取口座。欄に入れた文が優先し、空なら支払通貨の口座（BANK_ACCOUNTS）。和文が空なら英文と同じ。 */
+export function bankFor(pay: PayCurrency, en: string, ja: string): { bankEn: string; bankJa: string } {
+  if (en) return { bankEn: en, bankJa: ja || en };
+  return { bankEn: BANK_ACCOUNTS[pay].en, bankJa: ja || BANK_ACCOUNTS[pay].ja };
+}
+
 /** 支払通貨の差し込み。算定通貨と違えば convert（第 6 条第 3 項の両替の定め）を出す。 */
 export function payValues(calcCode: string, pay: PayCurrency, fx: { en?: string | null; ja?: string | null } = {}) {
   const p = currencyOf(pay);
   const convert = !!calcCode && calcCode !== BLANK && calcCode !== pay;
   return { payCode: p.code, payEn: `${p.en} (${p.code})`, payJa: `${p.ja}（${p.code}）`, convert,
-    // 米ドル払いで算定通貨が円以外：TTM は対円の相場なので円を介したクロスレート。
-    crossViaJpy: convert && pay === "USD" && calcCode !== "JPY",
+    // ドル・ユーロ払いで算定通貨が円以外：TTM は対円の相場なので円を介したクロスレート。
+    crossViaJpy: convert && pay !== "JPY" && calcCode !== "JPY",
     fxSourceEn: text(fx.en) || FX_SOURCE_EN, fxSourceJa: text(fx.ja) || FX_SOURCE_JA };
 }
 
@@ -777,7 +837,7 @@ function masterPatch(context: Data, manual: Data): Data {
     printRate: pct(t.printRatePct), digitalRate: pct(t.digitalRatePct), mgCopiesText: t.mgCopies.toLocaleString("en-US"),
     currencyEn: `${cur.en} (${cur.code})`, currencyJa: `${cur.ja}（${cur.code}）`, currencyCode: cur.code,
     ...payValues(cur.code, t.payCurrency, { en: pick(F.fxSourceEn), ja: pick(F.fxSourceJa) }),
-    bankEn: pick(F.bankEn), bankJa: pick(F.bankJa) || pick(F.bankEn),
+    ...bankFor(t.payCurrency, pick(F.bankEn), pick(F.bankJa)),
     withholding: wh !== null && wh > 0, withholdingZero: wh === 0, withholdingPct: wh === null ? "" : pct(wh),
     withholdingWords: wh === null ? "[●]" : pctWords(wh),
     materialsEn: pick(F.materialsEn) || INTL_DEFAULTS.materialsEn, materialsJa: pick(F.materialsJa) || INTL_DEFAULTS.materialsJa,
@@ -950,14 +1010,18 @@ export function invoiceSettings(context: Data, manual: Data) {
   const due = isoDay(pick(F.dueDate)) ?? addDays(start, rec.firstFeeDays ?? 30);
   const whPick = numberOf(manual[F.withholdingPct]);
   const withholdingPct = pick(F.withholdingMode) === "源泉なし（総額）" ? 0 : (whPick ?? rec.withholdingPct ?? null);
+  const payCurrency = payCurrencyOf(pick(F.remit) || rec.payCurrency);
   return {
     currency, issue, due, withholdingPct,
     addendumNo: pick(F.invoiceAddendumNo) || works.map((w) => w.addendumNo).find(Boolean) || "",
     masterNo: pick(F.masterNo) || text(rec.agreementNo) || text(context.masterAgreement?.no),
-    payCurrency: payCurrencyOf(pick(F.remit) || rec.payCurrency),
+    payCurrency,
     fxSourceEn: text(rec.fxSourceEn), fxSourceJa: text(rec.fxSourceJa), fxRate: numberOf(manual[F.fxRate]),
     interestPct: rec.interestPct ?? 6,
-    bankEn: pick(F.bankEn) || text(rec.bankEn), bankJa: pick(F.bankJa) || text(rec.bankJa) || pick(F.bankEn) || text(rec.bankEn)
+    // 基本契約と同じ通貨なら基本契約の受取口座、通貨を変えたらその通貨の口座。
+    ...(payCurrency === payCurrencyOf(rec.payCurrency) && text(rec.bankEn) && !pick(F.bankEn)
+      ? { bankEn: text(rec.bankEn), bankJa: text(rec.bankJa) || text(rec.bankEn) }
+      : bankFor(payCurrency, pick(F.bankEn), pick(F.bankJa)))
   };
 }
 
@@ -1086,7 +1150,6 @@ export function intlLicenseWarnings(key: string, context: Data, manual: Data): W
   }
   if (key === INTL_LICENSE_MASTER_KEY) {
     const t = intlMasterTerms(context, manual);
-    if (!text(manual[F.bankEn])) warn("受取口座（英語）が空です。基本条件の振込先が空欄で出ます");
     if (t.withholdingPct === null) warn("源泉税率が決まりません。租税条約上の税率を入れてください");
     else warn(`源泉税率 ${t.withholdingPct}% で出します。${t.languageJa}版の相手国との租税条約の最新の税率と、居住者証明書等の手続を確かめてください`);
     if (t.dispute === "court") warn("裁判管轄は、相手国で判決を執行できないことがあります。仲裁を選ばない理由を確かめてください");

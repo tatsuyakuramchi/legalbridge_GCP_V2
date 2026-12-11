@@ -7,7 +7,7 @@ import { renderDocumentHtml } from "./render.js";
 import {
   F, ILA_WORKS_FIELD, ILI_ITEMS_FIELD, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY,
   INTL_LICENSE_MASTER_KEY, OUTPUT_EN, OUTPUT_JA, DISPUTE_COURT, DISPUTE_JCAA, addendumWorks, dateEn, feeLetters,
-  intlLicenseFieldShown, intlLicensePatch, intlLicenseSeeds, intlLicenseVariables, intlLicenseWarnings, intlMasterTerms,
+  BANK_ACCOUNTS, bankFor, intlLicenseFieldShown, intlLicensePatch, intlLicenseSeeds, intlLicenseVariables, intlLicenseWarnings, intlMasterTerms,
   invoiceItems, periodEndAfter
 } from "./intl-license.js";
 
@@ -97,8 +97,25 @@ test("基本契約：源泉なしの条文、警告", () => {
   const values = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.withholdingPct]: "0" });
   const html = strip(renderDocumentHtml(MASTER, values));
   assert.ok(html.includes("exempt from withholding tax"));
+  // 受取口座の欄が空でも支払通貨の口座が入るので、警告は出さない。
   const w = intlLicenseWarnings(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.bankEn]: "" }).map((x) => x.message);
-  assert.ok(w.some((m) => m.includes("受取口座")));
+  assert.ok(!w.some((m) => m.includes("受取口座")));
+});
+
+test("受取口座：支払通貨（JPY／USD／EUR）で口座を選ぶ。欄に入れた文が優先", () => {
+  const acct = (remit: string, extra: Record<string, unknown> = {}) =>
+    strip(renderDocumentHtml(MASTER, intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.bankEn]: "", [F.bankJa]: "", [F.remit]: remit, ...extra })));
+  const usd = acct("米ドル（USD）");
+  assert.match(usd, /013-7000025/); assert.match(usd, /TOMIJPJT/); assert.doesNotMatch(usd, /013-7000267|010-2245929/);
+  const eur = acct("ユーロ（EUR）");
+  assert.match(eur, /013-7000267/); assert.doesNotMatch(eur, /013-7000025|010-2245929/);
+  const jpy = acct("日本円（JPY）");
+  assert.match(jpy, /010-2245929/); assert.match(jpy, /BOTKJPJT/); assert.doesNotMatch(jpy, /TOMIJPJT/);
+  assert.equal(intlMasterTerms(context, { ...baseManual, [F.remit]: "ユーロ（EUR）" }).payCurrency, "EUR");
+  assert.equal(bankFor("EUR", "", "").bankEn, BANK_ACCOUNTS.EUR.en);
+  assert.deepEqual(bankFor("USD", "MY BANK", ""), { bankEn: "MY BANK", bankJa: "MY BANK" });
+  // EUR 払い・KRW 算定は円を介したクロスレート。
+  assert.match(eur, /cross rate/);
 });
 
 test("作品追加覚書：初刷定額＝販売定価×紙版印税率×最低保証部数、複数作品", () => {
@@ -185,8 +202,9 @@ test("支払通貨は JPY／USD のみ。算定通貨と違えば報告期間の
   const jpyPay = strip(renderDocumentHtml(MASTER, { ...context, ...intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, baseManual) }));
   assert.match(jpyPay, /from KRW into JPY at the telegraphic transfer middle rate/);
   assert.doesNotMatch(jpyPay, /cross rate/);
-  // 欄が空・想定外の値は JPY。算定通貨も JPY なら両替の定めは出さない。
-  assert.equal(intlMasterTerms(context, { ...baseManual, [F.remit]: "EUR" }).payCurrency, "JPY");
+  // EUR も選べる。欄が空・想定外の値は JPY。算定通貨も JPY なら両替の定めは出さない。
+  assert.equal(intlMasterTerms(context, { ...baseManual, [F.remit]: "EUR" }).payCurrency, "EUR");
+  assert.equal(intlMasterTerms(context, { ...baseManual, [F.remit]: "GBP" }).payCurrency, "JPY");
   const jpy = intlLicensePatch(INTL_LICENSE_MASTER_KEY, context, { ...baseManual, [F.currency]: "JPY（日本円）" });
   assert.equal(jpy.convert, false);
   assert.doesNotMatch(strip(renderDocumentHtml(MASTER, { ...context, ...jpy })), /remitting bank on the date of remittance/);
@@ -311,4 +329,15 @@ test("覚書・請求書：作品ごとの電子版、支払期限は追加日�
   assert.match(inv, /consumption tax: exempt \(export transaction/);
   assert.match(inv, /消費税：免税/);
   assert.match(inv, /late payment interest at 6% per annum/);
+});
+
+test("請求書：基本契約と同じ支払通貨なら基本契約の口座、違えばその通貨の口座", () => {
+  const ctx = { ...context, document: { number: "ARC-LIV-2026-0002" },
+    intlTerms: { withholdingPct: 10, firstFeeDays: 30, bankEn: "SAMPLE BANK", currency: "KRW", payCurrency: "JPY", agreementNo: "ARC-LIC-2026-0001" } };
+  const manual = { [F.issueDate]: "2026-09-01", [F.fxRate]: "0.1068",
+    [ILI_ITEMS_FIELD]: [{ description_en: "First Print Fee", quantity: "1000", unit_price: "1750" }] };
+  assert.equal(intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ctx, manual).bankEn, "SAMPLE BANK");
+  assert.equal(intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ctx, { ...manual, [F.remit]: "米ドル（USD）" }).bankEn, BANK_ACCOUNTS.USD.en);
+  assert.equal(intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ctx, { ...manual, [F.remit]: "ユーロ（EUR）" }).bankEn, BANK_ACCOUNTS.EUR.en);
+  assert.equal(intlLicensePatch(INTL_LICENSE_INVOICE_KEY, ctx, { ...manual, [F.remit]: "ユーロ（EUR）", [F.bankEn]: "X" }).bankEn, "X");
 });

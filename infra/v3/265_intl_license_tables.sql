@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS v3.intl_license_terms (
   report_cycle       text CHECK (report_cycle IS NULL OR report_cycle IN ('half', 'quarter')),
   pay_days           integer,
   withholding_pct    numeric(7,4),
-  pay_currency       char(3) NOT NULL DEFAULT 'JPY' CHECK (pay_currency IN ('JPY', 'USD')),
+  pay_currency       char(3) NOT NULL DEFAULT 'JPY' CHECK (pay_currency IN ('JPY', 'USD', 'EUR')),
   dispute            text CHECK (dispute IS NULL OR dispute IN ('cross', 'jcaa', 'court')),
   bank_en            text,
   bank_ja            text,
@@ -52,6 +52,10 @@ CREATE TABLE IF NOT EXISTS v3.intl_license_terms (
   updated_at         timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS intl_license_terms_agreement_uq ON v3.intl_license_terms (agreement_id);
+-- 支払通貨にユーロを足した（先に JPY・USD だけで作った環境も、ここで制約を作り直す）。
+ALTER TABLE v3.intl_license_terms DROP CONSTRAINT IF EXISTS intl_license_terms_pay_currency_check;
+ALTER TABLE v3.intl_license_terms ADD CONSTRAINT intl_license_terms_pay_currency_check
+  CHECK (pay_currency IN ('JPY', 'USD', 'EUR'));
 COMMENT ON TABLE v3.intl_license_terms IS
   '海外翻訳出版のライセンス契約（intl_license_master）の取引条件。基本契約 1 本に 1 行。作品追加覚書・請求書の既定。265';
 

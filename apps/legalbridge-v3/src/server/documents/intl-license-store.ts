@@ -29,7 +29,7 @@ import { baseDocumentNumber } from "./numbering.js";
 import {
   F, ILA_WORKS_FIELD, ILI_ITEMS_FIELD, INTL_LICENSE_ADDENDUM_KEY, INTL_LICENSE_INVOICE_KEY,
   INTL_LICENSE_MASTER_KEY, INTL_LICENSE_MASTER_TITLE, BLANK, addDays, addendumSettings, addendumWorks, addMonths,
-  intlMasterTerms, isIntlLicenseTemplate, isoDay, numberOf, text,
+  bankFor, intlMasterTerms, isIntlLicenseTemplate, isoDay, numberOf, text,
   type IntlTermsRecord, type IntlWorkRecord
 } from "./intl-license.js";
 
@@ -398,6 +398,8 @@ async function recordMaster(
     output: text(m[F.output]) || null,
     fxSourceEn: text(m[F.fxSourceEn]) || null, fxSourceJa: text(m[F.fxSourceJa]) || null
   };
+  // 受取口座は欄が空なら支払通貨の口座。請求書が同じ口座を引けるように、決まった文を台帳に残す。
+  const bank = bankFor(t.payCurrency, text(m[F.bankEn]), text(m[F.bankJa]));
   await client.query(
     `INSERT INTO intl_license_terms (agreement_id, document_id, language_en, language_ja, territory_en, territory_ja, country_en, country_ja,
                                      currency, exclusive, includes_digital, print_rate_pct, digital_rate_pct, mg_copies, term_years,
@@ -419,7 +421,7 @@ async function recordMaster(
      text(m[F.leeCountryEn]) || null, text(m[F.leeCountry]) || text(m[F.leeCountryJa]) || null,
      t.currency, t.exclusive, t.digital, t.printRatePct, t.digital ? t.digitalRatePct : null, t.mgCopies, t.termYears,
      t.renewYears, t.noticeMonths, t.publishYears, t.firstFeeDays, t.quarterly ? "quarter" : "half", t.payDays, t.withholdingPct,
-     t.payCurrency, t.dispute, text(m[F.bankEn]) || null, text(m[F.bankJa]) || null, JSON.stringify(options), effective, actor]);
+     t.payCurrency, t.dispute, bank.bankEn, bank.bankJa, JSON.stringify(options), effective, actor]);
   return { masterAgreementId: masterId, masterCreated: created, termsSaved: true };
 }
 
