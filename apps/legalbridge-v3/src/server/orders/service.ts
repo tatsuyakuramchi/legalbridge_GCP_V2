@@ -11,6 +11,7 @@ import { NotificationService } from "../notifications/service.js";
 import { ORDER_ALERT_KEY, readOrderAlertSettings } from "../ops/order-alert-settings.js";
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
 import { NoPageFit, pageFitMessage, type PageFit, type PageFitChecker } from "../documents/page-fit-core.js";
+import { dailyTaskSql } from "../matters/light.js";
 import {
   blockersOf, classify, KIND_LABEL, ORDER_FIELDS, supplementOnlyItems, supplementsOnly, lineFieldOf, orderFieldOf, orderInputs, orderOpenOf, orderSnapshotValues, overlayLines, revisionPaper,
   snapshotOf, withMarks, CHANGE_CATEGORIES, type RevisionPaper,
@@ -706,7 +707,7 @@ export class OrdersService {
          FROM tasks t
          JOIN intake_request_links rl ON rl.request_id = t.request_id AND rl.target_type = 'condition'
          JOIN order_lines l ON l.condition_id = rl.target_id AND l.order_id = $1
-        WHERE t.matter_id IS NULL
+        WHERE ${dailyTaskSql("t")}
         ORDER BY t.id`, [orderId]);
     const w = await this.database.query(
       `SELECT DISTINCT w.id, w.title, w.work_code

@@ -2,11 +2,13 @@ import type { Queryable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { IntakeRepository, purposeOfTask, taskDueOn } from "../intake/repository.js";
 import { loadProgress, paymentDocLabel, type RequestProgress } from "../intake/payment-request.js";
+import { dailyTaskSql } from "../matters/light.js";
 
 /**
  * 作業テーブル（tasks）の読み取り。docs/v3-request-inbox.md §10（A-064）
  *
- * デイリータスク＝案件の無い作業（matter_id が空。受付箱で「軽微」にした依頼から起こす）。
+ * デイリータスク＝軽微な案件の作業（受付箱で「軽微」にした依頼から起こす。271 から軽微な案件に入る。
+ * それより前の行は案件が無い）。
  * 案件の中の作業は案件の詳細（matters/repository.ts）が返す。
  * 状態は 未着手・作業中・待ち・完了 の 4 つ。進み具合（受付→作成→送付→支払予定→支払）は
  * 保存せず、文書と支払から導く。
@@ -53,7 +55,7 @@ const SELECT = `
     JOIN intake_requests r ON r.id = t.request_id
     LEFT JOIN staff st ON st.id = t.assignee_staff_id
     LEFT JOIN parties p ON p.id = r.counterparty_id
-   WHERE t.matter_id IS NULL`;
+   WHERE ${dailyTaskSql("t")}`;
 
 export class DailyTaskRepository {
   constructor(private readonly database: Queryable, private readonly intake: IntakeRepository) {}
@@ -94,8 +96,8 @@ export class DailyTaskRepository {
                                    AND (due_at AT TIME ZONE 'Asia/Tokyo')::date < current_date)::int AS late,
                 count(*) FILTER (WHERE status = 'done' AND done_at > now() - interval '7 days')::int AS done,
                 count(*) FILTER (WHERE status <> 'done')::int AS open
-           FROM tasks
-          WHERE matter_id IS NULL AND request_id IS NOT NULL${assigneeStaffId ? " AND assignee_staff_id = $1" : ""}`,
+           FROM tasks t
+          WHERE ${dailyTaskSql("t")}${assigneeStaffId ? " AND assignee_staff_id = $1" : ""}`,
         assigneeStaffId ? [assigneeStaffId] : []);
       const x = (r.rows[0] ?? {}) as any;
       return { todo: Number(x.todo ?? 0), doing: Number(x.doing ?? 0), wait: Number(x.wait ?? 0),

@@ -5,9 +5,10 @@ import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { allocateNumber } from "../core/numbering.js";
 import { CONDITION_KINDS_BY_MATTER } from "./link-service.js";
+import { hasScale, syncTaskFromLight } from "./light.js";
 
 export type MatterKind = "work" | "outsourcing" | "single";
-export type MatterStatus = "open" | "waiting" | "blocked" | "done" | "canceled";
+export type MatterStatus = "todo" | "open" | "waiting" | "blocked" | "done" | "canceled";
 
 export interface MatterInput {
   /** 件名。空なら軸（作品か業務）から組む（title.ts）。その他案件は必須。 */
@@ -315,6 +316,41 @@ export class MatterWriteService {
     } catch (error) { throw translate(error); }
   }
 
+  /**
+   * 軽微 ⇔ 通常（案件台帳。docs/v3-matter-task-unification.md U3）。行も番号も変わらない。
+   * 通常にすると依頼は「案件へ」に、軽微にすると「デイリーへ」に読み替える（デイリータスクの
+   * 仕組みは依頼の作業がある軽微な案件だけに働く）。軽微にするとき種別が空なら「その他」。
+   */
+  async changeScale(id: number, scale: "light" | "full", actor: string) {
+    try {
+      return await inTransaction(this.database, async (client) => {
+        if (!(await hasScale(client))) {
+          throw new DomainError("CONFLICT", "案件台帳の列（infra/v3/271_matter_ledger.sql）がまだ当たっていません");
+        }
+        const cur = (await client.query(
+          "SELECT id, scale, status FROM matters WHERE id = $1 FOR UPDATE", [id])).rows[0] as any;
+        if (!cur) throw new DomainError("NOT_FOUND", `案件 ${id} が見つかりません`);
+        if (cur.scale === scale) return { id, scale };
+        await client.query(
+          `UPDATE matters SET scale = $2,
+                  purpose = CASE WHEN $2 = 'light' THEN COALESCE(purpose, 'other') ELSE purpose END,
+                  status = CASE WHEN $2 = 'full' AND status = 'todo' THEN 'open' ELSE status END,
+                  updated_at = now()
+            WHERE id = $1`, [id, scale]);
+        await client.query(
+          `UPDATE intake_requests SET handling = $2, updated_at = now()
+            WHERE matter_id = $1 AND state = 'accepted'
+              AND EXISTS (SELECT 1 FROM tasks t WHERE t.request_id = intake_requests.id AND t.matter_id = $1)`,
+          [id, scale === "light" ? "direct" : "matter"]);
+        await recordAudit(client, {
+          actor, action: "matter.scale", targetType: "matter", targetId: id,
+          detail: { from: cur.scale, to: scale }
+        });
+        return { id, scale };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
   /** 案件の状態変更。blocked にするときは理由が要る（CHECK 制約と同じ規則）。 */
   async changeStatus(
     id: number, status: MatterStatus, actor: string, blockedReason?: string | null
@@ -353,6 +389,14 @@ export class MatterWriteService {
                   closed_at = CASE WHEN $2 IN ('done','canceled') THEN now() ELSE NULL END,
                   updated_at = now()
             WHERE id = $1`, [id, status, reason]);
+        // 271：完了の日時と人。軽微な案件なら依頼の作業も合わせる。
+        if (await hasScale(client)) {
+          await client.query(
+            `UPDATE matters SET done_at = CASE WHEN $2 = 'done' THEN COALESCE(done_at, now()) ELSE NULL END,
+                    done_by = CASE WHEN $2 = 'done' THEN COALESCE(done_by, $3) ELSE NULL END
+              WHERE id = $1`, [id, status, actor]);
+          await syncTaskFromLight(client, id, actor);
+        }
 
         await recordAudit(client, {
           actor, action: "matter.change_status", targetType: "matter", targetId: id,
@@ -398,6 +442,13 @@ export class MatterWriteService {
         await client.query(
           "UPDATE matters SET owner_staff_id = $2, updated_at = now() WHERE id = $1",
           [id, ownerStaffId]);
+        // 軽微な案件なら、依頼の作業の担当も合わせる（デイリータスクの担当）。
+        if (await hasScale(client)) {
+          await client.query(
+            `UPDATE tasks SET assignee_staff_id = $2, updated_at = now()
+              WHERE matter_id = $1 AND request_id IS NOT NULL
+                AND EXISTS (SELECT 1 FROM matters m WHERE m.id = $1 AND m.scale = 'light')`, [id, ownerStaffId]);
+        }
         await recordAudit(client, {
           actor, action: "matter.change_owner", targetType: "matter", targetId: id,
           detail: {

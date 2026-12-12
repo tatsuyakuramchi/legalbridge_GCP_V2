@@ -5,6 +5,7 @@ import { recordAudit } from "../core/audit.js";
 import { openMatter, resolveCounterparty } from "../integrations/intake-service.js";
 import { connectRequestToMatter } from "../intake/request-service.js";
 import type { MatterKind } from "../matters/write-service.js";
+import { syncLightFromTask } from "../matters/light.js";
 
 /**
  * 作業テーブル（tasks）の書き込み。docs/v3-request-inbox.md §10（A-064）
@@ -84,6 +85,8 @@ export class TaskWriteService {
            patch.assigneeStaffId !== undefined, patch.assigneeStaffId ?? null,
            patch.dueOn !== undefined, patch.dueOn ?? null, actor,
            patch.memo !== undefined, patch.memo === undefined ? null : (String(patch.memo ?? "").trim() || null)]);
+        // 軽微な案件の作業なら、案件台帳の行（件名・担当・期日・状態）も合わせる。
+        await syncLightFromTask(client, id, actor);
         await recordAudit(client, {
           actor, action: "task.update", targetType: "task", targetId: id,
           detail: { from: row.status, to: status, matterId: row.matter_id ?? null, requestId: row.request_id ?? null,
@@ -109,7 +112,15 @@ export class TaskWriteService {
     try {
       result = await inTransaction(this.database, async (client) => {
         const task = await lockTask(client, id);
-        if (task.matter_id) throw new DomainError("CONFLICT", "この作業はもう案件に入っています");
+        // 軽微な案件（271）の作業は、その案件を通常にするか、既存の案件へ移す。
+        let light: { id: number; matter_no: string | null } | null = null;
+        if (task.matter_id) {
+          const lm = await client.query(
+            "SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE", [task.matter_id]);
+          const cur = lm.rows[0] as { id: number; matter_no: string | null; scale?: string } | undefined;
+          if (!cur || cur.scale !== "light") throw new DomainError("CONFLICT", "この作業はもう案件に入っています");
+          light = { id: Number(cur.id), matter_no: cur.matter_no ?? null };
+        }
         if (!task.request_id) throw new DomainError("CONFLICT", "依頼から起こした作業ではありません");
         const rr = await client.query("SELECT * FROM intake_requests WHERE id = $1 FOR UPDATE", [task.request_id]);
         const row = rr.rows[0] as Record<string, any> | undefined;
@@ -122,7 +133,20 @@ export class TaskWriteService {
         let matterId: number;
         let matterNo: string | null;
         let createdMatter = false;
-        if (input.mode === "new") {
+        if (input.mode === "new" && light) {
+          // 軽微な案件をそのまま通常にする。行も番号も変わらない。
+          const kind: MatterKind = input.kind ?? (row.kind as MatterKind | null) ?? "single";
+          await client.query(
+            `UPDATE matters SET scale = 'full', kind = $2, title = $3,
+                    owner_staff_id = COALESCE($4, owner_staff_id),
+                    status = CASE WHEN status = 'todo' THEN 'open' ELSE status END, updated_at = now()
+              WHERE id = $1`, [light.id, kind, title, input.ownerStaffId ?? null]);
+          matterId = light.id; matterNo = light.matter_no;
+          await recordAudit(client, {
+            actor, action: "matter.scale", targetType: "matter", targetId: matterId,
+            detail: { from: "light", to: "full", source: "daily-task", taskId: id, requestId, kind }
+          });
+        } else if (input.mode === "new") {
           const kind: MatterKind = input.kind ?? (row.kind as MatterKind | null) ?? "single";
           let counterpartyId = row.counterparty_id ? Number(row.counterparty_id) : null;
           if (!counterpartyId) {
@@ -156,6 +180,16 @@ export class TaskWriteService {
             throw new DomainError("CONFLICT", "統合済みの案件には移せません。統合先の案件を選んでください");
           }
           matterId = Number(matter.id); matterNo = matter.matter_no ?? null;
+          if (light && light.id !== matterId) {
+            // 軽微な案件は移した先に統合する（案件台帳から消え、開けば移した先へ）。
+            await client.query(
+              `UPDATE matters SET status = 'canceled', merged_into_id = $2, merged_at = now(),
+                      closed_at = COALESCE(closed_at, now()), updated_at = now()
+                WHERE id = $1`, [light.id, matterId]);
+            await client.query(
+              "DELETE FROM matter_links WHERE matter_id = $1 AND target_type IN ('backlog_issue', 'email_thread')",
+              [light.id]);
+          }
         }
 
         await connectRequestToMatter(client, row, matterId, actor);

@@ -151,7 +151,7 @@ export class LegalSearchService {
            FROM matters m
            JOIN v_party_resolved pr ON pr.party_id = m.counterparty_id
           WHERE pr.resolved_id = $1 AND m.merged_into_id IS NULL
-            AND m.status IN ('open', 'waiting', 'blocked')
+            AND m.status IN ('todo', 'open', 'waiting', 'blocked')
           ORDER BY m.updated_at DESC LIMIT 5`, [partyId])
     ]);
     return {

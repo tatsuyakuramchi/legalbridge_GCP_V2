@@ -10,7 +10,7 @@ export type PricingModel = "fixed" | "unit_rate" | "revenue_rate" | "subscriptio
 // 適用開始日が来たら日次ジョブが active に切り替える。
 export type ConditionStatus = "draft" | "active" | "scheduled" | "superseded" | "void";
 export type MatterKind = "work" | "outsourcing" | "single";
-export type MatterStatus = "open" | "waiting" | "blocked" | "done" | "canceled";
+export type MatterStatus = "todo" | "open" | "waiting" | "blocked" | "done" | "canceled";
 export type ScopeType = "region" | "language" | "media" | "channel";
 /**
  * 許諾料の扱い（A-048）。in_lieu は制作対価を利用許諾料で払う発注（A-075）：

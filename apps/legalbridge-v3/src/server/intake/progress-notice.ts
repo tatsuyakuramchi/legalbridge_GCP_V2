@@ -6,6 +6,7 @@ import {
   type DailyPurpose
 } from "./payment-request.js";
 import { SETTINGS_KEY } from "../matters/flow-notice.js";
+import { dailyTaskSql, syncLightFromTask } from "../matters/light.js";
 
 /**
  * デイリータスクにした依頼（A-058・A-064）の節目を、依頼者の DM のスレッドに知らせる。
@@ -56,7 +57,7 @@ export class RequestProgressNoticeJob {
         `SELECT r.id, r.request_no, r.title, r.requester_slack_id, r.source_payload, r.created_at, r.handled_at,
                 t.id AS task_id, t.status AS task_status, t.done_at
            FROM intake_requests r
-           JOIN tasks t ON t.request_id = r.id AND t.matter_id IS NULL
+           JOIN tasks t ON t.request_id = r.id AND ${dailyTaskSql("t")}
           WHERE r.state = 'accepted' AND r.handling = 'direct' AND r.requester_slack_id IS NOT NULL
             AND (t.done_at IS NULL OR t.done_at > now() - interval '3 days')
           ORDER BY r.id
@@ -94,6 +95,7 @@ export class RequestProgressNoticeJob {
               await client.query(
                 `UPDATE tasks SET status = 'done', done_at = now(), done_by = $2, updated_at = now()
                   WHERE id = $1 AND status <> 'done'`, [Number(row.task_id), ACTOR]);
+              await syncLightFromTask(client, Number(row.task_id), ACTOR);
               await recordAudit(client, {
                 actor: ACTOR, action: "task.done", targetType: "task", targetId: Number(row.task_id),
                 detail: { requestId, auto: "paid" }

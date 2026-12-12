@@ -1,3 +1,4 @@
+import { MatterLedgerService } from "./matters/ledger-service.js";
 import { settledEventWarnings } from "./conditions/settled-line.js";
 import { licenseFeeKindLabel } from "./conditions/license-draft.js";
 import express, { Router, type Request, type Response, type NextFunction } from "express";
@@ -1375,6 +1376,27 @@ export function createRoutes(database: Transactable) {
     }));
 
   // 案件の進み具合。段階は保存せず、揃っているものから導く。
+  // 案件台帳（docs/v3-matter-task-unification.md §7）。一覧・案件 1 件・工程（見えている行の分だけ）。
+  const matterLedger = new MatterLedgerService(database, matterLinks);
+  const ledgerQuery = z.object({
+    status: z.enum(["todo", "open", "waiting", "blocked", "late", "done", "all"]).optional(),
+    scale: z.enum(["light", "full"]).optional(),
+    owner: z.coerce.number().int().positive().optional(),
+    q: z.string().trim().max(200).optional()
+  });
+  router.get("/matter-ledger", asyncRoute(async (req, res) => {
+    const q = ledgerQuery.parse(req.query ?? {});
+    res.json(await matterLedger.list({ status: q.status ?? null, scale: q.scale ?? null,
+                                       ownerStaffId: q.owner ?? null, q: q.q ?? null }));
+  }));
+  router.get("/matter-ledger/stages", asyncRoute(async (req, res) => {
+    const ids = String(req.query.ids ?? "").split(",").map(Number).filter((x) => Number.isInteger(x) && x > 0);
+    res.json({ stages: await matterLedger.stages(ids) });
+  }));
+  router.get("/matter-ledger/:id", asyncRoute(async (req, res) => {
+    res.json(await matterLedger.find(Number(req.params.id)));
+  }));
+
   router.get("/matters/:id/flow", asyncRoute(async (req, res) => {
     res.json(await matterLinks.flow(Number(req.params.id)));
   }));
@@ -2794,9 +2816,15 @@ export function createRoutes(database: Transactable) {
     }));
 
   const matterStatusSchema = z.object({
-    status: z.enum(["open", "waiting", "blocked", "done", "canceled"]),
+    status: z.enum(["todo", "open", "waiting", "blocked", "done", "canceled"]),
     blockedReason: z.string().trim().max(1000).nullable().optional()
   });
+  // 軽微 ⇔ 通常（案件台帳）。
+  router.patch("/matters/:id/scale", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const { scale } = z.object({ scale: z.enum(["light", "full"]) }).parse(req.body ?? {});
+      res.json(await matterWrites.changeScale(Number(req.params.id), scale, actor(res)));
+    }));
   router.patch("/matters/:id/status", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const { status, blockedReason } = matterStatusSchema.parse(req.body ?? {});
