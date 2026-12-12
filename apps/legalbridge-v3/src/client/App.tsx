@@ -557,8 +557,8 @@ export function App() {
                       {hub.key === "home" && intakeCount > 0 && (
                         <span className="tag warn" style={{ marginLeft: 6 }} title="受付箱の未処理・更新あり">{intakeCount}</span>
                       )}
-                      {hub.key === "home" && dailyCount > 0 && (
-                        <span className="tag in" style={{ marginLeft: 6 }} title="デイリータスクの終わっていない作業">{dailyCount}</span>
+                      {hub.key === "matters" && dailyCount > 0 && (
+                        <span className="tag in" style={{ marginLeft: 6 }} title="軽微な案件の終わっていない作業">{dailyCount}</span>
                       )}</button>
             ))}
           </div>

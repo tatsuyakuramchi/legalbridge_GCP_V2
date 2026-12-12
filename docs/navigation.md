@@ -4,29 +4,25 @@
 
 ## 1. 区分
 
-2026-11（UI 再構築の手順 2。docs/desk-home.md）から、メニューは 4 項目。今ある画面はどれも消さず、
-どれかの項目のタブとして残す（URL・ほかの画面からの飛び先・ブックマークは変わらない）。
-タブの多い項目は、タブの並びに小見出し（group）を付ける。
+2026-12 から、メニューは見出し 4 つ・項目 9 つ。上から下へ、作業の流れの順に並べる（docs/v3-navigation-reorg.md）。
+項目は「何を進めるか」で分け、1 件か何件もかでは分けない（何件もまとめるやり方は、その対象の項目のタブ）。
+今ある画面はどれも消さず、どれかの項目のタブとして残す（URL・ほかの画面からの飛び先・ブックマークは変わらない）。
 
-| 項目 | 小見出し | タブ（view。運用はタブ sub まで） |
+| 見出し | 項目 | タブ（view。運用はタブ sub まで） |
 |---|---|---|
-| ホーム | — | home（今日やること + 畳んだ作業台） |
-| | 受付 | intake（受付箱）／ daily（デイリータスク） |
-| 作業台 | — | desk（取引先・案件・作品のツリーを全幅で） |
-| | 台帳 | matters ／ parties ／ works ／ agreements ／ agreement-map ／ conditions ／ documents ／ ringi |
-| | 作業 | workbench（取引開始作業）／ deals（入金・取引管理）／ money（支払・お金） |
-| 一括処理 | 支払 | paydocs（支払文書）／ closing（まとめて締める） |
-| | 登録・作る・送る | ops/imports ／ workbench（sub=orders。発注書 CSV）／ ops/contracts ／ ops/sending |
-| | 直す・書き出す | ops/fixes ／ workbench（sub=settled。検収済みの遡及）／ ops/exports |
-| 監査・設定 | 点検 | ops/quality ／ condition-check ／ drift |
-| | 監視 | flows ／ ops/deadlines ／ rpt |
-| | 記録 | ops/audit-report ／ ops/audit |
-| | 設定 | ops/snippets ／ statement-models ／ integrations ／ leftovers ／ settings（admin だけ） |
+| 受ける | ホーム | home（今日やること）／ intake（受付箱） |
+| | 案件台帳 | matters（案件台帳）／ daily（軽微な案件の作業） |
+| 台帳 | 作品台帳 | works |
+| | 発注台帳 | orders ／ workbench（sub=orders。発注書を CSV で） |
+| | 取引先・契約 | desk（取引先ごと）／ parties ／ agreements ／ agreement-map ／ conditions ／ ringi |
+| 作る・払う | 文書 | workbench（文書を作る）／ documents ／ ops/contracts（まとめて作る）／ ops/sending ／ ops/templates |
+| | お金 | closing（今月の締め）／ paydocs ／ deals（入金）／ money（支払・残高）／ workbench（sub=settled）／ ops/exports |
+| 管理 | 点検・監視 | ops/deadlines ／ flows ／ ops/quality ／ condition-check ／ drift ／ rpt ／ ops/audit-report ／ ops/audit |
+| | 設定・手入れ | ops/imports ／ ops/fixes ／ ops/leftovers ／ ops/snippets ／ ops/statement-models ／ ops/integrations ／ ops/settings（admin だけ） |
 
-- 同じタブは 2 回並べない（以前は まとめて締める が支払処理作業と一括処理の 2 か所にあった）。
+- 同じタブは 2 回並べない。作業テーブル（workbench）は sub 違いで 3 項目（文書・発注台帳・お金）に出るが、sub まで当たる項目が先に光る。
 - 運用の画面の見出しは、開いているタブの名前と、そのタブの一言（hint）。
-- 受付の件数（受付箱の未処理・更新あり／デイリータスクの残り）は「ホーム」に出す。
-- 台帳と作業のタブは、作業台に吸収できたものから外す（docs/desk-home.md §4）。
+- 受付箱の件数（未処理・更新あり）はホームに、軽微な案件の残りは案件台帳に出す。
 
 ## 2. 決まりごと
 

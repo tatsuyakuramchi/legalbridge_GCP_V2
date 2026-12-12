@@ -1,15 +1,16 @@
 /**
- * 左のメニュー（docs/navigation.md・docs/desk-home.md）。UI 再構築の手順 2 で 4 項目にした。
+ * 左のメニュー（docs/v3-navigation-reorg.md・docs/navigation.md）。上から下へ、作業の流れの順に並べる。
  *
- *   ホーム       … 今日やること（受信箱）と畳んだ作業台。受付箱・デイリータスクもここのタブ
- *   作業台       … 取引先・案件・作品のツリー（全幅）。台帳の画面と、日々の作業の画面もここのタブ
- *   一括処理     … 支払文書・まとめて締める・まとめて登録・更新する／作る・送る／直す・整理する／書き出す
- *   監査・設定   … 点検・取り残し／フロー監視・期限・関連当事者／監査レポート・記録／設定
+ *   受ける     … ホーム（今日やること・受付箱）／案件台帳（依頼から完了まで追う一覧）
+ *   台帳       … 作品台帳／発注台帳／取引先・契約（中身の正本。案件台帳から開く）
+ *   作る・払う … 文書（1 通でも何通でも）／お金（締め・支払文書・入金・残高）
+ *   管理       … 点検・監視／設定・手入れ
  *
+ * 項目は「何を進めるか」で分ける。1 件か何件もかでは分けない（何件もまとめるやり方は、その対象の項目のタブ）。
  * メニューの 1 項目（hub）は、今ある画面（view。運用の画面はタブ sub まで）を 1 つ以上タブで束ねる。
  * 画面と URL はそのまま使うので、ほかの画面からの飛び先（setView）も古いブックマークも変わらない。
- * タブの多い項目は group で小さな見出しを付けて並べる。
- * どの項目を光らせるかは、いま開いている画面から決める（同じ画面が 2 つの項目にあれば、最後に押した方）。
+ * どの項目を光らせるかは、いま開いている画面から決める（同じ画面が 2 つの項目にあれば、sub まで当たる方、
+ * 次に最後に押した方）。
  */
 
 export type NavView = "home" | "desk" | "intake" | "daily" | "matters" | "workbench" | "paydocs" | "deals" | "agreements"
@@ -40,66 +41,84 @@ export interface NavSection { section: string | null; hubs: NavHub[] }
 const ops = (sub: string) => ({ view: "ops" as const, sub });
 
 export const NAV: NavSection[] = [
-  { section: null, hubs: [
-    // 今日やること（受付箱・デイリータスク・期限）を 1 本にした受信箱。元の一覧もタブで残す。
+  { section: "受ける", hubs: [
+    // 今日やること（受付箱・自分の作業・期限）を 1 本にした受信箱と、依頼の振り分け。
     { key: "home", label: "ホーム", tabs: [
-      { label: "ホーム", to: { view: "home" } },
-      { label: "受付箱", to: { view: "intake" }, group: "受付" },
-      { label: "デイリータスク", to: { view: "daily" }, group: "受付" }
+      { label: "今日やること", to: { view: "home" } },
+      { label: "受付箱", to: { view: "intake" } }
     ] },
-    // 取引先・案件・作品のツリー。台帳の画面と日々の作業の画面は、吸収するまでタブで残す。
-    { key: "desk", label: "作業台", tabs: [
-      { label: "作業台", to: { view: "desk" } },
-      { label: "案件", to: { view: "matters" }, group: "台帳" },
-      { label: "取引先", to: { view: "parties" }, group: "台帳" },
-      { label: "作品", to: { view: "works" }, group: "台帳" },
-      { label: "契約", to: { view: "agreements" }, group: "台帳" },
+    // 依頼から完了まで追う一覧（docs/v3-matter-task-unification.md）。中身は台帳で進める。
+    { key: "matters", label: "案件台帳", hint: "依頼から完了まで追う一覧。中身は作品台帳・発注台帳で進める", tabs: [
+      { label: "案件台帳", to: { view: "matters" } },
+      // 軽微な案件（旧デイリータスク）の作業の画面。案件台帳の一覧で「軽微」に絞っても同じ案件が出る。
+      { label: "軽微な案件の作業", to: { view: "daily" } }
+    ] }
+  ] },
+  { section: "台帳", hubs: [
+    { key: "works", label: "作品台帳", hint: "作品ごとの権利・条件・許諾料", tabs: [
+      { label: "作品台帳", to: { view: "works" } }
+    ] },
+    // 仕様を固めながら進める業務委託の発注（docs/v3-outsourcing-orders.md）。欄と未定事項を積み、いつでも発行する。
+    { key: "orders", label: "発注台帳", hint: "業務委託の発注と発注書の版", tabs: [
+      { label: "発注台帳", to: { view: "orders" } },
+      { label: "発注書を CSV で", to: { view: "workbench", sub: "orders" } }
+    ] },
+    { key: "parties", label: "取引先・契約", hint: "相手先と、契約・条件明細", tabs: [
+      // 取引先のツリー（基本契約・単体契約と工程表）。
+      { label: "取引先ごと", to: { view: "desk" } },
+      { label: "取引先", to: { view: "parties" } },
+      { label: "契約", to: { view: "agreements" } },
       // 取引先ごとの基本契約の木。画面によって基本契約の見え方が違う原因（ずれ）を直す。
-      { label: "取引先⇔基本契約", to: { view: "agreement-map" }, group: "台帳" },
-      { label: "条件明細", to: { view: "conditions" }, group: "台帳" },
-      { label: "文書", to: { view: "documents" }, group: "台帳" },
+      { label: "取引先⇔基本契約", to: { view: "agreement-map" } },
+      { label: "条件明細", to: { view: "conditions" } },
       // 稟議（R-）と取締役会決議（B-）。文書・契約に繋いで /法務検索 で引ける。
-      { label: "稟議", to: { view: "ringi" }, group: "台帳" },
+      { label: "稟議", to: { view: "ringi" } }
+    ] }
+  ] },
+  { section: "作る・払う", hubs: [
+    { key: "docs", label: "文書", hint: "文書を作る・送る（1 通でも何通でも）", tabs: [
       // 文書を作る・登録する・繋ぐのはこの 1 枚だけ（作業テーブル）。
-      { label: "取引開始作業", to: { view: "workbench" }, group: "作業" },
-      // 仕様を固めながら進める業務委託の発注（docs/v3-outsourcing-orders.md）。欄と未定事項を積み、いつでも発行する。
-      { label: "発注台帳", to: { view: "orders" }, group: "作業" },
-      { label: "入金（取引管理）", to: { view: "deals" }, group: "作業" },
-      { label: "支払・お金", to: { view: "money" }, group: "作業" }
+      { label: "文書を作る", to: { view: "workbench" } },
+      { label: "文書の一覧", to: { view: "documents" } },
+      { label: "まとめて作る", to: ops("contracts"), hint: "契約の無い相手先の契約書を何通もまとめて起こす" },
+      { label: "まとめて送る", to: ops("sending"), hint: "文書を何通もまとめて送る" },
+      // 出せる文書のひな形の一覧とサンプル PDF（client/TemplateCatalog.tsx）。
+      { label: "ひな形", to: ops("templates"), hint: "このシステムから出せる文書のひな形の一覧と、ひな形ごとのサンプル PDF" }
     ] },
-    { key: "bulk", label: "一括処理", hint: "何件もまとめて作る・送る・直す・書き出す", tabs: [
+    { key: "money", label: "お金", hint: "締め・支払文書・入金・残高", tabs: [
       // 入金・報告・製造から、計算書・検収書を出して払うまで（A-074 の支払文書を中心に）。
-      { label: "支払文書", to: { view: "paydocs" }, group: "支払" },
-      { label: "まとめて締める", to: { view: "closing" }, group: "支払" },
-      { label: "まとめて登録・更新する", to: ops("imports"), group: "登録・作る・送る",
-        hint: "取引先・作品・契約・条件明細を CSV で入れる・直す。取り込む前に試して、結果を確かめてから反映します" },
-      { label: "発注書（CSV）", to: { view: "workbench", sub: "orders" }, group: "登録・作る・送る" },
-      { label: "契約書（契約の無い相手先）", to: ops("contracts"), group: "登録・作る・送る", hint: "文書を何通もまとめて起こす・送る" },
-      { label: "まとめて送る", to: ops("sending"), group: "登録・作る・送る", hint: "文書を何通もまとめて起こす・送る" },
-      { label: "一括修正", to: ops("fixes"), group: "直す・書き出す",
-        hint: "契約期間の既定・通知先・計算書の統合・支払日などをまとめて直す。過去の取引をさかのぼって入れる" },
-      { label: "過去分を入れる（検収済み）", to: { view: "workbench", sub: "settled" }, group: "直す・書き出す" },
-      { label: "書き出す", to: ops("exports"), group: "直す・書き出す", hint: "会計へ渡す・一覧を CSV で書き出す（取り込みはしない）" }
-    ] },
-    { key: "audit", label: "監査・設定", tabs: [
-      { label: "データ品質", to: ops("quality"), group: "点検",
+      { label: "今月の締め", to: { view: "closing" } },
+      { label: "支払文書", to: { view: "paydocs" } },
+      { label: "入金", to: { view: "deals" } },
+      { label: "支払・残高", to: { view: "money" } },
+      { label: "過去分を入れる", to: { view: "workbench", sub: "settled" } },
+      { label: "書き出す", to: ops("exports"), hint: "会計へ渡す・一覧を CSV で書き出す（取り込みはしない）" }
+    ] }
+  ] },
+  { section: "管理", hubs: [
+    { key: "audit", label: "点検・監視", tabs: [
+      { label: "期限", to: ops("deadlines"), hint: "取適法・債権・契約チェック・作品運用と、近づく期限" },
+      { label: "フロー監視", to: { view: "flows" } },
+      { label: "データ品質", to: ops("quality"),
         hint: "データの不整合と、条件を直したあとに取り残された金額・日付" },
       // 重複・決済の型が空・根拠の文書なし・作者に届かない許諾（server/conditions/check-service.ts）。
-      { label: "条件の点検", to: { view: "condition-check" }, group: "点検" },
-      { label: "金額の取り残し", to: { view: "drift" }, group: "点検" },
-      { label: "フロー監視", to: { view: "flows" }, group: "監視" },
-      { label: "期限", to: ops("deadlines"), group: "監視", hint: "取適法・債権・契約チェック・作品運用と、近づく期限" },
+      { label: "条件の点検", to: { view: "condition-check" } },
+      { label: "金額の取り残し", to: { view: "drift" } },
       // 取引が会社法の利益相反・会計の関連当事者に当たるかの判定と、取締役会の議案。
-      { label: "関連当事者", to: { view: "rpt" }, group: "監視" },
-      { label: "監査レポート", to: ops("audit-report"), group: "記録", hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" },
-      { label: "監査記録", to: ops("audit"), group: "記録", hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" },
-      { label: "定型文", to: ops("snippets"), group: "設定", hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
-      { label: "計算書の表示", to: ops("statement-models"), group: "設定", hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
-      // 出せる文書のひな形の一覧とサンプル PDF（client/TemplateCatalog.tsx）。
-      { label: "ひな形", to: ops("templates"), group: "設定", hint: "このシステムから出せる文書のひな形の一覧と、ひな形ごとのサンプル PDF" },
-      { label: "外部連携", to: ops("integrations"), group: "設定", hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
-      { label: "片づけ", to: ops("leftovers"), group: "設定", hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
-      { label: "設定", to: ops("settings"), group: "設定", adminOnly: true, hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" }
+      { label: "関連当事者", to: { view: "rpt" } },
+      { label: "監査レポート", to: ops("audit-report"), hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" },
+      { label: "監査記録", to: ops("audit"), hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" }
+    ] },
+    { key: "settings", label: "設定・手入れ", tabs: [
+      { label: "まとめて登録・更新", to: ops("imports"),
+        hint: "取引先・作品・契約・条件明細を CSV で入れる・直す。取り込む前に試して、結果を確かめてから反映します" },
+      { label: "一括修正", to: ops("fixes"),
+        hint: "契約期間の既定・通知先・計算書の統合・支払日などをまとめて直す。過去の取引をさかのぼって入れる" },
+      { label: "片づけ", to: ops("leftovers"), hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
+      { label: "定型文", to: ops("snippets"), hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
+      { label: "計算書の表示", to: ops("statement-models"), hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
+      { label: "外部連携", to: ops("integrations"), hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" },
+      { label: "設定", to: ops("settings"), adminOnly: true, hint: "会社情報・メール文面・定型文・計算書の表示・外部連携・片づけ" }
     ] }
   ] }
 ];
@@ -131,7 +150,7 @@ export const visibleTabs = (hub: NavHub, admin: boolean): NavTab[] => hub.tabs.f
 export function activeHub(view: string, sub: string | null | undefined, lastHubKey: string | null): NavHub | null {
   const score = (h: NavHub) => Math.max(0, ...h.tabs.map((t) => tabMatches(t, view, sub)));
   const last = lastHubKey ? ALL_HUBS.find((h) => h.key === lastHubKey) : undefined;
-  // sub まで当たる項目が先（案件から「発注書を CSV で」を開いたら、作業台ではなく一括処理を光らせる）。
+  // sub まで当たる項目が先（「発注書を CSV で」を開いたら、文書ではなく発注台帳を光らせる）。
   if (last && score(last) === 2) return last;
   const exact = ALL_HUBS.find((h) => score(h) === 2);
   if (exact) return exact;
