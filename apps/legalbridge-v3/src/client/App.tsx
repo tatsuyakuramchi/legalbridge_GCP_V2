@@ -4,6 +4,7 @@ import { ReadOnlyContext } from "./read-only.js";
 import { GlobalSearch, type SearchHit } from "./GlobalSearch.js";
 import { applyUpdate, usePwaStatus } from "./pwa.js";
 import { MattersWorkspace } from "./MattersWorkspace.js";
+import { MatterLedger } from "./MatterLedger.js";
 import { ConditionsWorkspace } from "./ConditionsWorkspace.js";
 import { AgreementsWorkspace } from "./AgreementsWorkspace.js";
 import { AgreementMapWorkspace } from "./AgreementMapWorkspace.js";
@@ -76,6 +77,12 @@ export function App() {
   const [lastHub, setLastHub] = useState<string | null>(null);
   /** 「金額の直し」を案件の工程表から開いたとき、その案件で絞る。 */
   const [driftMatter, setDriftMatter] = useState<number | null>(null);
+  /**
+   * 案件台帳から「詳しい画面」で開いた案件（従来の案件の画面）。条件・実績・支払・統合などの
+   * 詳しい操作はそちらに残している。案件台帳を離れたら戻す。
+   */
+  const [classicMatter, setClassicMatter] = useState<number | null>(null);
+  useEffect(() => { if (view !== "matters") setClassicMatter(null); }, [view]);
 
   useEffect(() => { api.get<Me>("/me").then(setMe).catch(() => setMe(null)); }, []);
 
@@ -740,9 +747,15 @@ export function App() {
             onOpenMatter={(id) => openEntity("matter", id)}
             onOpenCondition={openCondition} />
         )}
-        {view === "matters" && (
-          <MattersWorkspace key={`m${focusFor("matters") ?? 0}`}
-            onOpenCondition={openCondition} initialId={focusFor("matters")}
+        {view === "matters" && classicMatter !== null && (
+          <div className="note" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button className="btn btn-sm" onClick={() => { setFocus({ view: "matters", id: classicMatter }); setClassicMatter(null); }}>← 案件台帳へ戻る</button>
+            <span className="faint">案件の詳しい画面です（条件・実績・支払・統合・Drive）</span>
+          </div>
+        )}
+        {view === "matters" && classicMatter !== null && (
+          <MattersWorkspace key={`m${classicMatter}`}
+            onOpenCondition={openCondition} initialId={classicMatter}
             onOpen={openEntity} onCompose={startCompose} onOpenDocument={openDocumentAt}
             onBulkOrders={startBulkOrders}
             onSettledImport={startSettledImport}
@@ -751,7 +764,17 @@ export function App() {
             onOpenTrade={(m) => startWorkbench({ kind: "matter", matterId: m.id })}
             onIssueRound={issueRound}
             onOpenOrder={(id) => { setConditionId(undefined); setFocus({ view: "orders", id }); setView("orders"); }}
-            onFixDrift={(matterId) => { setDriftMatter(matterId); setView("drift"); }} onSelectId={pickFor("matters")} />
+            onFixDrift={(matterId) => { setDriftMatter(matterId); setView("drift"); }} />
+        )}
+        {view === "matters" && classicMatter === null && (
+          <MatterLedger key={`l${focusFor("matters") ?? 0}`} initialId={focusFor("matters")}
+            onSelectId={pickFor("matters")}
+            onOpenWork={(id) => openEntity("work", id)}
+            onOpenOrder={(id) => { setConditionId(undefined); setFocus({ view: "orders", id }); setView("orders"); }}
+            onOpenDocument={(id) => openDocumentAt(id)}
+            onCompose={(matterId) => startWorkbench({ kind: "matter", matterId })}
+            onOpenClassic={(id) => setClassicMatter(id)}
+            onOpenDaily={(taskId) => { setFocus({ view: "daily", id: taskId }); setView("daily"); }} />
         )}
         {view === "conditions" && orderReturn && (
           <div className="note" style={{ display: "flex", alignItems: "center", gap: 8 }}>

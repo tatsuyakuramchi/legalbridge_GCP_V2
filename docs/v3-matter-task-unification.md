@@ -1,7 +1,7 @@
 # V3 案件台帳：案件とデイリータスクを 1 つにまとめ、台帳への入口にする（設計案）
 
 対象: `apps/legalbridge-v3`（v3 スキーマ）
-状態: 設計案（未実装）。§10 の未決事項を決めてから A-2xx として番号を振る。
+状態: 段 1〜3 を実装（`infra/v3/271_matter_ledger.sql`、`server/matters/light.ts`・`ledger-service.ts`、`client/MatterLedger.tsx`）。段 4（片付け）と §10 の未決事項は残り。実装の記録は §11。
 関連: `docs/v3-request-inbox.md`（受付箱 §6・§8・§10）、`docs/core-schema-redesign.md`（案件は制御であって所有ではない）、`docs/v3-outsourcing-orders.md`（発注台帳）、`client/LedgerHub.tsx`
 
 ## 0. 呼び名
@@ -219,3 +219,19 @@ ALTER TABLE v3.matters ADD COLUMN IF NOT EXISTS from_task_id bigint;       -- �
 1. **軽微な案件に MTR 番号を振るか（U8）。** 振らない場合は、メールの振り分けに依頼番号の枝が別に要る。
 2. **親子をやめてよいか（U14）。** 使われていれば、関連（`matter_relations`）への置き換えを §5.2 に足す。
 3. **`kind`・`document_style` をどこまで残すか（U13）。** 発注台帳の無い作品・その他の案件では、まだ工程の導出に要る。台帳に移すのは別の設計にする。
+
+## 11. 実装の記録（段 1〜3）
+
+決めたこと（§10 の仮の答え）:
+
+- **MTR 番号**：移行で作る軽微な案件は番号なし（`matter_no` NULL）。一覧は依頼番号を出す。受付箱から新しく受けた軽微な案件には MTR を振る。
+- **親子**：触らない（作る画面を出さないだけ）。従来の案件の画面には残る。
+- **`kind`**：残す。軽微な案件は依頼の種別（`purpose`）から決める（検収書・計算書 → `outsourcing`、他 → `single`）。
+
+| 段 | 入れたもの |
+|---|---|
+| 1 | `271_matter_ledger.sql`：`matters` に `scale`・`purpose`・`done_at`・`done_by`・`from_task_id`。状態に `todo`（未着手）を足す。案件に属さないデイリータスク 1 件ごとに軽微な案件を 1 件立て、タスクと依頼を繋ぐ。冪等。戻しは `271_matter_ledger_rollback.sql` |
+| 2 | 受付箱の「その場で済ませる」は軽微な案件を立てる（`ensureLightMatter`）。作業と案件の状態は双方向に写す（`syncLightFromTask`／`syncTaskFromLight`）。デイリーの抽出は `dailyTaskSql`（案件なし、または軽微な案件）。工程の通知（`flow-notice`）は通常の案件だけ。「案件へ移す」は軽微な案件を通常に格上げ（新規）か、既存の案件へ統合する。`PATCH /matters/:id/scale` |
+| 3 | `GET /matter-ledger`（状態・大きさ・担当・語で絞る、件数つき）、`/matter-ledger/stages`、`/matter-ledger/:id`。画面は `MatterLedger.tsx`：状態のカード・大きさ・担当・検索、工程の段、関係する台帳。詳細は 概要／依頼・やり取り／文書／作業 の 4 タブ。条件・実績・支払・統合・Drive は「詳しい画面」（従来の `MattersWorkspace`）に残す |
+
+本番に流す順：`271_matter_ledger.sql` → アプリの配備。271 を流したあと古いアプリのままだと、デイリーの一覧が空に見える（古い抽出は案件に繋がったタスクを除くため）。271 とアプリの配備は続けて行う。新しいアプリは `scale` 列が無ければ従来どおり動く（`hasScale`）。
