@@ -67,6 +67,7 @@
 \ir 269_document_roles.sql
 \ir 270_condition_settlements.sql
 \ir 271_matter_ledger.sql
+\ir 272_tasks_in_matters.sql
 \ir 237_condition_period_unit.sql
 \ir 238_condition_period_unit_label.sql
 \ir 224_statement_fee_credit.sql

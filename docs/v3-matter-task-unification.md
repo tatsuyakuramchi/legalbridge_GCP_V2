@@ -1,7 +1,7 @@
 # V3 案件台帳：案件とデイリータスクを 1 つにまとめ、台帳への入口にする（設計案）
 
 対象: `apps/legalbridge-v3`（v3 スキーマ）
-状態: 段 1〜3 を実装（`infra/v3/271_matter_ledger.sql`、`server/matters/light.ts`・`ledger-service.ts`、`client/MatterLedger.tsx`）。段 4（片付け）と §10 の未決事項は残り。実装の記録は §11。
+状態: 段 1〜4 を実装（`infra/v3/271_matter_ledger.sql`・`272_tasks_in_matters.sql`、`server/matters/light.ts`・`ledger-service.ts`、`client/MatterLedger.tsx`）。§5.3 のうち依頼側の列を落とす分は段 5 に回した（§11.2）。実装の記録は §11。
 関連: `docs/v3-request-inbox.md`（受付箱 §6・§8・§10）、`docs/core-schema-redesign.md`（案件は制御であって所有ではない）、`docs/v3-outsourcing-orders.md`（発注台帳）、`client/LedgerHub.tsx`
 
 ## 0. 呼び名
@@ -202,7 +202,8 @@ ALTER TABLE v3.matters ADD COLUMN IF NOT EXISTS from_task_id bigint;       -- �
 | 1 | §5.1・§5.2 を流す。サーバーは両方の形を読める（デイリーは軽微な案件から読む） | なし |
 | 2 | 受付・工程・通知・メール下書き・文書の担当を案件に寄せる（§6） | 軽微な案件にも MTR 番号が付く |
 | 3 | 案件台帳の一覧と詳細（§7）。メニューの付け替え、古い URL の転送 | 画面が変わる |
-| 4 | §5.3 の片付け。使わなくなったルートとコンポーネントを消す | なし |
+| 4 | §5.3 の片付け（作業は必ず案件の中。§11.2）。使わなくなった分岐を消す | 移行分を通常にすると MTR 番号が付く |
+| 5 | 軽微な案件の仕組みを依頼・作業の列から案件に移し、§5.3 の残り（依頼側の列・`intake_request_links`・デイリーの画面）を落とす | 作業の画面が案件台帳の詳細にまとまる |
 
 段 1〜2 は 1 本の PR にまとめ、段 3 と 4 はそれぞれ別の PR にする。各段で `flow.test.ts`・`flow-notice.test.ts`・受付の試験を通す。
 
@@ -220,7 +221,9 @@ ALTER TABLE v3.matters ADD COLUMN IF NOT EXISTS from_task_id bigint;       -- �
 2. **親子をやめてよいか（U14）。** 使われていれば、関連（`matter_relations`）への置き換えを §5.2 に足す。
 3. **`kind`・`document_style` をどこまで残すか（U13）。** 発注台帳の無い作品・その他の案件では、まだ工程の導出に要る。台帳に移すのは別の設計にする。
 
-## 11. 実装の記録（段 1〜3）
+## 11. 実装の記録
+
+### 11.1 段 1〜3
 
 決めたこと（§10 の仮の答え）:
 
@@ -235,3 +238,25 @@ ALTER TABLE v3.matters ADD COLUMN IF NOT EXISTS from_task_id bigint;       -- �
 | 3 | `GET /matter-ledger`（状態・大きさ・担当・語で絞る、件数つき）、`/matter-ledger/stages`、`/matter-ledger/:id`。画面は `MatterLedger.tsx`：状態のカード・大きさ・担当・検索、工程の段、関係する台帳。詳細は 概要／依頼・やり取り／文書／作業 の 4 タブ。条件・実績・支払・統合・Drive は「詳しい画面」（従来の `MattersWorkspace`）に残す |
 
 本番に流す順：`271_matter_ledger.sql` → アプリの配備。271 を流したあと古いアプリのままだと、デイリーの一覧が空に見える（古い抽出は案件に繋がったタスクを除くため）。271 とアプリの配備は続けて行う。新しいアプリは `scale` 列が無ければ従来どおり動く（`hasScale`）。
+
+### 11.2 段 4（片付け）
+
+入れたもの：
+
+- `272_tasks_in_matters.sql`：`tasks.matter_id` を NOT NULL にし、`tasks_owner_chk` を外す。`tasks_daily_idx`（`matter_id IS NULL` の部分索引）を `tasks_request_status_idx`（依頼から起こした作業）に替える。案件に入っていない作業が残っていれば止まる（そのときは 271 をもう一度流す）。戻しは `272_tasks_in_matters_rollback.sql`（271 を戻す前に流す）。
+- `004_amend.sql`（A-064）：catchup で 272 の後にもう一度流れるので、`tasks_request_status_idx` があれば `matter_id` の NOT NULL を外さず、`tasks_owner_chk`・`tasks_daily_idx` も作らない。`004_amend_studio.sql` は作り直した。
+- 受付箱の「軽微」：軽微な案件を先に立て、作業はその案件の中に作る（`ensureLightMatter` は依頼から引く）。
+- 271 の前の環境のための分岐（`hasScale`）を消した。デイリーの抽出（`dailyTaskSql`）は「依頼の作業で、軽微な案件に入っているもの」だけ。
+- 「案件に移す」（`/tasks/:id/move`）：作業は必ず軽微な案件に入っているので、新規は「その案件を通常にする」、既存は「移した先に統合する」だけになった。案件を新しく立てる枝を消した。移行で起こした番号の無い案件は、通常にするときに MTR 番号を振る（`PATCH /matters/:id/scale` も同じ）。
+
+本番に流す順：アプリの配備 → `272_tasks_in_matters.sql`（catchup にも入っている）。新しいアプリは 271 が当たっていれば 272 の前後どちらでも動く。古いアプリは受付で作業を先に（案件なしで）作るので、272 の後では「軽微」の受付が失敗する。272 を先に流さないこと。
+
+§5.3 のうち、やらなかったこと（段 5 に回す）：
+
+| 項目 | やらない理由 |
+|---|---|
+| `tasks.request_id`・`tasks.purpose` を落とす | 軽微な案件の仕組み（依頼の種別・依頼に繋いだ条件と文書・依頼者への DM・進み具合・作業テーブルの文脈）がこの 2 列で動いている。サーバーの 19 ファイルが読む。落とすには、これらを `matters.purpose` と `intake_requests.matter_id` から引くように書き換えるのが先 |
+| `intake_requests.handling = 'direct'` と `intake_requests_accepted_chk` の緩和を戻す | `direct` は「デイリーの仕組みで進める依頼」の印としてまだ使っている（約 50 か所）。受付済みの依頼は 272 の後はすべて `matter_id` を持つので、CHECK を締めるのは `handling` をやめるのと同時にする |
+| `intake_request_links` を読み取り専用にして落とす | 依頼に繋いだ条件・文書の正本のまま（12 ファイル）。`matter_links` に移すのが先 |
+| `matters.status` の `open` を CHECK から外す | 実装で `open` を「作業中」として残すことにした（§0・段 1）。外さない |
+| デイリーの画面（`DailyTasksWorkspace.tsx`）を消す | 案件台帳の「軽微な案件の作業」タブと「作業の画面で開く」の行き先。条件・回・文書・返信を扱う画面は、まだ案件台帳の詳細に無い |

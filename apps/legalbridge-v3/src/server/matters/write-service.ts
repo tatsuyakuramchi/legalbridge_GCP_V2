@@ -5,7 +5,7 @@ import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { allocateNumber } from "../core/numbering.js";
 import { CONDITION_KINDS_BY_MATTER } from "./link-service.js";
-import { hasScale, syncTaskFromLight } from "./light.js";
+import { syncTaskFromLight } from "./light.js";
 
 export type MatterKind = "work" | "outsourcing" | "single";
 export type MatterStatus = "todo" | "open" | "waiting" | "blocked" | "done" | "canceled";
@@ -324,13 +324,14 @@ export class MatterWriteService {
   async changeScale(id: number, scale: "light" | "full", actor: string) {
     try {
       return await inTransaction(this.database, async (client) => {
-        if (!(await hasScale(client))) {
-          throw new DomainError("CONFLICT", "案件台帳の列（infra/v3/271_matter_ledger.sql）がまだ当たっていません");
-        }
         const cur = (await client.query(
-          "SELECT id, scale, status FROM matters WHERE id = $1 FOR UPDATE", [id])).rows[0] as any;
+          "SELECT id, scale, status, matter_no FROM matters WHERE id = $1 FOR UPDATE", [id])).rows[0] as any;
         if (!cur) throw new DomainError("NOT_FOUND", `案件 ${id} が見つかりません`);
         if (cur.scale === scale) return { id, scale };
+        // 移行で起こした軽微な案件は番号が無い（画面は依頼番号を出す）。通常にするときに振る。
+        if (scale === "full" && !cur.matter_no) {
+          await client.query("UPDATE matters SET matter_no = $2 WHERE id = $1", [id, await allocateNumber(client, NUMBER)]);
+        }
         await client.query(
           `UPDATE matters SET scale = $2,
                   purpose = CASE WHEN $2 = 'light' THEN COALESCE(purpose, 'other') ELSE purpose END,
@@ -389,14 +390,12 @@ export class MatterWriteService {
                   closed_at = CASE WHEN $2 IN ('done','canceled') THEN now() ELSE NULL END,
                   updated_at = now()
             WHERE id = $1`, [id, status, reason]);
-        // 271：完了の日時と人。軽微な案件なら依頼の作業も合わせる。
-        if (await hasScale(client)) {
-          await client.query(
-            `UPDATE matters SET done_at = CASE WHEN $2 = 'done' THEN COALESCE(done_at, now()) ELSE NULL END,
-                    done_by = CASE WHEN $2 = 'done' THEN COALESCE(done_by, $3) ELSE NULL END
-              WHERE id = $1`, [id, status, actor]);
-          await syncTaskFromLight(client, id, actor);
-        }
+        // 完了の日時と人。軽微な案件なら依頼の作業も合わせる。
+        await client.query(
+          `UPDATE matters SET done_at = CASE WHEN $2 = 'done' THEN COALESCE(done_at, now()) ELSE NULL END,
+                  done_by = CASE WHEN $2 = 'done' THEN COALESCE(done_by, $3) ELSE NULL END
+            WHERE id = $1`, [id, status, actor]);
+        await syncTaskFromLight(client, id, actor);
 
         await recordAudit(client, {
           actor, action: "matter.change_status", targetType: "matter", targetId: id,
@@ -443,12 +442,10 @@ export class MatterWriteService {
           "UPDATE matters SET owner_staff_id = $2, updated_at = now() WHERE id = $1",
           [id, ownerStaffId]);
         // 軽微な案件なら、依頼の作業の担当も合わせる（デイリータスクの担当）。
-        if (await hasScale(client)) {
-          await client.query(
-            `UPDATE tasks SET assignee_staff_id = $2, updated_at = now()
-              WHERE matter_id = $1 AND request_id IS NOT NULL
-                AND EXISTS (SELECT 1 FROM matters m WHERE m.id = $1 AND m.scale = 'light')`, [id, ownerStaffId]);
-        }
+        await client.query(
+          `UPDATE tasks SET assignee_staff_id = $2, updated_at = now()
+            WHERE matter_id = $1 AND request_id IS NOT NULL
+              AND EXISTS (SELECT 1 FROM matters m WHERE m.id = $1 AND m.scale = 'light')`, [id, ownerStaffId]);
         await recordAudit(client, {
           actor, action: "matter.change_owner", targetType: "matter", targetId: id,
           detail: {

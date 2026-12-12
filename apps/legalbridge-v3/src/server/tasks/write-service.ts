@@ -1,10 +1,10 @@
-import { dateStr, inTransaction, type Queryable, type Transactable } from "../core/db.js";
+import { inTransaction, type Queryable, type Transactable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { isUrlTitle, URL_TITLE_MESSAGE } from "../matters/title.js";
 import { recordAudit } from "../core/audit.js";
-import { openMatter, resolveCounterparty } from "../integrations/intake-service.js";
 import { connectRequestToMatter } from "../intake/request-service.js";
-import type { MatterKind } from "../matters/write-service.js";
+import { MATTER_NUMBER, type MatterKind } from "../matters/write-service.js";
+import { allocateNumber } from "../core/numbering.js";
 import { syncLightFromTask } from "../matters/light.js";
 
 /**
@@ -101,26 +101,23 @@ export class TaskWriteService {
   }
 
   /**
-   * デイリータスクを案件に移す。案件を新しく立てるか、既存の案件を選ぶ。
+   * デイリータスク（軽微な案件の作業）を案件として進める。その軽微な案件を通常にする（新規）か、既存の案件へ統合する。
    * 依頼の原票（Backlog・メール・資料）と、繋いであった条件・文書も案件に付ける。
    */
   async moveToMatter(id: number, input: MoveInput, actor: string)
-    : Promise<{ id: number; matterId: number; matterNo: string | null; createdMatter: boolean; notified: boolean }> {
+    : Promise<{ id: number; matterId: number; matterNo: string | null; notified: boolean }> {
     let requestId = 0;
     let message = "";
-    let result: { id: number; matterId: number; matterNo: string | null; createdMatter: boolean };
+    let result: { id: number; matterId: number; matterNo: string | null };
     try {
       result = await inTransaction(this.database, async (client) => {
         const task = await lockTask(client, id);
-        // 軽微な案件（271）の作業は、その案件を通常にするか、既存の案件へ移す。
-        let light: { id: number; matter_no: string | null } | null = null;
-        if (task.matter_id) {
-          const lm = await client.query(
-            "SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE", [task.matter_id]);
-          const cur = lm.rows[0] as { id: number; matter_no: string | null; scale?: string } | undefined;
-          if (!cur || cur.scale !== "light") throw new DomainError("CONFLICT", "この作業はもう案件に入っています");
-          light = { id: Number(cur.id), matter_no: cur.matter_no ?? null };
-        }
+        // 依頼の作業は軽微な案件に入っている（271・272）。その案件を通常にするか、既存の案件へ移す。
+        const lm = await client.query(
+          "SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE", [task.matter_id]);
+        const cur = lm.rows[0] as { id: number; matter_no: string | null; scale: string } | undefined;
+        if (!cur || cur.scale !== "light") throw new DomainError("CONFLICT", "この作業はもう案件に入っています");
+        const light = { id: Number(cur.id), matter_no: cur.matter_no ?? null };
         if (!task.request_id) throw new DomainError("CONFLICT", "依頼から起こした作業ではありません");
         const rr = await client.query("SELECT * FROM intake_requests WHERE id = $1 FOR UPDATE", [task.request_id]);
         const row = rr.rows[0] as Record<string, any> | undefined;
@@ -132,8 +129,7 @@ export class TaskWriteService {
         if (input.mode === "new" && isUrlTitle(title)) throw new DomainError("VALIDATION", URL_TITLE_MESSAGE);
         let matterId: number;
         let matterNo: string | null;
-        let createdMatter = false;
-        if (input.mode === "new" && light) {
+        if (input.mode === "new") {
           // 軽微な案件をそのまま通常にする。行も番号も変わらない。
           const kind: MatterKind = input.kind ?? (row.kind as MatterKind | null) ?? "single";
           await client.query(
@@ -141,34 +137,13 @@ export class TaskWriteService {
                     owner_staff_id = COALESCE($4, owner_staff_id),
                     status = CASE WHEN status = 'todo' THEN 'open' ELSE status END, updated_at = now()
               WHERE id = $1`, [light.id, kind, title, input.ownerStaffId ?? null]);
-          matterId = light.id; matterNo = light.matter_no;
+          matterId = light.id;
+          // 移行で起こした軽微な案件は番号が無い。通常にするときに振る。
+          matterNo = light.matter_no ?? await allocateNumber(client, MATTER_NUMBER);
+          if (!light.matter_no) await client.query("UPDATE matters SET matter_no = $2 WHERE id = $1", [matterId, matterNo]);
           await recordAudit(client, {
             actor, action: "matter.scale", targetType: "matter", targetId: matterId,
             detail: { from: "light", to: "full", source: "daily-task", taskId: id, requestId, kind }
-          });
-        } else if (input.mode === "new") {
-          const kind: MatterKind = input.kind ?? (row.kind as MatterKind | null) ?? "single";
-          let counterpartyId = row.counterparty_id ? Number(row.counterparty_id) : null;
-          if (!counterpartyId) {
-            counterpartyId = (await resolveCounterparty(client, row.counterparty_name ?? null))?.id ?? null;
-          }
-          const remarks = [
-            row.detail,
-            `デイリータスクから案件に移した（${row.request_no ?? `#${requestId}`}）`
-          ].filter(Boolean).join("\n\n");
-          const opened = await openMatter(client, {
-            title, kind, counterpartyId,
-            counterpartyWritten: row.counterparty_name ?? null,
-            ownerStaffId: input.ownerStaffId ?? (task.assignee_staff_id ? Number(task.assignee_staff_id) : null),
-            requesterSlackId: row.requester_slack_id ?? null,
-            requesterEmail: row.requester_email ?? null,
-            dueOn: dateStr(task.due_at) ?? dateStr(row.due_on),
-            remarks, createdBy: actor
-          });
-          matterId = opened.id; matterNo = opened.matterNo; createdMatter = true;
-          await recordAudit(client, {
-            actor, action: "matter.intake", targetType: "matter", targetId: matterId,
-            detail: { source: "daily-task", taskId: id, requestId, requestNo: row.request_no, kind, matterNo }
           });
         } else {
           if (!input.matterId) throw new DomainError("VALIDATION", "移す先の案件を選んでください");
@@ -180,7 +155,7 @@ export class TaskWriteService {
             throw new DomainError("CONFLICT", "統合済みの案件には移せません。統合先の案件を選んでください");
           }
           matterId = Number(matter.id); matterNo = matter.matter_no ?? null;
-          if (light && light.id !== matterId) {
+          if (light.id !== matterId) {
             // 軽微な案件は移した先に統合する（案件台帳から消え、開けば移した先へ）。
             await client.query(
               `UPDATE matters SET status = 'canceled', merged_into_id = $2, merged_at = now(),
@@ -221,13 +196,13 @@ export class TaskWriteService {
             WHERE id = $1`, [requestId, matterId, title]);
         await recordAudit(client, {
           actor, action: "task.move_to_matter", targetType: "task", targetId: id,
-          detail: { requestId, requestNo: row.request_no, matterId, matterNo, createdMatter }
+          detail: { requestId, requestNo: row.request_no, matterId, matterNo }
         });
         message = [
           `依頼 *${row.request_no ?? `#${requestId}`}* は案件として進めることにしました。`,
           `案件：${matterNo ?? `#${matterId}`} ${title}`
         ].join("\n");
-        return { id, matterId, matterNo, createdMatter };
+        return { id, matterId, matterNo };
       });
     } catch (error) { throw translate(error); }
     const notified = this.notify ? await this.notify(requestId, message, actor) : false;

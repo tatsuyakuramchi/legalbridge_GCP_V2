@@ -676,11 +676,11 @@ function MovePanel(
   const move = async () => {
     setBusy(true);
     try {
-      const x = await api.post<{ matterId: number; matterNo: string | null; createdMatter: boolean; notified: boolean }>(
+      const x = await api.post<{ matterId: number; matterNo: string | null; notified: boolean }>(
         `/tasks/${t.id}/move`, dest === "new"
           ? { mode: "new", kind, title, ownerStaffId: owner || null }
           : { mode: "existing", matterId, title });
-      onMoved(`${x.matterNo ?? `#${x.matterId}`} ${x.createdMatter ? "を立てて" : ""}案件に移しました。続きは案件の「作業」で`
+      onMoved(`${x.matterNo ?? `#${x.matterId}`} として案件に移しました。続きは案件台帳の「作業」で`
         + (x.notified ? "。依頼者に Slack で知らせました" : ""), x.matterId);
     } catch (e) { onError((e as ApiError).message); }
     finally { setBusy(false); }

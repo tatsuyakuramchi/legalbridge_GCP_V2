@@ -1,4 +1,4 @@
--- 271_matter_ledger.sql を戻す。移行で起こした軽微な案件を消し、デイリータスクを案件の無い作業に戻す。
+-- 271_matter_ledger.sql を戻す（272 を流していたら、先に 272_tasks_in_matters_rollback.sql）。移行で起こした軽微な案件を消し、デイリータスクを案件の無い作業に戻す。
 -- 271 のあとに受け付けた軽微な案件（from_task_id が空）は通常の案件として残る（scale 列が消えるため）。
 \set ON_ERROR_STOP on
 BEGIN;

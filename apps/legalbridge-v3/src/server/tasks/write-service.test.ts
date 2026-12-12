@@ -5,11 +5,11 @@ import { TaskWriteService } from "./write-service.js";
 
 /**
  * 作業テーブル（A-064）。状態の変更はデイリータスクと案件の作業で同じ経路。
- * 「案件に移す」は行を同じままに matter_id を埋め、依頼を案件へ繋ぎ直す。
+ * 「案件に移す」は作業の入っている軽微な案件を通常にするか、既存の案件へ統合し、依頼を案件へ繋ぎ直す。
  */
 
 const task = (over: Record<string, unknown> = {}) => ({
-  id: 9, matter_id: null, request_id: 7, title: "検収書 PO-1", status: "doing",
+  id: 9, matter_id: 50, request_id: 7, title: "検収書 PO-1", status: "doing",
   assignee_staff_id: 3, due_at: new Date("2026-10-02T00:00:00+09:00"), ...over
 });
 const request = (over: Record<string, unknown> = {}) => ({
@@ -42,14 +42,17 @@ test("知らない状態は止める", async () => {
   await assert.rejects(new TaskWriteService(new FakeDatabase()).update(9, { status: "paused" as any }, "x"), /状態は/);
 });
 
-test("案件に移す（新規）：案件を立て、原票と条件を案件に付け、作業と依頼を案件へ", async () => {
+/** 作業が入っている軽微な案件（271・272）。番号は移行分なら空。 */
+const light = (over: Record<string, unknown> = {}) => ({ id: 50, matter_no: null, scale: "light", ...over });
+
+test("案件に移す（新規）：軽微な案件を通常にし（番号が無ければ振る）、原票と条件を案件に付ける", async () => {
   const d = new FakeDatabase((t) => {
     if (t.includes("FROM tasks WHERE id = $1 FOR UPDATE")) return [task()];
+    if (t.includes("SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE")) return [light()];
     if (t.includes("FROM intake_requests WHERE id = $1 FOR UPDATE")) return [request()];
     if (t.includes("SELECT 1 FROM document_sequences")) return [{ x: 1 }];
-    if (t.includes("UPDATE document_sequences")) return [{ current_value: 30 }];
+    if (t.includes("UPDATE document_sequences")) return [{ current_value: 230 }];
     if (t.includes("FROM matters WHERE matter_no")) return [];
-    if (t.includes("INSERT INTO matters")) return [{ id: 42, matter_no: "MTR-2026-00230" }];
     if (t.includes("l.target_ref = $1 AND l.matter_id <> $2")) return [];
     if (t.includes("FROM intake_request_links l")) {
       return [{ target_type: "condition", target_id: 11, condition_no: "C-11", kind: "service" },
@@ -60,30 +63,47 @@ test("案件に移す（新規）：案件を立て、原票と条件を案件�
   let notified: string | null = null;
   const svc = new TaskWriteService(d, async (_id, text) => { notified = text; return true; });
   const r = await svc.moveToMatter(9, { mode: "new", kind: "outsourcing" }, "legal@x");
-  assert.deepEqual([r.matterId, r.matterNo, r.createdMatter, r.notified], [42, "MTR-2026-00230", true, true]);
-  const m = d.find("INSERT INTO matters")!;
-  assert.equal(m.params[3], 5, "相手先は依頼のもの");
-  assert.equal(m.params[9], 3, "担当は作業の担当を引き継ぐ");
+  assert.deepEqual([r.matterId, r.matterNo, r.notified], [50, "MTR-2026-00230", true]);
+  assert.equal(d.find("INSERT INTO matters"), undefined, "案件は新しく立てない（行も id も同じ）");
+  const up = d.find("UPDATE matters SET scale = 'full'")!;
+  assert.deepEqual(up.params.slice(0, 2), [50, "outsourcing"]);
+  assert.deepEqual(d.find("UPDATE matters SET matter_no = $2")!.params, [50, "MTR-2026-00230"]);
   const links = d.all("INSERT INTO matter_links");
   assert.ok(links.some((q) => q.text.includes("'backlog_issue'") && q.params[1] === "LEGAL-9001"));
   assert.ok(links.some((q) => q.text.includes("'condition'") && q.params[1] === "11"));
-  assert.deepEqual(d.find("UPDATE documents SET matter_id")!.params, [60, 42]);
-  assert.deepEqual(d.find("UPDATE tasks SET matter_id")!.params.slice(0, 2), [9, 42]);
+  assert.deepEqual(d.find("UPDATE documents SET matter_id")!.params, [60, 50]);
   assert.match(d.find("SET handling = 'matter'")!.text, /matter_id = \$2/);
   assert.match(String(notified), /MTR-2026-00230/);
 });
 
-test("案件に移す（既存）：統合済みの案件には移せない。もう案件に入っている作業は移せない", async () => {
+test("案件に移す（既存）：軽微な案件は移した先に統合する。統合済みの先・通常の案件の作業は止める", async () => {
+  const d = new FakeDatabase((t) => {
+    if (t.includes("FROM tasks WHERE id = $1 FOR UPDATE")) return [task()];
+    if (t.includes("SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE")) return [light({ matter_no: "MTR-9" })];
+    if (t.includes("FROM intake_requests WHERE id = $1 FOR UPDATE")) return [request()];
+    if (t.includes("SELECT id, matter_no, merged_into_id FROM matters")) return [{ id: 40, matter_no: "MTR-1", merged_into_id: null }];
+    if (t.includes("l.target_ref = $1 AND l.matter_id <> $2")) return [];
+    return undefined;
+  });
+  const r = await new TaskWriteService(d).moveToMatter(9, { mode: "existing", matterId: 40 }, "x");
+  assert.deepEqual([r.matterId, r.matterNo], [40, "MTR-1"]);
+  assert.deepEqual(d.find("merged_into_id = $2")!.params, [50, 40]);
+  assert.deepEqual(d.find("UPDATE tasks SET matter_id")!.params.slice(0, 2), [9, 40]);
+
   const merged = new FakeDatabase((t) => {
     if (t.includes("FROM tasks WHERE id = $1 FOR UPDATE")) return [task()];
+    if (t.includes("SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE")) return [light()];
     if (t.includes("FROM intake_requests WHERE id = $1 FOR UPDATE")) return [request()];
-    if (t.includes("FROM matters WHERE id = $1")) return [{ id: 40, matter_no: "MTR-1", merged_into_id: 41 }];
+    if (t.includes("SELECT id, matter_no, merged_into_id FROM matters")) return [{ id: 40, matter_no: "MTR-1", merged_into_id: 41 }];
     return undefined;
   });
   await assert.rejects(new TaskWriteService(merged).moveToMatter(9, { mode: "existing", matterId: 40 }, "x"), /統合済み/);
-  const already = new FakeDatabase((t) =>
-    (t.includes("FROM tasks WHERE id = $1 FOR UPDATE") ? [task({ matter_id: 42 })] : undefined));
-  await assert.rejects(new TaskWriteService(already).moveToMatter(9, { mode: "new" }, "x"), /もう案件に入っています/);
+  const full = new FakeDatabase((t) => {
+    if (t.includes("FROM tasks WHERE id = $1 FOR UPDATE")) return [task({ matter_id: 42 })];
+    if (t.includes("SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE")) return [light({ id: 42, scale: "full" })];
+    return undefined;
+  });
+  await assert.rejects(new TaskWriteService(full).moveToMatter(9, { mode: "new" }, "x"), /もう案件に入っています/);
 });
 
 test("依頼者のメールは元の依頼に書く。形が悪ければ止める", async () => {

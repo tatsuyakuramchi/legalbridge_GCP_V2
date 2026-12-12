@@ -2,7 +2,6 @@ import { dateStr, str, type Queryable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { loadProgress, STAGE_LABEL } from "../intake/payment-request.js";
 import { purposeOfTask } from "../intake/repository.js";
-import { hasScale } from "./light.js";
 import { currentStep, type FlowStep } from "./flow.js";
 
 /**
@@ -84,11 +83,9 @@ export class MatterLedgerService {
   async list(query: { status?: LedgerStatusTab | null; scale?: LedgerScale | null; ownerStaffId?: number | null;
                       q?: string | null; limit?: number } = {}): Promise<{ rows: LedgerRow[]; counts: LedgerCounts }> {
     try {
-      const scaled = await hasScale(this.database);
-      const scaleCol = scaled ? "m.scale" : "'full'::text";
       const base: string[] = ["m.merged_into_id IS NULL"];
       const params: unknown[] = [];
-      if (query.scale && scaled) { params.push(query.scale); base.push(`m.scale = $${params.length}`); }
+      if (query.scale) { params.push(query.scale); base.push(`m.scale = $${params.length}`); }
       if (query.ownerStaffId) { params.push(query.ownerStaffId); base.push(`m.owner_staff_id = $${params.length}`); }
       if (query.q?.trim()) {
         params.push(`%${query.q.trim()}%`);
@@ -108,9 +105,9 @@ export class MatterLedgerService {
       const where = [...base, statusWhere(query.status)];
       params.push(Math.min(Math.max(query.limit ?? 300, 1), 500));
       const r = await this.database.query(
-        `SELECT m.id, m.matter_no, m.title, m.kind, ${scaleCol} AS scale, ${scaled ? "m.purpose" : "NULL::text"} AS purpose,
+        `SELECT m.id, m.matter_no, m.title, m.kind, m.scale AS scale, m.purpose AS purpose,
                 m.status, m.blocked_reason, m.due_on, m.owner_staff_id, s.name AS owner_name, p.name AS party_name,
-                ${scaled ? "m.done_at" : "m.closed_at"} AS done_at,
+                m.done_at AS done_at,
                 (m.status NOT IN ('done', 'canceled') AND m.due_on < (now() AT TIME ZONE 'Asia/Tokyo')::date) AS overdue,
                 (SELECT rq.request_no FROM intake_requests rq WHERE rq.matter_id = m.id ORDER BY rq.id LIMIT 1) AS request_no
            ${from}
@@ -131,12 +128,11 @@ export class MatterLedgerService {
   /** 案件 1 件：一覧の行と、依頼・文書・作業。工程は stages で引く。 */
   async find(id: number) {
     try {
-      const scaled = await hasScale(this.database);
       const r = await this.database.query(
-        `SELECT m.id, m.matter_no, m.title, m.kind, ${scaled ? "m.scale" : "'full'::text"} AS scale,
-                ${scaled ? "m.purpose" : "NULL::text"} AS purpose, m.status, m.blocked_reason, m.due_on,
+        `SELECT m.id, m.matter_no, m.title, m.kind, m.scale AS scale,
+                m.purpose AS purpose, m.status, m.blocked_reason, m.due_on,
                 m.owner_staff_id, s.name AS owner_name, p.name AS party_name, m.merged_into_id,
-                ${scaled ? "m.done_at" : "m.closed_at"} AS done_at, m.requester_email, m.remarks,
+                m.done_at AS done_at, m.requester_email, m.remarks,
                 (m.status NOT IN ('done', 'canceled') AND m.due_on < (now() AT TIME ZONE 'Asia/Tokyo')::date) AS overdue,
                 (SELECT rq.request_no FROM intake_requests rq WHERE rq.matter_id = m.id ORDER BY rq.id LIMIT 1) AS request_no
            FROM matters m LEFT JOIN staff s ON s.id = m.owner_staff_id LEFT JOIN parties p ON p.id = m.counterparty_id
@@ -194,11 +190,10 @@ export class MatterLedgerService {
   async stages(ids: number[]): Promise<LedgerStage[]> {
     const out: LedgerStage[] = [];
     try {
-      const scaled = await hasScale(this.database);
       const uniq = [...new Set(ids.filter((x) => Number.isInteger(x) && x > 0))].slice(0, 100);
       if (!uniq.length) return out;
       const heads = await this.database.query(
-        `SELECT m.id, ${scaled ? "m.scale" : "'full'::text"} AS scale, m.status,
+        `SELECT m.id, m.scale AS scale, m.status,
                 t.id AS task_id, t.purpose, t.created_at AS task_created_at, t.done_at AS task_done_at,
                 r.id AS request_id, r.created_at AS request_created_at, r.handled_at,
                 EXISTS (SELECT 1 FROM orders o WHERE o.matter_id = m.id AND o.state <> 'void') AS has_order

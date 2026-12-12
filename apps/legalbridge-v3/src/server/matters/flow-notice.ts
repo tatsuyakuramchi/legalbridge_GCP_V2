@@ -1,4 +1,3 @@
-import { hasScale } from "./light.js";
 import { inTransaction, type Transactable } from "../core/db.js";
 import { translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
@@ -118,7 +117,6 @@ export class FlowNoticeJob {
       if (setting.disabled) return { ran: false, reason: "工程の通知は止めてあります（settings の flow_notice）", ...empty };
       const rules = MILESTONES.filter((r) => !(setting.off ?? []).includes(r.step));
 
-      const scaleFilter = (await hasScale(database)) ? "m.scale = 'full'" : "TRUE";
       // 知らせる相手がいる案件だけ。閉じた案件は完了の知らせのために数日だけ見る。
       const r = await database.query(
         `SELECT m.id, m.matter_no, m.title, m.status, m.requester_slack_id,
@@ -132,7 +130,7 @@ export class FlowNoticeJob {
           WHERE m.merged_into_id IS NULL
             AND m.status <> 'canceled'
             -- 軽微な案件（271）は依頼の進み具合の通知（intake/progress-notice.ts）が知らせる。
-            AND ${scaleFilter}
+            AND m.scale = 'full'
             AND (m.status <> 'done' OR m.closed_at > now() - interval '3 days')
             AND (m.requester_slack_id IS NOT NULL
                  OR EXISTS (SELECT 1 FROM intake_requests ir

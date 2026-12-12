@@ -542,25 +542,25 @@ export class IntakeRequestService {
             `INSERT INTO intake_request_links (request_id, target_type, target_id, created_by)
              VALUES ($1, 'condition', $2, $3) ON CONFLICT DO NOTHING`, [id, conditionId, actor]);
         }
-        // 作業を 1 行起こす。受付箱に戻して受け直したときは同じ行を使い直す。
-        const task = await client.query(
-          `INSERT INTO tasks (matter_id, request_id, title, purpose, assignee_staff_id, due_at, status,
-                              created_by, created_at, updated_at)
-           VALUES (NULL, $1, $2, $3, $4, ($5::date::timestamp AT TIME ZONE 'Asia/Tokyo'), 'todo', $6, now(), now())
-           ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO UPDATE SET
-             title = EXCLUDED.title, purpose = EXCLUDED.purpose,
-             assignee_staff_id = EXCLUDED.assignee_staff_id, due_at = EXCLUDED.due_at,
-             status = 'todo', done_at = NULL, done_by = NULL, updated_at = now()
-           RETURNING id`,
-          [id, title, purpose, input.ownerStaffId ?? null, dueOn, actor]);
-        const taskId = Number((task.rows[0] as { id: number }).id);
-        // 案件台帳に軽微な案件を 1 行（271）。受付箱に戻して受け直したときは同じ案件を使い直す。
+        // 案件台帳に軽微な案件を 1 行（271）。作業はその案件の中に作る（272）。
+        // 受付箱に戻して受け直したときは同じ案件・同じ作業を使い直す。
         const light = await ensureLightMatter(client, {
-          taskId, requestId: id, title, kind, purpose, ownerStaffId: input.ownerStaffId ?? null,
+          requestId: id, title, kind, purpose, ownerStaffId: input.ownerStaffId ?? null,
           counterpartyId: target?.counterpartyId ?? (row.counterparty_id ? Number(row.counterparty_id) : null),
           requesterEmail, requesterSlackId: row.requester_slack_id ?? null, dueOn,
           remarks: `受付箱から軽微で受付（${row.request_no ?? `#${id}`}）`, actor
         });
+        const task = await client.query(
+          `INSERT INTO tasks (matter_id, request_id, title, purpose, assignee_staff_id, due_at, status,
+                              created_by, created_at, updated_at)
+           VALUES ($7, $1, $2, $3, $4, ($5::date::timestamp AT TIME ZONE 'Asia/Tokyo'), 'todo', $6, now(), now())
+           ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO UPDATE SET
+             matter_id = EXCLUDED.matter_id, title = EXCLUDED.title, purpose = EXCLUDED.purpose,
+             assignee_staff_id = EXCLUDED.assignee_staff_id, due_at = EXCLUDED.due_at,
+             status = 'todo', done_at = NULL, done_by = NULL, updated_at = now()
+           RETURNING id`,
+          [id, title, purpose, input.ownerStaffId ?? null, dueOn, actor, light.id]);
+        const taskId = Number((task.rows[0] as { id: number }).id);
         await recordAudit(client, {
           actor, action: "intake.accept", targetType: "intake_request", targetId: id,
           detail: { handling: "direct", purpose, targetDocNo, conditionIds, taskId, requestNo: row.request_no }
@@ -576,8 +576,8 @@ export class IntakeRequestService {
           `担当：${owner ?? "（これから決めます）"}`,
           ...(payment ? ["進み具合（作成・送付・支払予定・支払）はこのスレッドでお知らせします。"] : [])
         ].join("\n");
-        return { requestId: id, matterId: light?.id ?? null, matterNo: light?.matterNo ?? null,
-                 createdMatter: Boolean(light), handling: "direct" as const, taskId };
+        return { requestId: id, matterId: light.id, matterNo: light.matterNo,
+                 createdMatter: true, handling: "direct" as const, taskId };
       });
     } catch (error) { throw translate(error); }
     const notified = await this.notify(id, requester, message, actor);

@@ -2254,7 +2254,13 @@ COMMENT ON COLUMN v3.conditions.target_party_id IS
 --   進み具合（受付→作成→送付→支払予定→支払）は保存せず、文書・支払から導く
 --   （A-058 の工程と同じ）。完了は task.done_at。intake_requests.done_at は使わない。
 -- ---------------------------------------------------------------------
-ALTER TABLE v3.tasks ALTER COLUMN matter_id DROP NOT NULL;
+-- 272（作業は必ず案件の中。tasks_request_status_idx が印）が当たっていれば、空にできる形に戻さない。
+DO $a064n$
+BEGIN
+  IF to_regclass('v3.tasks_request_status_idx') IS NULL THEN
+    ALTER TABLE v3.tasks ALTER COLUMN matter_id DROP NOT NULL;
+  END IF;
+END $a064n$;
 ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS request_id bigint REFERENCES v3.intake_requests(id);
 -- 依頼の種別。inspection=検収書 / royalty=利用許諾計算書 / template=定型文書 / other=その他
 ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS purpose text;
@@ -2271,7 +2277,7 @@ BEGIN
       CHECK (purpose IS NULL OR purpose IN ('inspection', 'royalty', 'template', 'other'));
   END IF;
   -- 作業は案件の中か、依頼から起こしたものか、どちらか。宙に浮いた行を作らない。
-  IF NOT EXISTS (SELECT 1 FROM pg_constraint
+  IF to_regclass('v3.tasks_request_status_idx') IS NULL AND NOT EXISTS (SELECT 1 FROM pg_constraint
                   WHERE conrelid = 'v3.tasks'::regclass AND conname = 'tasks_owner_chk') THEN
     ALTER TABLE v3.tasks ADD CONSTRAINT tasks_owner_chk
       CHECK (matter_id IS NOT NULL OR request_id IS NOT NULL);
@@ -2279,7 +2285,12 @@ BEGIN
 END $a064$;
 -- 依頼 1 件にタスクは 1 行。案件に移しても同じ行を使う。
 CREATE UNIQUE INDEX IF NOT EXISTS tasks_request_uidx ON v3.tasks (request_id) WHERE request_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS tasks_daily_idx ON v3.tasks (status, due_at) WHERE matter_id IS NULL;
+DO $a064i$
+BEGIN
+  IF to_regclass('v3.tasks_request_status_idx') IS NULL THEN
+    CREATE INDEX IF NOT EXISTS tasks_daily_idx ON v3.tasks (status, due_at) WHERE matter_id IS NULL;
+  END IF;
+END $a064i$;
 COMMENT ON COLUMN v3.tasks.request_id IS '受付箱から起こした作業の元の依頼。A-064';
 COMMENT ON COLUMN v3.tasks.purpose IS '依頼の種別（inspection / royalty / template / other）。進み具合の導き方が変わる。A-064';
 

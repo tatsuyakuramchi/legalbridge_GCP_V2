@@ -49,6 +49,15 @@ const open = (over: Row = {}): Row => ({
   requester_slack_id: "U123", backlog_issue_key: "LEGAL-9001", ...over
 });
 
+/** 軽微で受けると軽微な案件を先に立てる（採番と INSERT INTO matters）。 */
+const lightMatter = (t: string): Row[] | undefined => {
+  if (t.includes("SELECT 1 FROM document_sequences")) return [{ x: 1 }];
+  if (t.includes("UPDATE document_sequences")) return [{ current_value: 30 }];
+  if (t.includes("FROM matters WHERE matter_no")) return [];
+  if (t.includes("INSERT INTO matters")) return [{ id: 77 }];
+  return undefined;
+};
+
 // ---- Slack の送信 ----
 
 test("Slack の送信は案件を立てず、受付箱に入れる", async () => {
@@ -257,18 +266,22 @@ test("軽微（定型文書）で受けると、依頼をデイリーへにし�
       return [open({ source_payload: { purpose: "nda" }, kind: "single" })];
     }
     if (t.includes("INSERT INTO tasks")) return [{ id: 99 }];
-    return undefined;
+    return lightMatter(t);
   });
   const { svc, slack } = service(d, { slack: "live" });
   const r = await svc.accept(7, { mode: "direct", purpose: "template", kind: "single", ownerStaffId: null,
                                   dueOn: "2026-10-02" }, "legal@x");
-  assert.deepEqual([r.handling, r.matterId, r.taskId], ["direct", null, 99]);
-  assert.equal(d.find("INSERT INTO matters"), undefined, "案件は立てない");
+  assert.deepEqual([r.handling, r.matterId, r.matterNo, r.taskId], ["direct", 77, "MTR-2026-00030", 99]);
+  const matter = d.find("INSERT INTO matters")!;
+  assert.match(matter.text, /'todo', 'light'/, "案件台帳に軽微な案件を 1 行立てる");
+  assert.equal(d.find("UPDATE intake_requests SET matter_id = $2")!.params[1], 77, "依頼もその案件に繋ぐ");
   const upd = d.find("SET state = 'accepted', handling = 'direct'")!;
   assert.equal(upd.params[1], "single", "取引モデルは依頼のまま");
   assert.equal(upd.params[3], "2026-10-02");
   const task = d.find("INSERT INTO tasks")!;
   assert.deepEqual(task.params.slice(0, 4), [7, "追加アートワーク発注", "template", null]);
+  assert.equal(task.params[6], 77, "作業は軽微な案件の中に作る（matter_id は空にしない）");
+  assert.ok(d.queries.indexOf(matter) < d.queries.indexOf(task), "案件を先に立てる");
   assert.match(task.text, /ON CONFLICT \(request_id\)/, "受付箱に戻して受け直しても行は 1 つ");
   assert.equal(d.find("INSERT INTO intake_request_links"), undefined, "定型文書は条件を持たない");
   assert.match(slack.sent[0].body, /定型文書を作ります/);
@@ -285,7 +298,7 @@ test("軽微（検収書）は対象の番号から条件を引き当て、依�
     if (t.includes("FROM conditions c LEFT JOIN parties p")) return [{ id: 11, condition_no: "C-11", name: "制作", counterparty_id: 5, party_name: "甲" }];
     if (t.includes("SELECT id FROM conditions WHERE id = ANY")) return [{ id: 11 }];
     if (t.includes("INSERT INTO tasks")) return [{ id: 100 }];
-    return undefined;
+    return lightMatter(t);
   });
   const { svc } = service(d);
   const r = await svc.accept(7, { mode: "direct", kind: "outsourcing" }, "legal@x");
@@ -301,7 +314,7 @@ test("支払の書類でも、番号が分からなければ条件なしで登�
       return [open({ source_payload: { purpose: "royalty", targetDocNo: "わからない" } })];
     }
     if (t.includes("INSERT INTO tasks")) return [{ id: 101 }];
-    return undefined;
+    return lightMatter(t);
   });
   const { svc } = service(d);
   const r = await svc.accept(7, { mode: "direct", kind: "work" }, "legal@x");

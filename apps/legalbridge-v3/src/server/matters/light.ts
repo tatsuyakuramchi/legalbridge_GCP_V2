@@ -25,42 +25,32 @@ export const MATTER_TO_TASK: Record<string, string> = {
 
 /**
  * デイリータスク（軽微な案件の作業）か。SQL の条件。alias は tasks の別名。
- * 依頼から起こした作業で、案件が無い（271 の前）か、軽微な案件に入っているもの。
+ * 依頼から起こした作業で、軽微な案件に入っているもの（作業は必ず案件の中にある。272）。
  */
 export function dailyTaskSql(alias = "t"): string {
-  return `${alias}.request_id IS NOT NULL AND (${alias}.matter_id IS NULL OR EXISTS (
-            SELECT 1 FROM matters lm WHERE lm.id = ${alias}.matter_id AND lm.scale = 'light'))`;
-}
-
-/** 271 が当たっているか（scale 列があるか）。当たる前の環境では軽微な案件を作らない。 */
-let scaleSeen = false;
-export async function hasScale(client: Queryable): Promise<boolean> {
-  if (scaleSeen) return true;
-  const r = await client.query(
-    `SELECT 1 FROM information_schema.columns
-      WHERE table_schema = 'v3' AND table_name = 'matters' AND column_name = 'scale'`, []);
-  scaleSeen = r.rows.length > 0;
-  return scaleSeen;
+  return `${alias}.request_id IS NOT NULL AND EXISTS (
+            SELECT 1 FROM matters lm WHERE lm.id = ${alias}.matter_id AND lm.scale = 'light')`;
 }
 
 /**
- * 依頼の作業に軽微な案件を付ける。作業がもう軽微な案件に入っていれば、その案件を作業に合わせ直す。
- * 返すのは案件の id と番号。271 の前の環境では何もしない（null）。
+ * 依頼に軽微な案件を付ける（作業を作る前に呼ぶ。作業の matter_id は空にできない。272）。
+ * 依頼の作業がもう軽微な案件に入っていれば（受け直し）、その案件を依頼に合わせ直す。
+ * 返すのは案件の id と番号。作業の matter_id は呼び手がこの id にする。
  */
 export async function ensureLightMatter(
   client: Queryable,
-  input: { taskId: number; requestId: number; title: string; kind: string; purpose: LightPurpose;
+  input: { requestId: number; title: string; kind: string; purpose: LightPurpose;
            ownerStaffId: number | null; counterpartyId: number | null; requesterEmail: string | null;
            requesterSlackId: string | null; dueOn: string | null; remarks: string | null; actor: string }
-): Promise<{ id: number; matterNo: string | null } | null> {
-  if (!(await hasScale(client))) return null;
+): Promise<{ id: number; matterNo: string | null }> {
   const cur = await client.query(
-    `SELECT m.id, m.matter_no, m.scale FROM tasks t JOIN matters m ON m.id = t.matter_id WHERE t.id = $1`,
-    [input.taskId]);
-  const existing = cur.rows[0] as { id: number; matter_no: string | null; scale: string } | undefined;
+    `SELECT m.id, m.matter_no FROM tasks t JOIN matters m ON m.id = t.matter_id
+      WHERE t.request_id = $1 AND m.scale = 'light'`,
+    [input.requestId]);
+  const existing = cur.rows[0] as { id: number; matter_no: string | null } | undefined;
   let id: number;
   let matterNo: string | null;
-  if (existing && existing.scale === "light") {
+  if (existing) {
     id = Number(existing.id);
     matterNo = existing.matter_no ?? await allocateNumber(client, MATTER_NUMBER);
     await client.query(
@@ -82,7 +72,6 @@ export async function ensureLightMatter(
        input.requesterEmail, input.requesterSlackId, input.dueOn, input.remarks, input.actor]);
     id = Number((r.rows[0] as { id: number }).id);
   }
-  await client.query("UPDATE tasks SET matter_id = $2, updated_at = now() WHERE id = $1", [input.taskId, id]);
   await client.query("UPDATE intake_requests SET matter_id = $2, updated_at = now() WHERE id = $1",
     [input.requestId, id]);
   return { id, matterNo };
@@ -93,7 +82,6 @@ export async function ensureLightMatter(
  * 通常の案件の中の作業なら何もしない（案件の状態は案件の画面で決める）。
  */
 export async function syncLightFromTask(client: Queryable, taskId: number, actor: string): Promise<void> {
-  if (!(await hasScale(client))) return;
   const r = await client.query(
     `SELECT t.title, t.status, t.assignee_staff_id, t.due_at, t.done_at, t.done_by, t.matter_id
        FROM tasks t JOIN matters m ON m.id = t.matter_id
@@ -117,7 +105,6 @@ export async function syncLightFromTask(client: Queryable, taskId: number, actor
 
 /** 軽微な案件の状態を変えたら、その依頼の作業を合わせる。 */
 export async function syncTaskFromLight(client: Queryable, matterId: number, actor: string): Promise<void> {
-  if (!(await hasScale(client))) return;
   const r = await client.query("SELECT status, scale FROM matters WHERE id = $1", [matterId]);
   const m = r.rows[0] as { status: string; scale: string } | undefined;
   if (!m || m.scale !== "light") return;

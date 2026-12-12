@@ -12,10 +12,10 @@ test("作業の状態と軽微な案件の状態は往復しても同じ（待�
   assert.equal(MATTER_TO_TASK.canceled, "done");
 });
 
-test("デイリータスクは依頼から起こした作業で、案件が無いか軽微な案件に入っているもの", () => {
+test("デイリータスクは依頼から起こした作業で、軽微な案件に入っているもの（作業は必ず案件の中。272）", () => {
   const sql = dailyTaskSql("x");
   assert.match(sql, /x\.request_id IS NOT NULL/);
-  assert.match(sql, /x\.matter_id IS NULL/);
+  assert.doesNotMatch(sql, /matter_id IS NULL/);
   assert.match(sql, /lm\.scale = 'light'/);
 });
 
