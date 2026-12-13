@@ -20,6 +20,7 @@ import { pubLedgerTarget, wantsWorkRoyalty, type PubLedgerFocus } from "./route.
 import { WorkRightsMatrix } from "./WorkRightsMatrix.js";
 import { RightsMatrixOverview } from "./RightsMatrixOverview.js";
 import { WorkMatrixEditor } from "./WorkMatrixEditor.js";
+import { WorkAllocationPanel } from "./WorkAllocation.js";
 import { WorkEditions, editionFamilyOf } from "./WorkEditions.js";
 import type { ImportPreset } from "./BulkRegister.js";
 import { ConditionShares } from "./ConditionShares.js";
@@ -917,6 +918,9 @@ export function WorksWorkspace(
             <RoyaltyMap workId={work.id} onOpenCondition={onOpenCondition} onOpenDocument={(id) => onOpenDocument?.(id)}
                         onOpenFlow={() => setPane("rights")}
                         onCompose={(ids, eventIds, templateKey) => onCompose?.(ids, eventIds, null, templateKey)} />
+          )}
+          {work && pane === "rights" && (
+            <WorkAllocationPanel workId={work.id} onOpenCondition={onOpenCondition} />
           )}
           {work && pane === "rights" && (
             <WorkRightsFlow workId={work.id} onOpenCondition={onOpenCondition} onOpenWork={(id) => setSelected(id)}
