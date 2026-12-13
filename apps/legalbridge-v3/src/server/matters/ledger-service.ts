@@ -156,7 +156,7 @@ export class MatterLedgerService {
                             WHERE rq.matter_id = $1 AND l.target_type = 'document')
             ORDER BY d.issued_at DESC NULLS LAST, d.id DESC LIMIT 100`, [id]),
         this.database.query(
-          `SELECT t.id, t.title, t.status, t.due_at, t.request_id, s.name AS assignee_name
+          `SELECT t.id, t.title, t.status, t.due_at, t.task_type, s.name AS assignee_name
              FROM tasks t LEFT JOIN staff s ON s.id = t.assignee_staff_id
             WHERE t.matter_id = $1 ORDER BY (t.status = 'done'), t.due_at NULLS LAST, t.id`, [id])
       ]);
@@ -177,7 +177,7 @@ export class MatterLedgerService {
         tasks: (tasks.rows as any[]).map((t) => ({
           id: Number(t.id), title: String(t.title), status: String(t.status),
           dueOn: t.due_at ? new Date(String(t.due_at)).toISOString().slice(0, 10) : null,
-          assigneeName: str(t.assignee_name), fromRequest: Boolean(t.request_id)
+          assigneeName: str(t.assignee_name), fromRequest: t.task_type === "request"
         }))
       };
     } catch (error) { throw translate(error); }
@@ -194,13 +194,13 @@ export class MatterLedgerService {
       if (!uniq.length) return out;
       const heads = await this.database.query(
         `SELECT m.id, m.scale AS scale, m.status,
-                t.id AS task_id, t.purpose, t.created_at AS task_created_at, t.done_at AS task_done_at,
+                t.id AS task_id, m.purpose, t.created_at AS task_created_at, t.done_at AS task_done_at,
                 r.id AS request_id, r.created_at AS request_created_at, r.handled_at,
                 EXISTS (SELECT 1 FROM orders o WHERE o.matter_id = m.id AND o.state <> 'void') AS has_order
            FROM matters m
-           LEFT JOIN LATERAL (SELECT * FROM tasks x WHERE x.matter_id = m.id AND x.request_id IS NOT NULL
+           LEFT JOIN LATERAL (SELECT * FROM tasks x WHERE x.matter_id = m.id AND x.task_type = 'request'
                                ORDER BY x.id LIMIT 1) t ON true
-           LEFT JOIN intake_requests r ON r.id = t.request_id
+           LEFT JOIN intake_requests r ON r.id = m.origin_request_id
           WHERE m.id = ANY($1::bigint[])`, [uniq]);
       for (const h of heads.rows as any[]) {
         const id = Number(h.id);

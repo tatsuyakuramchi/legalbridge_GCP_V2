@@ -5,7 +5,7 @@ import { recordAudit } from "../core/audit.js";
 import { connectRequestToMatter } from "../intake/request-service.js";
 import { MATTER_NUMBER, type MatterKind } from "../matters/write-service.js";
 import { allocateNumber } from "../core/numbering.js";
-import { syncLightFromTask } from "../matters/light.js";
+import { requestOfTask, syncLightFromTask } from "../matters/light.js";
 
 /**
  * 作業テーブル（tasks）の書き込み。docs/v3-request-inbox.md §10（A-064）
@@ -64,11 +64,16 @@ export class TaskWriteService {
       return await inTransaction(this.database, async (client) => {
         const row = await lockTask(client, id);
         const status = patch.status ?? String(row.status);
+        const requestId = await requestOfTask(client, id);
         if (requesterEmail !== undefined) {
-          if (!row.request_id) throw new DomainError("VALIDATION", "依頼から起こした作業ではないので、依頼者のメールは持てません");
+          if (!requestId) throw new DomainError("VALIDATION", "依頼から起こした作業ではないので、依頼者のメールは持てません");
           await client.query(
             "UPDATE intake_requests SET requester_email = $2, updated_at = now() WHERE id = $1",
-            [row.request_id, requesterEmail]);
+            [requestId, requesterEmail]);
+          // 軽微な案件の依頼者のメールも合わせる（文書のメールの下書きの宛先）。
+          await client.query(
+            "UPDATE matters SET requester_email = $2, updated_at = now() WHERE id = $1 AND origin_request_id = $3",
+            [row.matter_id, requesterEmail, requestId]);
         }
         await client.query(
           `UPDATE tasks
@@ -89,7 +94,7 @@ export class TaskWriteService {
         await syncLightFromTask(client, id, actor);
         await recordAudit(client, {
           actor, action: "task.update", targetType: "task", targetId: id,
-          detail: { from: row.status, to: status, matterId: row.matter_id ?? null, requestId: row.request_id ?? null,
+          detail: { from: row.status, to: status, matterId: row.matter_id ?? null, requestId,
                     ...(patch.assigneeStaffId !== undefined ? { assigneeStaffId: patch.assigneeStaffId ?? null } : {}),
                     ...(patch.dueOn !== undefined ? { dueOn: patch.dueOn ?? null } : {}),
                     ...(patch.memo !== undefined ? { memo: true } : {}),
@@ -114,14 +119,16 @@ export class TaskWriteService {
         const task = await lockTask(client, id);
         // 依頼の作業は軽微な案件に入っている（271・272）。その案件を通常にするか、既存の案件へ移す。
         const lm = await client.query(
-          "SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE", [task.matter_id]);
-        const cur = lm.rows[0] as { id: number; matter_no: string | null; scale: string } | undefined;
+          "SELECT id, matter_no, scale, origin_request_id FROM matters WHERE id = $1 FOR UPDATE", [task.matter_id]);
+        const cur = lm.rows[0] as { id: number; matter_no: string | null; scale: string; origin_request_id: unknown } | undefined;
         if (!cur || cur.scale !== "light") throw new DomainError("CONFLICT", "この作業はもう案件に入っています");
         const light = { id: Number(cur.id), matter_no: cur.matter_no ?? null };
-        if (!task.request_id) throw new DomainError("CONFLICT", "依頼から起こした作業ではありません");
-        const rr = await client.query("SELECT * FROM intake_requests WHERE id = $1 FOR UPDATE", [task.request_id]);
+        if (task.task_type !== "request" || !cur.origin_request_id) {
+          throw new DomainError("CONFLICT", "依頼から起こした作業ではありません");
+        }
+        const rr = await client.query("SELECT * FROM intake_requests WHERE id = $1 FOR UPDATE", [cur.origin_request_id]);
         const row = rr.rows[0] as Record<string, any> | undefined;
-        if (!row) throw new DomainError("NOT_FOUND", `依頼 ${task.request_id} が見つかりません`);
+        if (!row) throw new DomainError("NOT_FOUND", `依頼 ${cur.origin_request_id} が見つかりません`);
         requestId = Number(row.id);
 
         const title = String(input.title ?? task.title).trim() || String(task.title);
@@ -192,7 +199,7 @@ export class TaskWriteService {
           `UPDATE tasks SET matter_id = $2, title = $3, updated_at = now() WHERE id = $1`, [id, matterId, title]);
         await client.query(
           `UPDATE intake_requests
-              SET handling = 'matter', matter_id = $2, title = $3, updated_at = now()
+              SET matter_id = $2, title = $3, updated_at = now()
             WHERE id = $1`, [requestId, matterId, title]);
         await recordAudit(client, {
           actor, action: "task.move_to_matter", targetType: "task", targetId: id,

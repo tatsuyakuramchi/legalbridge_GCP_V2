@@ -1,4 +1,5 @@
 import { dateStr, str, type Queryable } from "../core/db.js";
+import { requestTaskJoin } from "../matters/light-sql.js";
 import { splitContact } from "./contact-line.js";
 import { printedDocumentNumber, showRevisionOf } from "./numbering.js";
 import { DomainError, translate } from "../core/errors.js";
@@ -338,7 +339,7 @@ export class MailDraftService {
               r.counterparty_id, r.counterparty_name, t.title AS task_title, t.assignee_staff_id
          FROM intake_request_links l
          JOIN intake_requests r ON r.id = l.request_id
-         LEFT JOIN tasks t ON t.request_id = r.id
+         ${requestTaskJoin("r", "t")}
         WHERE l.target_type = 'document' AND l.target_id = $1
         ORDER BY l.created_at DESC LIMIT 1`, [documentId]);
     const x = r.rows[0] as Record<string, any> | undefined;

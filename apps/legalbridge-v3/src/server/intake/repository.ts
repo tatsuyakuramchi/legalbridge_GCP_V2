@@ -2,6 +2,7 @@ import { dateStr, type Queryable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { purposeOf } from "../integrations/slack-intake.js";
 import { resolveRequesterEmail } from "./requester.js";
+import { handlingSql, lightRequestSql, requestTaskJoin } from "../matters/light-sql.js";
 import {
   isDailyPurpose, isPaymentPurpose, loadProgress, resolvePaymentTarget,
   type DailyPurpose, type PaymentTarget, type RequestProgress
@@ -74,15 +75,19 @@ export interface IntakeRow {
   progress?: RequestProgress | null;
 }
 
+// 依頼の扱い（handling）は案件の scale から導く（273。intake_requests.handling は 274 で落とす）。
+// 依頼の作業は、依頼を起こした軽微な案件の作業（requestTaskJoin）。
 const SELECT = `
   SELECT r.*, m.matter_no, m.title AS matter_title, d.request_no AS duplicate_of_no,
+         ${handlingSql("r")} AS handling_now,
+         CASE WHEN m.scale = 'light' THEN m.purpose END AS light_purpose,
          t.id AS task_id, t.status AS task_status, t.matter_id AS task_matter_id,
          t.assignee_staff_id AS task_assignee_staff_id, t.due_at AS task_due_at, t.done_at AS task_done_at,
          st.name AS task_assignee_name
     FROM intake_requests r
     LEFT JOIN matters m ON m.id = r.matter_id
     LEFT JOIN intake_requests d ON d.id = r.duplicate_of_id
-    LEFT JOIN tasks t ON t.request_id = r.id
+    ${requestTaskJoin("r", "t")}
     LEFT JOIN staff st ON st.id = t.assignee_staff_id`;
 
 const iso = (v: unknown): string | null =>
@@ -101,10 +106,13 @@ function mailOf(p: Record<string, any>): IntakeRow["mail"] {
 }
 
 export function toRow(r: Record<string, any>): IntakeRow {
+  const handling = r.handling_now !== undefined ? r.handling_now : r.handling;
   // 依頼の内容と対象の番号。Slack は送信のとき、それ以外は「案件にせず処理」で受け付けたときに入る。
   // メールの原票は別の形（差出人・本文）なので、受け付けるまでは読まない。
-  const payload = (r.source === "slack" || r.handling === "direct"
-    ? r.source_payload ?? {} : {}) as Record<string, any>;
+  const payload = { ...((r.source === "slack" || handling === "direct"
+    ? r.source_payload ?? {} : {}) as Record<string, any>) };
+  // 軽微な案件の種別が正本（案件台帳で直せる）。
+  if (isDailyPurpose(r.light_purpose)) payload.purpose = r.light_purpose;
   const purpose = purposeOf(payload.purpose);
   return {
     id: Number(r.id),
@@ -140,7 +148,7 @@ export function toRow(r: Record<string, any>): IntakeRow {
     handledAt: iso(r.handled_at),
     handledBy: r.handled_by ?? null,
     createdAt: iso(r.created_at) ?? "",
-    handling: r.handling === "direct" || r.handling === "matter" ? r.handling : null,
+    handling: handling === "direct" || handling === "matter" ? handling : null,
     task: r.task_id ? {
       id: Number(r.task_id), status: String(r.task_status ?? "todo"),
       matterId: r.task_matter_id ? Number(r.task_matter_id) : null,
@@ -181,7 +189,7 @@ export class IntakeRepository {
     const where = tab === "new" ? "r.state = 'new'"
       : tab === "on_hold" ? "r.state = 'on_hold'"
       : tab === "updated" ? "r.state <> 'new' AND r.has_unseen_update"
-      : tab === "direct" ? "r.handling = 'direct' AND r.state = 'accepted' AND t.done_at IS NULL"
+      : tab === "direct" ? `r.state = 'accepted' AND ${lightRequestSql("r")} AND t.done_at IS NULL`
       : "TRUE";
     // 保留は再確認日が来たものを上に。それ以外は新しい順。
     const order = tab === "on_hold" ? "r.hold_until NULLS LAST, r.created_at DESC" : "r.created_at DESC";

@@ -14,7 +14,8 @@ test("作業の状態と軽微な案件の状態は往復しても同じ（待�
 
 test("デイリータスクは依頼から起こした作業で、軽微な案件に入っているもの（作業は必ず案件の中。272）", () => {
   const sql = dailyTaskSql("x");
-  assert.match(sql, /x\.request_id IS NOT NULL/);
+  assert.match(sql, /x\.task_type = 'request'/);
+  assert.doesNotMatch(sql, /request_id/, "作業は依頼を持たない（案件の origin_request_id。273）");
   assert.doesNotMatch(sql, /matter_id IS NULL/);
   assert.match(sql, /lm\.scale = 'light'/);
 });

@@ -560,8 +560,11 @@ export class DocumentContextRepository {
   private async ownerOfRequest(client: Queryable, requestId: number) {
     const r = await client.query(
       `SELECT s.name, s.email, s.department, s.staff_code, to_jsonb(s) AS staff_row
-         FROM tasks t JOIN staff s ON s.id = t.assignee_staff_id
-        WHERE t.request_id = $1`, [requestId]);
+         FROM matters m
+         JOIN tasks t ON t.matter_id = m.id AND t.task_type = 'request'
+         JOIN staff s ON s.id = t.assignee_staff_id
+        WHERE m.origin_request_id = $1
+        ORDER BY t.id LIMIT 1`, [requestId]);
     return staffOf(r.rows[0] as Record<string, any> | undefined);
   }
 

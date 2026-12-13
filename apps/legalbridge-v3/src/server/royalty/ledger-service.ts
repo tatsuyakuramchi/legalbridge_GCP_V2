@@ -1,4 +1,5 @@
 import { dateStr, inTransaction, int, str, type Queryable, type Transactable } from "../core/db.js";
+import { lightRequestSql, requestTaskJoin } from "../matters/light-sql.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { conditionUsageLabel } from "../core/condition-usage.js";
@@ -707,7 +708,7 @@ export class RoyaltyLedgerService {
                 l.target_type, l.target_id
            FROM intake_request_links l
            JOIN intake_requests r ON r.id = l.request_id
-           LEFT JOIN tasks t ON t.request_id = r.id
+           ${requestTaskJoin("r", "t")}
            LEFT JOIN staff st ON st.id = t.assignee_staff_id
           WHERE (l.target_type = 'schedule' AND l.target_id = ANY($1::bigint[]))
              OR (l.target_type = 'event' AND l.target_id = ANY($2::bigint[]))
@@ -716,9 +717,9 @@ export class RoyaltyLedgerService {
         `SELECT DISTINCT r.id, r.request_no, r.title, r.due_on, t.done_at, st.name AS assignee_name
            FROM intake_requests r
            JOIN intake_request_links l ON l.request_id = r.id AND l.target_type = 'condition'
-           LEFT JOIN tasks t ON t.request_id = r.id
+           ${requestTaskJoin("r", "t")}
            LEFT JOIN staff st ON st.id = t.assignee_staff_id
-          WHERE r.state = 'accepted' AND r.handling = 'direct' AND t.done_at IS NULL
+          WHERE r.state = 'accepted' AND ${lightRequestSql("r")} AND t.done_at IS NULL
             AND l.target_id = ANY($1::bigint[])
             AND NOT EXISTS (SELECT 1 FROM intake_request_links x
                              WHERE x.request_id = r.id

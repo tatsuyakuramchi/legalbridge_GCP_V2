@@ -318,8 +318,9 @@ export class MatterWriteService {
 
   /**
    * 軽微 ⇔ 通常（案件台帳。docs/v3-matter-task-unification.md U3）。行も番号も変わらない。
-   * 通常にすると依頼は「案件へ」に、軽微にすると「デイリーへ」に読み替える（デイリータスクの
-   * 仕組みは依頼の作業がある軽微な案件だけに働く）。軽微にするとき種別が空なら「その他」。
+   * 依頼の扱い（案件へ／デイリーへ）は scale から導くので、ここで依頼は書き換えない。デイリータスクの
+   * 仕組みは、依頼から起こした（origin_request_id のある）軽微な案件の依頼の作業にだけ働く。
+   * 軽微にするとき種別が空なら「その他」。
    */
   async changeScale(id: number, scale: "light" | "full", actor: string) {
     try {
@@ -338,11 +339,6 @@ export class MatterWriteService {
                   status = CASE WHEN $2 = 'full' AND status = 'todo' THEN 'open' ELSE status END,
                   updated_at = now()
             WHERE id = $1`, [id, scale]);
-        await client.query(
-          `UPDATE intake_requests SET handling = $2, updated_at = now()
-            WHERE matter_id = $1 AND state = 'accepted'
-              AND EXISTS (SELECT 1 FROM tasks t WHERE t.request_id = intake_requests.id AND t.matter_id = $1)`,
-          [id, scale === "light" ? "direct" : "matter"]);
         await recordAudit(client, {
           actor, action: "matter.scale", targetType: "matter", targetId: id,
           detail: { from: cur.scale, to: scale }
@@ -444,7 +440,7 @@ export class MatterWriteService {
         // 軽微な案件なら、依頼の作業の担当も合わせる（デイリータスクの担当）。
         await client.query(
           `UPDATE tasks SET assignee_staff_id = $2, updated_at = now()
-            WHERE matter_id = $1 AND request_id IS NOT NULL
+            WHERE matter_id = $1 AND task_type = 'request'
               AND EXISTS (SELECT 1 FROM matters m WHERE m.id = $1 AND m.scale = 'light')`, [id, ownerStaffId]);
         await recordAudit(client, {
           actor, action: "matter.change_owner", targetType: "matter", targetId: id,

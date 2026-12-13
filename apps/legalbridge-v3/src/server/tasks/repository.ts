@@ -44,7 +44,7 @@ export interface DailyCounts {
 }
 
 const SELECT = `
-  SELECT t.id, t.title, t.status, t.purpose, t.assignee_staff_id, t.due_at, t.done_at, t.created_at,
+  SELECT t.id, t.title, t.status, lm.purpose, t.matter_id, t.assignee_staff_id, t.due_at, t.done_at, t.created_at,
          t.description AS memo,
          st.name AS assignee_name,
          r.id AS request_id, r.request_no, r.source, r.source_payload, r.requester_name, r.has_unseen_update,
@@ -52,7 +52,8 @@ const SELECT = `
          COALESCE(p.name, r.counterparty_name) AS counterparty_name,
          ((t.due_at AT TIME ZONE 'Asia/Tokyo')::date < current_date) AS overdue
     FROM tasks t
-    JOIN intake_requests r ON r.id = t.request_id
+    JOIN matters lm ON lm.id = t.matter_id
+    JOIN intake_requests r ON r.id = lm.origin_request_id
     LEFT JOIN staff st ON st.id = t.assignee_staff_id
     LEFT JOIN parties p ON p.id = r.counterparty_id
    WHERE ${dailyTaskSql("t")}`;

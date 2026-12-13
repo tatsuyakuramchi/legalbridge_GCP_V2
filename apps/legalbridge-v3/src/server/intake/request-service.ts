@@ -447,7 +447,7 @@ export class IntakeRequestService {
 
         await client.query(
           `UPDATE intake_requests
-              SET state = 'accepted', handling = 'matter', matter_id = $2, kind = $3, title = $4,
+              SET state = 'accepted', matter_id = $2, kind = $3, title = $4,
                   due_on = COALESCE($5::date, due_on), requester_email = COALESCE($7, requester_email),
                   has_unseen_update = false, reason = NULL, hold_until = NULL,
                   handled_at = now(), handled_by = $6, updated_at = now()
@@ -526,23 +526,7 @@ export class IntakeRequestService {
         const dueOn = input.dueOn ?? dateStr(row.due_on);
         // 依頼者のメール（文書のメールの下書きの宛先）。画面で入れたもの → 依頼から当てたもの。
         const requesterEmail = await requesterEmailFor(client, row, input);
-        await client.query(
-          `UPDATE intake_requests
-              SET state = 'accepted', handling = 'direct', matter_id = NULL, kind = $2, title = $3,
-                  due_on = $4::date, counterparty_id = COALESCE(counterparty_id, $5),
-                  source_payload = $6::jsonb, requester_email = COALESCE($8, requester_email),
-                  has_unseen_update = false, reason = NULL, hold_until = NULL,
-                  handled_at = now(), handled_by = $7, updated_at = now()
-            WHERE id = $1`,
-          [id, kind, title, dueOn, target?.counterpartyId ?? null, JSON.stringify(payload), actor, requesterEmail]);
-        await client.query(
-          "DELETE FROM intake_request_links WHERE request_id = $1 AND target_type = 'condition'", [id]);
-        for (const conditionId of conditionIds) {
-          await client.query(
-            `INSERT INTO intake_request_links (request_id, target_type, target_id, created_by)
-             VALUES ($1, 'condition', $2, $3) ON CONFLICT DO NOTHING`, [id, conditionId, actor]);
-        }
-        // 案件台帳に軽微な案件を 1 行（271）。作業はその案件の中に作る（272）。
+        // 案件台帳に軽微な案件を 1 行（271）。依頼はその案件で受け付け、作業はその案件の中に作る（272・273）。
         // 受付箱に戻して受け直したときは同じ案件・同じ作業を使い直す。
         const light = await ensureLightMatter(client, {
           requestId: id, title, kind, purpose, ownerStaffId: input.ownerStaffId ?? null,
@@ -550,16 +534,37 @@ export class IntakeRequestService {
           requesterEmail, requesterSlackId: row.requester_slack_id ?? null, dueOn,
           remarks: `受付箱から軽微で受付（${row.request_no ?? `#${id}`}）`, actor
         });
-        const task = await client.query(
-          `INSERT INTO tasks (matter_id, request_id, title, purpose, assignee_staff_id, due_at, status,
-                              created_by, created_at, updated_at)
-           VALUES ($7, $1, $2, $3, $4, ($5::date::timestamp AT TIME ZONE 'Asia/Tokyo'), 'todo', $6, now(), now())
-           ON CONFLICT (request_id) WHERE request_id IS NOT NULL DO UPDATE SET
-             matter_id = EXCLUDED.matter_id, title = EXCLUDED.title, purpose = EXCLUDED.purpose,
-             assignee_staff_id = EXCLUDED.assignee_staff_id, due_at = EXCLUDED.due_at,
-             status = 'todo', done_at = NULL, done_by = NULL, updated_at = now()
-           RETURNING id`,
-          [id, title, purpose, input.ownerStaffId ?? null, dueOn, actor, light.id]);
+        await client.query(
+          `UPDATE intake_requests
+              SET state = 'accepted', matter_id = $9, kind = $2, title = $3,
+                  due_on = $4::date, counterparty_id = COALESCE(counterparty_id, $5),
+                  source_payload = $6::jsonb, requester_email = COALESCE($8, requester_email),
+                  has_unseen_update = false, reason = NULL, hold_until = NULL,
+                  handled_at = now(), handled_by = $7, updated_at = now()
+            WHERE id = $1`,
+          [id, kind, title, dueOn, target?.counterpartyId ?? null, JSON.stringify(payload), actor, requesterEmail, light.id]);
+        await client.query(
+          "DELETE FROM intake_request_links WHERE request_id = $1 AND target_type = 'condition'", [id]);
+        for (const conditionId of conditionIds) {
+          await client.query(
+            `INSERT INTO intake_request_links (request_id, target_type, target_id, created_by)
+             VALUES ($1, 'condition', $2, $3) ON CONFLICT DO NOTHING`, [id, conditionId, actor]);
+        }
+        const existingTask = await client.query(
+          "SELECT id FROM tasks WHERE matter_id = $1 AND task_type = 'request' ORDER BY id LIMIT 1", [light.id]);
+        const task = existingTask.rows[0]
+          ? await client.query(
+              `UPDATE tasks SET title = $2, assignee_staff_id = $3,
+                      due_at = ($4::date::timestamp AT TIME ZONE 'Asia/Tokyo'),
+                      status = 'todo', done_at = NULL, done_by = NULL, updated_at = now()
+                WHERE id = $1 RETURNING id`,
+              [(existingTask.rows[0] as { id: number }).id, title, input.ownerStaffId ?? null, dueOn])
+          : await client.query(
+              `INSERT INTO tasks (matter_id, task_type, title, assignee_staff_id, due_at, status,
+                                  created_by, created_at, updated_at)
+               VALUES ($1, 'request', $2, $3, ($4::date::timestamp AT TIME ZONE 'Asia/Tokyo'), 'todo', $5, now(), now())
+               RETURNING id`,
+              [light.id, title, input.ownerStaffId ?? null, dueOn, actor]);
         const taskId = Number((task.rows[0] as { id: number }).id);
         await recordAudit(client, {
           actor, action: "intake.accept", targetType: "intake_request", targetId: id,
@@ -701,10 +706,12 @@ export class IntakeRequestService {
 
   /** デイリータスクにしている依頼を取る（担当・完了は tasks 側。ここは繋ぎの付け外しだけ）。 */
   private async lockDirect(client: Queryable, id: number): Promise<Record<string, any>> {
-    const r = await client.query("SELECT * FROM intake_requests WHERE id = $1 FOR UPDATE", [id]);
+    const r = await client.query(
+      `SELECT r.*, m.scale AS matter_scale FROM intake_requests r LEFT JOIN matters m ON m.id = r.matter_id
+        WHERE r.id = $1 FOR UPDATE OF r`, [id]);
     const row = r.rows[0] as Record<string, any> | undefined;
     if (!row) throw new DomainError("NOT_FOUND", `依頼 ${id} が見つかりません`);
-    if (row.state !== "accepted" || row.handling !== "direct") {
+    if (row.state !== "accepted" || row.matter_scale !== "light") {
       throw new DomainError("CONFLICT", "デイリータスクにしている依頼ではありません（案件に移した依頼は案件側で扱います）");
     }
     return row;

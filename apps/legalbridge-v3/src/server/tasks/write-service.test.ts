@@ -9,7 +9,7 @@ import { TaskWriteService } from "./write-service.js";
  */
 
 const task = (over: Record<string, unknown> = {}) => ({
-  id: 9, matter_id: 50, request_id: 7, title: "検収書 PO-1", status: "doing",
+  id: 9, matter_id: 50, task_type: "request", title: "検収書 PO-1", status: "doing",
   assignee_staff_id: 3, due_at: new Date("2026-10-02T00:00:00+09:00"), ...over
 });
 const request = (over: Record<string, unknown> = {}) => ({
@@ -43,12 +43,12 @@ test("知らない状態は止める", async () => {
 });
 
 /** 作業が入っている軽微な案件（271・272）。番号は移行分なら空。 */
-const light = (over: Record<string, unknown> = {}) => ({ id: 50, matter_no: null, scale: "light", ...over });
+const light = (over: Record<string, unknown> = {}) => ({ id: 50, matter_no: null, scale: "light", origin_request_id: 7, ...over });
 
 test("案件に移す（新規）：軽微な案件を通常にし（番号が無ければ振る）、原票と条件を案件に付ける", async () => {
   const d = new FakeDatabase((t) => {
     if (t.includes("FROM tasks WHERE id = $1 FOR UPDATE")) return [task()];
-    if (t.includes("SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE")) return [light()];
+    if (t.includes("SELECT id, matter_no, scale, origin_request_id FROM matters WHERE id = $1 FOR UPDATE")) return [light()];
     if (t.includes("FROM intake_requests WHERE id = $1 FOR UPDATE")) return [request()];
     if (t.includes("SELECT 1 FROM document_sequences")) return [{ x: 1 }];
     if (t.includes("UPDATE document_sequences")) return [{ current_value: 230 }];
@@ -72,14 +72,16 @@ test("案件に移す（新規）：軽微な案件を通常にし（番号が�
   assert.ok(links.some((q) => q.text.includes("'backlog_issue'") && q.params[1] === "LEGAL-9001"));
   assert.ok(links.some((q) => q.text.includes("'condition'") && q.params[1] === "11"));
   assert.deepEqual(d.find("UPDATE documents SET matter_id")!.params, [60, 50]);
-  assert.match(d.find("SET handling = 'matter'")!.text, /matter_id = \$2/);
+  const req = d.all("SET matter_id = $2, title = $3").find((q) => q.text.includes("UPDATE intake_requests"))!;
+  assert.deepEqual(req.params.slice(0, 2), [7, 50], "依頼は案件のまま（扱いは案件の scale から導く）");
+  assert.doesNotMatch(req.text, /handling/);
   assert.match(String(notified), /MTR-2026-00230/);
 });
 
 test("案件に移す（既存）：軽微な案件は移した先に統合する。統合済みの先・通常の案件の作業は止める", async () => {
   const d = new FakeDatabase((t) => {
     if (t.includes("FROM tasks WHERE id = $1 FOR UPDATE")) return [task()];
-    if (t.includes("SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE")) return [light({ matter_no: "MTR-9" })];
+    if (t.includes("SELECT id, matter_no, scale, origin_request_id FROM matters WHERE id = $1 FOR UPDATE")) return [light({ matter_no: "MTR-9" })];
     if (t.includes("FROM intake_requests WHERE id = $1 FOR UPDATE")) return [request()];
     if (t.includes("SELECT id, matter_no, merged_into_id FROM matters")) return [{ id: 40, matter_no: "MTR-1", merged_into_id: null }];
     if (t.includes("l.target_ref = $1 AND l.matter_id <> $2")) return [];
@@ -92,7 +94,7 @@ test("案件に移す（既存）：軽微な案件は移した先に統合す�
 
   const merged = new FakeDatabase((t) => {
     if (t.includes("FROM tasks WHERE id = $1 FOR UPDATE")) return [task()];
-    if (t.includes("SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE")) return [light()];
+    if (t.includes("SELECT id, matter_no, scale, origin_request_id FROM matters WHERE id = $1 FOR UPDATE")) return [light()];
     if (t.includes("FROM intake_requests WHERE id = $1 FOR UPDATE")) return [request()];
     if (t.includes("SELECT id, matter_no, merged_into_id FROM matters")) return [{ id: 40, matter_no: "MTR-1", merged_into_id: 41 }];
     return undefined;
@@ -100,16 +102,18 @@ test("案件に移す（既存）：軽微な案件は移した先に統合す�
   await assert.rejects(new TaskWriteService(merged).moveToMatter(9, { mode: "existing", matterId: 40 }, "x"), /統合済み/);
   const full = new FakeDatabase((t) => {
     if (t.includes("FROM tasks WHERE id = $1 FOR UPDATE")) return [task({ matter_id: 42 })];
-    if (t.includes("SELECT id, matter_no, scale FROM matters WHERE id = $1 FOR UPDATE")) return [light({ id: 42, scale: "full" })];
+    if (t.includes("SELECT id, matter_no, scale, origin_request_id FROM matters WHERE id = $1 FOR UPDATE")) return [light({ id: 42, scale: "full" })];
     return undefined;
   });
   await assert.rejects(new TaskWriteService(full).moveToMatter(9, { mode: "new" }, "x"), /もう案件に入っています/);
 });
 
-test("依頼者のメールは元の依頼に書く。形が悪ければ止める", async () => {
-  const d = new FakeDatabase((t) => (t.includes("FROM tasks WHERE id = $1 FOR UPDATE") ? [task()] : undefined));
+test("依頼者のメールは元の依頼（と軽微な案件）に書く。形が悪ければ止める", async () => {
+  const d = new FakeDatabase((t) => (t.includes("FROM tasks WHERE id = $1 FOR UPDATE") ? [task()]
+    : t.includes("SELECT m.origin_request_id FROM tasks t") ? [{ origin_request_id: 7 }] : undefined));
   await new TaskWriteService(d).update(9, { requesterEmail: " Tanaka@Example.co.jp " }, "x");
   assert.deepEqual(d.find("UPDATE intake_requests SET requester_email")!.params, [7, "tanaka@example.co.jp"]);
+  assert.deepEqual(d.find("UPDATE matters SET requester_email")!.params, [50, "tanaka@example.co.jp", 7]);
   await assert.rejects(new TaskWriteService(d).update(9, { requesterEmail: "tanaka" }, "x"), /メールの形/);
 });
 

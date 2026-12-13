@@ -705,7 +705,8 @@ export class OrdersService {
     const t = await this.database.query(
       `SELECT DISTINCT t.id, t.title, t.status, to_char(t.due_at AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD') AS due_on
          FROM tasks t
-         JOIN intake_request_links rl ON rl.request_id = t.request_id AND rl.target_type = 'condition'
+         JOIN matters om ON om.id = t.matter_id
+         JOIN intake_request_links rl ON rl.request_id = om.origin_request_id AND rl.target_type = 'condition'
          JOIN order_lines l ON l.condition_id = rl.target_id AND l.order_id = $1
         WHERE ${dailyTaskSql("t")}
         ORDER BY t.id`, [orderId]);

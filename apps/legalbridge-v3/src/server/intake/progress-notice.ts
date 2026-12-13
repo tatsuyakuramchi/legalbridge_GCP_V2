@@ -55,10 +55,11 @@ export class RequestProgressNoticeJob {
       // 完了した依頼は完了の知らせのために数日だけ見る。完了は作業（tasks）の done_at。
       const r = await database.query(
         `SELECT r.id, r.request_no, r.title, r.requester_slack_id, r.source_payload, r.created_at, r.handled_at,
-                t.id AS task_id, t.status AS task_status, t.done_at
+                m.purpose AS matter_purpose, t.id AS task_id, t.status AS task_status, t.done_at
            FROM intake_requests r
-           JOIN tasks t ON t.request_id = r.id AND ${dailyTaskSql("t")}
-          WHERE r.state = 'accepted' AND r.handling = 'direct' AND r.requester_slack_id IS NOT NULL
+           JOIN matters m ON m.id = r.matter_id AND m.origin_request_id = r.id AND m.scale = 'light'
+           JOIN tasks t ON t.matter_id = m.id AND ${dailyTaskSql("t")}
+          WHERE r.state = 'accepted' AND r.requester_slack_id IS NOT NULL
             AND (t.done_at IS NULL OR t.done_at > now() - interval '3 days')
           ORDER BY r.id
           LIMIT $1`, [options.limit ?? 500]);
@@ -81,7 +82,7 @@ export class RequestProgressNoticeJob {
       for (const row of rows) {
         const requestId = Number(row.id);
         try {
-          const raw = (row.source_payload ?? {}).purpose;
+          const raw = row.matter_purpose ?? (row.source_payload ?? {}).purpose;
           const purpose: DailyPurpose = isDailyPurpose(raw) ? raw : "other";
           const iso = (v: unknown) => (v ? new Date(String(v)).toISOString() : null);
           const doneAt = iso(row.done_at);
