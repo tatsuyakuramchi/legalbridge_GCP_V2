@@ -7,6 +7,8 @@ import { CONDITION_USAGE_TYPES, takesTargetParty, targetPartyLabel } from "../se
 import type { MatrixApplyResult, MatrixCondition, MatrixSearchHit, MatrixWork } from "../server/works/matrix.js";
 import { ShareImpactNote } from "./ShareImpact.js";
 import { AllocationView } from "./WorkAllocation.js";
+import { RightsScopePicker } from "./RightsScopePicker.js";
+import { parseLanguages, parseRegions } from "../server/core/rights-scope.js";
 import { buildAllocation } from "../server/works/allocation.js";
 import type { ShareImpact } from "../server/royalty/share-impact.js";
 import { roundToMillion, sharePpmFromEffective } from "../server/works/share-math.js";
@@ -43,6 +45,8 @@ interface CondEdit {
   publisherSublicense?: boolean; publisherSublicensee?: string | null;
   /** 支払条件（文）。電子書籍は集計のしかた（年 1 回・年 2 回・年 4 回）から作る。料率と同じく改訂・訂正に従う。 */
   paymentTerms?: string | null;
+  /** 許諾地域・許諾言語（表示名。空は指定なし）。その場で直る。 */
+  regions?: string[]; languages?: string[];
 }
 type EconKey = "flatAmount" | "unitAmount" | "mgAmount" | "agAmount" | "termStart" | "termEnd" | "exclusivity" | "paymentTerms";
 const ECON_KEYS: EconKey[] = ["flatAmount", "unitAmount", "mgAmount", "agAmount", "termStart", "termEnd", "exclusivity", "paymentTerms"];
@@ -100,7 +104,7 @@ export function addPayload(d: AddDraft) {
   };
 }
 type Cell = { kind: "work"; id: number; field: "copyrightNotice" | "thirdPartyRights" }
-  | { kind: "cond"; id: number; field: "name" | "ratePpm" | "shares" | "amount" | "mgag" | "term" | "excl" | "target" | "renew" | "via" | "cycle" };
+  | { kind: "cond"; id: number; field: "name" | "ratePpm" | "shares" | "amount" | "mgag" | "term" | "excl" | "target" | "renew" | "via" | "cycle" | "scope" };
 
 /** 出版（紙・電子）の作者の条件か（版元を選ぶ・独占性が必須・版元からの再許諾を持てる）。 */
 const isPubIn = (c: { direction: string; usageType?: string | null }) =>
@@ -115,6 +119,11 @@ export const cycleText = (terms: string | null | undefined): string => {
   if (c) return `集計：${cycleLabel(c.cycle)}（${payScheduleText(c)}）`;
   return `集計：${String(terms ?? "").trim() ? `読めない支払条件「${String(terms).trim()}」` : "支払条件なし"}`;
 };
+
+/** 地域・言語の欄の書き方。空は指定なし（制限なし）。 */
+export const scopeText = (regions: string[] | null | undefined, languages: string[] | null | undefined): string =>
+  `地域：${(regions ?? []).join("、") || "指定なし"}／言語：${(languages ?? []).join("、") || "指定なし"}`;
+const sameList = (a: string[] | null | undefined, b: string[] | null | undefined) => (a ?? []).join("、") === (b ?? []).join("、");
 
 /** 更新の単位の呼び名（12 → 1年、18 → 1年6か月、6 → 6か月）。空は 1 年。 */
 export const renewUnitText = (months: number | null | undefined): string => {
@@ -224,6 +233,8 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
       if (e.renewMonths !== undefined && e.renewMonths !== (base.renewMonths ?? null)) out.renewMonths = e.renewMonths;
       if (e.publisherSublicense !== undefined && e.publisherSublicense !== Boolean(base.publisherSublicense)) out.publisherSublicense = e.publisherSublicense;
       if (e.publisherSublicensee !== undefined && (e.publisherSublicensee ?? null) !== (base.publisherSublicensee ?? null)) out.publisherSublicensee = e.publisherSublicensee;
+      if (e.regions !== undefined && !sameList(e.regions, base.regions)) out.regions = e.regions;
+      if (e.languages !== undefined && !sameList(e.languages, base.languages)) out.languages = e.languages;
       if (Object.keys(out).length) c.push({ id, edit: out });
     }
     const w: Array<{ id: number; edit: WorkEdit }> = [];
@@ -244,7 +255,8 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
     other: changes.conditions.filter((x) => ECON_KEYS.some((k) => x.edit[k] !== undefined)).length,
     // 版元・自動更新（金額に関わらないので、改訂・訂正の別を問わずその場で直る）。
     meta: changes.conditions.filter((x) => x.edit.targetPartyId !== undefined || x.edit.autoRenew !== undefined || x.edit.renewMonths !== undefined
-      || x.edit.publisherSublicense !== undefined || x.edit.publisherSublicensee !== undefined).length,
+      || x.edit.publisherSublicense !== undefined || x.edit.publisherSublicensee !== undefined
+      || x.edit.regions !== undefined || x.edit.languages !== undefined).length,
     credit: changes.works.length
   };
   const total = counts.name + counts.rate + counts.shares + counts.other + counts.meta + counts.credit + adds.length + removes.size;
@@ -429,7 +441,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
             <div className="tablewrap">
               <table className="mx-table">
                 <thead><tr><th>条件番号</th><th>取引モデル名（条件名）</th><th>利用区分・相手先</th><th className="num">料率・単価・定額</th><th>算定の基礎</th>
-                  <th className="num">MG／AG</th><th>期間</th><th>独占性</th><th>共著者と取り分</th><th>状態</th></tr></thead>
+                  <th className="num">MG／AG</th><th>期間</th><th>独占性・地域・言語</th><th>共著者と取り分</th><th>状態</th></tr></thead>
                 <tbody>
                   {works.map((w) => {
                     const we = workEdits.get(w.id) ?? {};
@@ -618,7 +630,18 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                                 editor: () => <FieldsEditor cond={c} conds={conds} title="独占性"
                                   fields={[{ key: "exclusivity", label: "独占性", type: "excl" }]} edit={e}
                                   onDone={(v, ids) => { if (v) for (const id of ids) setCond(id, v); setCell(null); }} />
-                              })}</td>
+                              })}
+                                <div>{shown({
+                                  open: isOpen({ kind: "cond", id: c.id, field: "scope" }),
+                                  changed: (e.regions !== undefined && !sameList(e.regions, c.regions)) || (e.languages !== undefined && !sameList(e.languages, c.languages)),
+                                  old: scopeText(c.regions, c.languages),
+                                  now: scopeText(e.regions ?? c.regions, e.languages ?? c.languages),
+                                  onOpen: () => setCell({ kind: "cond", id: c.id, field: "scope" }),
+                                  onUndo: () => { undoCond(c.id, "regions"); undoCond(c.id, "languages"); },
+                                  editor: () => <ScopeEditor cond={c} conds={conds}
+                                    initialRegions={e.regions ?? c.regions ?? []} initialLanguages={e.languages ?? c.languages ?? []}
+                                    onDone={(v, ids) => { if (v) for (const id of ids) setCond(id, v); setCell(null); }} />
+                                })}</div></td>
                               <td>{sharesEditable ? shown({
                                 open: isOpen({ kind: "cond", id: c.id, field: "shares" }),
                                 changed: (e.shares !== undefined && !sameShares(e.shares, c.shares))
@@ -714,7 +737,7 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
       {works.length > 0 && (
         <div className="mx-bar">
           <b>変更 {total} か所</b>
-          <span className="faint">（料率 {counts.rate}・単価／定額／MG・AG／期間／独占／集計のしかた {counts.other}・取り分と分配 {counts.shares}・版元／自動更新 {counts.meta}・取引モデル名 {counts.name}・クレジット {counts.credit}・追加 {adds.length}・削除 {removes.size}）</span>
+          <span className="faint">（料率 {counts.rate}・単価／定額／MG・AG／期間／独占／集計のしかた {counts.other}・取り分と分配 {counts.shares}・版元／自動更新／地域・言語 {counts.meta}・取引モデル名 {counts.name}・クレジット {counts.credit}・追加 {adds.length}・削除 {removes.size}）</span>
           {touchesEconomics && (
             <label className="row" style={{ gap: 6 }}>条件の値の当て方
               <select value={mode} onChange={(e) => { setMode(e.target.value as "revise" | "correct"); setPreview(null); }} aria-label="当て方">
@@ -1181,6 +1204,37 @@ function ViaEditor({ cond, conds, initialOn, initialTo, onDone }: {
       <span className="faint" style={{ maxWidth: 360 }}>お金は版元から受け取ります。条件書の作品の行の備考に「版元から再許諾：◯◯」と出ます。翻訳版・グッズ等は別の条件明細（再許諾）で持ちます。版を立てずにその場で直ります</span>
       <span><button className="btn btn-sm primary"
                     onClick={() => onDone({ publisherSublicense: on, publisherSublicensee: on ? (to.trim() || null) : null }, spreadIds(cond, conds, spread, ok))}>入れる</button>
+        <button className="btn btn-sm" onClick={() => onDone(null, [])}>やめる</button></span>
+    </span>
+  );
+}
+
+/**
+ * 許諾地域・許諾言語（条件明細の画面の「地域（許諾範囲）」「言語（許諾範囲）」と同じ選び方）。
+ * 版を立てずにその場で差し替える（媒体・チャネルの許諾範囲は残す）。選ばなければ指定なし（制限なし）。
+ */
+function ScopeEditor({ cond, conds, initialRegions, initialLanguages, onDone }: {
+  cond: MatrixCondition; conds: MatrixCondition[]; initialRegions: string[]; initialLanguages: string[];
+  onDone: (values: { regions: string[]; languages: string[] } | null, ids: number[]) => void;
+}) {
+  const [regions, setRegions] = useState(initialRegions.join("、"));
+  const [languages, setLanguages] = useState(initialLanguages.join("、"));
+  const [spread, setSpread] = useState<Spread>("one");
+  return (
+    <span className="mx-edit mx-pop" style={{ minWidth: 360 }}>
+      <b>許諾地域・許諾言語</b>
+      <span className="stack" style={{ gap: 2 }}><span className="faint">地域（許諾範囲）</span>
+        <RightsScopePicker kind="region" emptyNote="指定なし" value={regions} onChange={setRegions} /></span>
+      <span className="stack" style={{ gap: 2 }}><span className="faint">言語（許諾範囲）</span>
+        <RightsScopePicker kind="language" emptyNote="指定なし" value={languages} onChange={setLanguages} /></span>
+      <SpreadSelect cond={cond} conds={conds} spread={spread} setSpread={setSpread} />
+      <span className="faint" style={{ maxWidth: 420 }}>
+        選ばなければ指定なし（制限なし）。紙・電子などの媒体の範囲は変えません。出版の条件書の地域・言語はここから写ります
+        （決定済みの文書はそのまま）。版を立てずにその場で直ります
+      </span>
+      <span><button className="btn btn-sm primary"
+                    onClick={() => onDone({ regions: parseRegions(regions).map((x) => x.name), languages: parseLanguages(languages).map((x) => x.name) },
+                                          spreadIds(cond, conds, spread))}>入れる</button>
         <button className="btn btn-sm" onClick={() => onDone(null, [])}>やめる</button></span>
     </span>
   );

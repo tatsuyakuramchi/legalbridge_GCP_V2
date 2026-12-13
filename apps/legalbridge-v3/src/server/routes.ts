@@ -4825,7 +4825,10 @@ export function createRoutes(database: Transactable) {
       publisherSublicense: z.boolean().optional(),
       publisherSublicensee: z.string().trim().max(200).nullable().optional(),
       // 支払条件（文）。電子書籍は集計のしかた（年 1 回・年 2 回・年 4 回）として読める文だけ（works/matrix.ts が確かめる）。
-      paymentTerms: z.string().trim().max(500).nullable().optional()
+      paymentTerms: z.string().trim().max(500).nullable().optional(),
+      // 許諾地域・許諾言語（表示名。空は指定なし）。その場で差し替える。
+      regions: z.array(z.string().trim().min(1).max(60)).max(60).optional(),
+      languages: z.array(z.string().trim().min(1).max(60)).max(30).optional()
     })).max(500),
     works: z.array(z.object({
       id: z.coerce.number().int().positive(),
