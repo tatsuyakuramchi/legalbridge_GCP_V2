@@ -2012,6 +2012,10 @@ export function createRoutes(database: Transactable) {
     }
     res.json({ items: await dailyTasks.list(tab as DailyTab, assigneeOf(req.query.assignee)) });
   }));
+  // 作業の案件（案件台帳で開く先。旧 デイリータスクの URL・ほかの画面から作業へ飛ぶとき）。
+  router.get("/tasks/:id/matter", asyncRoute(async (req, res) => {
+    res.json(await dailyTasks.matterOf(Number(req.params.id)));
+  }));
   router.get("/tasks/:id", asyncRoute(async (req, res) => {
     res.json(await dailyTasks.find(Number(req.params.id)));
   }));

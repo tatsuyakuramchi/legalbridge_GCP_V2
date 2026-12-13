@@ -136,6 +136,22 @@ export class DailyTaskRepository {
   }
 
   /** 1 件。作業と、元の依頼の詳細（条件・回・文書・返信）。 */
+  /**
+   * 作業の案件（案件台帳で開く先）。案件に移した作業・統合された案件の作業も、tasks の matter_id から引く。
+   * 統合済みなら統合先を返す。
+   */
+  async matterOf(id: number): Promise<{ matterId: number }> {
+    try {
+      const r = await this.database.query(
+        `SELECT COALESCE(m.merged_into_id, m.id) AS matter_id
+           FROM tasks t JOIN matters m ON m.id = t.matter_id
+          WHERE t.id = $1`, [id]);
+      const x = r.rows[0] as { matter_id: number | string } | undefined;
+      if (!x) throw new DomainError("NOT_FOUND", `作業 ${id} が見つかりません`);
+      return { matterId: Number(x.matter_id) };
+    } catch (error) { throw translate(error); }
+  }
+
   async find(id: number): Promise<{ task: DailyTaskRow; orders: TaskOrder[]; freeConditionIds: number[] } & Awaited<ReturnType<IntakeRepository["find"]>>> {
     try {
       const r = await this.database.query(`${SELECT} AND t.id = $1`, [id]);

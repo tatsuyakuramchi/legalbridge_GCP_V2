@@ -395,7 +395,7 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset }
 /** ホーム。数字はすべて条件を起点に導出する。 */
 export function HomeWorkspace(
   { onGo, onGoTo, intakeCount = 0, dailyCount = 0 }: {
-    onGo: (view: "matters" | "money" | "ops" | "drift" | "intake" | "daily" | "workbench", tab?: OpsTab) => void;
+    onGo: (view: "matters" | "money" | "ops" | "drift" | "intake" | "light" | "workbench", tab?: OpsTab) => void;
     /** 盤面（入口 3 つ・5 駅）からの行き先。view に加えて 運用のタブ・支払文書の札・整理する を渡す。 */
     onGoTo: (go: HomeGo) => void;
     /** 受付箱の未処理＋返信あり、デイリータスクの終わっていない作業（左の桁と同じ数）。 */
@@ -453,8 +453,8 @@ export function HomeWorkspace(
             <span className="lab">受付箱</span><span className="val">{intakeCount}</span>
             <span className="sub">振り分けていない依頼・返信あり</span>
           </button>
-          <button className="tile" onClick={() => onGo("daily")}>
-            <span className="lab">デイリータスク</span><span className="val">{dailyCount}</span>
+          <button className="tile" onClick={() => onGo("light")}>
+            <span className="lab">軽微な案件</span><span className="val">{dailyCount}</span>
             <span className="sub">軽微な作業の残り</span>
           </button>
           <button className="tile" onClick={() => onGo("matters")}>

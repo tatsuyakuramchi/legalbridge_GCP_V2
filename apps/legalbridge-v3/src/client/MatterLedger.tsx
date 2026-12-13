@@ -3,6 +3,7 @@ import { api } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import { DetailBack } from "./DetailBack.js";
 import { SearchSelect, searchWorks, staffOptions } from "./SearchSelect.js";
+import { DailyTaskDetail, type TaskCtx } from "./DailyTasksWorkspace.js";
 
 /**
  * 案件台帳（docs/v3-matter-task-unification.md §7）。
@@ -11,6 +12,9 @@ import { SearchSelect, searchWorks, staffOptions } from "./SearchSelect.js";
  * 案件は中身を持たない：担当・期日・状態・いまの工程と、関係する台帳（作品台帳・発注台帳）への
  * リンクだけを出す。中身は台帳の画面で進める。条件・実績・支払などの詳しい操作は
  * 「詳しい画面（従来の案件の画面）」から。
+ *
+ * 軽微な案件（旧 デイリータスク）は、詳細の「作業」タブに依頼の作業をそのまま開く：状態・期日・メモ・
+ * 依頼の条件・回・文書・返信・通常の案件への移し替えまで、ここで済む（§11.3 段 5）。
  */
 
 type StatusTab = "todo" | "open" | "waiting" | "blocked" | "late" | "done";
@@ -66,8 +70,11 @@ const kindOf = (r: Row) => (r.scale === "light" ? PURPOSE_LABEL[r.purpose ?? "ot
 const noOf = (r: Row) => r.matterNo ?? r.requestNo ?? `#${r.id}`;
 const when = (iso: string | null) => (iso ? iso.slice(5, 16).replace("T", " ").replace("-", "/") : "—");
 
-export function MatterLedger({ initialId, onSelectId, onOpenWork, onOpenOrder, onOpenDocument, onCompose, onOpenClassic, onOpenDaily }: {
+export function MatterLedger({ initialId, initialScale, onSelectId, onOpenWork, onOpenOrder, onOpenDocument, onCompose, onOpenClassic,
+  onOpenRequest, onOpenLedger, onGo }: {
   initialId?: number;
+  /** 一覧の大きさの絞り込みの初期値（ホームの「軽微な案件」・旧 デイリータスクの URL から来たら軽微）。 */
+  initialScale?: Scale | null;
   onSelectId?: (id: number | undefined) => void;
   onOpenWork?: (workId: number) => void;
   onOpenOrder?: (orderId: number) => void;
@@ -76,14 +83,18 @@ export function MatterLedger({ initialId, onSelectId, onOpenWork, onOpenOrder, o
   onCompose?: (matterId: number) => void;
   /** 従来の案件の画面（条件・実績・支払・統合・Drive などの詳しい操作）で開く。 */
   onOpenClassic?: (matterId: number) => void;
-  /** 軽微な案件の作業を、作業の画面（旧デイリータスク）で開く。 */
-  onOpenDaily?: (taskId: number) => void;
+  /** 元の依頼を受付箱で開く。 */
+  onOpenRequest?: (requestId: number) => void;
+  /** 計算書の依頼を、支払文書の「作家の報告と計算書」で開く。 */
+  onOpenLedger?: (workId: number, partyId: number) => void;
+  /** 軽微な案件の作業から作業テーブルへ（その作業の文脈で開く）。 */
+  onGo?: (ctx: TaskCtx) => void;
 }) {
   const readOnly = useReadOnly();
   const [role, setRole] = useState<string | null>(null);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [status, setStatus] = useState<StatusTab | null>(null);
-  const [scale, setScale] = useState<Scale | null>(null);
+  const [scale, setScale] = useState<Scale | null>(initialScale ?? null);
   const [owner, setOwner] = useState<number | "">("");
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -242,7 +253,8 @@ export function MatterLedger({ initialId, onSelectId, onOpenWork, onOpenOrder, o
               <MatterPanel key={detail.id} detail={detail} stage={stages[detail.id] ?? null} staff={staff}
                            canWrite={canWrite} onChanged={reload} onError={setError}
                            onOpenWork={onOpenWork} onOpenOrder={onOpenOrder} onOpenDocument={onOpenDocument}
-                           onCompose={onCompose} onOpenClassic={onOpenClassic} onOpenDaily={onOpenDaily}
+                           onCompose={onCompose} onOpenClassic={onOpenClassic}
+                           onOpenRequest={onOpenRequest} onOpenLedger={onOpenLedger} onGo={onGo}
                            onOpenMatter={(id) => setSelected(id)} />
             )}
           </div>
@@ -254,14 +266,17 @@ export function MatterLedger({ initialId, onSelectId, onOpenWork, onOpenOrder, o
 
 /** 案件の詳細：概要・依頼とやり取り・文書・作業。 */
 function MatterPanel({ detail, stage, staff, canWrite, onChanged, onError, onOpenWork, onOpenOrder, onOpenDocument,
-  onCompose, onOpenClassic, onOpenDaily, onOpenMatter }: {
+  onCompose, onOpenClassic, onOpenRequest, onOpenLedger, onGo, onOpenMatter }: {
   detail: Detail; stage: Stage | null; staff: Staff[]; canWrite: boolean;
   onChanged: (msg?: string) => void; onError: (m: string | null) => void;
   onOpenWork?: (id: number) => void; onOpenOrder?: (id: number) => void; onOpenDocument?: (id: number) => void;
   onCompose?: (matterId: number) => void; onOpenClassic?: (matterId: number) => void;
-  onOpenDaily?: (taskId: number) => void; onOpenMatter: (id: number) => void;
+  onOpenRequest?: (requestId: number) => void; onOpenLedger?: (workId: number, partyId: number) => void;
+  onGo?: (ctx: TaskCtx) => void; onOpenMatter: (id: number) => void;
 }) {
-  const [tab, setTab] = useState<DetailTab>("overview");
+  // 軽微な案件は、開いたら依頼の作業から（旧 デイリータスクの画面と同じ入口）。
+  const requestTask = detail.scale === "light" && !detail.mergedIntoId ? detail.tasks.find((t) => t.fromRequest) : undefined;
+  const [tab, setTab] = useState<DetailTab>(requestTask ? "tasks" : "overview");
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<unknown>, msg?: string) => {
     setBusy(true); onError(null);
@@ -316,7 +331,18 @@ function MatterPanel({ detail, stage, staff, canWrite, onChanged, onError, onOpe
           </div>
         )}
         {tab === "tasks" && (
-          <Tasks detail={detail} canWrite={canWrite} busy={busy} run={run} onOpenDaily={onOpenDaily} />
+          <>
+            {requestTask && (
+              <DailyTaskDetail taskId={requestTask.id} canWrite={canWrite} staff={staff}
+                onChanged={(m) => onChanged(m)} onError={(m) => onError(m)}
+                // 通常の案件にした・既存の案件に統合した：移った先の案件を開く。
+                onMoved={(m, matterId) => { onChanged(m); onOpenMatter(matterId); }}
+                onOpenMatter={onOpenMatter} onOpenDocument={onOpenDocument} onOpenLedger={onOpenLedger}
+                onOpenRequest={onOpenRequest} onGo={onGo ? (ctx) => onGo(ctx) : undefined}
+                onOpenOrder={onOpenOrder} onOpenWork={onOpenWork} />
+            )}
+            <Tasks detail={detail} canWrite={canWrite} busy={busy} run={run} skip={requestTask?.id} />
+          </>
         )}
       </div>
     </div>
@@ -493,27 +519,26 @@ function Comms({ detail }: { detail: Detail }) {
   );
 }
 
-function Tasks({ detail, canWrite, busy, run, onOpenDaily }: {
+function Tasks({ detail, canWrite, busy, run, skip }: {
   detail: Detail; canWrite: boolean; busy: boolean;
   run: (fn: () => Promise<unknown>, msg?: string) => Promise<void>;
-  onOpenDaily?: (taskId: number) => void;
+  /** 上に開いて出している依頼の作業（一覧では重ねない）。 */
+  skip?: number;
 }) {
   const [title, setTitle] = useState("");
   return (
     <div className="stack" style={{ gap: 6 }}>
-      {detail.tasks.map((t) => (
+      {skip !== undefined && <h3 style={{ margin: "8px 0 0" }}>ほかの作業</h3>}
+      {detail.tasks.filter((t) => t.id !== skip).map((t) => (
         <div key={t.id} className="row" style={{ gap: 10, alignItems: "center", minHeight: 36 }}>
           <input type="checkbox" checked={t.status === "done"} disabled={!canWrite || busy}
                  aria-label={`${t.title} を完了にする`}
                  onChange={(e) => void run(() => api.patch(`/tasks/${t.id}`, { status: e.target.checked ? "done" : "doing" }))} />
           <span style={{ flex: 1 }}>{t.title}</span>
           <span className="faint">{TASK_LABEL[t.status] ?? t.status}{t.assigneeName ? `・${t.assigneeName}` : ""}{t.dueOn ? `・${t.dueOn}` : ""}</span>
-          {t.fromRequest && onOpenDaily && detail.scale === "light" && (
-            <button className="btn btn-sm" onClick={() => onOpenDaily(t.id)} title="依頼の条件・回・文書・返信まで扱う作業の画面">作業の画面で開く</button>
-          )}
         </div>
       ))}
-      {!detail.tasks.length && <div className="faint">作業はまだありません。</div>}
+      {!detail.tasks.some((t) => t.id !== skip) && <div className="faint">{skip !== undefined ? "ほかの作業はありません。" : "作業はまだありません。"}</div>}
       {canWrite && (
         <div className="row" style={{ gap: 6 }}>
           <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="作業を足す" aria-label="足す作業"

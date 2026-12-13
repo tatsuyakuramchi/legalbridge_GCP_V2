@@ -13,7 +13,7 @@
  * 次に最後に押した方）。
  */
 
-export type NavView = "home" | "desk" | "intake" | "daily" | "matters" | "workbench" | "paydocs" | "deals" | "agreements"
+export type NavView = "home" | "desk" | "intake" | "matters" | "workbench" | "paydocs" | "deals" | "agreements"
   | "agreement-map" | "conditions" | "works" | "parties" | "documents" | "ringi" | "rpt" | "closing" | "money" | "drift"
   | "flows" | "ops" | "condition-check" | "orders";
 
@@ -49,9 +49,8 @@ export const NAV: NavSection[] = [
     ] },
     // 依頼から完了まで追う一覧（docs/v3-matter-task-unification.md）。中身は台帳で進める。
     { key: "matters", label: "案件台帳", hint: "依頼から完了まで追う一覧。中身は作品台帳・発注台帳で進める", tabs: [
-      { label: "案件台帳", to: { view: "matters" } },
-      // 軽微な案件（旧デイリータスク）の作業の画面。案件台帳の一覧で「軽微」に絞っても同じ案件が出る。
-      { label: "軽微な案件の作業", to: { view: "daily" } }
+      // 軽微な案件（旧デイリータスク）の作業も、案件台帳の詳細の「作業」タブで進める。
+      { label: "案件台帳", to: { view: "matters" } }
     ] }
   ] },
   { section: "台帳", hubs: [
