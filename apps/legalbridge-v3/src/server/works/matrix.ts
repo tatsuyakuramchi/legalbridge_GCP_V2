@@ -50,6 +50,8 @@ export interface MatrixCondition {
   renewMonths?: number | null;
   /** 支払条件（文）。電子書籍（pub_digital）は集計のしかた（年 1 回・年 2 回・年 4 回）をここから読む。 */
   paymentTerms?: string | null;
+  /** 作品の部分（work_parts）。分配の表の役割の列に出す（works/allocation.ts）。 */
+  partName?: string | null;
   status: string; effectiveFrom: string | null; termStart: string | null; termEnd: string | null;
   counterpartyId: number | null; counterpartyName: string | null;
   /** 対象の許諾先（再許諾先・版元）。空は一律（その作品の許諾先すべて）。 */
@@ -754,6 +756,7 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
           publisherSublicense: c.publisher_sublicense === "true" || c.publisher_sublicense === true, publisherSublicensee: str(c.publisher_sublicensee),
           autoRenew: c.auto_renew === true, renewMonths: c.renew_months === null || c.renew_months === undefined ? null : Number(c.renew_months),
           paymentTerms: str(c.payment_terms),
+          partName: str(c.part_name),
           status: String(c.status), effectiveFrom: dateStr(c.effective_from), termStart: dateStr(c.term_start), termEnd: dateStr(c.term_end),
           counterpartyId: int(c.counterparty_id), counterpartyName: str(c.counterparty_name),
           ...(c.target_party_id ? { targetPartyId: int(c.target_party_id), targetPartyName: str(c.target_party_name) } : {}),
