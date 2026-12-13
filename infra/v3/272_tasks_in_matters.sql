@@ -31,6 +31,14 @@ END $m272$;
 ALTER TABLE v3.tasks ALTER COLUMN matter_id SET NOT NULL;
 ALTER TABLE v3.tasks DROP CONSTRAINT IF EXISTS tasks_owner_chk;
 DROP INDEX IF EXISTS v3.tasks_daily_idx;
-CREATE INDEX IF NOT EXISTS tasks_request_status_idx ON v3.tasks (status, due_at) WHERE request_id IS NOT NULL;
+-- 依頼から起こした作業の索引（004_amend はこれを「272 を流した」印に見る）。274 で request_id を落とすので、
+-- 依頼の作業の印（task_type = 'request'。273 が埋める）で張る。
+DO $m272i$
+BEGIN
+  IF COALESCE(pg_get_indexdef(to_regclass('v3.tasks_request_status_idx')), '') LIKE '%request_id%' THEN
+    DROP INDEX v3.tasks_request_status_idx;
+  END IF;
+END $m272i$;
+CREATE INDEX IF NOT EXISTS tasks_request_status_idx ON v3.tasks (status, due_at) WHERE task_type = 'request';
 
 COMMIT;

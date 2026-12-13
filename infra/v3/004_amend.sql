@@ -2071,7 +2071,14 @@ COMMENT ON COLUMN v3.parties.treaty_docs_received_on IS '租税条約の届出�
 --   工程（受付→作成→送付→支払予定→支払）は保存しない。文書・送付・支払から導く。
 --   発注書が案件に入っている検収書の依頼は、その案件へ接続する（直で処理しない）。
 -- ---------------------------------------------------------------------
-ALTER TABLE v3.intake_requests ADD COLUMN IF NOT EXISTS handling text;
+-- 274（段 5。intake_requests_accepted_matter_chk が印）が当たっていれば handling は作り直さない。
+--   扱いは案件の scale から導く（docs/v3-matter-task-unification.md §11.3）。
+DO $a058h$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'intake_requests_accepted_matter_chk') THEN
+    ALTER TABLE v3.intake_requests ADD COLUMN IF NOT EXISTS handling text;
+  END IF;
+END $a058h$;
 ALTER TABLE v3.intake_requests ADD COLUMN IF NOT EXISTS assignee_staff_id bigint REFERENCES v3.staff(id);
 ALTER TABLE v3.intake_requests ADD COLUMN IF NOT EXISTS done_at timestamptz;
 ALTER TABLE v3.intake_requests ADD COLUMN IF NOT EXISTS done_by text;
@@ -2079,6 +2086,7 @@ ALTER TABLE v3.intake_requests ADD COLUMN IF NOT EXISTS slack_thread_ts text;
 DO $a058$
 DECLARE con text;
 BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'intake_requests_accepted_matter_chk') THEN RETURN; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint
                   WHERE conrelid = 'v3.intake_requests'::regclass AND conname = 'intake_requests_handling_chk') THEN
     ALTER TABLE v3.intake_requests ADD CONSTRAINT intake_requests_handling_chk
@@ -2098,13 +2106,18 @@ BEGIN
       CHECK (state <> 'accepted' OR matter_id IS NOT NULL OR handling = 'direct');
   END IF;
 END $a058$;
-UPDATE v3.intake_requests SET handling = 'matter'
- WHERE state = 'accepted' AND matter_id IS NOT NULL AND handling IS NULL;
-CREATE INDEX IF NOT EXISTS intake_requests_direct_idx
-  ON v3.intake_requests (done_at, due_on) WHERE handling = 'direct';
+DO $a058u$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'intake_requests_accepted_matter_chk') THEN
+    UPDATE v3.intake_requests SET handling = 'matter'
+     WHERE state = 'accepted' AND matter_id IS NOT NULL AND handling IS NULL;
+    CREATE INDEX IF NOT EXISTS intake_requests_direct_idx
+      ON v3.intake_requests (done_at, due_on) WHERE handling = 'direct';
+    COMMENT ON COLUMN v3.intake_requests.handling IS 'matter=案件で対応 / direct=案件にせず処理（検収書・計算書の依頼）';
+  END IF;
+END $a058u$;
 CREATE INDEX IF NOT EXISTS intake_requests_slack_thread_idx
   ON v3.intake_requests (slack_thread_ts) WHERE slack_thread_ts IS NOT NULL;
-COMMENT ON COLUMN v3.intake_requests.handling IS 'matter=案件で対応 / direct=案件にせず処理（検収書・計算書の依頼）';
 COMMENT ON COLUMN v3.intake_requests.slack_thread_ts IS '依頼者への最初の DM の ts。以後の知らせはこのスレッドに返す';
 
 CREATE TABLE IF NOT EXISTS v3.intake_request_links (
@@ -2261,9 +2274,15 @@ BEGIN
     ALTER TABLE v3.tasks ALTER COLUMN matter_id DROP NOT NULL;
   END IF;
 END $a064n$;
-ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS request_id bigint REFERENCES v3.intake_requests(id);
--- 依頼の種別。inspection=検収書 / royalty=利用許諾計算書 / template=定型文書 / other=その他
-ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS purpose text;
+-- 274（段 5）が当たっていれば request_id・purpose は作り直さない（案件の origin_request_id・purpose で持つ）。
+DO $a064c$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'intake_requests_accepted_matter_chk') THEN
+    ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS request_id bigint REFERENCES v3.intake_requests(id);
+    -- 依頼の種別。inspection=検収書 / royalty=利用許諾計算書 / template=定型文書 / other=その他
+    ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS purpose text;
+  END IF;
+END $a064c$;
 ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS done_at timestamptz;
 ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS done_by text;
 ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS created_by text;
@@ -2271,6 +2290,7 @@ ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DE
 ALTER TABLE v3.tasks ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
 DO $a064$
 BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'intake_requests_accepted_matter_chk') THEN RETURN; END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_constraint
                   WHERE conrelid = 'v3.tasks'::regclass AND conname = 'tasks_purpose_chk') THEN
     ALTER TABLE v3.tasks ADD CONSTRAINT tasks_purpose_chk
@@ -2283,31 +2303,40 @@ BEGIN
       CHECK (matter_id IS NOT NULL OR request_id IS NOT NULL);
   END IF;
 END $a064$;
--- 依頼 1 件にタスクは 1 行。案件に移しても同じ行を使う。
-CREATE UNIQUE INDEX IF NOT EXISTS tasks_request_uidx ON v3.tasks (request_id) WHERE request_id IS NOT NULL;
 DO $a064i$
 BEGIN
   IF to_regclass('v3.tasks_request_status_idx') IS NULL THEN
     CREATE INDEX IF NOT EXISTS tasks_daily_idx ON v3.tasks (status, due_at) WHERE matter_id IS NULL;
   END IF;
 END $a064i$;
-COMMENT ON COLUMN v3.tasks.request_id IS '受付箱から起こした作業の元の依頼。A-064';
-COMMENT ON COLUMN v3.tasks.purpose IS '依頼の種別（inspection / royalty / template / other）。進み具合の導き方が変わる。A-064';
+DO $a064u$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'intake_requests_accepted_matter_chk') THEN RETURN; END IF;
+  -- 依頼 1 件にタスクは 1 行。案件に移しても同じ行を使う。
+  CREATE UNIQUE INDEX IF NOT EXISTS tasks_request_uidx ON v3.tasks (request_id) WHERE request_id IS NOT NULL;
+  COMMENT ON COLUMN v3.tasks.request_id IS '受付箱から起こした作業の元の依頼。A-064';
+  COMMENT ON COLUMN v3.tasks.purpose IS '依頼の種別（inspection / royalty / template / other）。進み具合の導き方が変わる。A-064';
 
--- 受付箱で「案件にせず処理」していた依頼を、そのままデイリータスクにする。
-INSERT INTO v3.tasks (matter_id, request_id, title, purpose, assignee_staff_id, due_at, status,
-                      done_at, done_by, created_by, created_at)
-SELECT NULL, r.id, r.title,
-       CASE WHEN r.source_payload->>'purpose' IN ('inspection', 'royalty') THEN r.source_payload->>'purpose' ELSE 'other' END,
-       r.assignee_staff_id,
-       CASE WHEN r.due_on IS NULL THEN NULL ELSE (r.due_on::timestamp AT TIME ZONE 'Asia/Tokyo') END,
-       CASE WHEN r.done_at IS NOT NULL THEN 'done' ELSE 'todo' END,
-       r.done_at, r.done_by, COALESCE(r.handled_by, 'migration:a064'), COALESCE(r.handled_at, r.created_at)
-  FROM v3.intake_requests r
- WHERE r.state = 'accepted' AND r.handling = 'direct'
-   AND NOT EXISTS (SELECT 1 FROM v3.tasks t WHERE t.request_id = r.id);
+  -- 受付箱で「案件にせず処理」していた依頼を、そのままデイリータスクにする。
+  -- 272（作業は必ず案件の中）のあとは案件の無い行を作れないので流さない（271 が軽微な案件に入れ済み）。
+  IF to_regclass('v3.tasks_request_status_idx') IS NULL THEN
+    INSERT INTO v3.tasks (matter_id, request_id, title, purpose, assignee_staff_id, due_at, status,
+                          done_at, done_by, created_by, created_at)
+    SELECT NULL, r.id, r.title,
+           CASE WHEN r.source_payload->>'purpose' IN ('inspection', 'royalty') THEN r.source_payload->>'purpose' ELSE 'other' END,
+           r.assignee_staff_id,
+           CASE WHEN r.due_on IS NULL THEN NULL ELSE (r.due_on::timestamp AT TIME ZONE 'Asia/Tokyo') END,
+           CASE WHEN r.done_at IS NOT NULL THEN 'done' ELSE 'todo' END,
+           r.done_at, r.done_by, COALESCE(r.handled_by, 'migration:a064'), COALESCE(r.handled_at, r.created_at)
+      FROM v3.intake_requests r
+     WHERE r.state = 'accepted' AND r.handling = 'direct'
+       AND NOT EXISTS (SELECT 1 FROM v3.tasks t WHERE t.request_id = r.id);
+  END IF;
+END $a064u$;
 
--- 期限一覧：案件の無い作業（デイリータスク）も出す。
+-- 期限一覧：作業も出す。依頼番号は案件の元の依頼から（273 の列。274 で tasks.request_id を落とすので
+-- そちらは見ない。273 の前でも流せるよう、列だけ先に足しておく）。
+ALTER TABLE v3.matters ADD COLUMN IF NOT EXISTS origin_request_id bigint REFERENCES v3.intake_requests(id);
 CREATE OR REPLACE VIEW v3.v_deadlines AS
 SELECT 'matter'::text AS source, m.id AS ref_id, m.matter_no AS ref_no,
        m.title, m.due_on AS due_on, m.status
@@ -2337,7 +2366,7 @@ SELECT 'task', t.id, COALESCE(m.matter_no, r.request_no), t.title,
        (t.due_at AT TIME ZONE 'Asia/Tokyo')::date, t.status
   FROM v3.tasks t
   LEFT JOIN v3.matters m ON m.id = t.matter_id
-  LEFT JOIN v3.intake_requests r ON r.id = t.request_id
+  LEFT JOIN v3.intake_requests r ON r.id = m.origin_request_id
  WHERE t.due_at IS NOT NULL AND t.status <> 'done';
 
 -- ---------------------------------------------------------------------
@@ -3109,13 +3138,13 @@ SELECT (SELECT count(*) FROM information_schema.columns
          WHERE conrelid='v3.parties'::regclass
            AND conname IN ('parties_residency_chk', 'parties_treaty_rate_chk')) AS 列とCHECK;
 
-\echo '--- 支払文書の依頼を案件にせず処理（A-058。列 5・CHECK 2・表 1 で 8 であること） ---'
+\echo '--- 支払文書の依頼を案件にせず処理（A-058。列 4・受付済の CHECK 1・表 1 で 6 であること。handling は 274 で落とした） ---'
 SELECT (SELECT count(*) FROM information_schema.columns
          WHERE table_schema='v3' AND table_name='intake_requests'
-           AND column_name IN ('handling', 'assignee_staff_id', 'done_at', 'done_by', 'slack_thread_ts'))
+           AND column_name IN ('assignee_staff_id', 'done_at', 'done_by', 'slack_thread_ts'))
      + (SELECT count(*) FROM pg_constraint
          WHERE conrelid='v3.intake_requests'::regclass
-           AND conname IN ('intake_requests_handling_chk', 'intake_requests_accepted_chk'))
+           AND conname IN ('intake_requests_accepted_chk', 'intake_requests_accepted_matter_chk'))
      + (SELECT count(*) FROM information_schema.tables
          WHERE table_schema='v3' AND table_name='intake_request_links') AS 列とCHECKと表;
 
@@ -3199,12 +3228,10 @@ SELECT count(*) AS 列 FROM information_schema.columns WHERE table_schema='v3' A
 SELECT count(*) AS 列 FROM information_schema.columns WHERE table_schema='v3' AND table_name='conditions' AND column_name='unit_label';
 \echo '--- PDF の作り置き（A-065。表 1 であること） ---'
 SELECT count(*) AS 表 FROM information_schema.tables WHERE table_schema='v3' AND table_name='document_pdfs';
-\echo '--- デイリータスク（A-064。列 5・CHECK 2 で 7 であること） ---'
-SELECT (SELECT count(*) FROM information_schema.columns
-         WHERE table_schema='v3' AND table_name='tasks'
-           AND column_name IN ('request_id', 'purpose', 'done_at', 'done_by', 'created_at'))
-     + (SELECT count(*) FROM pg_constraint
-         WHERE conrelid='v3.tasks'::regclass AND conname IN ('tasks_purpose_chk', 'tasks_owner_chk')) AS 列とCHECK;
+\echo '--- デイリータスク（A-064。列 3 であること。request_id・purpose は 274 で、tasks_owner_chk は 272 で落とした） ---'
+SELECT count(*) AS 列 FROM information_schema.columns
+ WHERE table_schema='v3' AND table_name='tasks'
+   AND column_name IN ('done_at', 'done_by', 'created_at');
 \echo '--- 再許諾の種類（列 1・CHECK 1 で 2 であること） ---'
 SELECT (SELECT count(*) FROM information_schema.columns WHERE table_schema='v3' AND table_name='conditions' AND column_name='sublicense_kind')
      + (SELECT count(*) FROM pg_constraint WHERE conrelid='v3.conditions'::regclass AND conname='conditions_sublicense_kind_chk') AS 列とCHECK;

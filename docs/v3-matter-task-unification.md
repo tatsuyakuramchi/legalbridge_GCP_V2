@@ -1,7 +1,7 @@
 # V3 案件台帳：案件とデイリータスクを 1 つにまとめ、台帳への入口にする（設計案）
 
 対象: `apps/legalbridge-v3`（v3 スキーマ）
-状態: 段 1〜4 を実装（`infra/v3/271_matter_ledger.sql`・`272_tasks_in_matters.sql`、`server/matters/light.ts`・`ledger-service.ts`、`client/MatterLedger.tsx`）。§5.3 のうち依頼側の列を落とす分は段 5 に回した（§11.2）。実装の記録は §11。
+状態: 段 1〜5 を実装（`infra/v3/271_matter_ledger.sql`〜`274_drop_light_duplicates.sql`、`server/matters/light.ts`・`light-sql.ts`・`ledger-service.ts`、`client/MatterLedger.tsx`）。デイリータスクの画面は案件台帳の詳細にまとめた。実装の記録は §11。
 関連: `docs/v3-request-inbox.md`（受付箱 §6・§8・§10）、`docs/core-schema-redesign.md`（案件は制御であって所有ではない）、`docs/v3-outsourcing-orders.md`（発注台帳）、`client/LedgerHub.tsx`
 
 ## 0. 呼び名
@@ -251,7 +251,7 @@ ALTER TABLE v3.matters ADD COLUMN IF NOT EXISTS from_task_id bigint;       -- �
 
 本番に流す順：アプリの配備 → `272_tasks_in_matters.sql`（catchup にも入っている）。新しいアプリは 271 が当たっていれば 272 の前後どちらでも動く。古いアプリは受付で作業を先に（案件なしで）作るので、272 の後では「軽微」の受付が失敗する。272 を先に流さないこと。
 
-§5.3 のうち、やらなかったこと（段 5 に回す）：
+§5.3 のうち、やらなかったこと（段 5 に回す。どうしたかは §11.3）：
 
 | 項目 | やらない理由 |
 |---|---|
@@ -260,3 +260,27 @@ ALTER TABLE v3.matters ADD COLUMN IF NOT EXISTS from_task_id bigint;       -- �
 | `intake_request_links` を読み取り専用にして落とす | 依頼に繋いだ条件・文書の正本のまま（12 ファイル）。`matter_links` に移すのが先 |
 | `matters.status` の `open` を CHECK から外す | 実装で `open` を「作業中」として残すことにした（§0・段 1）。外さない |
 | デイリーの画面（`DailyTasksWorkspace.tsx`）を消す | 案件台帳の「軽微な案件の作業」タブと「作業の画面で開く」の行き先。条件・回・文書・返信を扱う画面は、まだ案件台帳の詳細に無い |
+
+### 11.3 段 5（二重に持っていたものを落とす）
+
+軽微な案件は「依頼・種別・扱い」を案件と作業・依頼の両方に持っていた。案件の側だけにした。
+
+| 前 | 後 |
+|---|---|
+| `tasks.request_id`（作業の元の依頼） | `matters.origin_request_id`（この案件を起こした依頼。一意）＋ `tasks.task_type = 'request'`（依頼の作業の印） |
+| `tasks.purpose`（依頼の種別） | `matters.purpose` |
+| `intake_requests.handling`（direct / matter） | 案件の `scale` から導く：受付済で、案件が軽微なら direct、通常なら matter（`light-sql.ts` の `handlingSql`）。受付済の CHECK は「案件がある」だけ（`intake_requests_accepted_matter_chk`） |
+| 案件台帳の「軽微な案件の作業」タブ（`DailyTasksWorkspace` の一覧） | 案件台帳の詳細の「作業」タブに、依頼の作業（状態・期日・メモ・依頼の条件・回・文書・返信・案件に移す）をそのまま出す（`DailyTaskDetail`）。軽微な案件は開くと「作業」タブから。ホームの札「軽微な案件」・旧 `#/daily` の URL は案件台帳（軽微で絞る／その作業の案件）へ。ほかの画面から作業への飛び先は `GET /tasks/:id/matter` で案件を引いて開く |
+
+SQL の部品は `server/matters/light-sql.ts`（import を持たない）にまとめた：`dailyTaskSql`（軽微な案件の依頼の作業）・`lightRequestSql`（軽微な案件の依頼）・`handlingSql`・`requestTaskJoin`（依頼 → 案件 → 依頼の作業）。
+
+**やらなかったこと**：`intake_request_links`（依頼に繋いだ条件・文書）は `matter_links` に移さない。依頼の原票の繋ぎとして残す。`matter_links` に入れると軽微な案件も条件の持ち主に見え、文書を作るときの案件の引き当て（`issue-service` の `matterOfConditions`）が 2 件になって文書の文脈が変わる。軽微な案件の条件・文書は、案件の `origin_request_id` から依頼を引いて読む。
+
+入れたもの：
+
+- `273_matter_origin_request.sql`：`matters.origin_request_id`（一意の部分索引）。`tasks.request_id` から `task_type='request'` と `origin_request_id` を、`tasks.purpose` から `matters.purpose` を埋める。冪等。戻しは `273_matter_origin_request_rollback.sql`（274 の前だけ）。
+- `274_drop_light_duplicates.sql`：`tasks.request_id`・`tasks.purpose`・`intake_requests.handling` と、それに付いた CHECK・索引（`tasks_request_uidx`・`tasks_purpose_chk`・`intake_requests_handling_chk`・`intake_requests_direct_idx`）を落とす。`v_deadlines` の作業の行は案件の元の依頼から依頼番号を引く。`tasks_request_status_idx`（272 の印）は `request_id` の部分索引だったので列と一緒に消える。`task_type = 'request'` で張り直す。戻せない。
+- `004_amend.sql`：catchup で 274 の後にもう一度流れるので、`intake_requests_accepted_matter_chk` があれば A-058 の `handling` と A-064 の `request_id`・`purpose`（列・CHECK・索引・移行の INSERT）を作り直さない。`v_deadlines` は `matters.origin_request_id` を見る（列だけ先に足す）。確かめの件数も 274 の後の形にした。`271`（移行の INSERT・UPDATE）は `tasks.request_id` があるときだけ流す。`272` の索引は `task_type = 'request'` で張る（`request_id` で張った古いものは張り替える）。
+
+本番に流す順：`273_matter_origin_request.sql` → アプリの配備（段 5）→ `274_drop_light_duplicates.sql`。新しいアプリは 273 が当たっていれば 274 の前後どちらでも動く。古いアプリは落とす列を読むので、274 を先に流さないこと。catchup_schema.sql には 273・274 とも入っている（271 以前の作りから catchup を 2 回流して、軽微な案件が元の依頼を持ち、`matter_id` が NOT NULL のままであることを確かめた）。
+

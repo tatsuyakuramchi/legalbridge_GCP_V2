@@ -64,30 +64,38 @@ COMMENT ON COLUMN v3.matters.purpose IS '軽微な案件の種別（inspection �
 COMMENT ON COLUMN v3.matters.from_task_id IS '271 の移行でデイリータスクから起こした案件の印（元の作業）。戻すときに使う';
 CREATE INDEX IF NOT EXISTS matters_scale_status_idx ON v3.matters (scale, status, due_on);
 
--- デイリータスクごとに軽微な案件を 1 行起こす。
-INSERT INTO v3.matters (title, kind, status, scale, purpose, owner_staff_id, counterparty_id,
-                        requester_email, requester_slack_id, due_on, remarks, created_by, created_at,
-                        updated_at, done_at, done_by, closed_at, from_task_id, title_manual)
-SELECT t.title,
-       CASE t.purpose WHEN 'inspection' THEN 'outsourcing' WHEN 'royalty' THEN 'work'
-            ELSE COALESCE(NULLIF(r.kind, ''), 'single') END,
-       CASE t.status WHEN 'todo' THEN 'todo' WHEN 'doing' THEN 'open' WHEN 'blocked' THEN 'waiting' ELSE 'done' END,
-       'light', t.purpose, t.assignee_staff_id, r.counterparty_id,
-       r.requester_email, r.requester_slack_id,
-       CASE WHEN t.due_at IS NULL THEN NULL ELSE (t.due_at AT TIME ZONE 'Asia/Tokyo')::date END,
-       CONCAT('受付箱から受付（', COALESCE(r.request_no, '#' || r.id), '）。271 の移行でデイリータスクから起こした'),
-       COALESCE(t.created_by, 'migration:271'), t.created_at, now(), t.done_at, t.done_by, t.done_at, t.id, true
-  FROM v3.tasks t
-  JOIN v3.intake_requests r ON r.id = t.request_id
- WHERE t.matter_id IS NULL AND t.request_id IS NOT NULL
-   AND NOT EXISTS (SELECT 1 FROM v3.matters m WHERE m.from_task_id = t.id);
+-- 274（段 5）で tasks.request_id・purpose・intake_requests.handling を落としたあとは、移すものが無い
+-- （軽微な案件は 273 の origin_request_id で持つ）。列があるときだけ流す。
+DO $m271t$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'v3' AND table_name = 'tasks' AND column_name = 'request_id') THEN
+    -- デイリータスクごとに軽微な案件を 1 行起こす。
+    INSERT INTO v3.matters (title, kind, status, scale, purpose, owner_staff_id, counterparty_id,
+                            requester_email, requester_slack_id, due_on, remarks, created_by, created_at,
+                            updated_at, done_at, done_by, closed_at, from_task_id, title_manual)
+    SELECT t.title,
+           CASE t.purpose WHEN 'inspection' THEN 'outsourcing' WHEN 'royalty' THEN 'work'
+                ELSE COALESCE(NULLIF(r.kind, ''), 'single') END,
+           CASE t.status WHEN 'todo' THEN 'todo' WHEN 'doing' THEN 'open' WHEN 'blocked' THEN 'waiting' ELSE 'done' END,
+           'light', t.purpose, t.assignee_staff_id, r.counterparty_id,
+           r.requester_email, r.requester_slack_id,
+           CASE WHEN t.due_at IS NULL THEN NULL ELSE (t.due_at AT TIME ZONE 'Asia/Tokyo')::date END,
+           CONCAT('受付箱から受付（', COALESCE(r.request_no, '#' || r.id), '）。271 の移行でデイリータスクから起こした'),
+           COALESCE(t.created_by, 'migration:271'), t.created_at, now(), t.done_at, t.done_by, t.done_at, t.id, true
+      FROM v3.tasks t
+      JOIN v3.intake_requests r ON r.id = t.request_id
+     WHERE t.matter_id IS NULL AND t.request_id IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM v3.matters m WHERE m.from_task_id = t.id);
 
-UPDATE v3.tasks t SET matter_id = m.id, updated_at = now()
-  FROM v3.matters m
- WHERE m.from_task_id = t.id AND t.matter_id IS NULL;
+    UPDATE v3.tasks t SET matter_id = m.id, updated_at = now()
+      FROM v3.matters m
+     WHERE m.from_task_id = t.id AND t.matter_id IS NULL;
 
-UPDATE v3.intake_requests r SET matter_id = t.matter_id, updated_at = now()
-  FROM v3.tasks t
- WHERE t.request_id = r.id AND r.handling = 'direct' AND r.matter_id IS NULL AND t.matter_id IS NOT NULL;
+    UPDATE v3.intake_requests r SET matter_id = t.matter_id, updated_at = now()
+      FROM v3.tasks t
+     WHERE t.request_id = r.id AND r.handling = 'direct' AND r.matter_id IS NULL AND t.matter_id IS NOT NULL;
+  END IF;
+END $m271t$;
 
 COMMIT;
