@@ -157,6 +157,7 @@ import { ReceivableRepository } from "./monitoring/receivables.js";
 import { ContractCheckRepository } from "./monitoring/contract-check.js";
 import { AUDIT_CSV, AuditReportRepository, isAuditCsvSection, parsePeriod } from "./monitoring/audit-report.js";
 import { DailyJob } from "./jobs/daily.js";
+import { MatterSettlementService } from "./matters/settlement-service.js";
 import { buildCompletionView, IntakeFieldError, parseSubmission } from "./integrations/slack-intake.js";
 import { SlackCommandHandler } from "./integrations/slack-commands.js";
 import { LegalSearchService } from "./search/legal-search.js";
@@ -1379,7 +1380,7 @@ export function createRoutes(database: Transactable) {
   // 案件台帳（docs/v3-matter-task-unification.md §7）。一覧・案件 1 件・工程（見えている行の分だけ）。
   const matterLedger = new MatterLedgerService(database, matterLinks);
   const ledgerQuery = z.object({
-    status: z.enum(["todo", "open", "waiting", "blocked", "late", "done", "all"]).optional(),
+    status: z.enum(["todo", "open", "waiting", "blocked", "late", "done", "continuing", "all"]).optional(),
     scale: z.enum(["light", "full"]).optional(),
     owner: z.coerce.number().int().positive().optional(),
     q: z.string().trim().max(200).optional()
@@ -1396,6 +1397,14 @@ export function createRoutes(database: Transactable) {
   router.get("/matter-ledger/:id", asyncRoute(async (req, res) => {
     res.json(await matterLedger.find(Number(req.params.id)));
   }));
+  // 台帳から決まった案件を今すぐ完了にする（日次の点検と同じ。ids を渡せばその案件だけ）。
+  const matterSettlement = new MatterSettlementService(database);
+  router.post("/matter-ledger/settle", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const ids = z.object({ ids: z.array(z.coerce.number().int().positive()).max(500).optional() })
+        .parse(req.body ?? {}).ids;
+      res.json(await matterSettlement.apply(ids?.length ? ids : undefined));
+    }));
 
   router.get("/matters/:id/flow", asyncRoute(async (req, res) => {
     res.json(await matterLinks.flow(Number(req.params.id)));

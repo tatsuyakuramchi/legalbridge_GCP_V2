@@ -1,3 +1,4 @@
+import { settlementsOf } from "./settlement-service.js";
 import { dateStr, str, type Queryable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { loadProgress, STAGE_LABEL } from "../intake/payment-request.js";
@@ -13,7 +14,7 @@ import { currentStep, type FlowStep } from "./flow.js";
  * 工程は段ごとに何本も引くので、一覧では返さない（stages で、見えている行の分だけ後から引く）。
  */
 
-export type LedgerStatusTab = "todo" | "open" | "waiting" | "blocked" | "late" | "done" | "all";
+export type LedgerStatusTab = "todo" | "open" | "waiting" | "blocked" | "late" | "done" | "continuing" | "all";
 export type LedgerScale = "light" | "full";
 
 export interface LedgerRef {
@@ -22,6 +23,8 @@ export interface LedgerRef {
   no: string | null;
   name: string;
   state: string | null;
+  /** 案件の条件から見た台帳の決着（支払完了・継続・進行中）。案件の条件が載っていなければ null。 */
+  outcome?: "paid" | "continuing" | "open" | null;
 }
 
 export interface LedgerRow {
@@ -41,10 +44,12 @@ export interface LedgerRow {
   ownerName: string | null;
   party: string | null;
   doneAt: string | null;
+  /** 台帳から決まって完了した根拠（支払完了・継続）。人が完了にした案件は null。 */
+  settlement: "paid" | "continuing" | null;
   ledgers: LedgerRef[];
 }
 
-export interface LedgerCounts { todo: number; open: number; waiting: number; blocked: number; late: number; done: number }
+export interface LedgerCounts { todo: number; open: number; waiting: number; blocked: number; late: number; done: number; continuing: number }
 
 export interface LedgerStage {
   id: number;
@@ -69,6 +74,9 @@ export function statusWhere(tab: LedgerStatusTab | null | undefined): string {
       return "m.status NOT IN ('done', 'canceled') AND m.due_on < (now() AT TIME ZONE 'Asia/Tokyo')::date";
     case "done":
       return "m.status = 'done' AND COALESCE(m.closed_at, m.updated_at) > now() - interval '7 days'";
+    // 継続：完了したが、回が続く支払が残っている案件（支払文書処理で回す）。期間で区切らない。
+    case "continuing":
+      return "m.status = 'done' AND m.settlement = 'continuing'";
     case "all":
       return "TRUE";
     default:
@@ -100,14 +108,15 @@ export class MatterLedgerService {
                 count(*) FILTER (WHERE ${statusWhere("waiting")})::int AS waiting,
                 count(*) FILTER (WHERE ${statusWhere("blocked")})::int AS blocked,
                 count(*) FILTER (WHERE ${statusWhere("late")})::int AS late,
-                count(*) FILTER (WHERE ${statusWhere("done")})::int AS done
+                count(*) FILTER (WHERE ${statusWhere("done")})::int AS done,
+                count(*) FILTER (WHERE ${statusWhere("continuing")})::int AS continuing
            ${from} WHERE ${base.join(" AND ")}`, params);
       const where = [...base, statusWhere(query.status)];
       params.push(Math.min(Math.max(query.limit ?? 300, 1), 500));
       const r = await this.database.query(
         `SELECT m.id, m.matter_no, m.title, m.kind, m.scale AS scale, m.purpose AS purpose,
                 m.status, m.blocked_reason, m.due_on, m.owner_staff_id, s.name AS owner_name, p.name AS party_name,
-                m.done_at AS done_at,
+                m.done_at AS done_at, m.settlement,
                 (m.status NOT IN ('done', 'canceled') AND m.due_on < (now() AT TIME ZONE 'Asia/Tokyo')::date) AS overdue,
                 (SELECT rq.request_no FROM intake_requests rq WHERE rq.matter_id = m.id ORDER BY rq.id LIMIT 1) AS request_no
            ${from}
@@ -120,7 +129,8 @@ export class MatterLedgerService {
       const c = (counts.rows[0] ?? {}) as Record<string, unknown>;
       return {
         rows,
-        counts: { todo: n(c.todo), open: n(c.open), waiting: n(c.waiting), blocked: n(c.blocked), late: n(c.late), done: n(c.done) }
+        counts: { todo: n(c.todo), open: n(c.open), waiting: n(c.waiting), blocked: n(c.blocked), late: n(c.late),
+                  done: n(c.done), continuing: n(c.continuing) }
       };
     } catch (error) { throw translate(error); }
   }
@@ -132,7 +142,7 @@ export class MatterLedgerService {
         `SELECT m.id, m.matter_no, m.title, m.kind, m.scale AS scale,
                 m.purpose AS purpose, m.status, m.blocked_reason, m.due_on,
                 m.owner_staff_id, s.name AS owner_name, p.name AS party_name, m.merged_into_id,
-                m.done_at AS done_at, m.requester_email, m.remarks,
+                m.done_at AS done_at, m.settlement, m.requester_email, m.remarks,
                 (m.status NOT IN ('done', 'canceled') AND m.due_on < (now() AT TIME ZONE 'Asia/Tokyo')::date) AS overdue,
                 (SELECT rq.request_no FROM intake_requests rq WHERE rq.matter_id = m.id ORDER BY rq.id LIMIT 1) AS request_no
            FROM matters m LEFT JOIN staff s ON s.id = m.owner_staff_id LEFT JOIN parties p ON p.id = m.counterparty_id
@@ -141,6 +151,11 @@ export class MatterLedgerService {
       if (!head) throw new DomainError("NOT_FOUND", `案件 ${id} が見つかりません`);
       const row = toRow(head);
       row.ledgers = (await this.ledgersOf([id])).get(id) ?? [];
+      // 完了の条件（台帳から導く。§12）。台帳ごとの決着と、まだ済んでいない条件。
+      const settlement = (await settlementsOf(this.database, [id])).get(id)!;
+      for (const l of row.ledgers) {
+        l.outcome = settlement.ledgers.find((x) => x.type === l.type && x.id === l.id)?.outcome ?? null;
+      }
       const [requests, documents, tasks] = await Promise.all([
         this.database.query(
           `SELECT r.id, r.request_no, r.source, r.title, r.requester_name, r.requester_email, r.backlog_issue_key,
@@ -163,6 +178,7 @@ export class MatterLedgerService {
       return {
         ...row,
         mergedIntoId: head.merged_into_id ? Number(head.merged_into_id) : null,
+        completion: { outcome: settlement.outcome, conditions: settlement.conditions, pending: settlement.pending },
         requesterEmail: str(head.requester_email),
         remarks: str(head.remarks),
         requests: (requests.rows as any[]).map((x) => ({
@@ -286,7 +302,8 @@ function toRow(x: any): LedgerRow {
     kind: String(x.kind), scale: x.scale === "light" ? "light" : "full", purpose: str(x.purpose),
     status: String(x.status), blockedReason: str(x.blocked_reason), dueOn: dateStr(x.due_on),
     overdue: Boolean(x.overdue), ownerStaffId: x.owner_staff_id ? Number(x.owner_staff_id) : null,
-    ownerName: str(x.owner_name), party: str(x.party_name), doneAt: iso(x.done_at), ledgers: []
+    ownerName: str(x.owner_name), party: str(x.party_name), doneAt: iso(x.done_at),
+    settlement: x.settlement === "paid" || x.settlement === "continuing" ? x.settlement : null, ledgers: []
   };
 }
 

@@ -1,3 +1,4 @@
+import { settlementsOf } from "./settlement-service.js";
 import { inTransaction, dateStr, int, str, type Queryable, type Transactable } from "../core/db.js";
 import { termHistory } from "../agreements/term-history.js";
 import { type BusinessLine, composeMatterTitle, isUrlTitle, URL_TITLE_MESSAGE } from "./title.js";
@@ -364,8 +365,15 @@ export class MatterWriteService {
         // 完了は、付帯する契約が全部終わり、子の案件が全部完了してから。
         // 時限払い・製造時払い・料率は契約が終わるまで回るので、案件だけ閉じると
         // 支払文書処理から見えなくなる。
+        // ただし台帳から決まる案件（関係する台帳がすべて支払完了か継続）は、契約が生きていても完了にできる
+        // （継続の回は支払文書処理で回す。docs/v3-matter-task-unification.md §12）。
+        let settlement: "paid" | "continuing" | null = null;
         if (status === "done") {
-          const live = await liveAgreementsOf(client, id);
+          const s = (await settlementsOf(client, [id])).get(id);
+          if (s && (s.outcome === "paid" || s.outcome === "continuing")) settlement = s.outcome;
+        }
+        if (status === "done") {
+          const live = settlement ? [] : await liveAgreementsOf(client, id);
           if (live.length) {
             throw new DomainError("CONFLICT",
               `付帯する契約がまだ生きています（${live.map((a) => a.agreementNo ?? `#${a.id}`).join("・")}）。` +
@@ -386,11 +394,13 @@ export class MatterWriteService {
                   closed_at = CASE WHEN $2 IN ('done','canceled') THEN now() ELSE NULL END,
                   updated_at = now()
             WHERE id = $1`, [id, status, reason]);
-        // 完了の日時と人。軽微な案件なら依頼の作業も合わせる。
+        // 完了の日時と人。軽微な案件なら依頼の作業も合わせる。人が完了にした案件は、台帳の見直しで
+        // 開き直さない（done_by が人）。根拠（settlement）は台帳から決まっていれば残す。
         await client.query(
           `UPDATE matters SET done_at = CASE WHEN $2 = 'done' THEN COALESCE(done_at, now()) ELSE NULL END,
-                  done_by = CASE WHEN $2 = 'done' THEN COALESCE(done_by, $3) ELSE NULL END
-            WHERE id = $1`, [id, status, actor]);
+                  done_by = CASE WHEN $2 = 'done' THEN COALESCE(done_by, $3) ELSE NULL END,
+                  settlement = CASE WHEN $2 = 'done' THEN $4 ELSE NULL END
+            WHERE id = $1`, [id, status, actor, settlement]);
         await syncTaskFromLight(client, id, actor);
 
         await recordAudit(client, {

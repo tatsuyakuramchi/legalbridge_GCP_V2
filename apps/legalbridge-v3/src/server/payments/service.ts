@@ -1,3 +1,4 @@
+import { applySettlement, mattersOfPayment } from "../matters/settlement-service.js";
 import { inTransaction, type Queryable, type Transactable } from "../core/db.js";
 import { dateStr, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
@@ -800,7 +801,19 @@ export class PaymentService {
           `UPDATE data_quality_issues SET status = 'resolved', resolved_at = now()
             WHERE rule_code = 'PAYMENT_DUE_OVER_LIMIT' AND target_type = 'payment' AND target_id = $1`,
           [paymentId]);
-        return { paymentId, paidOn };
+        // 払い切れた案件は台帳から完了にする（docs/v3-matter-task-unification.md §12）。
+        // 判定で失敗しても支払の記録は残す（日次の点検がまた見る）。
+        let completedMatters: number[] = [];
+        await client.query("SAVEPOINT settle_matters");
+        try {
+          const matters = await mattersOfPayment(client, paymentId);
+          const settled = matters.length ? await applySettlement(client, matters) : null;
+          completedMatters = settled?.completed.map((c) => c.matterId) ?? [];
+          await client.query("RELEASE SAVEPOINT settle_matters");
+        } catch {
+          await client.query("ROLLBACK TO SAVEPOINT settle_matters");
+        }
+        return { paymentId, paidOn, completedMatters };
       });
     } catch (error) { throw translate(error); }
   }

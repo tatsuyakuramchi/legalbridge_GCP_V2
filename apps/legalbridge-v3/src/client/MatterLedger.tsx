@@ -17,15 +17,18 @@ import { DailyTaskDetail, type TaskCtx } from "./DailyTasksWorkspace.js";
  * 依頼の条件・回・文書・返信・通常の案件への移し替えまで、ここで済む（§11.3 段 5）。
  */
 
-type StatusTab = "todo" | "open" | "waiting" | "blocked" | "late" | "done";
+type StatusTab = "todo" | "open" | "waiting" | "blocked" | "late" | "done" | "continuing";
 type Scale = "light" | "full";
 type DetailTab = "overview" | "comms" | "docs" | "tasks";
 
-interface LedgerRef { type: "work" | "order"; id: number; no: string | null; name: string; state: string | null }
+type Outcome = "paid" | "continuing" | "open";
+interface LedgerRef { type: "work" | "order"; id: number; no: string | null; name: string; state: string | null; outcome?: Outcome | null }
 interface Row {
   id: number; matterNo: string | null; requestNo: string | null; title: string; kind: string; scale: Scale;
   purpose: string | null; status: string; blockedReason: string | null; dueOn: string | null; overdue: boolean;
   ownerStaffId: number | null; ownerName: string | null; party: string | null; doneAt: string | null;
+  /** 台帳から決まって完了した根拠。人が完了にした案件は null。 */
+  settlement: "paid" | "continuing" | null;
   ledgers: LedgerRef[];
 }
 type Counts = Record<StatusTab, number>;
@@ -35,6 +38,12 @@ interface Stage {
 }
 interface Detail extends Row {
   mergedIntoId: number | null; requesterEmail: string | null; remarks: string | null;
+  /** 完了の条件（台帳から導く）。 */
+  completion?: {
+    outcome: Outcome | "none";
+    conditions: { total: number; paid: number; continuing: number; open: number };
+    pending: Array<{ conditionId: number; conditionNo: string | null; name: string; reason: string }>;
+  };
   requests: Array<{ id: number; requestNo: string | null; source: string; title: string; requesterName: string | null;
                     requesterEmail: string | null; backlogIssueKey: string | null; createdAt: string | null }>;
   documents: Array<{ id: number; documentNo: string | null; status: string; label: string | null;
@@ -54,6 +63,12 @@ export const STATUS_LABEL: Record<string, string> = {
 const STATUS_TONE: Record<string, string> = {
   todo: "ghost", open: "accent", waiting: "warn", blocked: "danger", done: "ok", canceled: "ghost"
 };
+/** 台帳の決着（案件に繋いだ条件から）。 */
+const OUTCOME_LABEL: Record<Outcome | "none", string> = { paid: "支払完了", continuing: "継続", open: "進行中", none: "条件なし" };
+const OUTCOME_TONE: Record<Outcome, string> = { paid: "ok", continuing: "accent", open: "ghost" };
+/** 状態の札。台帳から決まった完了は根拠も出す（完了・継続）。 */
+const statusText = (r: Row) =>
+  r.status === "done" && r.settlement === "continuing" ? "完了・継続" : STATUS_LABEL[r.status] ?? r.status;
 const PURPOSE_LABEL: Record<string, string> = { inspection: "検収書", royalty: "計算書", template: "定型文書", other: "その他" };
 const KIND_LABEL: Record<string, string> = { work: "作品", outsourcing: "業務", single: "その他" };
 const SOURCE_LABEL: Record<Stage["source"], string> = {
@@ -62,7 +77,8 @@ const SOURCE_LABEL: Record<Stage["source"], string> = {
 const TASK_LABEL: Record<string, string> = { todo: "未着手", doing: "作業中", blocked: "待ち", done: "完了" };
 const CHANNEL_LABEL: Record<string, string> = { slack: "Slack", email: "メール", cloudsign: "CloudSign", drive: "Drive", note: "メモ" };
 const CARDS: Array<[StatusTab, string]> = [
-  ["todo", "未着手"], ["open", "作業中"], ["waiting", "待ち"], ["blocked", "停滞"], ["late", "期限切れ"], ["done", "この 7 日の完了"]
+  ["todo", "未着手"], ["open", "作業中"], ["waiting", "待ち"], ["blocked", "停滞"], ["late", "期限切れ"], ["done", "この 7 日の完了"],
+  ["continuing", "継続"]
 ];
 const SETTABLE = ["todo", "open", "waiting", "blocked", "done"] as const;
 
@@ -223,7 +239,8 @@ export function MatterLedger({ initialId, initialScale, onSelectId, onOpenWork, 
                         <div>{r.ownerName ?? "未定"}</div>
                         <div className={r.overdue ? "danger" : "faint"}>{r.dueOn ? `期日 ${r.dueOn}${r.overdue ? "（過ぎた）" : ""}` : "期日なし"}</div>
                       </td>
-                      <td><span className={`tag ${STATUS_TONE[r.status] ?? ""}`} title={r.blockedReason ?? undefined}>{STATUS_LABEL[r.status] ?? r.status}</span></td>
+                      <td><span className={`tag ${STATUS_TONE[r.status] ?? ""}`}
+                                title={r.blockedReason ?? (r.settlement === "continuing" ? "台帳はすべて支払完了か継続。回が続く支払は支払文書処理で回す" : undefined)}>{statusText(r)}</span></td>
                       <td className="faint">{st ? (st.current ?? "済") : "…"}</td>
                       <td className="md-list-extra">
                         <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>
@@ -349,6 +366,39 @@ function MatterPanel({ detail, stage, staff, canWrite, onChanged, onError, onOpe
   );
 }
 
+/**
+ * 完了の条件（docs/v3-matter-task-unification.md §12）。案件は台帳から自動で完了する：
+ * 案件に繋いだ条件がすべて 支払完了（払い切り・完了扱い）か 継続（回が続く支払で、契約を締結済み）。
+ */
+function Completion({ detail }: { detail: Detail }) {
+  const c = detail.completion!;
+  const n = c.conditions;
+  const head = c.outcome === "none"
+    ? "案件に繋いだ条件がありません。台帳から完了を決められないので、終わったら状態を「完了」にしてください"
+    : c.outcome === "open"
+      ? `条件 ${n.total} 本のうち、支払完了 ${n.paid}・継続 ${n.continuing}・未了 ${n.open}。未了が無くなれば自動で完了します`
+      : detail.status === "done"
+        ? (c.outcome === "continuing"
+            ? `完了（継続）。回が続く支払 ${n.continuing} 本は支払文書処理で回します`
+            : "完了（台帳はすべて支払完了）")
+        : `台帳はすべて${c.outcome === "continuing" ? "支払完了か継続" : "支払完了"}。次の点検（日次・支払を済みにしたとき）で完了になります`;
+  return (
+    <div className="note" style={{ marginTop: 4 }}>
+      <div style={{ fontWeight: 600 }}>完了の条件 <span className={`tag ${c.outcome === "none" ? "ghost" : OUTCOME_TONE[c.outcome]}`}>{OUTCOME_LABEL[c.outcome]}</span></div>
+      <div className="faint">発注は支払完了で、回が続く支払（期間で決まる・回数無制限）は契約の締結か発注書の発行で「継続」。作品は案件の条件がすべて支払完了か継続で完了。</div>
+      <div>{head}</div>
+      {c.pending.length > 0 && (
+        <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>
+          {c.pending.map((p) => (
+            <li key={p.conditionId}><span className="code">{p.conditionNo ?? `#${p.conditionId}`}</span> {p.name}：<span className="faint">{p.reason}</span></li>
+          ))}
+          {n.open > c.pending.length && <li className="faint">ほか {n.open - c.pending.length} 本</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 function Overview({ detail, stage, staff, canWrite, busy, run, onOpenWork, onOpenOrder, onCompose, onError }: {
   detail: Detail; stage: Stage | null; staff: Staff[]; canWrite: boolean; busy: boolean;
   run: (fn: () => Promise<unknown>, msg?: string) => Promise<void>;
@@ -387,7 +437,8 @@ function Overview({ detail, stage, staff, canWrite, busy, run, onOpenWork, onOpe
           </div>
         )}
       </div>
-      {stage?.next && (
+      {/* 完了した案件（台帳から決まった完了を含む）には「次にやること」を出さない。 */}
+      {stage?.next && detail.status !== "done" && detail.status !== "canceled" && (
         <div className="note">
           <div style={{ fontWeight: 600 }}>次にやること</div>
           <div>{stage.next}</div>
@@ -440,12 +491,14 @@ function Overview({ detail, stage, staff, canWrite, busy, run, onOpenWork, onOpe
             <span className="row" style={{ gap: 8, alignItems: "center" }}>
               <span className={`tag ${l.type === "work" ? "out" : "in"}`}>{l.type === "work" ? "作品台帳" : "発注台帳"}</span>
               <span className="faint code">{l.no ?? ""}</span>
+              {l.outcome && <span className={`tag ${OUTCOME_TONE[l.outcome]}`}>{OUTCOME_LABEL[l.outcome]}</span>}
             </span>
             <span style={{ fontWeight: 600 }}>{l.name}</span>
             <span className="faint">開く →</span>
           </button>
         ))}
         {!detail.ledgers.length && <div className="faint">まだ台帳に繋いでいません。</div>}
+        {detail.scale === "full" && detail.completion && <Completion detail={detail} />}
         {canWrite && (
           <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             {linking ? (
