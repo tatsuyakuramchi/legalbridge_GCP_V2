@@ -13,7 +13,10 @@
 --
 --   流す順：273 → 段 5 のアプリを出す → 274。古いアプリは落とす列を読むので、274 は
 --   アプリを出してから。戻せない（落とした列は 273 の列から作り直せるが、戻す SQL は置かない）。
---   何度流しても同じ結果。catchup_schema.sql にも入っている。
+--   何度流しても同じ結果。catchup_schema.sql・deploy-migrations.txt には入れていない
+--   （デプロイの migrate はアプリの配備より前に走るため）。段 5 のアプリが動いてから手で流す：
+--     本番：Cloud SQL Studio または psql で このファイル
+--     ローカル：docker compose run --rm ops sql /v3/274_drop_light_duplicates.sql
 -- =====================================================================
 
 \set ON_ERROR_STOP on

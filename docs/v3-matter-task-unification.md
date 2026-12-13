@@ -282,5 +282,9 @@ SQL の部品は `server/matters/light-sql.ts`（import を持たない）にま
 - `274_drop_light_duplicates.sql`：`tasks.request_id`・`tasks.purpose`・`intake_requests.handling` と、それに付いた CHECK・索引（`tasks_request_uidx`・`tasks_purpose_chk`・`intake_requests_handling_chk`・`intake_requests_direct_idx`）を落とす。`v_deadlines` の作業の行は案件の元の依頼から依頼番号を引く。`tasks_request_status_idx`（272 の印）は `request_id` の部分索引だったので列と一緒に消える。`task_type = 'request'` で張り直す。戻せない。
 - `004_amend.sql`：catchup で 274 の後にもう一度流れるので、`intake_requests_accepted_matter_chk` があれば A-058 の `handling` と A-064 の `request_id`・`purpose`（列・CHECK・索引・移行の INSERT）を作り直さない。`v_deadlines` は `matters.origin_request_id` を見る（列だけ先に足す）。確かめの件数も 274 の後の形にした。`271`（移行の INSERT・UPDATE）は `tasks.request_id` があるときだけ流す。`272` の索引は `task_type = 'request'` で張る（`request_id` で張った古いものは張り替える）。
 
-本番に流す順：`273_matter_origin_request.sql` → アプリの配備（段 5）→ `274_drop_light_duplicates.sql`。新しいアプリは 273 が当たっていれば 274 の前後どちらでも動く。古いアプリは落とす列を読むので、274 を先に流さないこと。catchup_schema.sql には 273・274 とも入っている（271 以前の作りから catchup を 2 回流して、軽微な案件が元の依頼を持ち、`matter_id` が NOT NULL のままであることを確かめた）。
+本番に流す順：`273_matter_origin_request.sql` → アプリの配備（段 5）→ `274_drop_light_duplicates.sql`。新しいアプリは 273 が当たっていれば 274 の前後どちらでも動く。古いアプリは落とす列を読むので、274 を先に流さないこと。
+
+- 273 は catchup_schema.sql に入っている。デプロイ（Cloud Build の migrate。配備の前）とローカルの `ops upgrade` で流れる。
+- 274 は catchup にも deploy-migrations.txt にも入れない。migrate はアプリの配備より前に走るので、入れると古いアプリが動いている間に列が消える。段 5 のアプリが出てから手で流す。次の段でアプリが古い列を一切読まないことが確かになったら、catchup に入れてよい。
+- 271 以前の作りから catchup ＋ 274 ＋ catchup を流して、軽微な案件が元の依頼を持ち、`matter_id` が NOT NULL のままであることを確かめた。
 
