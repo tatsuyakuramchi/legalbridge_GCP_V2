@@ -1,4 +1,4 @@
-import { settlementsOf } from "./settlement-service.js";
+import { isFinished, settlementsOf } from "./settlement-service.js";
 import { inTransaction, dateStr, int, str, type Queryable, type Transactable } from "../core/db.js";
 import { termHistory } from "../agreements/term-history.js";
 import { type BusinessLine, composeMatterTitle, isUrlTitle, URL_TITLE_MESSAGE } from "./title.js";
@@ -365,12 +365,12 @@ export class MatterWriteService {
         // 完了は、付帯する契約が全部終わり、子の案件が全部完了してから。
         // 時限払い・製造時払い・料率は契約が終わるまで回るので、案件だけ閉じると
         // 支払文書処理から見えなくなる。
-        // ただし台帳から決まる案件（関係する台帳がすべて支払完了か継続）は、契約が生きていても完了にできる
-        // （継続の回は支払文書処理で回す。docs/v3-matter-task-unification.md §12）。
-        let settlement: "paid" | "continuing" | null = null;
+        // ただし台帳から決まる案件（関係する台帳がすべて支払完了か期間終了）は、契約が生きていても完了にできる
+        // （docs/v3-matter-task-unification.md §12・§13。継続が残る案件は取引中のまま）。
+        let settlement: "paid" | "ended" | null = null;
         if (status === "done") {
           const s = (await settlementsOf(client, [id])).get(id);
-          if (s && (s.outcome === "paid" || s.outcome === "continuing")) settlement = s.outcome;
+          if (s && isFinished(s.outcome)) settlement = s.outcome as "paid" | "ended";
         }
         if (status === "done") {
           const live = settlement ? [] : await liveAgreementsOf(client, id);

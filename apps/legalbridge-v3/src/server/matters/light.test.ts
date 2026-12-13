@@ -23,7 +23,9 @@ test("デイリータスクは依頼から起こした作業で、軽微な案�
 test("案件台帳の札：期限切れは終わっていないものだけ、完了はこの 7 日、既定は開いているもの＋最近の完了", () => {
   assert.equal(statusWhere("waiting"), "m.status = 'waiting'");
   assert.match(statusWhere("late"), /NOT IN \('done', 'canceled'\)/);
-  assert.match(statusWhere("done"), /7 days/);
+  assert.match(statusWhere("done"), /30 days/);
+  assert.match(statusWhere("canceled"), /status = 'canceled'/);
+  assert.equal(statusWhere("attention"), "m.status NOT IN ('done', 'canceled')", "要対応・取引中は段階で絞る");
   assert.match(statusWhere(null), /NOT IN \('done', 'canceled'\) OR/);
   assert.equal(statusWhere("all"), "TRUE");
 });

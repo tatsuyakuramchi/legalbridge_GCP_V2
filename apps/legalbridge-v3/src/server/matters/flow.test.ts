@@ -268,13 +268,16 @@ test("受付箱を通っていない案件は、そう書く。渡されなけ�
   assert.notEqual(buildFlow(facts())[0].name, "受付");
 });
 
-test("台帳から支払完了・継続が決まっていれば、契約が生きていても継続は済（完了にできる。§12）", () => {
+test("台帳から支払完了・期間終了が決まっていれば、契約が生きていても継続は済。継続は取引中のまま（§12・§13）", () => {
   const live = [{ agreementNo: "ARC-1", kind: "master", currentEnd: null }];
   const open = buildFlow(facts({ liveAgreements: live, settled: "open" })).at(-1)!;
   assert.equal(open.done, false, "未了の条件があれば今までどおり契約が終わるまで開いたまま");
   const cont = buildFlow(facts({ liveAgreements: live, settled: "continuing" })).at(-1)!;
-  assert.equal(cont.done, true);
-  assert.match(cont.detail, /支払文書処理/);
+  assert.equal(cont.done, false, "継続の支払が残るあいだは取引中（完了にしない）");
+  assert.match(cont.detail, /契約期間が終われば完了/);
+  const ended = buildFlow(facts({ liveAgreements: live, settled: "ended" })).at(-1)!;
+  assert.equal(ended.done, true);
+  assert.match(ended.detail, /契約期間が終わり/);
   const kids = buildFlow(facts({ settled: "paid", children: { total: 1, open: 1 } })).at(-1)!;
   assert.equal(kids.done, false, "子の案件が開いていれば完了にできない");
 });

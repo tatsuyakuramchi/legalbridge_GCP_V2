@@ -158,6 +158,7 @@ import { ContractCheckRepository } from "./monitoring/contract-check.js";
 import { AUDIT_CSV, AuditReportRepository, isAuditCsvSection, parsePeriod } from "./monitoring/audit-report.js";
 import { DailyJob } from "./jobs/daily.js";
 import { MatterSettlementService } from "./matters/settlement-service.js";
+import { inspectedUnpaidMatters } from "./matters/phase.js";
 import { buildCompletionView, IntakeFieldError, parseSubmission } from "./integrations/slack-intake.js";
 import { SlackCommandHandler } from "./integrations/slack-commands.js";
 import { LegalSearchService } from "./search/legal-search.js";
@@ -1380,7 +1381,7 @@ export function createRoutes(database: Transactable) {
   // 案件台帳（docs/v3-matter-task-unification.md §7）。一覧・案件 1 件・工程（見えている行の分だけ）。
   const matterLedger = new MatterLedgerService(database, matterLinks);
   const ledgerQuery = z.object({
-    status: z.enum(["todo", "open", "waiting", "blocked", "late", "done", "continuing", "all"]).optional(),
+    status: z.enum(["attention", "trading", "todo", "open", "waiting", "blocked", "late", "done", "canceled", "continuing", "all"]).optional(),
     scale: z.enum(["light", "full"]).optional(),
     owner: z.coerce.number().int().positive().optional(),
     q: z.string().trim().max(200).optional()
@@ -6247,7 +6248,8 @@ export function createRoutes(database: Transactable) {
 
   // ---- ホームの「今日やること」と作業台（docs/desk-home.md）----
   // 旧ホームの盤面（/home/stations・/summary）は呼ばない。開いたときに読むのはここだけ。
-  const desk = new DeskService(database, { intake: intakeRepo, tasks: dailyTasks, deadlines: ops });
+  const desk = new DeskService(database, { intake: intakeRepo, tasks: dailyTasks, deadlines: ops,
+                                           money: { inspectedUnpaid: () => inspectedUnpaidMatters(database) } });
   router.get("/desk/today", asyncRoute(async (req, res) => {
     res.json(await desk.today(assigneeOf(req.query.assignee)));
   }));

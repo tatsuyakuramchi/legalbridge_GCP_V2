@@ -164,7 +164,7 @@ export function App() {
     setConditionId(undefined);
     if (it.kind === "intake") { setFocus({ view: "intake", id: it.refId }); setView("intake"); return; }
     if (it.kind === "task") { openTask(it.refId); return; }
-    if (it.source === "matter") return openEntity("matter", it.refId);
+    if (it.source === "matter" || it.source === "money") return openEntity("matter", it.refId);
     if (it.source === "agreement") return openEntity("agreement", it.refId);
     if (it.source === "payment") { setFocus({ view: "money", id: it.refId }); setView("money"); return; }
     setFocus(null);
@@ -780,6 +780,7 @@ export function App() {
             onSelectId={pickFor("matters")}
             onOpenWork={(id) => openEntity("work", id)}
             onOpenOrder={(id) => { setConditionId(undefined); setFocus({ view: "orders", id }); setView("orders"); }}
+            onOpenPayment={(id) => { setConditionId(undefined); setFocus(id ? { view: "money", id } : null); setView("money"); }}
             onOpenDocument={(id) => openDocumentAt(id)}
             onCompose={(matterId) => startWorkbench({ kind: "matter", matterId })}
             onOpenClassic={(id) => setClassicMatter(id)}

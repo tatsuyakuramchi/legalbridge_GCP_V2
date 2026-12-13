@@ -44,7 +44,8 @@ const SHOWN = 5;
 const ROOTS: Array<[Root, string]> = [["party", "取引先"], ["matter", "案件"], ["work", "作品"]];
 const KIND_LABEL: Record<TodayItem["kind"], string> = { intake: "依頼", task: "作業", deadline: "期限" };
 const KIND_TAG: Record<TodayItem["kind"], string> = { intake: "tag accent", task: "tag", deadline: "tag warn" };
-const DEADLINE_ACTION: Record<string, string> = { matter: "案件を開く", agreement: "契約を開く", payment: "支払を開く", schedule: "取引管理を開く" };
+const DEADLINE_ACTION: Record<string, string> = { matter: "案件を開く", agreement: "契約を開く", payment: "支払を開く", schedule: "取引管理を開く",
+                                                  money: "案件を開く" };
 
 const load = (key: string): string | null => { try { return localStorage.getItem(key); } catch { return null; } };
 const save = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* 覚えられなくても動く */ } };

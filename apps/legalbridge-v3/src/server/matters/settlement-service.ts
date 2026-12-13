@@ -2,6 +2,7 @@ import { inTransaction, type Queryable, type Transactable } from "../core/db.js"
 import { translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { SETTLEMENT_COLUMNS, SETTLEMENT_LATERAL_SQL, settlementOf } from "../conditions/settlement.js";
+import { renewalOf } from "../conditions/renewal.js";
 
 /**
  * 案件の完了を台帳から導く（docs/v3-matter-task-unification.md §12）。
@@ -16,22 +17,25 @@ import { SETTLEMENT_COLUMNS, SETTLEMENT_LATERAL_SQL, settlementOf } from "../con
  *                料率・定期課金・額の決まらない単価）で、契約を締結済み。
  *                締結は、合意（agreements）が締結済みか、条件が載った発注台帳を発行済み
  *                （基本契約なし＝発注書の約款で取引する発注も含む）
+ *     期間終了 … 継続の条件で、契約期間が終わり（条件の期間・自動更新を見る。条件に期間が無ければ
+ *                合意の満了・解除）、未払の支払も検収済み・未払も残っていない
  *     未了     … それ以外
  *   台帳（発注台帳・作品台帳）
- *     案件の条件がすべて支払完了 → 支払完了、継続が混じる → 継続、未了が 1 本でも → 進行中
+ *     未了が 1 本でも → 進行中、継続が混じる → 継続、期間終了が混じる → 期間終了、すべて支払完了 → 支払完了
  *   案件
- *     条件が 1 本以上あり、台帳がすべて支払完了か継続 → 完了（継続が混じれば「完了・継続」）
+ *     条件が 1 本以上あり、台帳がすべて支払完了か期間終了 → 完了
+ *     継続が残る案件は「取引中」のまま（matters/phase.ts）。継続の回は支払文書処理で回す
  *
  * 軽微な案件は依頼の工程（intake/progress-notice.ts）で完了するので、ここでは扱わない。
  * 台帳を持たない案件（その他の案件）は人が完了にする。
  */
 
-export type ConditionOutcome = "paid" | "continuing" | "open";
+export type ConditionOutcome = "paid" | "ended" | "continuing" | "open";
 /** 案件の決着。none は判定する条件が無い（人が完了にする）。 */
 export type MatterOutcome = ConditionOutcome | "none";
 
 export const OUTCOME_LABEL: Record<MatterOutcome, string> = {
-  paid: "支払完了", continuing: "継続", open: "進行中", none: "条件なし"
+  paid: "支払完了", ended: "期間終了", continuing: "継続", open: "進行中", none: "条件なし"
 };
 
 export interface LedgerOutcome {
@@ -46,7 +50,11 @@ export interface LedgerOutcome {
 export interface MatterSettlement {
   matterId: number;
   outcome: MatterOutcome;
-  conditions: { total: number; paid: number; continuing: number; open: number };
+  conditions: { total: number; paid: number; ended: number; continuing: number; open: number };
+  /** 支払完了でも締結済みでもない条件の数。0 なら取引中（matters/phase.ts）。 */
+  uncontracted: number;
+  /** 締結に向けて動いている（交渉中の合意に載る条件がある）。 */
+  negotiating: boolean;
   ledgers: LedgerOutcome[];
   /** 未了の条件（最大 5 件）。なぜ完了しないかを画面に出す。 */
   pending: Array<{ conditionId: number; conditionNo: string | null; name: string; reason: string }>;
@@ -64,22 +72,47 @@ export function isContinuing(c: { settlementMode?: string | null; pricingModel?:
 /** 条件 1 本の決着。 */
 export function conditionOutcome(c: {
   settled: boolean; continuing: boolean; contracted: boolean;
+  /** 契約期間が終わった。 */
+  ended?: boolean;
+  /** 未払の支払か、検収済み・未払が残っている。 */
+  owed?: boolean;
 }): ConditionOutcome {
   if (c.settled) return "paid";
-  if (c.continuing && c.contracted) return "continuing";
+  if (c.continuing && c.contracted) return c.ended && !c.owed ? "ended" : "continuing";
   return "open";
 }
+
+/** 決着として済んでいるか（支払完了か期間終了）。案件を完了にする根拠。 */
+export const isFinished = (o: MatterOutcome | null | undefined): o is "paid" | "ended" => o === "paid" || o === "ended";
 
 /** 条件の束から決着をまとめる（台帳 1 つ・案件 1 件で同じ規則）。 */
 export function combine(outcomes: ConditionOutcome[]): MatterOutcome {
   if (!outcomes.length) return "none";
   if (outcomes.includes("open")) return "open";
-  return outcomes.includes("continuing") ? "continuing" : "paid";
+  if (outcomes.includes("continuing")) return "continuing";
+  return outcomes.includes("ended") ? "ended" : "paid";
+}
+
+/**
+ * 継続の条件の契約期間が終わったか。条件に期間があればそれ（自動更新を数える）、
+ * 無ければ合意の満了・解除、合意の満了日（自動更新しないもの）で見る。
+ */
+export function termEnded(f: {
+  termEnd: string | null; autoRenew: boolean; renewMonths: number | null; renewStoppedOn: string | null;
+  agreementStatus: string | null; agreementExpiresOn: string | null; agreementAutoRenewal: boolean;
+}, today: string): boolean {
+  if (f.termEnd) {
+    const end = renewalOf({ termStart: null, termEnd: f.termEnd, autoRenew: f.autoRenew,
+                            renewMonths: f.renewMonths, renewStoppedOn: f.renewStoppedOn }, today).currentEnd;
+    return Boolean(end && end < today);
+  }
+  if (f.agreementStatus === "expired" || f.agreementStatus === "terminated") return true;
+  return Boolean(f.agreementExpiresOn && !f.agreementAutoRenewal && f.agreementExpiresOn < today);
 }
 
 /** 未了の理由。 */
 function pendingReason(c: { continuing: boolean; contracted: boolean; state: string }): string {
-  if (c.continuing) return c.contracted ? "" : "回が続く支払。契約の締結（または発注書の発行）が済めば継続になる";
+  if (c.continuing) return c.contracted ? "" : "回が続く支払。契約の締結（または発注書の発行）が済めば取引中になる";
   switch (c.state) {
     case "partly_paid": return "一部だけ支払済み。払い切れば支払完了";
     case "payment_planned": return "支払を立てた（未払）";
@@ -89,38 +122,61 @@ function pendingReason(c: { continuing: boolean; contracted: boolean; state: str
 }
 
 const str = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : String(v));
+const day = (v: unknown): string | null =>
+  v ? String(v instanceof Date ? v.toISOString().slice(0, 10) : v).slice(0, 10) : null;
+/** 東京の今日（YYYY-MM-DD）。 */
+export const tokyoToday = (d = new Date()): string =>
+  new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Tokyo" }).format(d);
+
+/**
+ * 案件に繋いだ条件（mc：mid と cid）。案件の繋ぎ・依頼の繋ぎ・案件の発注台帳の行を、
+ * 改訂の系列の今の版（有効なもの）にそろえる。$1 は案件 id の配列。
+ */
+export const MATTER_CONDITIONS_CTE = `
+  linked AS (
+    SELECT ml.matter_id AS mid, ml.target_ref::bigint AS cid FROM matter_links ml
+     WHERE ml.matter_id = ANY($1::bigint[]) AND ml.target_type = 'condition' AND ml.target_ref ~ '^[0-9]+$'
+    UNION
+    SELECT rq.matter_id, l.target_id FROM intake_request_links l JOIN intake_requests rq ON rq.id = l.request_id
+     WHERE rq.matter_id = ANY($1::bigint[]) AND l.target_type = 'condition'
+    UNION
+    SELECT o.matter_id, ol.condition_id FROM orders o JOIN order_lines ol ON ol.order_id = o.id
+     WHERE o.matter_id = ANY($1::bigint[]) AND o.state <> 'void'
+  ), mc AS (
+    -- 繋いだ版が改訂で差し替わっていても、系列の今の版（有効なもの）で見る。
+    SELECT DISTINCT linked.mid, x.id AS cid
+      FROM linked JOIN conditions y ON y.id = linked.cid
+      JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(y.series_id, y.id) AND x.status = 'active'
+  )`;
 
 /**
  * 案件ごとの決着。案件に繋いだ条件（案件の繋ぎ・依頼の繋ぎ・案件の発注台帳の行）を、
  * 改訂の系列の今の版（有効なもの）で見る。
  */
-export async function settlementsOf(db: Queryable, matterIds: number[]): Promise<Map<number, MatterSettlement>> {
+export async function settlementsOf(db: Queryable, matterIds: number[], today = tokyoToday()): Promise<Map<number, MatterSettlement>> {
   const map = new Map<number, MatterSettlement>();
   const ids = [...new Set(matterIds.filter((x) => Number.isInteger(x) && x > 0))];
   for (const id of ids) {
-    map.set(id, { matterId: id, outcome: "none", conditions: { total: 0, paid: 0, continuing: 0, open: 0 }, ledgers: [], pending: [] });
+    map.set(id, { matterId: id, outcome: "none", conditions: { total: 0, paid: 0, ended: 0, continuing: 0, open: 0 },
+                  uncontracted: 0, negotiating: false, ledgers: [], pending: [] });
   }
   if (!ids.length) return map;
   const r = await db.query(
-    `WITH linked AS (
-       SELECT ml.matter_id AS mid, ml.target_ref::bigint AS cid FROM matter_links ml
-        WHERE ml.matter_id = ANY($1::bigint[]) AND ml.target_type = 'condition' AND ml.target_ref ~ '^[0-9]+$'
-       UNION
-       SELECT rq.matter_id, l.target_id FROM intake_request_links l JOIN intake_requests rq ON rq.id = l.request_id
-        WHERE rq.matter_id = ANY($1::bigint[]) AND l.target_type = 'condition'
-       UNION
-       SELECT o.matter_id, ol.condition_id FROM orders o JOIN order_lines ol ON ol.order_id = o.id
-        WHERE o.matter_id = ANY($1::bigint[]) AND o.state <> 'void'
-     ), mc AS (
-       -- 繋いだ版が改訂で差し替わっていても、系列の今の版（有効なもの）で見る。
-       SELECT DISTINCT linked.mid, x.id AS cid
-         FROM linked JOIN conditions y ON y.id = linked.cid
-         JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(y.series_id, y.id) AND x.status = 'active'
-     )
+    `WITH ${MATTER_CONDITIONS_CTE}
      SELECT mc.mid, c.id, c.condition_no, c.name, c.work_id, c.pricing_model, c.flat_amount, c.term_end,
             c.settlement_mode,
             ${SETTLEMENT_COLUMNS},
-            (a.status = 'executed') AS agreement_executed,
+            (a.status = 'executed') AS agreement_executed, a.status AS agreement_status,
+            a.expires_on AS agreement_expires_on, a.auto_renewal AS agreement_auto_renewal,
+            -- まだ払っていない支払（立てた・承認済み）と、払った・立てた額の合計（取消を除く）。
+            (SELECT COALESCE(sum(al.amount), 0)::bigint FROM payment_allocations al JOIN payments y ON y.id = al.payment_id
+              WHERE y.status IN ('planned', 'approved')
+                AND al.condition_id IN (SELECT z.id FROM conditions z
+                                         WHERE COALESCE(z.series_id, z.id) = COALESCE(c.series_id, c.id))) AS unpaid_amount,
+            (SELECT COALESCE(sum(al.amount), 0)::bigint FROM payment_allocations al JOIN payments y ON y.id = al.payment_id
+              WHERE y.status <> 'canceled'
+                AND al.condition_id IN (SELECT z.id FROM conditions z
+                                         WHERE COALESCE(z.series_id, z.id) = COALESCE(c.series_id, c.id))) AS allocated_amount,
             ARRAY(SELECT DISTINCT o.id FROM order_lines ol JOIN orders o ON o.id = ol.order_id
                    WHERE o.state <> 'void'
                      AND ol.condition_id IN (SELECT z.id FROM conditions z
@@ -145,13 +201,29 @@ export async function settlementsOf(db: Queryable, matterIds: number[]): Promise
       flatAmount: x.flat_amount === null ? null : Number(x.flat_amount)
     });
     const contracted = x.agreement_executed === true || x.order_issued === true;
-    const outcome = conditionOutcome({ settled: s.done, continuing, contracted });
+    const owed = Number(x.unpaid_amount ?? 0) > 0 || Number(x.delivered_amount ?? 0) > Number(x.allocated_amount ?? 0);
+    const ended = continuing && contracted && termEnded({
+      termEnd: day(x.term_end), autoRenew: x.st_auto_renew === true,
+      renewMonths: x.st_renew_months === null || x.st_renew_months === undefined ? null : Number(x.st_renew_months),
+      renewStoppedOn: day(x.st_renew_stopped_on), agreementStatus: str(x.agreement_status),
+      agreementExpiresOn: day(x.agreement_expires_on), agreementAutoRenewal: x.agreement_auto_renewal === true
+    }, today);
+    // 回が続く支払は額で「払い切り」にならない（定額は 1 回分の額。1 回払っただけで済にしない）。
+    // 済むのは人が閉じたとき（完了扱い・過去分）か、契約期間が終わったとき（ended）。
+    const settled = continuing ? s.state === "closed" || s.state === "archived" : s.done;
+    const outcome = conditionOutcome({ settled, continuing, contracted, ended, owed });
     const m = map.get(mid)!;
     m.conditions.total += 1;
     m.conditions[outcome] += 1;
+    if (!settled && !contracted) m.uncontracted += 1;
+    if (!settled && !contracted && x.agreement_status === "negotiating") m.negotiating = true;
     if (outcome === "open" && m.pending.length < 5) {
       m.pending.push({ conditionId: Number(x.id), conditionNo: str(x.condition_no), name: String(x.name ?? ""),
                        reason: pendingReason({ continuing, contracted, state: s.state }) });
+    } else if (outcome === "continuing" && m.pending.length < 5) {
+      m.pending.push({ conditionId: Number(x.id), conditionNo: str(x.condition_no), name: String(x.name ?? ""),
+                       reason: ended ? "契約期間は終わった。残っている支払が済めば完了"
+                                     : `回が続く支払。契約期間${day(x.term_end) ? `（〜${day(x.term_end)}）` : ""}が終われば完了` });
     }
     if (!per.has(mid)) per.set(mid, []);
     per.get(mid)!.push({
@@ -181,7 +253,7 @@ export async function settlementsOf(db: Queryable, matterIds: number[]): Promise
 }
 
 export interface SettleReport {
-  completed: Array<{ matterId: number; outcome: "paid" | "continuing" }>;
+  completed: Array<{ matterId: number; outcome: "paid" | "ended" }>;
   reopened: number[];
   ordersClosed: number[];
   ordersReopened: number[];
@@ -192,13 +264,14 @@ export const SETTLE_ACTOR = "system:matter-settlement";
 /**
  * 台帳から決まった案件を完了にする（日次の点検と、支払を済みにしたとき）。
  *
- *   - 通常の案件で、開いている（完了・中止・止まっている でない）、子の案件が開いていない、決着が 支払完了／継続
+ *   - 通常の案件で、開いている（完了・中止・止まっている でない）、子の案件が開いていない、決着が 支払完了／期間終了
  *     （済んでいても開けておきたい案件は、理由を書いて「止まっている」にする）
  *     → 完了。完了した日時・根拠（matters.settlement）・操作記録を残す
  *   - この仕組みが完了にした案件が、条件を足すなどで未了に戻った → 作業中に戻す（人が完了にした案件は触らない）
  *   - 案件の発注台帳は、案件の条件がすべて支払完了なら「支払まで済み（closed）」、未了に戻れば発行済みに戻す
- *     （継続の台帳は発行済みのまま。回は支払文書処理で回す）
- *   - 継続で完了した案件は、継続が支払完了に変わったら根拠だけ支払完了に直す
+ *     （継続の台帳は発行済みのまま。回は支払文書処理で回す。期間終了なら閉じる）
+ *   - 決着が変わったら根拠だけ直す
+ *   - 以前「完了・継続」にした案件（継続でも完了にしていた頃）は、継続のあいだは取引中に戻す
  *
  * matterIds を渡せばその案件だけ、渡さなければ通常の案件すべて。
  */
@@ -220,7 +293,7 @@ export async function applySettlement(client: Queryable, matterIds?: number[]): 
   for (const h of heads) {
     const id = Number(h.id);
     const s = settled.get(id)!;
-    const done = s.outcome === "paid" || s.outcome === "continuing";
+    const done = isFinished(s.outcome);
     if (h.status !== "done" && done && !h.open_children) {
       await client.query(
         `UPDATE matters SET status = 'done', blocked_reason = NULL, settlement = $2,
@@ -231,7 +304,7 @@ export async function applySettlement(client: Queryable, matterIds?: number[]): 
         detail: { from: h.status, outcome: s.outcome, conditions: s.conditions,
                   ledgers: s.ledgers.map((l) => ({ type: l.type, id: l.id, outcome: l.outcome })) }
       });
-      report.completed.push({ matterId: id, outcome: s.outcome as "paid" | "continuing" });
+      report.completed.push({ matterId: id, outcome: s.outcome as "paid" | "ended" });
     } else if (h.status === "done" && h.done_by === SETTLE_ACTOR && !done) {
       await client.query(
         `UPDATE matters SET status = 'open', settlement = NULL, closed_at = NULL, done_at = NULL, done_by = NULL,
@@ -252,11 +325,11 @@ export async function applySettlement(client: Queryable, matterIds?: number[]): 
       const closed = await client.query(
         `UPDATE orders SET state = 'closed', updated_at = now()
           WHERE id = ANY($1::bigint[]) AND matter_id = $2 AND state = 'active' RETURNING id`,
-        [own.filter((l) => l.outcome === "paid").map((l) => l.id), id]);
+        [own.filter((l) => isFinished(l.outcome)).map((l) => l.id), id]);
       const reopened = await client.query(
         `UPDATE orders SET state = 'active', updated_at = now()
           WHERE id = ANY($1::bigint[]) AND matter_id = $2 AND state = 'closed' RETURNING id`,
-        [own.filter((l) => l.outcome !== "paid").map((l) => l.id), id]);
+        [own.filter((l) => !isFinished(l.outcome)).map((l) => l.id), id]);
       for (const o of closed.rows as any[]) {
         report.ordersClosed.push(Number(o.id));
         await recordAudit(client, { actor: SETTLE_ACTOR, action: "order.settle", targetType: "order", targetId: Number(o.id),

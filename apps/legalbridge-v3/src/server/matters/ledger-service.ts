@@ -1,4 +1,6 @@
 import { settlementsOf } from "./settlement-service.js";
+import { phasesOf, type MatterPhase, type PhaseInfo } from "./phase.js";
+import type { MoneyWatch } from "./money-watch.js";
 import { dateStr, str, type Queryable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { loadProgress, STAGE_LABEL } from "../intake/payment-request.js";
@@ -14,7 +16,12 @@ import { currentStep, type FlowStep } from "./flow.js";
  * 工程は段ごとに何本も引くので、一覧では返さない（stages で、見えている行の分だけ後から引く）。
  */
 
-export type LedgerStatusTab = "todo" | "open" | "waiting" | "blocked" | "late" | "done" | "continuing" | "all";
+/**
+ * 一覧の札。画面は 要対応（attention）・取引中（trading）・完了（done）・中止（canceled）を使う（§13）。
+ * todo〜late は状態での絞り込み（ほかの画面・URL のため残す）。continuing は取引中と同じ（275 の名残）。
+ */
+export type LedgerStatusTab = "attention" | "trading" | "todo" | "open" | "waiting" | "blocked" | "late" | "done"
+  | "canceled" | "continuing" | "all";
 export type LedgerScale = "light" | "full";
 
 export interface LedgerRef {
@@ -24,7 +31,7 @@ export interface LedgerRef {
   name: string;
   state: string | null;
   /** 案件の条件から見た台帳の決着（支払完了・継続・進行中）。案件の条件が載っていなければ null。 */
-  outcome?: "paid" | "continuing" | "open" | null;
+  outcome?: "paid" | "ended" | "continuing" | "open" | null;
 }
 
 export interface LedgerRow {
@@ -44,12 +51,23 @@ export interface LedgerRow {
   ownerName: string | null;
   party: string | null;
   doneAt: string | null;
-  /** 台帳から決まって完了した根拠（支払完了・継続）。人が完了にした案件は null。 */
-  settlement: "paid" | "continuing" | null;
+  /** 台帳から決まって完了した根拠（支払完了・期間終了）。人が完了にした案件は null。 */
+  settlement: "paid" | "ended" | "continuing" | null;
+  /** 段階（matters/phase.ts）と、待ち・停滞の印、要対応か、支払の札。 */
+  phase: MatterPhase;
+  mark: "waiting" | "blocked" | null;
+  attention: boolean;
+  money: MoneyWatch | null;
   ledgers: LedgerRef[];
 }
 
-export interface LedgerCounts { todo: number; open: number; waiting: number; blocked: number; late: number; done: number; continuing: number }
+export interface LedgerCounts {
+  attention: number; trading: number; done: number; canceled: number;
+  todo: number; open: number; waiting: number; blocked: number; late: number; continuing: number;
+}
+
+/** 開いている案件を段階で絞るときに読む上限。 */
+const ACTIVE_LIMIT = 3000;
 
 export interface LedgerStage {
   id: number;
@@ -73,10 +91,12 @@ export function statusWhere(tab: LedgerStatusTab | null | undefined): string {
     case "late":
       return "m.status NOT IN ('done', 'canceled') AND m.due_on < (now() AT TIME ZONE 'Asia/Tokyo')::date";
     case "done":
-      return "m.status = 'done' AND COALESCE(m.closed_at, m.updated_at) > now() - interval '7 days'";
-    // 継続：完了したが、回が続く支払が残っている案件（支払文書処理で回す）。期間で区切らない。
-    case "continuing":
-      return "m.status = 'done' AND m.settlement = 'continuing'";
+      return "m.status = 'done' AND COALESCE(m.closed_at, m.updated_at) > now() - interval '30 days'";
+    case "canceled":
+      return "m.status = 'canceled' AND COALESCE(m.closed_at, m.updated_at) > now() - interval '30 days'";
+    // 要対応・取引中は段階で決まる（SQL では開いている案件まで絞り、残りは phasesOf）。
+    case "attention": case "trading": case "continuing":
+      return "m.status NOT IN ('done', 'canceled')";
     case "all":
       return "TRUE";
     default:
@@ -109,28 +129,50 @@ export class MatterLedgerService {
                 count(*) FILTER (WHERE ${statusWhere("blocked")})::int AS blocked,
                 count(*) FILTER (WHERE ${statusWhere("late")})::int AS late,
                 count(*) FILTER (WHERE ${statusWhere("done")})::int AS done,
-                count(*) FILTER (WHERE ${statusWhere("continuing")})::int AS continuing
+                count(*) FILTER (WHERE ${statusWhere("canceled")})::int AS canceled
            ${from} WHERE ${base.join(" AND ")}`, params);
-      const where = [...base, statusWhere(query.status)];
-      params.push(Math.min(Math.max(query.limit ?? 300, 1), 500));
-      const r = await this.database.query(
-        `SELECT m.id, m.matter_no, m.title, m.kind, m.scale AS scale, m.purpose AS purpose,
+      const select = `SELECT m.id, m.matter_no, m.title, m.kind, m.scale AS scale, m.purpose AS purpose,
                 m.status, m.blocked_reason, m.due_on, m.owner_staff_id, s.name AS owner_name, p.name AS party_name,
                 m.done_at AS done_at, m.settlement,
                 (m.status NOT IN ('done', 'canceled') AND m.due_on < (now() AT TIME ZONE 'Asia/Tokyo')::date) AS overdue,
                 (SELECT rq.request_no FROM intake_requests rq WHERE rq.matter_id = m.id ORDER BY rq.id LIMIT 1) AS request_no
-           ${from}
-          WHERE ${where.join(" AND ")}
-          ORDER BY (m.status IN ('done', 'canceled')), m.due_on NULLS LAST, m.id DESC
-          LIMIT $${params.length}`, params);
-      const rows = (r.rows as any[]).map(toRow);
+           ${from}`;
+      const order = "ORDER BY (m.status IN ('done', 'canceled')), m.due_on NULLS LAST, m.id DESC";
+      const limit = Math.min(Math.max(query.limit ?? 300, 1), 500);
+
+      // 開いている案件の段階と札。要対応・取引中の数と絞り込みはここから。
+      const active = await this.database.query(
+        `${select} WHERE ${[...base, "m.status NOT IN ('done', 'canceled')"].join(" AND ")} ${order}
+          LIMIT ${ACTIVE_LIMIT}`, params);
+      const activeRows = (active.rows as any[]).map(toRow);
+      const info = await phasesOf(this.database, activeRows);
+      for (const row of activeRows) withPhase(row, info.get(row.id));
+      const attention = activeRows.filter((x) => x.attention);
+      const trading = activeRows.filter((x) => x.phase === "trading");
+
+      let rows: LedgerRow[];
+      const tab = query.status ?? null;
+      if (tab === "attention") rows = attention;
+      else if (tab === "trading" || tab === "continuing") rows = trading;
+      else if (tab && ["todo", "open", "waiting", "blocked", "late"].includes(tab)) {
+        const r = await this.database.query(`SELECT m.id ${from} WHERE ${[...base, statusWhere(tab)].join(" AND ")}`, params);
+        const ids = new Set((r.rows as any[]).map((x) => Number(x.id)));
+        rows = activeRows.filter((x) => ids.has(x.id));
+      } else {
+        const r = await this.database.query(
+          `${select} WHERE ${[...base, statusWhere(tab)].join(" AND ")} ${order} LIMIT ${limit}`, params);
+        const byId = new Map(activeRows.map((x) => [x.id, x]));
+        rows = (r.rows as any[]).map((x) => byId.get(Number(x.id)) ?? withPhase(toRow(x), undefined));
+      }
+      rows = rows.slice(0, limit);
       const ledgers = await this.ledgersOf(rows.map((x) => x.id));
       for (const row of rows) row.ledgers = ledgers.get(row.id) ?? [];
       const c = (counts.rows[0] ?? {}) as Record<string, unknown>;
       return {
         rows,
-        counts: { todo: n(c.todo), open: n(c.open), waiting: n(c.waiting), blocked: n(c.blocked), late: n(c.late),
-                  done: n(c.done), continuing: n(c.continuing) }
+        counts: { attention: attention.length, trading: trading.length, done: n(c.done), canceled: n(c.canceled),
+                  todo: n(c.todo), open: n(c.open), waiting: n(c.waiting), blocked: n(c.blocked), late: n(c.late),
+                  continuing: trading.length }
       };
     } catch (error) { throw translate(error); }
   }
@@ -151,8 +193,10 @@ export class MatterLedgerService {
       if (!head) throw new DomainError("NOT_FOUND", `案件 ${id} が見つかりません`);
       const row = toRow(head);
       row.ledgers = (await this.ledgersOf([id])).get(id) ?? [];
-      // 完了の条件（台帳から導く。§12）。台帳ごとの決着と、まだ済んでいない条件。
-      const settlement = (await settlementsOf(this.database, [id])).get(id)!;
+      // 段階と支払の札（§13。支払の一覧つき）、完了の条件（台帳から導く。§12）。
+      const info = (await phasesOf(this.database, [row], { withPayments: true })).get(id);
+      withPhase(row, info);
+      const settlement = info?.settlement ?? (await settlementsOf(this.database, [id])).get(id)!;
       for (const l of row.ledgers) {
         l.outcome = settlement.ledgers.find((x) => x.type === l.type && x.id === l.id)?.outcome ?? null;
       }
@@ -303,8 +347,21 @@ function toRow(x: any): LedgerRow {
     status: String(x.status), blockedReason: str(x.blocked_reason), dueOn: dateStr(x.due_on),
     overdue: Boolean(x.overdue), ownerStaffId: x.owner_staff_id ? Number(x.owner_staff_id) : null,
     ownerName: str(x.owner_name), party: str(x.party_name), doneAt: iso(x.done_at),
-    settlement: x.settlement === "paid" || x.settlement === "continuing" ? x.settlement : null, ledgers: []
+    settlement: x.settlement === "paid" || x.settlement === "ended" || x.settlement === "continuing" ? x.settlement : null,
+    phase: x.status === "done" ? "done" : x.status === "canceled" ? "canceled" : "preparing",
+    mark: x.status === "waiting" || x.status === "blocked" ? x.status : null,
+    attention: false, money: null, ledgers: []
   };
+}
+
+/** 段階と札を行に載せる。info が無い（完了・中止）なら状態のまま。 */
+function withPhase(row: LedgerRow, info: PhaseInfo | undefined): LedgerRow {
+  if (!info) return row;
+  row.phase = info.phase;
+  row.mark = info.mark;
+  row.attention = info.attention;
+  row.money = info.phase === "done" || info.phase === "canceled" ? null : info.money;
+  return row;
 }
 
 const n = (v: unknown) => Number(v ?? 0);
