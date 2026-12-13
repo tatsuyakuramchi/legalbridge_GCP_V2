@@ -6,6 +6,8 @@ import { usePublishers } from "./PublisherSelect.js";
 import { CONDITION_USAGE_TYPES, takesTargetParty, targetPartyLabel } from "../server/core/condition-usage.js";
 import type { MatrixApplyResult, MatrixCondition, MatrixSearchHit, MatrixWork } from "../server/works/matrix.js";
 import { ShareImpactNote } from "./ShareImpact.js";
+import { AllocationView } from "./WorkAllocation.js";
+import { buildAllocation } from "../server/works/allocation.js";
 import type { ShareImpact } from "../server/royalty/share-impact.js";
 import { roundToMillion, sharePpmFromEffective } from "../server/works/share-math.js";
 import { WorkDupMerge } from "./WorkDupMerge.js";
@@ -162,6 +164,8 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
   /** 足す条件・消す条件（まとめて変更で一緒に当てる）。 */
   const [adds, setAdds] = useState<AddDraft[]>([]);
   const [removes, setRemoves] = useState<Set<number>>(new Set());
+  /** 「分配を見る」を開いている作品（works/allocation.ts）。表で直した料率・取り分・分配方法を写して見せる（保存前の確認）。 */
+  const [allocOpen, setAllocOpen] = useState<Set<number>>(new Set());
   const [cell, setCell] = useState<Cell | null>(null);
   const [mode, setMode] = useState<"revise" | "correct">("revise");
   const [effectiveFrom, setEffectiveFrom] = useState("");
@@ -457,10 +461,25 @@ export function WorkMatrixEditor({ onClose, onOpenCondition, initialWorkIds }: {
                                     onDone={(v) => { if (v !== null) setWork(w.id, { thirdPartyRights: v }); setCell(null); }} />
                                 })}</span>
                               {w.pendingCredit && <span className="tag" title={w.pendingCredit.copyrightNotice}>表記の予約 {w.pendingCredit.effectiveFrom}</span>}
-                              <button className="linky" style={{ marginLeft: "auto" }} onClick={() => unplace(w.id)}>表から外す</button>
+                              <button className="linky" style={{ marginLeft: "auto" }}
+                                      title="この作品で当社が払う相手と料率（IN の条件明細）を 1 枚の表で。表で直した値も写します"
+                                      onClick={() => setAllocOpen((prev) => { const n = new Set(prev); if (n.has(w.id)) n.delete(w.id); else n.add(w.id); return n; })}>
+                                {allocOpen.has(w.id) ? "分配を閉じる" : "分配を見る"}</button>
+                              <button className="linky" onClick={() => unplace(w.id)}>表から外す</button>
                             </div>
                           </td>
                         </tr>
+                        {allocOpen.has(w.id) && (
+                          <tr className="mx-alloc"><td colSpan={10}>
+                            <AllocationView compact onOpenCondition={onOpenCondition}
+                              table={buildAllocation(w.conditions.filter((c) => !removes.has(c.id)).map((c) => {
+                                const e = condEdits.get(c.id) ?? {};
+                                return { ...c, ratePpm: e.ratePpm ?? c.ratePpm, flatAmount: e.flatAmount ?? c.flatAmount, unitAmount: e.unitAmount ?? c.unitAmount,
+                                         shares: e.shares ?? c.shares, distribution: e.distribution ?? c.distribution };
+                              }))} />
+                            {w.conditions.some((c) => condEdits.has(c.id) || removes.has(c.id)) && <div className="faint">表で直した値（まだ保存していない）を写しています</div>}
+                          </td></tr>
+                        )}
                         {dir === "both" && <PubFlow work={w} onOpenCondition={onOpenCondition} />}
                         {!w.conditions.filter(dirOk).length && <tr><td colSpan={10} className="faint">{dir === "both" ? "ライセンスの条件明細がありません" : `${dir === "in" ? "IN" : "OUT"} の条件明細がありません`}</td></tr>}
                         {w.conditions.filter(dirOk).map((c) => {
