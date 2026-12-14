@@ -126,12 +126,13 @@ const TARGETS = [
     //            （役務提供完了通知書と同じ欄 calc_label・basis_text。documents/calc-basis.ts）。
     // r4（278）：遅延損害金の行（late_fees。支払期日に遅れた代金の遅延損害金。消費税・源泉徴収の対象外）と
     //            合計の「遅延損害金（対象外）」、備考の計算方法（documents/late-interest.ts）。236 の SQL はそのまま残す。
-    no: "278", key: "inspection_certificate", label: "検収書",
+    // r5（280）：遅延損害金の行があるとき、備考に清算条項（記載の遅延損害金の支払で支払遅延に係る遅延損害金を清算）。278 の SQL はそのまま残す。
+    no: "280", key: "inspection_certificate", label: "検収書",
     body: "templates/inspection_certificate_v2_body.html", css: "templates/inspection_certificate_v2_css.txt",
-    mark: 'data-layout="ins-v2-2026-12r4"', family: 'data-layout="ins-v2',
-    out: "278_inspection_layout_v2_r4.sql",
+    mark: 'data-layout="ins-v2-2026-12r5"', family: 'data-layout="ins-v2',
+    out: "280_inspection_layout_v2_r5.sql",
     termsPlaceholder: null,
-    title: "検収書のひな形 v2 r4：遅延損害金の行（消費税・源泉徴収の対象外）と合計の欄",
+    title: "検収書のひな形 v2 r5：遅延損害金の行・合計の欄と、備考の清算条項",
     intro: `--   役務提供完了通知書（169）と同じ考え方で検収書を組み直す。
 --   宛先と当社を横に並べ、件名〜基本契約を「■ 検収概要」の表に、明細は 1 本の表（No.・品目・
 --   発注番号・納品日・数量・単価・金額）、合計は表の下に右寄せの小さな欄（小計・消費税・実費・
