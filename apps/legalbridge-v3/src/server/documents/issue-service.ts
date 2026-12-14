@@ -281,7 +281,7 @@ export class DocumentIssueService {
                   JOIN document_template_versions tv ON tv.id = d.template_version_id
                   JOIN document_templates t ON t.id = tv.template_id
                  WHERE dc.condition_id = c.id AND t.template_key = 'intl_purchase_order'))
-                FILTER (WHERE c.kind NOT IN ('fee', 'expense')) AS cross_border,
+                FILTER (WHERE c.kind NOT IN ('fee', 'expense', 'late_interest')) AS cross_border,
               EXISTS (SELECT 1 FROM document_templates t
                        WHERE t.template_key = $2 AND t.is_active AND t.current_version_id IS NOT NULL) AS has_template
          FROM conditions c WHERE c.id = ANY($1::bigint[])`, [conditionIds, INTL_INSPECTION_KEY]);

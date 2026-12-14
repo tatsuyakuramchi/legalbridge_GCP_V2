@@ -472,7 +472,7 @@ export interface ConditionInput {
   name: string;
   /** in＝取得（費用側）、out＝許諾（収入側）。 */
   direction: "in" | "out";
-  kind: "license" | "product" | "service" | "expense" | "fee";
+  kind: "license" | "product" | "service" | "expense" | "fee" | "late_interest";
   counterpartyId: number;
   agreementId?: number | null;
   workId?: number | null;
@@ -619,7 +619,7 @@ export interface EconomicsPatch {
   orderNo?: string | null;
   usageType?: ConditionUsageType | null;
   /** 直接編集のときだけ変えられる。種類は案件で使える範囲、計算方式は金額の欄と一緒に。 */
-  kind?: "license" | "product" | "service" | "expense" | "fee";
+  kind?: "license" | "product" | "service" | "expense" | "fee" | "late_interest";
   pricingModel?: "fixed" | "unit_rate" | "revenue_rate" | "subscription" | "none";
   /** 対象の許諾先（A-063）。 */
   targetPartyId?: number | null;

@@ -393,7 +393,7 @@ export function AgreementsWorkspace(
                   // 既定の形。契約の種類（domain）から。種類が無い旧い契約は、載っている条件の種類か件名から推す。
                   const kinds = detail.conditions.map((c) => c.kind);
                   const looksService = a.domain === "service"
-                    || (!a.domain && (kinds.some((k) => k === "service" || k === "expense" || k === "fee") || /業務委託/.test(a.title)));
+                    || (!a.domain && (kinds.some((k) => k === "service" || k === "expense" || k === "fee" || k === "late_interest") || /業務委託/.test(a.title)));
                   const looksLicenseIn = a.direction === "in"
                     && (a.domain === "license" || (!a.domain && kinds.some((k) => k === "license")));
                   const initialKind = looksService ? "service" : looksLicenseIn ? "game_in" : a.direction === "out" ? "out" : "one";

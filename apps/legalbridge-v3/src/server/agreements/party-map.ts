@@ -113,7 +113,7 @@ export type ConditionCategory = "license" | "service" | "unset";
 export function conditionCategory(kind: string | null | undefined, name: string | null | undefined): ConditionCategory {
   if (!String(name ?? "").trim()) return "unset";
   if (kind === "license") return "license";
-  if (kind === "service" || kind === "product" || kind === "expense" || kind === "fee") return "service";
+  if (kind === "service" || kind === "product" || kind === "expense" || kind === "fee" || kind === "late_interest") return "service";
   return "unset";
 }
 

@@ -276,7 +276,7 @@ test("発注の行は 1 × 金額 を単価に置く（本文が「¥0」を印�
 
 test("明細の欄はひな形で決まり、種の行は条件・実績から組む", () => {
   assert.deepEqual(lineFieldsFor("purchase_order"), ["items", "other_fees", "expenses"]);
-  assert.deepEqual(lineFieldsFor("inspection_certificate"), ["delivery_line_items", "other_fees", "expenses"]);
+  assert.deepEqual(lineFieldsFor("inspection_certificate"), ["delivery_line_items", "other_fees", "expenses", "late_fees"]);
   assert.deepEqual(lineFieldsFor("license_master"), []);
   const seeds = seedLines("purchase_order", ctx({ schedules: [], conditions: [
     { id: 1, name: "翻訳", flatAmount: 100000, pricingModel: "fixed", taxCategory: "taxable" }

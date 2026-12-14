@@ -787,7 +787,7 @@ export function ConditionEdit(
             ? <label className="field">
                 <span>種類</span>
                 <select value={v.kind} onChange={(e) => set("kind", e.target.value)}>
-                  {(["license", "product", "service", "expense", "fee"] as const).map((k) => (
+                  {(["license", "product", "service", "expense", "fee", "late_interest"] as const).map((k) => (
                     <option key={k} value={k}>{CONDITION_KIND_LABEL[k] ?? k}</option>
                   ))}
                 </select>

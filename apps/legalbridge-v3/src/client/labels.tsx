@@ -115,7 +115,7 @@ export const DOCUMENT_STYLE_HINT: Record<string, string> = {
 
 /** 条件の種類。取引モデルの下に来るものなので、名前も実務の言葉に寄せる。 */
 export const CONDITION_KIND_LABEL: Record<string, string> = {
-  license: "許諾料", product: "製品", service: "委託料", expense: "実費", fee: "手数料"
+  license: "許諾料", product: "製品", service: "委託料", expense: "実費", fee: "手数料", late_interest: "遅延損害金"
 };
 /**
  * 実績の種類。サーバの EVENT_TYPES と対。

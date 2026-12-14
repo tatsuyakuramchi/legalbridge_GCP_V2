@@ -4,7 +4,7 @@ import type { ConditionUsageType } from "./condition-usage.js";
 // 画面もAPIもこの型だけを扱い、テーブルの列名は外へ出さない。
 
 export type Direction = "in" | "out";
-export type ConditionKind = "license" | "product" | "service" | "expense" | "fee";
+export type ConditionKind = "license" | "product" | "service" | "expense" | "fee" | "late_interest";
 export type PricingModel = "fixed" | "unit_rate" | "revenue_rate" | "subscription" | "none";
 // scheduled は「まだ効いていない予約の版」。契約変更を締結した日に記録し、
 // 適用開始日が来たら日次ジョブが active に切り替える。

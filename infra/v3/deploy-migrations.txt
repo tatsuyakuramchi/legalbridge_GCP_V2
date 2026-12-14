@@ -28,3 +28,5 @@
 264_fee_amendment.sql
 265_intl_license_templates.sql
 267_pub_collected_templates.sql
+278_inspection_layout_v2_r4.sql
+279_service_completion_notice_r3.sql

@@ -89,7 +89,7 @@ export function orderMainDocs(mains: Array<{ key: string; label: string }>, lega
 
 /** 本体の文書に載せる条件。型ごとに向きと種類が決まる。 */
 export function conditionMatches(p: WorkbenchPattern, c: { direction: string; kind: string }): boolean {
-  if (p === "service") return c.direction === "in" && (c.kind === "service" || c.kind === "expense" || c.kind === "fee");
+  if (p === "service") return c.direction === "in" && (c.kind === "service" || c.kind === "expense" || c.kind === "fee" || c.kind === "late_interest");
   if (isOutPattern(p)) return c.direction === "out" && c.kind === "license";
   if (p === "other") return true;
   return c.direction === "in" && c.kind === "license";
@@ -112,7 +112,7 @@ export function inferPattern(
     if (out > inn) return pub ? "pub_out" : "game_out";
     return pub ? "pub_in" : "game_in";
   }
-  if (conditions.some((c) => c.direction === "in" && (c.kind === "service" || c.kind === "expense" || c.kind === "fee"))) return "service";
+  if (conditions.some((c) => c.direction === "in" && (c.kind === "service" || c.kind === "expense" || c.kind === "fee" || c.kind === "late_interest"))) return "service";
   if (hint.kind === "work") return pub ? "pub_in" : "game_in";
   return "other";
 }

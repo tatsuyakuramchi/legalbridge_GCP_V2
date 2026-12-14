@@ -34,6 +34,7 @@ import type { DocumentRefs } from "../server/agreements/party-map.js";
 import { REF_NO_MODES, refNoModeOf } from "../server/documents/cite-no.js";
 import { FeeAmendmentDialog } from "./FeeAmendmentDialog.js";
 import { CollectedWorksEditor } from "./CollectedWorks.js";
+import { LateFeesEditor } from "./LateFeesEditor.js";
 
 /** 海外翻訳出版のライセンス契約（基本契約・作品追加覚書・請求書）・画集の契約：何をどの順に入れるか。 */
 const INTL_GUIDES: Record<string, { title: string; steps: string[] }> = {
@@ -1468,7 +1469,17 @@ export function DocumentsWorkspace(
     .filter((l) => l.name !== STATEMENT_DETAIL_LINES || statementDetailOn(manual))
     // 海外翻訳出版：オフにした条項の表は出さない。
     .filter((l) => !isIntlLicenseTemplate(templateKey) || intlLicenseFieldShown(templateKey, l.name, manual))
-    .map((l) => l.name === "cw_works" ? (
+    .map((l) => l.name === "late_fees" ? (
+    // 遅延損害金：遅れた支払を選んで足す（額は自動で計算）。
+    <LateFeesEditor key={l.name} rows={lines[l.name] ?? null} seed={l.rows as Row[]} partyId={partyId}
+      documentId={draft?.id ?? null}
+      asOf={manual.PAYMENT_DATE || String(formFields.find((f) => f.name === "PAYMENT_DATE")?.value ?? "") || null}
+      onChange={(rows) => setLines((prev) => {
+        const next = { ...prev };
+        if (rows === null) delete next[l.name]; else next[l.name] = rows;
+        return next;
+      })} />
+  ) : l.name === "cw_works" ? (
     // 画集の収録作品は点数が多いので、詰めた表（貼り付け・CSV の取り込みつき）で入れる。
     <CollectedWorksEditor key={l.name} rows={(lines[l.name] ?? l.rows) as Row[]}
       onChange={(rows) => setLines((prev) => ({ ...prev, [l.name]: rows }))} />
