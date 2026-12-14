@@ -653,7 +653,8 @@ export class PaymentService {
                   p.residency, p.treaty_rate_pct, p.treaty_docs_received_on,
                   s.pay_on AS schedule_pay_on,
                   d.manual_inputs->>'tax_rounding' AS tax_rounding,
-                  d.rendered_values->'delivery_line_items' AS printed_lines
+                  d.rendered_values->'delivery_line_items' AS printed_lines,
+                  d.rendered_values->'late_fees' AS printed_late
              FROM condition_events e
              JOIN conditions c ON c.id = e.condition_id
              LEFT JOIN parties p ON p.id = c.counterparty_id
@@ -748,10 +749,19 @@ export class PaymentService {
           .filter((l) => eventIds.has(Number(l.event_id)))
           .map((l) => String(l.payment_date ?? "").trim())
           .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
-        const dueOn = options.dueOn
-          ?? printed[printed.length - 1]
+        // 未払いの代金の遅延損害金を載せた検収書は、紙のお支払予定日を遅延損害金の行の日（この書面で払う日）に
+        // そろえている（template-context の latePayOn）。支払もその日にする。行の支払日のままだと、紙は 12/25 なのに
+        // 支払は元の期日（10/31）で立ち、経理提出用の月も紙とずれる。
+        const lateEnds = rows.flatMap((r) => Array.isArray(r.printed_late) ? r.printed_late as Array<Record<string, unknown>> : [])
+          .filter((l) => l.unpaid === true)
+          .map((l) => String(l.end_on ?? "").trim())
+          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+        const fromLines = printed[printed.length - 1]
           ?? payDateFromDelivery(delivered, str(rows[0].party_kind))
           ?? dueLimitFrom(basis);
+        const lateEnd = lateEnds[lateEnds.length - 1] ?? null;
+        const dueOn = options.dueOn
+          ?? (lateEnd && (!fromLines || lateEnd > fromLines) ? lateEnd : fromLines);
         // 源泉は期日で決まる（租税条約の書類が支払日までに届いているか）。期日の後で計算する。
         // 立替金（非課税・不課税の実費）は源泉の対象にしない。
         const base = withholdingBaseOf(rows.map((r) => ({ amount: Number(r.amount ?? 0), taxCategory: str(r.tax_category) })), tax);
