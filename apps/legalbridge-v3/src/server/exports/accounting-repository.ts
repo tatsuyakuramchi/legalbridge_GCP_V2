@@ -1,3 +1,4 @@
+import { LATE_FEES_FIELD, lateRowsOf } from "../documents/late-interest.js";
 import { withholdingPartyOf } from "../royalty/tax.js";
 import type { Transactable } from "../core/db.js";
 import { dateStr, str } from "../core/db.js";
@@ -289,6 +290,17 @@ export function documentLinesFrom(rendered: unknown): DocumentLine[] {
       deliveryDate: null
     });
   }
+  // 遅延損害金の行（検収書の late_fees）。経理は支払内容で「何に対する支払か」を見るので、
+  // 元の支払番号と支払期日を添えて 1 行ずつ出す（額は元本・日付・年率から計算し直す）。
+  for (const late of lateRowsOf(values[LATE_FEES_FIELD])) {
+    if (!(late.amount > 0)) continue;
+    lines.push({
+      content: `${late.late_name}（${[late.payment_no, late.due_on ? `支払期日 ${late.due_on}` : ""].filter(Boolean).join("・")}・${late.days}日・年${late.rate_pct}%）`,
+      unitPrice: null, quantity: null,
+      amount: late.amount,
+      deliveryDate: null
+    });
+  }
   return lines;
 }
 
@@ -394,6 +406,7 @@ export class AccountingExportRepository {
           name: String(l.name ?? ""),
           taxCategory: (["taxable", "reduced", "exempt", "included"].includes(String(l.tax_category))
             ? String(l.tax_category) : "taxable") as AllocationLine["taxCategory"],
+          kind: str(l.kind) ?? null,
           amount: major(l.amount, l.currency),
           quantity: l.quantity === null || l.quantity === undefined ? null : Number(l.quantity),
           unitAmount: l.unit_amount === null || l.unit_amount === undefined
