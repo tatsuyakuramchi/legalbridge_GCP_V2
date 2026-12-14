@@ -14,7 +14,7 @@
  * 「最初の知らせの宛先」「繰り返しの宛先」を持つ。書面を出す（または記録する）と、そのルールの知らせは止まる。
  *
  * 画面（設定タブ）とジョブ（jobs/order-alert.ts）の両方がここを読む。ブラウザでも読むので、サーバ専用のものは import しない。
- * 送り方は メール とアプリの通知（画面の鈴）。Slack（指定チャンネル・個別 DM）は入り口だけ（slack.enabled で送る）。
+ * 送り方は メール とアプリの通知（画面の鈴）と Slack（指定チャンネル・担当者への個別 DM。slack.enabled で送る）。
  */
 
 export const ORDER_ALERT_KEY = "order_alert";
@@ -98,7 +98,7 @@ export interface OrderAlertSettings {
   mailCc: string;
   email: boolean;
   app: boolean;
-  /** Slack（入り口だけ。enabled を true にするまで送らない）。 */
+  /** Slack（enabled を true にするまで送らない。dmContact で担当者へ DM。DM が届いた担当者には下書きを作らない）。 */
   slack: { enabled: boolean; channelId: string; dmContact: boolean };
 }
 

@@ -130,7 +130,63 @@ test("担当者の決まっていない台帳は法務へ回す。Slack を有�
   assert.deepEqual(nobody.calls.map((c) => `${c.via}:${c.to}`).sort(), ["app:legal", "draft:legal@example.test"]);
   const slack = setup({ settings: { slack: { enabled: true, channelId: "C0ABCDEF1", dmContact: true } }, open: [openRow("2027-01-15")] });
   await slack.job.run();
-  assert.deepEqual(slack.calls.filter((c) => c.via === "slack").map((c) => c.to), ["C0ABCDEF1", "U0123456"]);
+  assert.deepEqual(slack.calls.filter((c) => c.via === "slack").map((c) => c.to), ["U0123456", "C0ABCDEF1"], "担当者の DM を先に");
+});
+
+/** 担当者への DM を有効にした設定で動かす。slackOk=false なら Slack は送れない（ゲートで止まる）。 */
+const runDm = async (o: { slackOk?: boolean; slackThrows?: boolean; contactSlack?: string | null; open?: string; preview?: boolean } = {}) => {
+  const db = new FakeDatabase((t) => {
+    if (t.includes("FROM settings WHERE key")) {
+      return [{ value: { legalEmails: ["legal@example.test"], slack: { enabled: true, channelId: "", dmContact: true } } }];
+    }
+    if (t.includes("FROM order_fields f") && !t.includes("extended_count >= 1")) return [openRow(o.open ?? "2027-01-15")];
+    if (t.includes("FROM orders o LEFT JOIN staff s")) return [{ ...head, slack_user_id: o.contactSlack === undefined ? head.slack_user_id : o.contactSlack }];
+    return undefined;
+  });
+  const calls: string[] = [];
+  const bodies: string[] = [];
+  const job = new OrderAlertJob({ database: db, today: () => "2027-01-08", contactLink: (id) => `https://lb.example.test/internal/orders?t=o.${id}.x`,
+    delivery: {
+      app: async ({ audience, email, mail }) => { calls.push(`app:${audience === "legal" ? "legal" : email}${mail ? `:draft:${mail.to.join(",")}` : ""}`); return true; },
+      slack: async ({ recipient, body }) => {
+        if (o.slackThrows) throw new Error("slack down");
+        calls.push(`slack:${recipient}`); bodies.push(body); return o.slackOk ?? true;
+      }
+    } });
+  const report = await job.run({ preview: o.preview });
+  return { calls, bodies, report };
+};
+
+test("担当者への DM：届いたら担当者には DM だけ（入力ページのリンク付き）。担当者宛ての鈴・下書きは作らない", async () => {
+  const r = await runDm(); // 7 日前＝担当者だけ
+  assert.deepEqual(r.calls, ["slack:U0123456"]);
+  assert.match(r.bodies[0], /【発注台帳】ARC-PO-2027-0010 未確定事項[\s\S]*こちらから入れられます（30 日有効）：\nhttps:\/\/lb\.example\.test\/internal\/orders\?t=o\.5\.x/);
+  assert.deepEqual(r.report.alerts[0].delivered, { app: 0, slack: 1, draft: 0 });
+});
+
+test("担当者への DM：法務にも出す繰り返しは、法務には鈴（下書きなし）、担当者には DM", async () => {
+  const r = await runDm({ open: "2027-01-05" }); // 3 日後の繰り返し＝担当者と法務
+  assert.deepEqual(r.calls.sort(), ["app:legal", "slack:U0123456"]);
+});
+
+test("担当者への DM：送れない・Slack ID が無いときは、これまでどおり法務の通知に担当者宛ての下書き", async () => {
+  const blocked = await runDm({ slackOk: false });
+  assert.deepEqual(blocked.calls.sort(), ["app:asai@example.test", "app:legal:draft:asai@example.test", "slack:U0123456"]);
+  const thrown = await runDm({ slackThrows: true });
+  assert.deepEqual(thrown.calls.sort(), ["app:asai@example.test", "app:legal:draft:asai@example.test"]);
+  assert.equal(thrown.report.failures.length, 0, "DM の失敗で知らせ全体を落とさない");
+  const noId = await runDm({ contactSlack: null });
+  assert.deepEqual(noId.calls.sort(), ["app:asai@example.test", "app:legal:draft:asai@example.test"]);
+});
+
+test("担当者への DM：試算では DM の予定を返し、担当者宛ての下書きは出さない", async () => {
+  const p = await runDm({ preview: true });
+  assert.equal(p.calls.length, 0, "試算では送らない");
+  assert.equal(p.report.alerts[0].dmContact, true);
+  assert.equal(p.report.alerts[0].mail, null);
+  const noId = await runDm({ preview: true, contactSlack: null });
+  assert.equal(noId.report.alerts[0].dmContact, false);
+  assert.deepEqual(noId.report.alerts[0].mail?.to, ["asai@example.test"]);
 });
 
 test("設定の形を確かめる：知らせる日・宛先・メール・Slack のチャンネル ID。既定の Slack は送らない", () => {

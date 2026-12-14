@@ -12,7 +12,7 @@ import {
  * Slack（指定チャンネル・担当者への DM）は入り口だけ：値は持てるが、有効にするまで送らない。
  */
 
-interface PreviewAlert { key: string; rule: OrderAlertRule; phase: "first" | "repeat"; orderNo: string; title: string; to: AlertAudience[]; body?: string }
+interface PreviewAlert { key: string; rule: OrderAlertRule; phase: "first" | "repeat"; orderNo: string; title: string; to: AlertAudience[]; body?: string; dmContact?: boolean }
 
 const WHO: Array<{ key: AlertAudience; label: string }> = [{ key: "contact", label: "担当者" }, { key: "legal", label: "法務" }];
 
@@ -138,13 +138,14 @@ export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: ()
             <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={draft.app} onChange={(e) => set({ app: e.target.checked })} />アプリの通知（画面の鈴）</label>
           </div>
           <div className="stack" style={{ padding: 8, border: "1px dashed var(--line-strong)", borderRadius: 6 }}>
-            <b style={{ fontSize: 12 }}>Slack（準備中）</b>
+            <b style={{ fontSize: 12 }}>Slack</b>
             <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={draft.slack.enabled}
               onChange={(e) => set({ slack: { ...draft.slack, enabled: e.target.checked } })} />Slack にも送る</label>
             <label className="stack">指定チャンネル（ID）<input value={draft.slack.channelId} placeholder="C0123ABCD" style={{ width: 160 }}
               onChange={(e) => set({ slack: { ...draft.slack, channelId: e.target.value.trim() } })} /></label>
             <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={draft.slack.dmContact}
               onChange={(e) => set({ slack: { ...draft.slack, dmContact: e.target.checked } })} />担当者に個別 DM（社員の Slack ID）</label>
+            <span className="faint" style={{ fontSize: 11.5, maxWidth: 260 }}>DM には事業部の入力ページのリンクを付けます。DM が届いた担当者には、担当者宛てのメールの下書きを作りません（Slack ID が無い・送れないときは下書きで）。支払の知らせは Slack に出しません</span>
           </div>
         </div>
         {error && <div className="alert">{error}</div>}
@@ -159,7 +160,7 @@ export function OrderAlertForm({ value, onSaved }: { value: unknown; onSaved: ()
             <span className="faint">{preview.date} に流すと：{preview.alerts.length} 件（今日すでに知らせた {preview.alreadySent} 件）</span>
             {preview.alerts.map((a) => (
               <details key={a.key}>
-                <summary>{a.title}<span className="faint">（{a.phase === "repeat" ? "繰り返し・" : ""}{a.to.map((x) => (x === "contact" ? "担当者" : "法務")).join("・")}）</span></summary>
+                <summary>{a.title}<span className="faint">（{a.phase === "repeat" ? "繰り返し・" : ""}{a.to.map((x) => (x === "contact" ? (a.dmContact ? "担当者（Slack DM）" : "担当者") : "法務")).join("・")}）</span></summary>
                 <pre style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{a.body}</pre>
               </details>
             ))}

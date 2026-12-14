@@ -18,7 +18,10 @@ import {
  * 宛先は 台帳の発注者の担当者（contact）と 法務（legal）。届け方は アプリの通知（画面の鈴）。
  * メールは自動では送らない。法務宛ての通知に送るメールの下書き（宛先・件名・本文）を付け、法務が通知から「送信」を押して送る
  * （notifications/service.ts の sendMail）。担当者宛ての下書きには事業部の入力ページのリンクを付ける。
- * Slack（指定チャンネル・担当者への DM）は入り口だけで、設定の slack.enabled を true にするまで送らない。
+ * Slack（指定チャンネル・担当者への DM）は設定の slack.enabled を true にするまで送らない。
+ * 担当者への DM（slack.dmContact）が届いたら、担当者には DM だけで知らせる（入力ページのリンクを DM に付ける）。
+ * 担当者は LegalBridge に入れないので、担当者宛ての鈴とメールの下書きはそのときは作らない（二重に届かないように）。
+ * 担当者に Slack ID が無い・DM が送れなかったときは、これまでどおり法務の通知に担当者宛ての下書きを付ける。
  * 同じ知らせは 1 日 1 回（知らせ 1 件ごとの鍵。監査記録の冪等キー）。流す前にみなし受領を確かめる。
  */
 
@@ -66,7 +69,9 @@ export interface OrderAlertReport {
   date: string;
   preview: boolean;
   alerts: Array<{ key: string; rule: OrderAlertRule; phase: "first" | "repeat"; orderNo: string; title: string;
-                  to: AlertAudience[]; delivered: Delivered; body?: string; mail?: AlertMailDraft | null }>;
+                  to: AlertAudience[]; delivered: Delivered; body?: string; mail?: AlertMailDraft | null;
+                  /** 担当者へ Slack の DM で知らせる予定か（試算）。送れなければ下書きに戻る。 */
+                  dmContact?: boolean }>;
   alreadySent: number;
   deemed: number;
   failures: Array<{ key: string; error: string }>;
@@ -145,9 +150,10 @@ export class OrderAlertJob {
         if (already.rows[0]) { report.alreadySent += 1; continue; }
         const delivered: Delivered = { app: 0, slack: 0, draft: 0 };
         const mail = this.draftOf({ t, head, to, title, body, settings });
+        const dmPlanned = OrderAlertJob.dmPlanned(t, to, head, settings);
         if (!preview) {
           try {
-            await this.deliver({ t, head, to, title, body, key, settings, delivered, mail });
+            await this.deliver({ t, head, to, title, body, key, settings, delivered, mail, dmPlanned });
             // 1 つでも届けたら、今日はもう送らない（届かなかったものは次の実行でもう一度）。
             if (delivered.app + delivered.slack > 0) {
               await recordAudit(database, { actor: ACTOR, action: "order.alert", targetType: "order", targetId: t.orderId,
@@ -157,7 +163,8 @@ export class OrderAlertJob {
             report.failures.push({ key, error: (translate(error) as Error).message });
           }
         }
-        report.alerts.push({ key, rule: t.rule, phase, orderNo: head.orderNo, title, to, delivered, ...(preview ? { body, mail } : {}) });
+        report.alerts.push({ key, rule: t.rule, phase, orderNo: head.orderNo, title, to, delivered,
+          ...(preview ? { body, dmContact: dmPlanned, mail: dmPlanned ? this.draftOf({ t, head, to, title, body, settings, skipContact: true }) : mail } : {}) });
       }
       return report;
     } catch (error) { throw translate(error); }
@@ -170,20 +177,33 @@ export class OrderAlertJob {
     return { toContact, toLegal };
   }
 
+  /** 担当者へ Slack の DM で知らせるか（Slack・個別 DM が有効で、担当者宛てで、担当者に Slack ID がある。支払は除く）。 */
+  private static dmPlanned(t: AlertTarget, to: AlertAudience[], head: Head, settings: OrderAlertSettings): boolean {
+    return settings.slack.enabled && settings.slack.dmContact && !ORDER_ALERT_RULES[t.rule].appOnly
+      && OrderAlertJob.route(to, head).toContact && Boolean(head.contactSlack);
+  }
+
+  /** 担当者に添える事業部の入力ページの案内（リンクを作れなければ空）。 */
+  private contactNote(orderId: number): string {
+    const link = this.deps.contactLink ? this.deps.contactLink(orderId) : null;
+    return link ? `\n\n確定・延長・提出・校了・変更の求めは、こちらから入れられます（30 日有効）：\n${link}` : "";
+  }
+
   /**
    * 送るメールの下書き（送らない）。担当者宛てなら 宛先＝担当者・CC＝法務のメールの宛先、本文に入力ページのリンク。
    * 法務だけなら 法務のメールの宛先へ。アプリの通知だけのルール（支払）・メールを切った設定・宛先が無いときは作らない。
    */
-  private draftOf(x: { t: AlertTarget; head: Head; to: AlertAudience[]; title: string; body: string; settings: OrderAlertSettings }): AlertMailDraft | null {
+  private draftOf(x: { t: AlertTarget; head: Head; to: AlertAudience[]; title: string; body: string; settings: OrderAlertSettings;
+                        /** 担当者には DM で届けたので、担当者宛ての下書きは作らない。 */
+                        skipContact?: boolean }): AlertMailDraft | null {
     const { t, head, to, title, body, settings } = x;
     if (!settings.email || ORDER_ALERT_RULES[t.rule].appOnly) return null;
     const { toContact, toLegal } = OrderAlertJob.route(to, head);
+    if (toContact && x.skipContact) return null;
     if (toContact) {
       // 担当者（事業部）は LegalBridge に入れないので、入力ページのリンクを添える。
-      const link = this.deps.contactLink ? this.deps.contactLink(t.orderId) : null;
       return { to: [head.contactEmail!], cc: toLegal ? settings.legalEmails.filter((e) => e !== head.contactEmail) : [],
-               subject: title, orderId: t.orderId,
-               body: link ? `${body}\n\n確定・延長・提出・校了・変更の求めは、こちらから入れられます（30 日有効）：\n${link}` : body };
+               subject: title, orderId: t.orderId, body: `${body}${this.contactNote(t.orderId)}` };
     }
     if (toLegal && settings.legalEmails.length) {
       return { to: [settings.legalEmails[0]], cc: settings.legalEmails.slice(1), subject: title, body, orderId: t.orderId };
@@ -192,12 +212,22 @@ export class OrderAlertJob {
   }
 
   private async deliver(x: { t: AlertTarget; head: Head; to: AlertAudience[]; title: string; body: string; key: string;
-                             settings: OrderAlertSettings; delivered: Delivered; mail: AlertMailDraft | null }) {
-    const { t, head, to, title, body, key, settings, delivered, mail } = x;
+                             settings: OrderAlertSettings; delivered: Delivered; mail: AlertMailDraft | null; dmPlanned: boolean }) {
+    const { t, head, to, title, body, key, settings, delivered, dmPlanned } = x;
     const { toContact, toLegal } = OrderAlertJob.route(to, head);
     // アプリの通知だけのルール（支払）は、Slack には出さない（メールの下書きも作らない）。
     const appOnly = Boolean(ORDER_ALERT_RULES[t.rule].appOnly);
     const app = settings.app || appOnly;
+    // 担当者へは先に DM。届いたら担当者宛ての鈴と下書きは作らない（届かなければこれまでどおり下書きで）。
+    let dmSent = false;
+    if (dmPlanned) {
+      try {
+        dmSent = await this.deps.delivery.slack({ orderId: t.orderId, recipient: head.contactSlack!,
+                                                  body: `${title}\n${body}${this.contactNote(t.orderId)}` });
+      } catch { dmSent = false; }   // 送れなければ下書きに戻す（鈴と下書きは下で作る）
+    }
+    if (dmSent) delivered.slack += 1;
+    const mail = dmSent ? this.draftOf({ t, head, to, title, body, settings, skipContact: true }) : x.mail;
     // 下書きは法務宛ての通知に付ける（送信を押すのは法務）。担当者だけ宛ての知らせでも、下書きがあれば法務に出す。
     if ((app && toLegal) || mail) {
       if (await this.deps.delivery.app({ audience: "legal", email: null, kind: t.rule, title, body, orderId: t.orderId,
@@ -206,11 +236,9 @@ export class OrderAlertJob {
         if (mail) delivered.draft += 1;
       }
     }
-    if (app && toContact && await this.deps.delivery.app({ audience: "user", email: head.contactEmail, kind: t.rule, title, body, orderId: t.orderId, key: `${key}:contact` })) delivered.app += 1;
+    if (app && toContact && !dmSent && await this.deps.delivery.app({ audience: "user", email: head.contactEmail, kind: t.rule, title, body, orderId: t.orderId, key: `${key}:contact` })) delivered.app += 1;
     if (settings.slack.enabled && !appOnly) {
       if (settings.slack.channelId && await this.deps.delivery.slack({ orderId: t.orderId, recipient: settings.slack.channelId, body: `${title}\n${body}` })) delivered.slack += 1;
-      if (settings.slack.dmContact && toContact && head.contactSlack
-          && await this.deps.delivery.slack({ orderId: t.orderId, recipient: head.contactSlack, body: `${title}\n${body}` })) delivered.slack += 1;
     }
   }
 
