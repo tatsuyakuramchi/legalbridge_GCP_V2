@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { WithholdingFix } from "./WithholdingFix.js";
+import { SearchSelect, type SearchOption } from "./SearchSelect.js";
 
 /**
  * 経理提出用の帳票。経理へ渡すのは V1 形式（種別 × 個人／法人ごとの xlsx と
@@ -54,11 +55,16 @@ export function AccountingExport() {
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState("");
-  const [staff, setStaff] = useState<Array<{ id: number; name: string; status?: string }>>([]);
+  const [staff, setStaff] = useState<Array<{ id: number; name: string; status?: string; department?: string | null; email?: string | null }>>([]);
   useEffect(() => {
     api.get<{ staff: typeof staff }>("/staff")
       .then((r) => setStaff(r.staff.filter((x) => (x.status ?? "active") === "active"))).catch(() => setStaff([]));
   }, []);
+
+  /** 付け替えの候補（名前・部署・メールで絞れる）。 */
+  const staffOptions: SearchOption[] = staff.map((x) => ({
+    value: String(x.id), label: x.name, hint: [x.department, x.email].filter(Boolean).join("・") || null
+  }));
 
   /** 社内の担当者（経理提出用）を付け替える。紙（PDF）は変わらない。 */
   async function assign(row: Row, staffId: string) {
@@ -233,12 +239,12 @@ export function AccountingExport() {
                     </td>
                     <td>
                       {r.documentId
-                        ? <select aria-label="社内担当" value="" disabled={busy === `owner:${r.paymentId}`}
-                            title="経理提出用の担当者。紙（PDF）には出ません"
-                            onChange={(e) => void assign(r, e.target.value)}>
-                            <option value="">{g.owner === "(担当者未設定)" ? "担当を付ける…" : "付け替える…"}</option>
-                            {staff.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-                          </select>
+                        ? <div title="経理提出用の担当者。紙（PDF）には出ません" style={{ minWidth: 160 }}>
+                            <SearchSelect value="" options={staffOptions}
+                              placeholder={g.owner === "(担当者未設定)" ? "担当を付ける…（名前で検索）" : "付け替える…（名前で検索）"}
+                              disabled={busy === `owner:${r.paymentId}`}
+                              onChange={(v) => { if (v) void assign(r, v); }} />
+                          </div>
                         : <span className="faint">—</span>}
                     </td>
                     <td className="right">{r.subtotal.toLocaleString("ja-JP")}</td>
