@@ -15,6 +15,8 @@ import { collectedVariables, isPubCollectedTemplate } from "./pub-collected.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticeVariables } from "./sublicense-notice.js";
 import { FEE_AMENDMENT_VARIABLES, isFeeAmendmentTemplate } from "./fee-amendment.js";
 import { printedDocumentNumber, showRevisionOf } from "./numbering.js";
+import { hasRoleTable, rolesFor } from "./role-store.js";
+import { APPLICABLE_ROLES, isApplicableRole, roleBadge } from "./roles.js";
 import { DEFAULT_TAX_ROUNDING, TAX_ROUNDING_INPUT, TAX_ROUNDING_LABEL } from "../core/rounding.js";
 
 export interface DocumentSummary {
@@ -71,6 +73,11 @@ export interface DocumentSummary {
   inbound: boolean;
   /** 一括作成の束。CSV から作った文書だけ持つ。 */
   batchId: number | null;
+  /**
+   * 役割（終了・清算（中間）…）の短い名前、反映済みか、台帳に反映する役割か（記録だけの役割は false）。
+   * 269 が無ければ空。一覧で引いたときだけ入る。
+   */
+  roles?: Array<{ role: string; label: string; applied: boolean; applicable: boolean }>;
 }
 
 export type DocumentPhase = "draft" | "decided" | "sent" | "superseded" | "void";
@@ -315,6 +322,10 @@ export class DocumentRepository {
     workId?: number;
     /** 文書 id で引く。 */
     ids?: number[];
+    /** 役割で絞る（termination・settlement…）。 */
+    role?: string;
+    /** 役割の反映待ち（台帳に反映する役割で、未反映のものを持つ文書）だけ。 */
+    rolePending?: boolean;
   } = {}) {
     const where: string[] = [];
     const params: unknown[] = [];
@@ -373,6 +384,17 @@ export class DocumentRepository {
     if (query.unlinked) {
       where.push(`NOT EXISTS (SELECT 1 FROM document_conditions dc WHERE dc.document_id = d.id)`);
     }
+    if (query.role || query.rolePending) {
+      // 269 が無ければ役割の付いた文書は無い。
+      if (!(await hasRoleTable(this.database))) return [];
+      const cond: string[] = ["dr.document_id = d.id"];
+      if (query.role) { params.push(query.role); cond.push(`dr.role = $${params.length}`); }
+      if (query.rolePending) {
+        params.push(APPLICABLE_ROLES);
+        cond.push(`dr.applied_at IS NULL AND dr.role = ANY($${params.length}::text[])`);
+      }
+      where.push(`EXISTS (SELECT 1 FROM document_roles dr WHERE ${cond.join(" AND ")})`);
+    }
     params.push(Math.min(Math.max(query.limit ?? 200, 1), 500));
     try {
       const r = await this.database.query(
@@ -380,7 +402,14 @@ export class DocumentRepository {
           ${where.length ? "WHERE " + where.join(" AND ") : ""}
           ORDER BY d.issued_at DESC NULLS FIRST, d.id DESC
           LIMIT $${params.length}`, params);
-      return r.rows.map(mapSummary);
+      const list = r.rows.map(mapSummary);
+      const roles = await rolesFor(this.database, list.map((d) => d.id));
+      for (const d of list) {
+        const rs = roles.get(d.id);
+        if (rs?.length) d.roles = rs.map((x) => ({ role: x.role, label: roleBadge(x), applied: Boolean(x.appliedAt),
+                                     applicable: isApplicableRole(x.role) }));
+      }
+      return list;
     } catch (error) { throw translate(error); }
   }
 

@@ -36,15 +36,30 @@ export function SettlementTag({ settlement, compact }: {
   const title = [
     settlement.closedReason ? `${settlement.state === "archived" ? "過去分" : "完了扱い"}：${settlement.closedReason}` : "",
     settlement.targetAmount !== null ? `定額 ${settlement.targetAmount.toLocaleString()} ／ 支払済み ${settlement.paidAmount.toLocaleString()}` : "",
-    settlement.eventCount ? `実績 ${settlement.eventCount} 件` : "実績なし"
+    settlement.eventCount ? `実績 ${settlement.eventCount} 件` : "実績なし",
+    settlement.settledThrough
+      ? `${settlement.settledThrough.throughOn} まで清算済み（${settlement.settledThrough.mode === "final" ? "最終清算" : "中間清算"}・${settlement.settledThrough.documentNo ?? "清算の覚書"}）`
+      : ""
   ].filter(Boolean).join("\n");
+  // 中間清算の線は、閉じていない条件の札に添える（最終清算は閉じた理由に出る）。
+  const line = settlement.settledThrough && settlement.state !== "closed" && settlement.state !== "archived"
+    ? settledThroughLabel(settlement.settledThrough.throughOn, compact) : "";
   return (
     <span className={tone ? `tag ${tone}` : "tag"} title={title}>
       {label}
       {!compact && settlement.state === "partly_paid" && settlement.targetAmount
         ? ` ${Math.round((settlement.paidAmount / settlement.targetAmount) * 100)}%` : ""}
+      {line}
     </span>
   );
+}
+
+/** 「・9/30まで清算済み」（年が今年でなければ年も）。 */
+export function settledThroughLabel(throughOn: string, compact = false, thisYear = new Date().getFullYear()): string {
+  const [y, m, d] = throughOn.split("-").map(Number);
+  if (!y || !m || !d) return "";
+  const day = y === thisYear ? `${m}/${d}` : `${y}/${m}/${d}`;
+  return compact ? `・〜${day}清算済` : `・${day}まで清算済み`;
 }
 
 export function StatusTag({ kind, value }: { kind: StatusKind; value: string | null | undefined }) {

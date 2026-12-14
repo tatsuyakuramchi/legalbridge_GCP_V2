@@ -1,3 +1,4 @@
+import { showSettledWarning } from "./settled-warning.js";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError, money } from "./api.js";
 import { CONDITION_KIND_LABEL } from "./labels.js";
@@ -128,7 +129,7 @@ export async function saveRoundEvent(
     // 料率の回：基準価格を入れたら 基準価格 × 個数 が売上（サーバーが出す）。入れなければ売上をそのまま送る。
     // 報酬の額は送らない（サーバーが（売上 − 控除）× 料率 で出す：conditions/event-service.ts の revenueShareAmount）。
     const byUnit = royalty && Boolean(d.basePrice?.trim());
-    const made = await api.post<{ id: number }>(`/conditions/${row.conditionId}/events`, {
+    const made = await api.post<{ id: number; warning?: string }>(`/conditions/${row.conditionId}/events`, {
       eventType: royalty ? "sales" : "delivery", occurredOn: d.occurredOn, scheduleId: row.scheduleId,
       grossAmount: royalty ? (byUnit ? null : Math.round(asNum(d.amount))) : null,
       unitAmount: byUnit ? Math.round(asNum(d.basePrice ?? "")) : null,
@@ -136,9 +137,10 @@ export async function saveRoundEvent(
       quantity: royalty && !byUnit ? null : (d.quantity.trim() ? asNum(d.quantity) : null),
       amount: royalty ? 0 : Math.round(asNum(d.amount)), note: d.note.trim() || null
     });
+    showSettledWarning(made);
     return made.id;
   }
-  const made = await api.post<{ eventId: number }>(`/conditions/${row.conditionId}/schedules/${row.scheduleId}/record`, {
+  const made = await api.post<{ eventId: number; warning?: string }>(`/conditions/${row.conditionId}/schedules/${row.scheduleId}/record`, {
     occurredOn: d.occurredOn, amount: d.amount.trim() ? Math.round(asNum(d.amount)) : null,
     quantity: d.quantity.trim() ? asNum(d.quantity) : null,
     deliverable: d.deliverable.trim() || null, inspectedOn: d.inspectedOn || null,
@@ -148,6 +150,7 @@ export async function saveRoundEvent(
     ...(d.reportReceivedOn ? { reportReceivedOn: d.reportReceivedOn } : {}),
     ...(d.serviceFrom ? { serviceFrom: d.serviceFrom } : {}), ...(d.serviceTo ? { serviceTo: d.serviceTo } : {})
   });
+  showSettledWarning(made);
   return made.eventId;
 }
 
@@ -337,7 +340,7 @@ export function ServiceEntry(
     setBusy(true); setError(null);
     try {
       const followUp = hasDiff ? (f("followUp") as "wait" | "settle_short" | "as_is") : null;
-      await api.post(`/conditions/${conditionId}/events`, {
+      const made = await api.post(`/conditions/${conditionId}/events`, {
         eventType: "inspection",
         occurredOn: f("occurredOn"),
         quantity: settlement ? null : actualQty,
@@ -358,6 +361,7 @@ export function ServiceEntry(
         followUp,
         followUpDueOn: followUp === "wait" ? f("followUpDueOn") : null
       });
+      showSettledWarning(made);
       // 不足分を待つ → 期日つきのタスクを案件に立てる（いつまで待つかを持たせる）。
       const matter = matterId ?? detail.matters[0]?.id ?? null;
       if (followUp === "wait" && matter) {

@@ -1,5 +1,6 @@
 import { inTransaction, dateStr, str, type Transactable } from "../core/db.js";
 import { translate } from "../core/errors.js";
+import { behindLine, settledLines } from "../conditions/settled-line.js";
 import { recordAudit } from "../core/audit.js";
 import {
   DELIVERY_ALERT_KEY, fillTemplate, readDeliveryAlertSettings, type DeliveryAlertSettings
@@ -254,7 +255,10 @@ export class DeliveryAlertJob {
           AND b.due BETWEEN $1::date - $3::int AND $1::date + $2::int
         ORDER BY b.due, b.condition_id, b.schedule_id`,
       [today, ahead, behind]);
-    return (r.rows as any[]).map((x) => ({
+    // 清算済みの線（中間・最終清算。270）より前の納期は、覚書で片付いている。催促しない。
+    const lines = await settledLines(this.deps.database, (r.rows as any[]).map((x) => Number(x.condition_id)));
+    const rows = (r.rows as any[]).filter((x) => !behindLine(lines.get(Number(x.condition_id)), dateStr(x.due)));
+    return rows.map((x) => ({
       conditionId: Number(x.condition_id),
       scheduleId: x.schedule_id === null || x.schedule_id === undefined ? null : Number(x.schedule_id),
       due: dateStr(x.due)!, daysUntil: Number(x.days_until), item: String(x.item), party: String(x.party),

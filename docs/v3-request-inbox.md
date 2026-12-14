@@ -177,6 +177,7 @@ V3 は工程を保存しないので、「工程が進んだ」という出来�
 ### 8.4 データ（`infra/v3/004_amend.sql` A-058）
 
 - `intake_requests`：`handling`（matter / direct）、`assignee_staff_id`、`done_at`・`done_by`、`slack_thread_ts`。受付済は「案件が要る」を「案件で対応なら」に緩めた（`intake_requests_accepted_chk`）。
+  - 274（案件台帳 段 5）で `handling` は落とした。扱いは依頼の案件の大きさ（軽微＝direct／通常＝matter）から導き、受付済は「案件がある」に戻した（`intake_requests_accepted_matter_chk`。`docs/v3-matter-task-unification.md` §11.3）。
 - `intake_request_links(request_id, target_type, target_id)`：`condition`（引き当てた条件）と `document`（手で繋いだ文書）。付け外しできる。
 
 ### 8.5 経路
@@ -235,6 +236,7 @@ V3 は工程を保存しないので、「工程が進んだ」という出来�
 ### 10.2 データ（`infra/v3/004_amend.sql` A-064）
 
 - `tasks`：`matter_id` を空にできる。`request_id`（元の依頼。1 依頼 1 行の一意索引）、`purpose`（inspection / royalty / template / other）、`done_at`・`done_by`、`created_by`・`created_at`・`updated_at`。`matter_id` か `request_id` のどちらかは要る（`tasks_owner_chk`）。
+  - 案件台帳（`docs/v3-matter-task-unification.md` §11）で、作業は必ず案件の中（272）、元の依頼は案件の `origin_request_id`・種別は案件の `purpose`、依頼の作業は `task_type = 'request'` になり、`request_id`・`purpose` は 274 で落とした。デイリータスクの画面は案件台帳の詳細の「作業」タブにまとめた。
 - 流したときに、受付済で `handling = 'direct'` の依頼から作業を 1 行ずつ起こす（`done_at` があれば完了）。
 - `v_deadlines` は案件の無い作業も出す（参照番号は依頼番号）。
 

@@ -7,6 +7,7 @@ import { translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { prunePdfs } from "../documents/pdf-store.js";
 import type { DispatchService } from "../integrations/dispatch-service.js";
+import { applySettlement, type SettleReport } from "../matters/settlement-service.js";
 
 /**
  * 日次の点検。
@@ -42,6 +43,8 @@ export interface DailyReport {
   counts: Record<string, number>;
   /** データ品質の点検の結果。上げた数と、直ったので閉じた数。 */
   quality: { opened: number; resolved: number };
+  /** 台帳から完了にした案件（支払完了・継続）と、未了に戻した案件。 */
+  settled?: SettleReport;
   /** 通知したか。ゲートが off なら false。 */
   notified: boolean;
   notifyDetail?: Record<string, unknown>;
@@ -71,6 +74,9 @@ export class DailyJob {
       // 差し替え済み・取り消した文書の PDF の作り置きを捨てる（DB の大半を占める。開けばその場で描く）。
       const pdfsPruned = await this.prunePdfs();
 
+      // 台帳から決まった案件を完了にする（支払完了・継続。docs/v3-matter-task-unification.md §12）。
+      const settled = await this.settle();
+
       const findings = await inTransaction(this.database, async (client) => {
         const found = await this.collect(client);
         await recordAudit(client, {
@@ -80,6 +86,8 @@ export class DailyJob {
             quality,
             successions,
             pdfsPruned,
+            settled: settled && { completed: settled.completed.length, reopened: settled.reopened.length,
+                                  ordersClosed: settled.ordersClosed.length },
             // 何を見つけたかを残す。あとから「あの日は出ていたか」を追える。
             findings: found.map((f) => ({ kind: f.kind, refNo: f.refNo, dueOn: f.dueOn }))
           }
@@ -89,7 +97,8 @@ export class DailyJob {
 
       const report: DailyReport = {
         runOn: dateStr(new Date()) ?? "",
-        findings, counts: countBy(findings), applied, quality, notified: false
+        findings, counts: countBy(findings), applied, quality, notified: false,
+        settled: settled ?? undefined
       };
 
       if (findings.length && this.dispatch && options.notifyChannel && options.notifyTo) {
@@ -110,6 +119,15 @@ export class DailyJob {
       }
       return report;
     } catch (error) { throw translate(error); }
+  }
+
+  /** 台帳から決まった案件を完了にする。失敗しても日次の点検は続ける（翌日にまた見る）。 */
+  private async settle(): Promise<SettleReport | null> {
+    try {
+      return await inTransaction(this.database, (client) => applySettlement(client));
+    } catch {
+      return null;
+    }
   }
 
   /** 差し替え済み・取り消した文書の PDF の作り置きを捨てる。失敗しても日次の点検は続ける。 */
@@ -206,14 +224,14 @@ export class DailyJob {
       return { ...a, expires_on: end, days };
     }).filter((a) => a.days <= EXPIRY_NOTICE_DAYS) };
 
-    // 案件の中の作業と、デイリータスク（案件なし。A-064）の両方。
+    // 案件の中の作業（デイリータスクも軽微な案件の中。番号が無ければ依頼番号）。
     const tasks = await client.query(
       `SELECT t.id, t.title, t.due_at, COALESCE(m.matter_no, r.request_no) AS matter_no,
               m.title AS matter_title, s.name AS assignee,
               ((t.due_at AT TIME ZONE 'Asia/Tokyo')::date - current_date) AS days
          FROM tasks t
          LEFT JOIN matters m ON m.id = t.matter_id
-         LEFT JOIN intake_requests r ON r.id = t.request_id
+         LEFT JOIN intake_requests r ON r.id = m.origin_request_id
          LEFT JOIN staff s ON s.id = t.assignee_staff_id
         WHERE t.status <> 'done' AND t.due_at IS NOT NULL
           AND (t.due_at AT TIME ZONE 'Asia/Tokyo')::date < current_date

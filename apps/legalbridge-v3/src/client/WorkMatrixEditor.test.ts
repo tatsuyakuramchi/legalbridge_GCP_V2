@@ -28,3 +28,10 @@ test("まとめて直す：電子書籍の集計のしかたの欄の書き方",
   assert.equal(cycleText("別途協議"), "集計：読めない支払条件「別途協議」");
   assert.equal(cycleText(null), "集計：支払条件なし");
 });
+
+test("まとめて直す：地域・言語の欄の書き方（空は指定なし）", async () => {
+  const { scopeText } = await import("./WorkMatrixEditor.js");
+  assert.equal(scopeText(["全世界"], ["日本語"]), "地域：全世界／言語：日本語");
+  assert.equal(scopeText(["日本", "台湾"], []), "地域：日本、台湾／言語：指定なし");
+  assert.equal(scopeText(undefined, undefined), "地域：指定なし／言語：指定なし");
+});

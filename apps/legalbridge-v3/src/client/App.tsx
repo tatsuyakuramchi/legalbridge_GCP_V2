@@ -4,6 +4,7 @@ import { ReadOnlyContext } from "./read-only.js";
 import { GlobalSearch, type SearchHit } from "./GlobalSearch.js";
 import { applyUpdate, usePwaStatus } from "./pwa.js";
 import { MattersWorkspace } from "./MattersWorkspace.js";
+import { MatterLedger } from "./MatterLedger.js";
 import { ConditionsWorkspace } from "./ConditionsWorkspace.js";
 import { AgreementsWorkspace } from "./AgreementsWorkspace.js";
 import { AgreementMapWorkspace } from "./AgreementMapWorkspace.js";
@@ -20,7 +21,7 @@ import { DeskHome, type TodayItem } from "./DeskHome.js";
 import { MapLinksContext, type MapLinks } from "./mapLinks.js";
 import type { SettlementSource } from "./OrderSettlement.js";
 import { IntakeWorkspace } from "./IntakeWorkspace.js";
-import { DailyTasksWorkspace, type TaskCtx } from "./DailyTasksWorkspace.js";
+import { type TaskCtx } from "./DailyTasksWorkspace.js";
 import { WorkbenchWorkspace, WORKBENCH_STEPS, newWorkbenchState, loadWorkbenchState, type BulkMode, type WorkbenchEntry, type WorkbenchState } from "./WorkbenchWorkspace.js";
 import { DealsWorkspace } from "./DealsWorkspace.js";
 import { OrdersWorkspace, type OrderRef } from "./OrdersWorkspace.js";
@@ -63,6 +64,8 @@ export function App() {
   const [view, setView] = useState<View>(() => {
     const r = parseHash(window.location.hash);
     if (!r || r.view === "rounds") return r ? "paydocs" : "home";
+    // 旧 デイリータスク（daily）は案件台帳にまとめた。作業を指していれば、その案件を App が開き直す。
+    if (r.view === "daily") return "matters";
     return NAV_VIEWS.has(r.view) ? (r.view as View) : "home";
   });
   const [conditionId, setConditionId] = useState<number | undefined>();
@@ -76,12 +79,18 @@ export function App() {
   const [lastHub, setLastHub] = useState<string | null>(null);
   /** 「金額の直し」を案件の工程表から開いたとき、その案件で絞る。 */
   const [driftMatter, setDriftMatter] = useState<number | null>(null);
+  /**
+   * 案件台帳から「詳しい画面」で開いた案件（従来の案件の画面）。条件・実績・支払・統合などの
+   * 詳しい操作はそちらに残している。案件台帳を離れたら戻す。
+   */
+  const [classicMatter, setClassicMatter] = useState<number | null>(null);
+  useEffect(() => { if (view !== "matters") setClassicMatter(null); }, [view]);
 
   useEffect(() => { api.get<Me>("/me").then(setMe).catch(() => setMe(null)); }, []);
 
   /** 受付箱の未処理＋更新あり。左の桁に件数を出して、届いた依頼を見落とさない。 */
   const [intakeCount, setIntakeCount] = useState(0);
-  /** デイリータスクの終わっていない作業。 */
+  /** 軽微な案件の終わっていない作業（旧 デイリータスク）。 */
   const [dailyCount, setDailyCount] = useState(0);
   useEffect(() => {
     api.get<{ new: number; updated: number }>("/intake/counts")
@@ -125,6 +134,18 @@ export function App() {
    * つながりから相手を開く。どの画面のどの関連から押しても、同じところへ行く。
    * これが無いと、繋がっているのが見えるだけで辿れない。
    */
+  /** 案件台帳を開いたときの大きさの絞り込み（旧 デイリータスクの URL から来たら軽微）。 */
+  const [ledgerScale, setLedgerScale] = useState<"light" | "full" | null>(null);
+  /**
+   * 作業を開く。作業は必ず案件の中にあるので、その案件を案件台帳で開く（軽微な案件なら
+   * 詳細の「作業」タブに依頼の作業が出る）。旧 デイリータスクの画面の代わり。
+   */
+  const openTask = (taskId: number) => {
+    setConditionId(undefined);
+    api.get<{ matterId: number }>(`/tasks/${taskId}/matter`)
+      .then((r) => { setLedgerScale(null); setFocus({ view: "matters", id: r.matterId }); setView("matters"); })
+      .catch(() => { setFocus(null); setView("matters"); });
+  };
   const openEntity = (kind: EntityKind, id: number) => {
     if (kind === "condition") return openCondition(id);
     if (kind === "document") return openDocumentAt(id);
@@ -142,8 +163,8 @@ export function App() {
   const openTodayItem = (it: TodayItem) => {
     setConditionId(undefined);
     if (it.kind === "intake") { setFocus({ view: "intake", id: it.refId }); setView("intake"); return; }
-    if (it.kind === "task") { setFocus({ view: "daily", id: it.refId }); setView("daily"); return; }
-    if (it.source === "matter") return openEntity("matter", it.refId);
+    if (it.kind === "task") { openTask(it.refId); return; }
+    if (it.source === "matter" || it.source === "money") return openEntity("matter", it.refId);
     if (it.source === "agreement") return openEntity("agreement", it.refId);
     if (it.source === "payment") { setFocus({ view: "money", id: it.refId }); setView("money"); return; }
     setFocus(null);
@@ -439,6 +460,14 @@ export function App() {
         window.history.replaceState(null, "", "#/paydocs");
         return;
       }
+      // 旧 デイリータスク（daily）は案件台帳にまとめた（docs/v3-matter-task-unification.md §11.3）。
+      // 作業を指していれば、その作業の案件を開く。指していなければ軽微な案件で絞った案件台帳。
+      if (r?.view === "daily") {
+        window.history.replaceState(null, "", "#/matters");
+        if (r.id) openTask(r.id);
+        else { setFocus(null); setLedgerScale("light"); setView("matters"); }
+        return;
+      }
       if (!r || !VIEWS.current.has(r.view)) { setFocus(null); setView("home"); return; }
       const v = r.view as View;
       setPick(null);
@@ -557,8 +586,8 @@ export function App() {
                       {hub.key === "home" && intakeCount > 0 && (
                         <span className="tag warn" style={{ marginLeft: 6 }} title="受付箱の未処理・更新あり">{intakeCount}</span>
                       )}
-                      {hub.key === "home" && dailyCount > 0 && (
-                        <span className="tag in" style={{ marginLeft: 6 }} title="デイリータスクの終わっていない作業">{dailyCount}</span>
+                      {hub.key === "matters" && dailyCount > 0 && (
+                        <span className="tag in" style={{ marginLeft: 6 }} title="軽微な案件の終わっていない作業">{dailyCount}</span>
                       )}</button>
             ))}
           </div>
@@ -627,13 +656,13 @@ export function App() {
             ))}
           </div>
         )}
-        {taskCtx && view !== "daily" && (
+        {taskCtx && (
           <div className="note" style={{ marginBottom: 12, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <span>
-              <b>デイリータスク {taskCtx.requestNo ?? `#${taskCtx.requestId}`}</b>「{taskCtx.title}」の作業中です。
+              <b>軽微な案件 {taskCtx.requestNo ?? `#${taskCtx.requestId}`}</b>「{taskCtx.title}」の作業中です。
               ここで作った文書はその作業に自動で繋がります。
             </span>
-            <button className="btn btn-sm" onClick={() => { setFocus({ view: "daily", id: taskCtx.taskId }); setView("daily"); }}>やることの一覧に戻る</button>
+            <button className="btn btn-sm" onClick={() => { const id = taskCtx.taskId; setTaskCtx(null); openTask(id); }}>案件台帳に戻る</button>
             <button className="linky" onClick={() => setTaskCtx(null)}>繋がずに作る</button>
           </div>
         )}
@@ -661,6 +690,9 @@ export function App() {
             setOpsTab(tab);
             // ホームから開くのは全社ぶん（札の件数と画面の件数を合わせる）。
             if (v === "drift") setDriftMatter(null);
+            // 軽微な作業の残り：案件台帳を軽微な案件で絞って開く（旧 デイリータスク）。
+            if (v === "light") { setFocus(null); setLedgerScale("light"); setView("matters"); return; }
+            setLedgerScale(null);
             setView(v);
           }} onGoTo={(go) => {
             // 盤面の札：駅の画面へ。運用のタブ・支払文書の札・整理する の切り替えも渡す。
@@ -676,24 +708,8 @@ export function App() {
         {view === "intake" && (
           <IntakeWorkspace key={`i${focusFor("intake") ?? 0}`} initialId={focusFor("intake")}
             onOpenMatter={(id) => openEntity("matter", id)}
-            onOpenTask={(taskId) => { setFocus({ view: "daily", id: taskId }); setView("daily"); }}
+            onOpenTask={openTask}
             onCountsChange={(c) => setIntakeCount(c.new + c.updated)} onSelectId={pickFor("intake")} />
-        )}
-        {view === "daily" && (
-          <DailyTasksWorkspace key={`t${focusFor("daily") ?? 0}`} initialId={focusFor("daily")}
-            onOpenMatter={(id) => openEntity("matter", id)}
-            onOpenDocument={openDocumentAt}
-            onOpenLedger={(workId, partyId) => openAuthor({ partyId, workId })}
-            onOpenRequest={(id) => { setFocus({ view: "intake", id }); setView("intake"); }}
-            // 発注書の案件管理（発注台帳）へ。
-            onOpenOrder={(id) => { setConditionId(undefined); setFocus({ view: "orders", id }); setView("orders"); }}
-            onOpenWork={(id) => openEntity("work", id)}
-            // デイリータスクからの行き先は作業テーブル 1 つ（その作業の文脈で開く）。
-            onGo={(ctx) => {
-              setTaskCtx(ctx); setConditionId(undefined);
-              startWorkbench({ kind: "task", taskId: ctx.taskId, requestId: ctx.requestId });
-            }}
-            onCountsChange={(c) => setDailyCount(c.open)} onSelectId={pickFor("daily")} />
         )}
         {view === "orders" && (
           <OrdersWorkspace key={focus?.view === "orders" ? `o${focus.id}` : "o"} onOpenDocument={(id) => openDocumentAt(id)} onOpenCondition={openConditionFromOrder} onIssueRound={issueRound}
@@ -705,7 +721,7 @@ export function App() {
             onComposeDocument={(conditionIds, eventIds, templateKey) => startCompose(conditionIds, eventIds, null, templateKey)}
             // 台帳から元の作業へ戻る（案件・デイリータスク・作品台帳）。
             onOpenMatter={(id) => openEntity("matter", id)} onOpenWork={(id) => openEntity("work", id)}
-            onOpenTask={(id) => { setConditionId(undefined); setFocus({ view: "daily", id }); setView("daily"); }}
+            onOpenTask={openTask}
             initialId={focus?.view === "orders" ? focus.id : null} />
         )}
         {view === "deals" && (
@@ -736,13 +752,19 @@ export function App() {
             onOpenDocument={(id) => openDocumentAt(id, null, workbench
               ? { title: "作業テーブル", steps: WORKBENCH_STEPS, step: 2, back: { label: "作業テーブル", go: () => { setFocus(null); setView("workbench"); } } }
               : null)}
-            onOpenTask={(taskId) => { setFocus({ view: "daily", id: taskId }); setView("daily"); }}
+            onOpenTask={openTask}
             onOpenMatter={(id) => openEntity("matter", id)}
             onOpenCondition={openCondition} />
         )}
-        {view === "matters" && (
-          <MattersWorkspace key={`m${focusFor("matters") ?? 0}`}
-            onOpenCondition={openCondition} initialId={focusFor("matters")}
+        {view === "matters" && classicMatter !== null && (
+          <div className="note" style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button className="btn btn-sm" onClick={() => { setFocus({ view: "matters", id: classicMatter }); setClassicMatter(null); }}>← 案件台帳へ戻る</button>
+            <span className="faint">案件の詳しい画面です（条件・実績・支払・統合・Drive）</span>
+          </div>
+        )}
+        {view === "matters" && classicMatter !== null && (
+          <MattersWorkspace key={`m${classicMatter}`}
+            onOpenCondition={openCondition} initialId={classicMatter}
             onOpen={openEntity} onCompose={startCompose} onOpenDocument={openDocumentAt}
             onBulkOrders={startBulkOrders}
             onSettledImport={startSettledImport}
@@ -751,7 +773,25 @@ export function App() {
             onOpenTrade={(m) => startWorkbench({ kind: "matter", matterId: m.id })}
             onIssueRound={issueRound}
             onOpenOrder={(id) => { setConditionId(undefined); setFocus({ view: "orders", id }); setView("orders"); }}
-            onFixDrift={(matterId) => { setDriftMatter(matterId); setView("drift"); }} onSelectId={pickFor("matters")} />
+            onFixDrift={(matterId) => { setDriftMatter(matterId); setView("drift"); }} />
+        )}
+        {view === "matters" && classicMatter === null && (
+          <MatterLedger key={`l${focusFor("matters") ?? 0}${ledgerScale ?? ""}`} initialId={focusFor("matters")}
+            onSelectId={pickFor("matters")}
+            onOpenWork={(id) => openEntity("work", id)}
+            onOpenOrder={(id) => { setConditionId(undefined); setFocus({ view: "orders", id }); setView("orders"); }}
+            onOpenPayment={(id) => { setConditionId(undefined); setFocus(id ? { view: "money", id } : null); setView("money"); }}
+            onOpenDocument={(id) => openDocumentAt(id)}
+            onCompose={(matterId) => startWorkbench({ kind: "matter", matterId })}
+            onOpenClassic={(id) => setClassicMatter(id)}
+            initialScale={ledgerScale}
+            onOpenRequest={(id) => { setFocus({ view: "intake", id }); setView("intake"); }}
+            onOpenLedger={(workId, partyId) => openAuthor({ partyId, workId })}
+            // 軽微な案件の作業から作業テーブルへ（その作業の文脈で開く。作った文書は依頼に繋がる）。
+            onGo={(ctx) => {
+              setTaskCtx(ctx); setConditionId(undefined);
+              startWorkbench({ kind: "task", taskId: ctx.taskId, requestId: ctx.requestId });
+            }} />
         )}
         {view === "conditions" && orderReturn && (
           <div className="note" style={{ display: "flex", alignItems: "center", gap: 8 }}>

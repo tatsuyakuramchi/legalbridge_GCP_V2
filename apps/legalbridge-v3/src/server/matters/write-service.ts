@@ -1,3 +1,4 @@
+import { isFinished, settlementsOf } from "./settlement-service.js";
 import { inTransaction, dateStr, int, str, type Queryable, type Transactable } from "../core/db.js";
 import { termHistory } from "../agreements/term-history.js";
 import { type BusinessLine, composeMatterTitle, isUrlTitle, URL_TITLE_MESSAGE } from "./title.js";
@@ -5,9 +6,10 @@ import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { allocateNumber } from "../core/numbering.js";
 import { CONDITION_KINDS_BY_MATTER } from "./link-service.js";
+import { syncTaskFromLight } from "./light.js";
 
 export type MatterKind = "work" | "outsourcing" | "single";
-export type MatterStatus = "open" | "waiting" | "blocked" | "done" | "canceled";
+export type MatterStatus = "todo" | "open" | "waiting" | "blocked" | "done" | "canceled";
 
 export interface MatterInput {
   /** 件名。空なら軸（作品か業務）から組む（title.ts）。その他案件は必須。 */
@@ -315,6 +317,38 @@ export class MatterWriteService {
     } catch (error) { throw translate(error); }
   }
 
+  /**
+   * 軽微 ⇔ 通常（案件台帳。docs/v3-matter-task-unification.md U3）。行も番号も変わらない。
+   * 依頼の扱い（案件へ／デイリーへ）は scale から導くので、ここで依頼は書き換えない。デイリータスクの
+   * 仕組みは、依頼から起こした（origin_request_id のある）軽微な案件の依頼の作業にだけ働く。
+   * 軽微にするとき種別が空なら「その他」。
+   */
+  async changeScale(id: number, scale: "light" | "full", actor: string) {
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const cur = (await client.query(
+          "SELECT id, scale, status, matter_no FROM matters WHERE id = $1 FOR UPDATE", [id])).rows[0] as any;
+        if (!cur) throw new DomainError("NOT_FOUND", `案件 ${id} が見つかりません`);
+        if (cur.scale === scale) return { id, scale };
+        // 移行で起こした軽微な案件は番号が無い（画面は依頼番号を出す）。通常にするときに振る。
+        if (scale === "full" && !cur.matter_no) {
+          await client.query("UPDATE matters SET matter_no = $2 WHERE id = $1", [id, await allocateNumber(client, NUMBER)]);
+        }
+        await client.query(
+          `UPDATE matters SET scale = $2,
+                  purpose = CASE WHEN $2 = 'light' THEN COALESCE(purpose, 'other') ELSE purpose END,
+                  status = CASE WHEN $2 = 'full' AND status = 'todo' THEN 'open' ELSE status END,
+                  updated_at = now()
+            WHERE id = $1`, [id, scale]);
+        await recordAudit(client, {
+          actor, action: "matter.scale", targetType: "matter", targetId: id,
+          detail: { from: cur.scale, to: scale }
+        });
+        return { id, scale };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
   /** 案件の状態変更。blocked にするときは理由が要る（CHECK 制約と同じ規則）。 */
   async changeStatus(
     id: number, status: MatterStatus, actor: string, blockedReason?: string | null
@@ -331,8 +365,15 @@ export class MatterWriteService {
         // 完了は、付帯する契約が全部終わり、子の案件が全部完了してから。
         // 時限払い・製造時払い・料率は契約が終わるまで回るので、案件だけ閉じると
         // 支払文書処理から見えなくなる。
+        // ただし台帳から決まる案件（関係する台帳がすべて支払完了か期間終了）は、契約が生きていても完了にできる
+        // （docs/v3-matter-task-unification.md §12・§13。継続が残る案件は取引中のまま）。
+        let settlement: "paid" | "ended" | null = null;
         if (status === "done") {
-          const live = await liveAgreementsOf(client, id);
+          const s = (await settlementsOf(client, [id])).get(id);
+          if (s && isFinished(s.outcome)) settlement = s.outcome as "paid" | "ended";
+        }
+        if (status === "done") {
+          const live = settlement ? [] : await liveAgreementsOf(client, id);
           if (live.length) {
             throw new DomainError("CONFLICT",
               `付帯する契約がまだ生きています（${live.map((a) => a.agreementNo ?? `#${a.id}`).join("・")}）。` +
@@ -353,6 +394,14 @@ export class MatterWriteService {
                   closed_at = CASE WHEN $2 IN ('done','canceled') THEN now() ELSE NULL END,
                   updated_at = now()
             WHERE id = $1`, [id, status, reason]);
+        // 完了の日時と人。軽微な案件なら依頼の作業も合わせる。人が完了にした案件は、台帳の見直しで
+        // 開き直さない（done_by が人）。根拠（settlement）は台帳から決まっていれば残す。
+        await client.query(
+          `UPDATE matters SET done_at = CASE WHEN $2 = 'done' THEN COALESCE(done_at, now()) ELSE NULL END,
+                  done_by = CASE WHEN $2 = 'done' THEN COALESCE(done_by, $3) ELSE NULL END,
+                  settlement = CASE WHEN $2 = 'done' THEN $4 ELSE NULL END
+            WHERE id = $1`, [id, status, actor, settlement]);
+        await syncTaskFromLight(client, id, actor);
 
         await recordAudit(client, {
           actor, action: "matter.change_status", targetType: "matter", targetId: id,
@@ -398,6 +447,11 @@ export class MatterWriteService {
         await client.query(
           "UPDATE matters SET owner_staff_id = $2, updated_at = now() WHERE id = $1",
           [id, ownerStaffId]);
+        // 軽微な案件なら、依頼の作業の担当も合わせる（デイリータスクの担当）。
+        await client.query(
+          `UPDATE tasks SET assignee_staff_id = $2, updated_at = now()
+            WHERE matter_id = $1 AND task_type = 'request'
+              AND EXISTS (SELECT 1 FROM matters m WHERE m.id = $1 AND m.scale = 'light')`, [id, ownerStaffId]);
         await recordAudit(client, {
           actor, action: "matter.change_owner", targetType: "matter", targetId: id,
           detail: {

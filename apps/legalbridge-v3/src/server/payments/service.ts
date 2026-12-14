@@ -1,3 +1,4 @@
+import { applySettlement, mattersOfPayment } from "../matters/settlement-service.js";
 import { inTransaction, type Queryable, type Transactable } from "../core/db.js";
 import { dateStr, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
@@ -302,6 +303,8 @@ export class PaymentService {
       allocations: Array<{ conditionId: number; eventId: number | null; amount: number }>;
       /** 監査に添える出どころ（計算書 id・文書 id など）。 */
       detail: Record<string, unknown>;
+      /** 支払の備考（清算の根拠など）。 */
+      note?: string | null;
     },
     actor: string
   ) {
@@ -312,11 +315,11 @@ export class PaymentService {
     const inserted = await client.query(
       `INSERT INTO payments
          (payment_no, direction, party_id, currency, amount, tax_amount, withholding_amount,
-          basis_received_on, due_on, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9::date, 'planned')
+          basis_received_on, due_on, status, note)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, $9::date, 'planned', $10)
        RETURNING id, payment_no`,
       [no, input.direction, input.partyId, input.currency, input.net, input.tax,
-       input.withholding, input.basis, input.dueOn]);
+       input.withholding, input.basis, input.dueOn, input.note ?? null]);
     const paymentId = Number((inserted.rows[0] as { id: number }).id);
     const paymentNo = str((inserted.rows[0] as { payment_no: string | null }).payment_no);
 
@@ -583,6 +586,58 @@ export class PaymentService {
       (rows) => ({ eventIds: rows.map((r) => Number(r.event_id)) }), actor, options);
   }
 
+  /**
+   * 割当を何本も持つ支払を、額を決めて立てる（未払金の清算。documents/role-apply.ts・arrears.ts）。
+   *
+   * 清算の覚書で減額・まとめ・相殺した額は、実績からは出ない（実績の額は変えないため）。額と税・源泉は
+   * 呼び手が元の支払・実績から按分して決め、ここでは検収書・計算書から立てるときと同じ書き方
+   * （writeWithAllocations：番号・割当・期日の検査・監査）で書く。
+   * 割当の合計は支払の額と同じにする（経理提出の明細の合計と支払の額を合わせる）。割当は正の額だけ。
+   */
+  async createWithAllocations(input: {
+    direction: "in" | "out";
+    partyId: number;
+    currency: string;
+    net: number;
+    tax: number;
+    withholding: number;
+    basis: string | null;
+    dueOn: string | null;
+    allocations: Array<{ conditionId: number; eventId: number | null; amount: number }>;
+    note?: string | null;
+    detail?: Record<string, unknown>;
+  }, actor: string) {
+    const ints = [input.net, input.tax, input.withholding];
+    if (ints.some((n) => !Number.isInteger(n) || n < 0)) {
+      throw new DomainError("VALIDATION", "金額・税・源泉は 0 以上の整数（最小通貨単位）です");
+    }
+    if (input.net <= 0) throw new DomainError("VALIDATION", "金額が 0 の支払は立てられません");
+    const allocations = input.allocations.filter((a) => a.amount !== 0);
+    if (!allocations.length) throw new DomainError("VALIDATION", "割当の無い支払は立てられません");
+    if (allocations.some((a) => !Number.isInteger(a.amount) || a.amount < 0)) {
+      throw new DomainError("VALIDATION", "割当は正の整数です");
+    }
+    const sum = allocations.reduce((a, b) => a + b.amount, 0);
+    if (sum !== input.net) {
+      throw new DomainError("VALIDATION", `割当の合計（${sum}）が支払の額（${input.net}）と合いません`);
+    }
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const party = (await client.query("SELECT id, kind FROM parties WHERE id = $1", [input.partyId])).rows[0] as
+          { id: number; kind: string | null } | undefined;
+        if (!party) throw new DomainError("NOT_FOUND", `取引先 ${input.partyId} が見つかりません`);
+        const ids = [...new Set(allocations.map((a) => a.conditionId))];
+        const conds = await client.query("SELECT id FROM conditions WHERE id = ANY($1::bigint[])", [ids]);
+        if (conds.rows.length !== ids.length) throw new DomainError("NOT_FOUND", "存在しない条件への割当があります");
+        return await this.writeWithAllocations(client, {
+          direction: input.direction, partyId: input.partyId, partyKind: str(party.kind), currency: input.currency,
+          net: input.net, tax: input.tax, withholding: input.withholding, basis: input.basis, dueOn: input.dueOn,
+          allocations, note: input.note ?? null, detail: input.detail ?? {}
+        }, actor);
+      });
+    } catch (error) { throw translate(error); }
+  }
+
   private async createFromEventRows(
     where: string, params: unknown[], emptyMessage: string,
     detailOf: (rows: Array<Record<string, any>>) => Record<string, unknown>,
@@ -746,7 +801,19 @@ export class PaymentService {
           `UPDATE data_quality_issues SET status = 'resolved', resolved_at = now()
             WHERE rule_code = 'PAYMENT_DUE_OVER_LIMIT' AND target_type = 'payment' AND target_id = $1`,
           [paymentId]);
-        return { paymentId, paidOn };
+        // 払い切れた案件は台帳から完了にする（docs/v3-matter-task-unification.md §12）。
+        // 判定で失敗しても支払の記録は残す（日次の点検がまた見る）。
+        let completedMatters: number[] = [];
+        await client.query("SAVEPOINT settle_matters");
+        try {
+          const matters = await mattersOfPayment(client, paymentId);
+          const settled = matters.length ? await applySettlement(client, matters) : null;
+          completedMatters = settled?.completed.map((c) => c.matterId) ?? [];
+          await client.query("RELEASE SAVEPOINT settle_matters");
+        } catch {
+          await client.query("ROLLBACK TO SAVEPOINT settle_matters");
+        }
+        return { paymentId, paidOn, completedMatters };
       });
     } catch (error) { throw translate(error); }
   }

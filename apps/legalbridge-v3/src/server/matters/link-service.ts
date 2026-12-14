@@ -1,3 +1,4 @@
+import { settlementsOf } from "./settlement-service.js";
 import { dateStr, inTransaction, type Queryable, type Transactable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
@@ -435,6 +436,7 @@ export class MatterLinkService {
         `SELECT count(*)::int AS total, count(*) FILTER (WHERE status <> 'done')::int AS open
            FROM matters WHERE parent_id = $1`, [matterId]);
       const live = await liveAgreementsOf(this.database, matterId);
+      const ledgerOutcome = (await settlementsOf(this.database, [matterId])).get(matterId)?.outcome ?? "none";
 
       const byType: Record<string, number> = {};
       let latest: string | null = null;
@@ -483,6 +485,7 @@ export class MatterLinkService {
           && ["license", "product"].includes(String(r.kind))).length,
         contractorOwned: rows.filter((r) => r.deliverable_ownership === "contractor").length,
         liveAgreements: live.map((a) => ({ agreementNo: a.agreementNo, kind: a.kind, currentEnd: a.currentEnd })),
+        settled: ledgerOutcome,
         children: {
           total: Number((children.rows[0] as any)?.total ?? 0),
           open: Number((children.rows[0] as any)?.open ?? 0)

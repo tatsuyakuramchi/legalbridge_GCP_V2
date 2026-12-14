@@ -79,6 +79,11 @@ export interface FlowFacts {
    * どのフローにも先頭に「受付」を出す。keys は Backlog の課題キー（無ければ依頼番号）。
    */
   intake?: { total: number; unseen: number; keys: string[] };
+  /**
+   * 台帳から見た決着（matters/settlement-service.ts）。支払完了・期間終了なら、契約が生きていても
+   * 案件は完了にできる。継続は取引中のまま（契約期間が終われば完了。§13）。
+   */
+  settled?: "paid" | "ended" | "continuing" | "open" | "none";
 }
 
 /** 工程のブロック。作品案件は 作品 → 制作委託 → 許諾 → 継続、業務案件は 業務委託 → 継続。 */
@@ -299,6 +304,21 @@ function otherSteps(f: FlowFacts): FlowStep[] {
 function continueStep(f: FlowFacts): FlowStep[] {
   const live = f.liveAgreements ?? [];
   const kids = f.children ?? { total: 0, open: 0 };
+  if (kids.open === 0 && (f.settled === "paid" || f.settled === "ended")) {
+    return [{
+      no: 0, name: "継続", tab: "documents", block: "continue", optional: true, done: true,
+      detail: f.settled === "ended"
+        ? "継続の支払は契約期間が終わり、残りの支払も済んだ。完了にできる"
+        : "台帳はすべて支払完了。完了にできる"
+    }];
+  }
+  if (f.settled === "continuing") {
+    return [{
+      no: 0, name: "継続", tab: "documents", block: "continue", optional: true, done: false,
+      detail: `取引中。回が続く支払は支払文書処理で回す${live.length ? `（生きている契約 ${live.length} 本）` : ""}。`
+            + "契約期間が終われば完了になる"
+    }];
+  }
   const done = live.length === 0 && kids.open === 0;
   const parts: string[] = [];
   if (live.length) {

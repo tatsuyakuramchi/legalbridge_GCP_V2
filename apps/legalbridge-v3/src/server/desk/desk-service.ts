@@ -75,6 +75,14 @@ export interface TodayTools {
       source: string; refId: number; refNo: string | null; title: string; dueOn: string; status: string; overdue: boolean;
     }>>;
   };
+  /**
+   * 取引中の案件の「検収済み・未払」（matters/phase.ts。docs/v3-matter-task-unification.md §13）。
+   * 支払の期日超過は deadlines の支払の期限で出る。
+   */
+  money?: {
+    inspectedUnpaid(): Promise<Array<{ matterId: number; matterNo: string | null; title: string; amount: number;
+                                       latestOn: string | null }>>;
+  };
 }
 
 export interface DeskNode {
@@ -129,7 +137,8 @@ const likeOf = (q: string | null | undefined): string | null => {
 };
 
 const DEADLINE_SUB: Record<string, string> = {
-  matter: "案件の期日", agreement: "契約の満了", payment: "支払の期日", schedule: "予定の期日"
+  matter: "案件の期日", agreement: "契約の満了", payment: "支払の期日", schedule: "予定の期日",
+  money: "検収済み・未払"
 };
 
 class Memo<T> {
@@ -178,6 +187,7 @@ export class DeskService {
     const updated = await safe(() => this.tools.intake.list("updated"), []);
     const tasks = await safe(() => this.tools.tasks.list("open", assignee), []);
     const deadlines = await safe(() => this.tools.deadlines.deadlines(14), []);
+    const unpaid = this.tools.money ? await safe(() => this.tools.money!.inspectedUnpaid(), []) : [];
 
     const items: TodayItem[] = [];
     const seen = new Set<number>();
@@ -209,6 +219,16 @@ export class DeskService {
         title: d.title, sub: [DEADLINE_SUB[d.source] ?? null, d.refNo].filter(Boolean).join(" ・ ") || null,
         dueOn: d.dueOn || null, when: d.overdue ? "over" : whenOf(d.dueOn || null, today), updated: false,
         desk: d.source === "matter" ? { root: "matter", id: d.refId } : null
+      });
+    }
+    for (const m of unpaid) {
+      // 検収したのに支払が立っていない。期日は無いが、今日の仕事（支払を立てるまで止まる）。
+      items.push({
+        key: `deadline:money:${m.matterId}`, kind: "deadline", source: "money", refId: m.matterId, refNo: m.matterNo,
+        title: m.title,
+        sub: [`検収済み・未払 ${m.amount.toLocaleString("ja-JP")} 円`, m.latestOn ? `検収 ${m.latestOn.slice(5).replace("-", "/")}` : null,
+              m.matterNo].filter(Boolean).join(" ・ "),
+        dueOn: null, when: "today", updated: false, desk: { root: "matter", id: m.matterId }
       });
     }
     items.sort((a, b) =>

@@ -2,11 +2,13 @@ import type { Queryable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { IntakeRepository, purposeOfTask, taskDueOn } from "../intake/repository.js";
 import { loadProgress, paymentDocLabel, type RequestProgress } from "../intake/payment-request.js";
+import { dailyTaskSql } from "../matters/light.js";
 
 /**
  * 作業テーブル（tasks）の読み取り。docs/v3-request-inbox.md §10（A-064）
  *
- * デイリータスク＝案件の無い作業（matter_id が空。受付箱で「軽微」にした依頼から起こす）。
+ * デイリータスク＝軽微な案件の作業（受付箱で「軽微」にした依頼から起こす。271 から軽微な案件に入る。
+ * それより前の行は案件が無い）。
  * 案件の中の作業は案件の詳細（matters/repository.ts）が返す。
  * 状態は 未着手・作業中・待ち・完了 の 4 つ。進み具合（受付→作成→送付→支払予定→支払）は
  * 保存せず、文書と支払から導く。
@@ -42,7 +44,7 @@ export interface DailyCounts {
 }
 
 const SELECT = `
-  SELECT t.id, t.title, t.status, t.purpose, t.assignee_staff_id, t.due_at, t.done_at, t.created_at,
+  SELECT t.id, t.title, t.status, lm.purpose, t.matter_id, t.assignee_staff_id, t.due_at, t.done_at, t.created_at,
          t.description AS memo,
          st.name AS assignee_name,
          r.id AS request_id, r.request_no, r.source, r.source_payload, r.requester_name, r.has_unseen_update,
@@ -50,10 +52,11 @@ const SELECT = `
          COALESCE(p.name, r.counterparty_name) AS counterparty_name,
          ((t.due_at AT TIME ZONE 'Asia/Tokyo')::date < current_date) AS overdue
     FROM tasks t
-    JOIN intake_requests r ON r.id = t.request_id
+    JOIN matters lm ON lm.id = t.matter_id
+    JOIN intake_requests r ON r.id = lm.origin_request_id
     LEFT JOIN staff st ON st.id = t.assignee_staff_id
     LEFT JOIN parties p ON p.id = r.counterparty_id
-   WHERE t.matter_id IS NULL`;
+   WHERE ${dailyTaskSql("t")}`;
 
 export class DailyTaskRepository {
   constructor(private readonly database: Queryable, private readonly intake: IntakeRepository) {}
@@ -94,8 +97,8 @@ export class DailyTaskRepository {
                                    AND (due_at AT TIME ZONE 'Asia/Tokyo')::date < current_date)::int AS late,
                 count(*) FILTER (WHERE status = 'done' AND done_at > now() - interval '7 days')::int AS done,
                 count(*) FILTER (WHERE status <> 'done')::int AS open
-           FROM tasks
-          WHERE matter_id IS NULL AND request_id IS NOT NULL${assigneeStaffId ? " AND assignee_staff_id = $1" : ""}`,
+           FROM tasks t
+          WHERE ${dailyTaskSql("t")}${assigneeStaffId ? " AND assignee_staff_id = $1" : ""}`,
         assigneeStaffId ? [assigneeStaffId] : []);
       const x = (r.rows[0] ?? {}) as any;
       return { todo: Number(x.todo ?? 0), doing: Number(x.doing ?? 0), wait: Number(x.wait ?? 0),
@@ -133,6 +136,22 @@ export class DailyTaskRepository {
   }
 
   /** 1 件。作業と、元の依頼の詳細（条件・回・文書・返信）。 */
+  /**
+   * 作業の案件（案件台帳で開く先）。案件に移した作業・統合された案件の作業も、tasks の matter_id から引く。
+   * 統合済みなら統合先を返す。
+   */
+  async matterOf(id: number): Promise<{ matterId: number }> {
+    try {
+      const r = await this.database.query(
+        `SELECT COALESCE(m.merged_into_id, m.id) AS matter_id
+           FROM tasks t JOIN matters m ON m.id = t.matter_id
+          WHERE t.id = $1`, [id]);
+      const x = r.rows[0] as { matter_id: number | string } | undefined;
+      if (!x) throw new DomainError("NOT_FOUND", `作業 ${id} が見つかりません`);
+      return { matterId: Number(x.matter_id) };
+    } catch (error) { throw translate(error); }
+  }
+
   async find(id: number): Promise<{ task: DailyTaskRow; orders: TaskOrder[]; freeConditionIds: number[] } & Awaited<ReturnType<IntakeRepository["find"]>>> {
     try {
       const r = await this.database.query(`${SELECT} AND t.id = $1`, [id]);

@@ -1,3 +1,4 @@
+import { behindLine, LATE_MARK, lateEventWarning, settledLines } from "./settled-line.js";
 import { seriesOptionsFor } from "./series-options.js";
 import { inTransaction, type Queryable, type Transactable } from "../core/db.js";
 import { blockingPayments } from "../payments/blocking.js";
@@ -369,14 +370,14 @@ export class ConditionEventService {
     } catch (error) { throw translate(error); }
   }
 
-  async add(conditionId: number, input: EventInput, actor: string): Promise<{ id: number }> {
+  async add(conditionId: number, input: EventInput, actor: string): Promise<{ id: number; warning?: string }> {
     try {
       return await inTransaction(this.database, (client) => this.addWithin(client, conditionId, input, actor));
     } catch (error) { throw translate(error); }
   }
 
   /** 実績を 1 件足す（呼び手の取引の中で）。入金から作者ごとの報告をまとめて起こすときに使う。 */
-  async addWithin(client: Queryable, conditionId: number, input: EventInput, actor: string): Promise<{ id: number }> {
+  async addWithin(client: Queryable, conditionId: number, input: EventInput, actor: string): Promise<{ id: number; warning?: string }> {
     const head = await client.query(
       "SELECT id, status, direction, rate_ppm, currency, kind, pricing_model, flat_amount FROM conditions WHERE id = $1",
       [conditionId]);
@@ -536,9 +537,18 @@ export class ConditionEventService {
       await client.query("UPDATE condition_events SET source_payment_id = $2 WHERE id = $1", [id, input.sourcePaymentId]);
     }
 
+    // 清算済みの線（中間・最終清算。270）より前の日付：止めずに印を付けて警告する（後から届く売上報告があるため）。
+    const line = (await settledLines(client, [conditionId])).get(conditionId);
+    const late = behindLine(line, occurredOn) ? line! : null;
+    if (late) {
+      await client.query(
+        "UPDATE condition_events SET note = $2 || COALESCE(note, '') WHERE id = $1", [id, LATE_MARK]);
+    }
+
     await recordAudit(client, {
       actor, action: "condition.event_add", targetType: "condition", targetId: conditionId,
       detail: { eventId: id, eventType: input.eventType, occurredOn, amount, scheduleId,
+                ...(late ? { afterSettlement: { throughOn: late.throughOn, documentNo: late.documentNo } } : {}),
                 usageType, outConditionId: input.outConditionId ?? null,
                 ...(input.sourcePaymentId ? { sourcePaymentId: input.sourcePaymentId } : {}),
                 ...(input.varianceNote || input.followUp
@@ -546,7 +556,7 @@ export class ConditionEventService {
                       varianceNote: str(input.varianceNote), followUp: input.followUp ?? null,
                       followUpDueOn: input.followUpDueOn || null } : {}) }
     });
-    return { id };
+    return late ? { id, warning: lateEventWarning(late, occurredOn) } : { id };
   }
 
   /**

@@ -1,3 +1,4 @@
+import { withSettledLines } from "../conditions/settled-line.js";
 import type { Transactable } from "../core/db.js";
 import { dateStr, int, str } from "../core/db.js";
 import { translate } from "../core/errors.js";
@@ -360,7 +361,7 @@ export class MatterGridService {
       row.rounds = rounds.get(row.conditionId) ?? [];
       row.ledger = ledgers.get(row.conditionId) ?? null;
     }
-    return rows;
+    return withSettledLines(this.database, rows, (x) => x.conditionId);
   }
 
   /**

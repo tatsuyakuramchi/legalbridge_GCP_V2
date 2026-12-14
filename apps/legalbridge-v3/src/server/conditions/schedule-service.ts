@@ -1,3 +1,5 @@
+import { behindLine, LATE_MARK, lateEventWarning, settledLines } from "./settled-line.js";
+import { todayTokyo } from "../documents/arrears.js";
 import { inTransaction, type Queryable, type Transactable } from "../core/db.js";
 import { dateStr, int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
@@ -432,13 +434,22 @@ export class ConditionScheduleService {
            input.reportReceivedOn || null]);
         const eventId = Number((inserted.rows[0] as { id: number }).id);
 
+        // 清算済みの線（270）より前の日付なら、止めずに印を付けて警告する（実績の登録と同じ）。
+        const settled = (await settledLines(client, [conditionId])).get(conditionId);
+        const day = occurredOn ?? todayTokyo();
+        const late = behindLine(settled, day) ? settled! : null;
+        if (late) {
+          await client.query("UPDATE condition_events SET note = $2 || COALESCE(note, '') WHERE id = $1", [eventId, LATE_MARK]);
+        }
+
         await recordAudit(client, {
           actor, action: "condition.record_schedule",
           targetType: "condition", targetId: conditionId,
           detail: { scheduleId, seq: line.seq, eventId, eventType, amount,
-                    plannedAmount: Number(line.planned_amount ?? 0) }
+                    plannedAmount: Number(line.planned_amount ?? 0),
+                    ...(late ? { afterSettlement: { throughOn: late.throughOn, documentNo: late.documentNo } } : {}) }
         });
-        return { eventId, scheduleId };
+        return late ? { eventId, scheduleId, warning: lateEventWarning(late, day) } : { eventId, scheduleId };
       });
     } catch (error) { throw translate(error); }
   }

@@ -129,6 +129,8 @@ export class FlowNoticeJob {
            FROM matters m
           WHERE m.merged_into_id IS NULL
             AND m.status <> 'canceled'
+            -- 軽微な案件（271）は依頼の進み具合の通知（intake/progress-notice.ts）が知らせる。
+            AND m.scale = 'full'
             AND (m.status <> 'done' OR m.closed_at > now() - interval '3 days')
             AND (m.requester_slack_id IS NOT NULL
                  OR EXISTS (SELECT 1 FROM intake_requests ir

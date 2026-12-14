@@ -1,3 +1,4 @@
+import { settledEventWarnings } from "../conditions/settled-line.js";
 import { feeAmendmentNumber, isFeeAmendmentTemplate } from "./fee-amendment.js";
 import { swapStoreEventConditions } from "../store-events/swap.js";
 import { contractTypeMismatch, isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } from "./settlement-docs.js";
@@ -255,7 +256,9 @@ export class DocumentIssueService {
         warnings: [
           ...documentWarnings(template.htmlSource, values, withImpliedVariables(template.templateKey, template.variables).map((v) => v.name), template.templateKey),
           // ひな形ごとの警告（出版の条件書：一覧に載せられない条件明細）。
-          ...templateWarnings(template.templateKey, context, manual)
+          ...templateWarnings(template.templateKey, context, manual),
+          // 清算済みの線（中間・最終清算。270）より前の実績を載せるなら二重請求の確認（止めない）。
+          ...(await settledEventWarnings(this.database, input.eventIds)).map((message) => ({ kind: "other" as const, message }))
         ],
         lines: Object.entries(seedLines(template.templateKey, context))
           .map(([name, rows]) => ({ name, rows })),

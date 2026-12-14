@@ -74,3 +74,21 @@ test("まとめて直す：電子書籍の集計のしかた（支払条件の�
   assert.deepEqual(matrixPaymentTermsPatch("pub_print", null, "都度払い（刊行日を含む月の翌月末日払い）"),
     { paymentTerms: "都度払い（刊行日を含む月の翌月末日払い）" });
 });
+
+test("まとめて直す：許諾地域・許諾言語（名前からコードを引き当てる。送らなかったほうは今のまま。同じなら変えない）", async () => {
+  const { matrixScopePlan } = await import("./matrix.js");
+  const before = { regions: ["日本"], languages: ["日本語"] };
+  const wide = matrixScopePlan(before, { regions: ["全世界"] });
+  assert.equal(wide.changed, true);
+  assert.deepEqual(wide.after, { regions: ["全世界"], languages: ["日本語"] });
+  assert.equal(wide.next.languages, null, "言語は送っていないので触らない");
+  assert.equal(wide.next.regions?.[0].code, "WORLD");
+  const two = matrixScopePlan(before, { regions: ["日本", "台湾"], languages: ["日本語", "英語"] });
+  assert.deepEqual(two.next.regions?.map((x) => x.code), ["JP", "TW"]);
+  assert.deepEqual(two.next.languages?.map((x) => x.code), ["ja", "en"]);
+  // 引き当てられない語はコード無しで残す（移行してきた表記を捨てない）。空は指定なし。
+  const free = matrixScopePlan(before, { regions: ["東アジア"], languages: [] });
+  assert.deepEqual(free.next.regions, [{ code: "", name: "東アジア" }]);
+  assert.deepEqual(free.after.languages, []);
+  assert.equal(matrixScopePlan(before, { regions: ["日本"], languages: ["日本語"] }).changed, false);
+});

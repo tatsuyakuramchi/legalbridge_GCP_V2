@@ -64,6 +64,16 @@
 \ir 252_event_out_rate.sql
 \ir 266_intl_license_tables.sql
 \ir 268_pub_collected_lists.sql
+\ir 269_document_roles.sql
+\ir 270_condition_settlements.sql
+\ir 271_matter_ledger.sql
+\ir 272_tasks_in_matters.sql
+\ir 273_matter_origin_request.sql
+\ir 275_matter_settlement.sql
+\ir 276_matter_trading.sql
+-- 274_drop_light_duplicates.sql（段 5 の古い列を落とす）はここに入れない。本番のデプロイは catchup を
+-- アプリの配備より前に流すので、入れると古いアプリが動いている間に列が消える。新しいアプリを
+-- 出してから手で流す（docs/v3-matter-task-unification.md §11.3）。
 \ir 237_condition_period_unit.sql
 \ir 238_condition_period_unit_label.sql
 \ir 224_statement_fee_credit.sql

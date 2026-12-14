@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
 import { isInProgress, loadWorkbenchState, workbenchProgressLabel } from "./WorkbenchWorkspace.js";
 import { api, ApiError } from "./api.js";
-import { useReadOnly } from "./read-only.js";
-import { DetailBack, isWideLayout } from "./DetailBack.js";
 import { UploadsPanel } from "./UploadsPanel.js";
 import { RoundPicker, roundTargets } from "./RoundPicker.js";
 import { StatusTag } from "./labels.js";
@@ -11,15 +9,13 @@ import { DocumentImport } from "./DocumentImport.js";
 import { LedgerHub, type HubOrder } from "./LedgerHub.js";
 
 /**
- * デイリータスク。docs/v3-request-inbox.md §10（A-064）
+ * 軽微な案件の作業（旧 デイリータスク。docs/v3-request-inbox.md §10・A-064、docs/v3-matter-task-unification.md §11.3）。
  *
- * 受付箱で「軽微」にした依頼の「やることの一覧」。案件を立てるほどではない検収書・
- * 利用許諾計算書・定型文書などを、担当・期日と 未着手／作業中／待ち／完了 の 4 つの
- * 状態で追う。文書の用意は作業テーブル（WorkbenchWorkspace）でする。ここからの行き先はそれ 1 つ。進み具合（受付→作成→送付→支払予定→支払）は文書と支払から自動で出す。
- * 支払まで済めば自動で完了になる。思ったより大きくなったら「案件に移す」。
+ * 受付箱で「軽微」にした依頼の作業。一覧は案件台帳（MatterLedger。軽微で絞る）に移し、ここには
+ * 案件台帳の詳細の「作業」タブに出す詳細だけを置く。文書の用意は作業テーブル（WorkbenchWorkspace）で
+ * する。進み具合（受付→作成→送付→支払予定→支払）は文書と支払から自動で出し、支払まで済めば自動で
+ * 完了になる。思ったより大きくなったら「案件に移す」。
  */
-
-type Tab = "open" | "wait" | "late" | "done" | "all";
 
 /** 進めている作業。作品・条件明細の画面へ移るときに App に渡し、そこで作った文書を作業に繋ぐ。 */
 export interface TaskCtx { requestId: number; requestNo: string | null; taskId: number; title: string }
@@ -28,7 +24,6 @@ export type GoTarget = { kind: "workbench" };
 type Status = "todo" | "doing" | "blocked" | "done";
 const STATUSES: Status[] = ["todo", "doing", "blocked", "done"];
 const STATUS_LABEL: Record<Status, string> = { todo: "未着手", doing: "作業中", blocked: "待ち", done: "完了" };
-const today = () => new Date().toISOString().slice(0, 10);
 const when = (iso: string | null) => (iso ? iso.slice(5, 16).replace("T", " ").replace("-", "/") : "—");
 
 interface Stage { key: string; label: string; done: boolean; at: string | null; detail: string }
@@ -84,202 +79,56 @@ const searchDocuments = async (q: string): Promise<SearchOption[]> => {
   }));
 };
 
-export function DailyTasksWorkspace(
-  { initialId, onOpenMatter, onOpenDocument, onOpenLedger, onOpenRequest, onGo, onCountsChange, onSelectId, onOpenOrder, onOpenWork }: {
-    /** 発注台帳を開く（発注書の案件管理）。 */
-    onOpenOrder?: (orderId: number) => void;
-    /** 作品台帳を開く。 */
-    onOpenWork?: (workId: number) => void;
-    /** この作業を選んだ状態で開く。 */
-    initialId?: number;
-    /** 選んだ行を親へ知らせる（URL に写す）。 */
-    onSelectId?: (id: number | undefined) => void;
+/**
+ * 軽微な案件の作業の詳細（案件台帳の詳細の「作業」タブに出す）。依頼の作業の状態・担当・期日、
+ * 進み具合、依頼に繋いだ条件・回・文書、依頼者からの返信、作業テーブルへの入口、台帳への入口、
+ * 案件に移す、添付。以前の「デイリータスク」の画面の詳細と同じもの。
+ */
+export function DailyTaskDetail(
+  { taskId, canWrite, staff, onChanged, onMoved, onError, onOpenMatter, onOpenDocument, onOpenLedger, onOpenRequest, onGo,
+    onOpenOrder, onOpenWork }: {
+    taskId: number; canWrite: boolean; staff: Staff[];
+    /** 作業を変えた（案件台帳の行も合わせて読み直す）。 */
+    onChanged: (message: string) => void;
+    /** 案件に移した（通常にした・既存の案件に統合した）。 */
+    onMoved: (message: string, matterId: number) => void;
+    onError: (message: string) => void;
     onOpenMatter?: (matterId: number) => void;
-    /** 依頼の条件を載せた状態で文書の画面へ移る（案件なし。作った文書は依頼に繋がる）。 */
+    /** 依頼の条件を載せた状態で文書の画面へ移る（作った文書は依頼に繋がる）。 */
     onOpenDocument?: (documentId: number) => void;
     /** 計算書の依頼を、支払文書の「作家の報告と計算書」で開く。 */
     onOpenLedger?: (workId: number, partyId: number) => void;
     /** 元の依頼を受付箱で開く。 */
     onOpenRequest?: (requestId: number) => void;
-    /** 作品・条件明細・台帳の画面へ、この作業を持ったまま移る（そこで作った文書が作業に繋がる）。 */
+    /** 作業テーブルへ、この作業を持ったまま移る（そこで作った文書が作業に繋がる）。 */
     onGo?: (ctx: TaskCtx, target: GoTarget) => void;
-    /** 左の桁の件数を合わせる。 */
-    onCountsChange?: (counts: Counts) => void;
+    onOpenOrder?: (orderId: number) => void;
+    onOpenWork?: (workId: number) => void;
   }
 ) {
-  const readOnly = useReadOnly();
-  const [tab, setTab] = useState<Tab>(initialId ? "all" : "open");
-  const [mine, setMine] = useState<number | "">("");
-  const [items, setItems] = useState<Task[] | null>(null);
-  const [counts, setCounts] = useState<Counts | null>(null);
-  const [selected, setSelected] = useState<number | undefined>(initialId);
-  useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const [detail, setDetail] = useState<Detail | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [role, setRole] = useState<string | null>(null);
-  const [staff, setStaff] = useState<Staff[]>([]);
   const [version, setVersion] = useState(0);
-  const [lastMatter, setLastMatter] = useState<number | null>(null);
-  const canWrite = !readOnly && (role === "admin" || role === "legal");
-
   useEffect(() => {
-    api.get<{ user?: { role: string } }>("/me").then((r) => setRole(r.user?.role ?? null)).catch(() => setRole(null));
-    api.get<{ staff: Staff[] }>("/staff").then((r) => setStaff(r.staff.filter((s) => s.status !== "inactive")))
-      .catch(() => setStaff([]));
-  }, []);
-
-  const q = mine ? `&assignee=${mine}` : "";
-  useEffect(() => {
-    setError(null);
-    api.get<{ items: Task[] }>(`/tasks?tab=${tab}${q}`).then((r) => setItems(r.items))
-      .catch((e: ApiError) => setError(e.message));
-    api.get<Counts>(`/tasks/counts?x=1${q}`).then((c) => { setCounts(c); onCountsChange?.(c); }).catch(() => undefined);
-  }, [tab, mine, version]);
-
-  useEffect(() => {
-    setDetail(null);
-    if (selected === undefined) return;
-    api.get<Detail>(`/tasks/${selected}`).then(setDetail).catch((e: ApiError) => setError(e.message));
-  }, [selected, version]);
-
-  useEffect(() => {
-    if (selected === undefined && items?.length && isWideLayout()) setSelected(items[0].id);
-  }, [items]);
-
-  const reload = (message?: string, keepSelection = true) => {
-    if (message) setNotice(message);
-    if (!keepSelection) setSelected(undefined);
-    setVersion((v) => v + 1);
-  };
-
-  const tabs: Array<[Tab, string, number | undefined]> = [
-    ["open", "やること", counts ? counts.todo + counts.doing : undefined], ["wait", "待ち", counts?.wait],
-    ["late", "期限切れ", counts?.late], ["done", "完了", counts?.done], ["all", "すべて", undefined]
-  ];
-
+    let live = true;
+    api.get<Detail>(`/tasks/${taskId}`).then((d) => live && setDetail(d))
+      .catch((e: ApiError) => live && onError(e.message));
+    return () => { live = false; };
+  }, [taskId, version]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!detail) return <div className="faint">読み込んでいます…</div>;
+  const h = hubOf(detail);
   return (
-    <div className={`workspace${selected !== undefined ? " picked" : ""}`}>
-      <header className="workspace-head">
-        <h1>デイリータスク</h1>
-        <p>
-          受付箱で「軽微」にした依頼の、やることの一覧です。何を・誰が・いつまでに・いまどの状態か（未着手・作業中・待ち・完了）。
-          文書を作る・登録するのはここではなく、各作業の「作業テーブルで進める」から。
-          進み具合（作成・送付・支払）は文書と支払から自動で出し、支払まで済めば自動で完了になります。
-          思ったより大きくなったら「案件に移す」。
-        </p>
-      </header>
-
-      {error && <div className="alert">{error}</div>}
-      {notice && (
-        <div className="note ok">
-          {notice}
-          {lastMatter && onOpenMatter && (
-            <> <button className="linky" onClick={() => onOpenMatter(lastMatter)}>案件を開く</button></>
-          )}
-        </div>
-      )}
-
-      {counts && (
-        <div className="tiles">
-          <button className="tile" onClick={() => setTab("open")}>
-            <span className="lab">未着手</span><span className="val">{counts.todo}</span></button>
-          <button className="tile" onClick={() => setTab("open")}>
-            <span className="lab">作業中</span><span className="val">{counts.doing}</span></button>
-          <button className="tile" onClick={() => setTab("wait")}>
-            <span className="lab">待ち</span><span className="val">{counts.wait}</span>
-            <span className="sub">先方の返事・支払を待っている</span></button>
-          <button className={`tile${counts.late ? " alert" : ""}`} onClick={() => setTab("late")}>
-            <span className="lab">期限切れ</span><span className="val">{counts.late}</span></button>
-          <button className="tile" onClick={() => setTab("done")}>
-            <span className="lab">この 7 日の完了</span><span className="val">{counts.done}</span></button>
-        </div>
-      )}
-
-      <div className="row" style={{ gap: 8 }}>
-        <span className="faint">担当</span>
-        <div style={{ width: 260 }}>
-          <SearchSelect value={mine === "" ? "" : String(mine)} options={staffOptions(staff)}
-                        emptyLabel="全員" valueLabel="全員" placeholder="氏名・部署で探す"
-                        onChange={(v) => { setMine(v ? Number(v) : ""); setSelected(undefined); }} />
-        </div>
-      </div>
-
-      <div className="tabs">
-        {tabs.map(([t, label, n]) => (
-          <button key={t} aria-selected={tab === t} onClick={() => { setTab(t); setSelected(undefined); }}>
-            {label}{n ? ` ${n}` : ""}
-          </button>
-        ))}
-      </div>
-
-      <div className="split">
-        <div className="panel md-list">
-          <div className="tablewrap">
-            <table>
-              <thead>
-                <tr><th>期日</th><th>種別</th><th>件名</th><th className="md-list-extra">取引先</th><th>担当</th><th>状態</th><th>進み具合</th></tr>
-              </thead>
-              <tbody>
-                {(items ?? []).map((t) => (
-                  <tr key={t.id} aria-selected={selected === t.id} style={{ cursor: "pointer" }}
-                      onClick={() => setSelected(t.id)}>
-                    <td className={t.overdue ? "danger" : "faint"}>
-                      {t.dueOn === today() ? "今日" : t.dueOn ?? "—"}
-                    </td>
-                    <td><span className="tag in">{t.purposeLabel}</span></td>
-                    <td>
-                      <div>{t.title}</div>
-                      <div className="faint code">{t.request.requestNo ?? `#${t.request.id}`}{t.request.targetDocNo ? `　対象 ${t.request.targetDocNo}` : ""}</div>
-                      {t.memo && <div className="faint" title={t.memo}>✎ {t.memo.split("\n")[0].slice(0, 60)}{t.memo.length > 60 ? "…" : ""}</div>}
-                      {t.request.hasUnseenUpdate && <span className="tag warn">依頼者から返信あり</span>}
-                    </td>
-                    <td className="faint md-list-extra">{t.request.counterpartyName ?? "—"}</td>
-                    <td className="faint">{t.assigneeName ?? "未定"}</td>
-                    <td><StatusTag kind="task" value={t.status} /></td>
-                    <td><StageBar progress={t.progress} compact /></td>
-                  </tr>
-                ))}
-                {items && !items.length && (
-                  <tr><td colSpan={7} className="faint">
-                    {tab === "open" ? "やることはありません。受付箱で「軽微」にした依頼がここに入ります。"
-                      : tab === "wait" ? "待ちの作業はありません。" : tab === "late" ? "期限切れの作業はありません。"
-                      : tab === "done" ? "完了した作業はありません。" : "作業はありません。"}
-                  </td></tr>
-                )}
-                {!items && <tr><td colSpan={7} className="faint">読み込んでいます…</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {selected !== undefined && (
-          <div className="stack md-detail">
-            <DetailBack label="デイリータスク" count={items?.length} onBack={() => setSelected(undefined)} />
-            {!detail ? <div className="faint">読み込んでいます…</div> : (
-              <>
-                <TaskPanel detail={detail} canWrite={canWrite} staff={staff}
-                           onChanged={(msg) => reload(msg)} onError={setError}
-                           onOpenDocument={onOpenDocument} onOpenLedger={onOpenLedger}
-                           onOpenRequest={onOpenRequest} onGo={onGo} />
-                {(() => {
-                  const h = hubOf(detail);
-                  return (
-                    <LedgerHub orders={h.orders} works={h.works} conditionIds={h.conditionIds}
-                               defaultTitle={detail.request.title || detail.task.title} canWrite={canWrite}
-                               onOpenOrder={onOpenOrder} onOpenWork={onOpenWork}
-                               onError={setError} />
-                  );
-                })()}
-                <MovePanel detail={detail} canWrite={canWrite} staff={staff}
-                           onMoved={(msg, matterId) => { setLastMatter(matterId); reload(msg, false); }}
-                           onError={setError} onOpenMatter={onOpenMatter} />
-                <UploadsPanel target="intake" id={detail.request.id} canWrite={canWrite} />
-              </>
-            )}
-          </div>
-        )}
-      </div>
+    <div className="stack" style={{ gap: 12 }}>
+      <TaskPanel detail={detail} canWrite={canWrite} staff={staff}
+                 onChanged={(msg) => { setVersion((v) => v + 1); onChanged(msg); }} onError={onError}
+                 onOpenDocument={onOpenDocument} onOpenLedger={onOpenLedger}
+                 onOpenRequest={onOpenRequest} onGo={onGo} />
+      <LedgerHub orders={h.orders} works={h.works} conditionIds={h.conditionIds}
+                 defaultTitle={detail.request.title || detail.task.title} canWrite={canWrite}
+                 onOpenOrder={onOpenOrder} onOpenWork={onOpenWork}
+                 onError={(m) => m && onError(m)} />
+      <MovePanel detail={detail} canWrite={canWrite} staff={staff}
+                 onMoved={onMoved} onError={onError} onOpenMatter={onOpenMatter} />
+      <UploadsPanel target="intake" id={detail.request.id} canWrite={canWrite} />
     </div>
   );
 }
@@ -676,11 +525,11 @@ function MovePanel(
   const move = async () => {
     setBusy(true);
     try {
-      const x = await api.post<{ matterId: number; matterNo: string | null; createdMatter: boolean; notified: boolean }>(
+      const x = await api.post<{ matterId: number; matterNo: string | null; notified: boolean }>(
         `/tasks/${t.id}/move`, dest === "new"
           ? { mode: "new", kind, title, ownerStaffId: owner || null }
           : { mode: "existing", matterId, title });
-      onMoved(`${x.matterNo ?? `#${x.matterId}`} ${x.createdMatter ? "を立てて" : ""}案件に移しました。続きは案件の「作業」で`
+      onMoved(`${x.matterNo ?? `#${x.matterId}`} として案件に移しました。続きは案件台帳の「作業」で`
         + (x.notified ? "。依頼者に Slack で知らせました" : ""), x.matterId);
     } catch (e) { onError((e as ApiError).message); }
     finally { setBusy(false); }

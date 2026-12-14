@@ -1,3 +1,5 @@
+import { SettledNotes } from "./StatementLines.js";
+import { showSettledWarning } from "./settled-warning.js";
 import { useEffect, useRef, useState } from "react";
 import { isGameUsage, openWorkRoyalty } from "./route.js";
 import { PaymentBlock, blockingPaymentsOf, type BlockingPayment } from "./PaymentBlock.js";
@@ -78,6 +80,8 @@ interface ScheduleRow {
 }
 interface TemplateOption { templateKey: string; label: string; category: string | null }
 interface StatementPreview {
+  /** 清算済みの線より前の実績を載せているときの確認（止めない）。 */
+  settledWarnings?: string[];
   fee: { gross_ex_tax: number; mg_topup_this_time: number; ag_offset_this_time: number;
          actual_ex_tax: number; tax_amount: number; formula_breakdown: string };
   payment: { withholdingEnabled: boolean; withholdingTax: number; netTransfer: number };
@@ -586,7 +590,7 @@ export function ConditionEvents(
         return value === null ? null : Math.round(value);
       };
       const rate = numOf("ratePct");
-      await api.post(`/conditions/${conditionId}/events`, {
+      const made = await api.post(`/conditions/${conditionId}/events`, {
         eventType: f("eventType"),
         occurredOn: f("occurredOn"),
         period: f("period").trim() || null,
@@ -620,6 +624,7 @@ export function ConditionEvents(
         inspectorDept: f("inspectorDept").trim() || null,
         inspectorName: f("inspectorName").trim() || null
       });
+      showSettledWarning(made);
       setAdding(false); load(); onChanged();
     } catch (e) { setError((e as ApiError).message); }
     finally { setBusy(false); }
@@ -1288,6 +1293,7 @@ export function ConditionEvents(
               <small className="faint">空なら実績の期間（揃っていなければ最古〜最新）</small>
             </label>
           </div>
+          {stmtPreview && <SettledNotes warnings={stmtPreview.settledWarnings} />}
           {stmtPreview && (
             <table>
               <tbody>

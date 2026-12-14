@@ -659,7 +659,7 @@ function RoundDetail(
   }
 ) {
   const [pickRequest, setPickRequest] = useState("");
-  const [preview, setPreview] = useState<{ lines: StatementLine[]; totals: StatementTotals } | null>(null);
+  const [preview, setPreview] = useState<{ lines: StatementLine[]; totals: StatementTotals; settledWarnings?: string[] } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [templates, setTemplates] = useState<Array<{ templateKey: string; label: string }>>([]);
   const [templateKey, setTemplateKey] = useState("");
@@ -678,7 +678,7 @@ function RoundDetail(
   useEffect(() => {
     if (!entries.length) { setPreview(null); setPreviewError(null); return; }
     let live = true;
-    api.post<{ lines: StatementLine[]; totals: StatementTotals }>("/statement-documents/preview",
+    api.post<{ lines: StatementLine[]; totals: StatementTotals; settledWarnings?: string[] }>("/statement-documents/preview",
       { entries, supersedesId: [...merging][0] ?? null, supersedesExtraIds: [...merging].slice(1) })
       .then((x) => { if (live) { setPreview(x); setPreviewError(null); } })
       .catch((e: ApiError) => { if (live) { setPreview(null); setPreviewError(e.message); } });
@@ -800,7 +800,7 @@ function RoundDetail(
                     報告待ちが {waitingLines} 行あります。待たずに出すと入力済の分だけの計算書になります（残りは「報告なし」にするか、あとで別の計算書に）。
                   </div>
                 )}
-                {preview && <StatementBreakdown lines={preview.lines} totals={preview.totals} />}
+                {preview && <StatementBreakdown lines={preview.lines} totals={preview.totals} warnings={preview.settledWarnings} />}
                 {previewError && <div className="alert">試算できません：{previewError}</div>}
               </div>
             )}

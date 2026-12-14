@@ -191,7 +191,7 @@ export async function handleBacklog(
   const summary = String(p?.content?.summary ?? "").trim();
   const closed = isBacklogClosed(statusName, statusId);
   const matterId = Number(row.id);
-  const matterOpen = ["open", "waiting", "blocked"].includes(String(row.status));
+  const matterOpen = ["todo", "open", "waiting", "blocked"].includes(String(row.status));
 
   // 状態を紐づけに写す。案件そのものは動かさない。
   await client.query(
@@ -301,7 +301,7 @@ export async function handleSlack(
   if (!matterId && ev.channel_type === "im" && user) {
     const byDm = await client.query(
       `SELECT id FROM matters WHERE requester_slack_id = $1
-        ORDER BY (status IN ('open','waiting','blocked')) DESC, created_at DESC LIMIT 1`, [user]);
+        ORDER BY (status IN ('todo','open','waiting','blocked')) DESC, created_at DESC LIMIT 1`, [user]);
     if (byDm.rows[0]) { matterId = Number((byDm.rows[0] as any).id); how = "dm"; }
   }
   if (!matterId) {

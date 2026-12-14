@@ -1,3 +1,5 @@
+import { MatterLedgerService } from "./matters/ledger-service.js";
+import { settledEventWarnings } from "./conditions/settled-line.js";
 import { licenseFeeKindLabel } from "./conditions/license-draft.js";
 import express, { Router, type Request, type Response, type NextFunction } from "express";
 import { z } from "zod";
@@ -79,7 +81,11 @@ import { DocumentStorageService } from "./documents/storage-service.js";
 import { GoogleDriveStorage, MemoryDriveStorage, type DriveStorage } from "./documents/drive-storage.js";
 import { LocalFileStorage } from "./documents/local-file-storage.js";
 import { IMPORT_KINDS } from "./documents/import-kinds.js";
+import { normalizeArrearsOptions, normalizeRoles, ROLE_DEFS, SETTLEMENT_MODE_DEFS } from "./documents/roles.js";
+import { hasRoleTable, replaceRoles, rolesOf } from "./documents/role-store.js";
+import { DocumentRoleApplyService } from "./documents/role-apply.js";
 import { PdfStore } from "./documents/pdf-store.js";
+import { listTemplateCatalog, sampleHtml } from "./documents/template-catalog.js";
 import { DocumentImportService } from "./documents/import-service.js";
 import { GoogleMatterDriveFolderService, LocalMatterDriveFolderService } from "./documents/drive-folder.js";
 import { MatterFolderStorageService } from "./matters/drive-folder-service.js";
@@ -151,6 +157,8 @@ import { ReceivableRepository } from "./monitoring/receivables.js";
 import { ContractCheckRepository } from "./monitoring/contract-check.js";
 import { AUDIT_CSV, AuditReportRepository, isAuditCsvSection, parsePeriod } from "./monitoring/audit-report.js";
 import { DailyJob } from "./jobs/daily.js";
+import { MatterSettlementService } from "./matters/settlement-service.js";
+import { inspectedUnpaidMatters } from "./matters/phase.js";
 import { buildCompletionView, IntakeFieldError, parseSubmission } from "./integrations/slack-intake.js";
 import { SlackCommandHandler } from "./integrations/slack-commands.js";
 import { LegalSearchService } from "./search/legal-search.js";
@@ -1370,6 +1378,35 @@ export function createRoutes(database: Transactable) {
     }));
 
   // 案件の進み具合。段階は保存せず、揃っているものから導く。
+  // 案件台帳（docs/v3-matter-task-unification.md §7）。一覧・案件 1 件・工程（見えている行の分だけ）。
+  const matterLedger = new MatterLedgerService(database, matterLinks);
+  const ledgerQuery = z.object({
+    status: z.enum(["attention", "trading", "todo", "open", "waiting", "blocked", "late", "done", "canceled", "continuing", "all"]).optional(),
+    scale: z.enum(["light", "full"]).optional(),
+    owner: z.coerce.number().int().positive().optional(),
+    q: z.string().trim().max(200).optional()
+  });
+  router.get("/matter-ledger", asyncRoute(async (req, res) => {
+    const q = ledgerQuery.parse(req.query ?? {});
+    res.json(await matterLedger.list({ status: q.status ?? null, scale: q.scale ?? null,
+                                       ownerStaffId: q.owner ?? null, q: q.q ?? null }));
+  }));
+  router.get("/matter-ledger/stages", asyncRoute(async (req, res) => {
+    const ids = String(req.query.ids ?? "").split(",").map(Number).filter((x) => Number.isInteger(x) && x > 0);
+    res.json({ stages: await matterLedger.stages(ids) });
+  }));
+  router.get("/matter-ledger/:id", asyncRoute(async (req, res) => {
+    res.json(await matterLedger.find(Number(req.params.id)));
+  }));
+  // 台帳から決まった案件を今すぐ完了にする（日次の点検と同じ。ids を渡せばその案件だけ）。
+  const matterSettlement = new MatterSettlementService(database);
+  router.post("/matter-ledger/settle", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const ids = z.object({ ids: z.array(z.coerce.number().int().positive()).max(500).optional() })
+        .parse(req.body ?? {}).ids;
+      res.json(await matterSettlement.apply(ids?.length ? ids : undefined));
+    }));
+
   router.get("/matters/:id/flow", asyncRoute(async (req, res) => {
     res.json(await matterLinks.flow(Number(req.params.id)));
   }));
@@ -1984,6 +2021,10 @@ export function createRoutes(database: Transactable) {
       throw new DomainError("VALIDATION", "tab は open / wait / late / done / all のいずれかです");
     }
     res.json({ items: await dailyTasks.list(tab as DailyTab, assigneeOf(req.query.assignee)) });
+  }));
+  // 作業の案件（案件台帳で開く先。旧 デイリータスクの URL・ほかの画面から作業へ飛ぶとき）。
+  router.get("/tasks/:id/matter", asyncRoute(async (req, res) => {
+    res.json(await dailyTasks.matterOf(Number(req.params.id)));
   }));
   router.get("/tasks/:id", asyncRoute(async (req, res) => {
     res.json(await dailyTasks.find(Number(req.params.id)));
@@ -2789,9 +2830,15 @@ export function createRoutes(database: Transactable) {
     }));
 
   const matterStatusSchema = z.object({
-    status: z.enum(["open", "waiting", "blocked", "done", "canceled"]),
+    status: z.enum(["todo", "open", "waiting", "blocked", "done", "canceled"]),
     blockedReason: z.string().trim().max(1000).nullable().optional()
   });
+  // 軽微 ⇔ 通常（案件台帳）。
+  router.patch("/matters/:id/scale", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const { scale } = z.object({ scale: z.enum(["light", "full"]) }).parse(req.body ?? {});
+      res.json(await matterWrites.changeScale(Number(req.params.id), scale, actor(res)));
+    }));
   router.patch("/matters/:id/status", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const { status, blockedReason } = matterStatusSchema.parse(req.body ?? {});
@@ -4778,7 +4825,10 @@ export function createRoutes(database: Transactable) {
       publisherSublicense: z.boolean().optional(),
       publisherSublicensee: z.string().trim().max(200).nullable().optional(),
       // 支払条件（文）。電子書籍は集計のしかた（年 1 回・年 2 回・年 4 回）として読める文だけ（works/matrix.ts が確かめる）。
-      paymentTerms: z.string().trim().max(500).nullable().optional()
+      paymentTerms: z.string().trim().max(500).nullable().optional(),
+      // 許諾地域・許諾言語（表示名。空は指定なし）。その場で差し替える。
+      regions: z.array(z.string().trim().min(1).max(60)).max(60).optional(),
+      languages: z.array(z.string().trim().min(1).max(60)).max(30).optional()
     })).max(500),
     works: z.array(z.object({
       id: z.coerce.number().int().positive(),
@@ -5060,7 +5110,9 @@ export function createRoutes(database: Transactable) {
     counterpartyDocNo: z.string().trim().max(120).optional(),
     inbound: z.enum(["0", "1"]).optional(),
     /** 1 なら契約（agreementId）の番号をそのまま文書番号にする。 */
-    sameNoAsAgreement: z.enum(["0", "1"]).optional()
+    sameNoAsAgreement: z.enum(["0", "1"]).optional(),
+    /** 文書の役割（JSON の配列。documents/roles.ts）。 */
+    roles: z.string().max(20000).optional()
   });
   router.post("/documents/import",
     requireRole("admin", "legal"), requireWritable,
@@ -5076,6 +5128,7 @@ export function createRoutes(database: Transactable) {
         counterpartyDocNo: q.counterpartyDocNo ?? null,
         inbound: q.inbound === undefined ? null : q.inbound === "1",
         useAgreementNo: q.sameNoAsAgreement === "1",
+        roles: normalizeRoles(q.roles),
         file: {
           filename: q.filename ?? q.title,
           mimeType: String(req.headers["content-type"] ?? "").split(";")[0].trim(),
@@ -5097,7 +5150,8 @@ export function createRoutes(database: Transactable) {
     matterId: z.coerce.number().int().positive().nullable().optional(),
     agreementId: z.coerce.number().int().positive().nullable().optional(),
     requestId: z.coerce.number().int().positive().nullable().optional(),
-    counterpartyDocNo: z.string().trim().max(120).nullable().optional()
+    counterpartyDocNo: z.string().trim().max(120).nullable().optional(),
+    roles: z.array(z.unknown()).max(20).optional()
   });
   router.post("/documents/reserve", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
@@ -5105,8 +5159,67 @@ export function createRoutes(database: Transactable) {
       res.status(201).json(await documentImports.reserve({
         title: b.title, documentKind: b.documentKind ?? "", templateKey: b.templateKey ?? null, conditionIds: b.conditionIds ?? [],
         matterId: b.matterId ?? null, agreementId: b.agreementId ?? null, requestId: b.requestId ?? null,
-        counterpartyDocNo: b.counterpartyDocNo ?? null
+        counterpartyDocNo: b.counterpartyDocNo ?? null,
+        roles: normalizeRoles(b.roles ?? [])
       }, actor(res)));
+    }));
+  /**
+   * 文書の役割（終了・不更新・期間変更・清算…。docs/document-roles.md）。
+   * 取込文書もひな形の文書も付けられる。反映済みの役割は直せない。
+   */
+  router.get("/documents/:id/roles", asyncRoute(async (req, res) => {
+    res.json({ ready: await hasRoleTable(database), roles: await rolesOf(database, Number(req.params.id)) });
+  }));
+  router.put("/documents/:id/roles", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const b = z.object({ roles: z.array(z.unknown()).max(20) }).parse(req.body ?? {});
+      const roles = normalizeRoles(b.roles);
+      res.json({ roles: await inTransaction(database, (client) =>
+        replaceRoles(client, Number(req.params.id), roles, actor(res))) });
+    }));
+  /**
+   * 役割を台帳に反映する（第2段階：終了・不更新・期間変更）。preview は同じ処理を走らせて戻す。
+   * agreementId は当てる契約の選び直し（文書と条件から 1 本に決まらないとき）。
+   */
+  const roleApplies = new DocumentRoleApplyService(database);
+  const roleApplyBody = z.object({
+    agreementId: z.coerce.number().int().positive().nullable().optional(),
+    settlement: z.unknown().optional()
+  }).transform((b) => ({
+    agreementId: b.agreementId,
+    // 未払金の清算：画面で選んだ扱い（形は役割の清算と同じ口で確かめる）
+    settlement: b.settlement === undefined || b.settlement === null ? undefined : normalizeArrearsOptions(b.settlement)
+  }));
+  // 役割の「対象の条件」で選べる条件（文書の画面は documentId、登録の前は agreementId・conditionIds で聞く）。
+  router.get("/document-roles/conditions", asyncRoute(async (req, res) => {
+    const q = z.object({
+      documentId: z.coerce.number().int().positive().optional(),
+      agreementId: z.coerce.number().int().positive().optional(),
+      conditionIds: z.string().optional()
+    }).parse(req.query ?? {});
+    const conditionIds = (q.conditionIds ?? "").split(",").map((x) => Number(x.trim()))
+      .filter((n) => Number.isInteger(n) && n > 0).slice(0, 200);
+    res.json(await roleApplies.conditionChoices({ documentId: q.documentId, agreementId: q.agreementId, conditionIds }));
+  }));
+  // 中間清算・最終清算の取り消し（下見と確定）。役割は未反映に戻る。
+  router.post("/documents/:id/roles/settlement/cancel-preview", requireRole("admin", "legal"),
+    asyncRoute(async (req, res) => {
+      res.json(await roleApplies.cancelPreview(Number(req.params.id), actor(res)));
+    }));
+  router.post("/documents/:id/roles/settlement/cancel", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const b = z.object({ reason: z.string().trim().min(1, "取り消しの理由は必須です").max(500) }).parse(req.body ?? {});
+      res.json(await roleApplies.cancel(Number(req.params.id), b.reason, actor(res)));
+    }));
+  router.post("/documents/:id/roles/:role/preview", requireRole("admin", "legal"),
+    asyncRoute(async (req, res) => {
+      const b = roleApplyBody.parse(req.body ?? {});
+      res.json(await roleApplies.preview(Number(req.params.id), String(req.params.role), b, actor(res)));
+    }));
+  router.post("/documents/:id/roles/:role/apply", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const b = roleApplyBody.parse(req.body ?? {});
+      res.json(await roleApplies.apply(Number(req.params.id), String(req.params.role), b, actor(res)));
     }));
   // 取り込んだ文書の名前・種別を直す（番号・ファイルはそのまま）。
   router.put("/documents/:id/imported-meta", requireRole("admin", "legal"), requireWritable,
@@ -5151,11 +5264,35 @@ export function createRoutes(database: Transactable) {
   // 取り込みが使える状態か。設定されていないボタンを画面に出さないため。
   // 種別と接頭辞もここで返す（画面と採番で同じ表を使う）。
   router.get("/documents/import-status", (_req, res) => {
-    res.json({ configured: documentImports.configured, kinds: IMPORT_KINDS });
+    res.json({ configured: documentImports.configured, kinds: IMPORT_KINDS,
+                roles: ROLE_DEFS, settlementModes: SETTLEMENT_MODE_DEFS });
   });
 
   router.get("/document-templates", asyncRoute(async (_req, res) => {
     res.json({ templates: await documents.listTemplates() });
+  }));
+
+  // ひな形の一覧（監査・設定 › ひな形）とサンプル PDF（documents/template-catalog.ts）。
+  router.get("/template-catalog", asyncRoute(async (_req, res) => {
+    res.json({ templates: await listTemplateCatalog(database) });
+  }));
+  const sampleFor = (key: string) => sampleHtml({
+    preview: (x) => issues.preview(x as any) as any,
+    source: (k) => documents.templateSource(database, { templateKey: k }),
+    partials: () => documents.partials()
+  }, key);
+  router.get("/template-catalog/:key/sample", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    res.type("html").send((await sampleFor(String(req.params.key))).html);
+  }));
+  router.get("/template-catalog/:key/sample.pdf", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const key = String(req.params.key);
+    const { html, label } = await sampleFor(key);
+    const buffer = await pdf.render(html);
+    const name = `見本_${label}.pdf`;
+    res.type("application/pdf")
+       .setHeader("content-disposition",
+         `inline; filename="sample-${key}.pdf"; filename*=UTF-8''${encodeURIComponent(name)}`);
+    res.send(buffer);
   }));
 
   router.get("/documents", asyncRoute(async (req, res) => {
@@ -5171,6 +5308,9 @@ export function createRoutes(database: Transactable) {
       partyId: req.query.partyId ? Number(req.query.partyId) : undefined,
       relatedTo: Number(req.query.relatedTo) > 0 ? Number(req.query.relatedTo) : undefined,
       workId: Number(req.query.workId) > 0 ? Number(req.query.workId) : undefined,
+      // 役割で絞る（role=termination など。pending=1 で未反映だけ）。
+      role: req.query.role ? String(req.query.role) : undefined,
+      rolePending: String(req.query.rolePending ?? "") === "1",
       limit: Number(req.query.limit) > 0 ? Number(req.query.limit) : undefined
     }) });
   }));
@@ -6111,7 +6251,8 @@ export function createRoutes(database: Transactable) {
 
   // ---- ホームの「今日やること」と作業台（docs/desk-home.md）----
   // 旧ホームの盤面（/home/stations・/summary）は呼ばない。開いたときに読むのはここだけ。
-  const desk = new DeskService(database, { intake: intakeRepo, tasks: dailyTasks, deadlines: ops });
+  const desk = new DeskService(database, { intake: intakeRepo, tasks: dailyTasks, deadlines: ops,
+                                           money: { inspectedUnpaid: () => inspectedUnpaidMatters(database) } });
   router.get("/desk/today", asyncRoute(async (req, res) => {
     res.json(await desk.today(assigneeOf(req.query.assignee)));
   }));
@@ -6257,7 +6398,8 @@ export function createRoutes(database: Transactable) {
     requireRole("admin", "legal"),
     asyncRoute(async (req, res) => {
       const input = calculationSchema.parse(req.body ?? {});
-      res.json(await royalty.preview({ conditionId: Number(req.params.id), ...input }));
+      res.json({ ...(await royalty.preview({ conditionId: Number(req.params.id), ...input })),
+                 settledWarnings: await settledEventWarnings(database, input.eventIds) });
     }));
 
   // 確定。発行済みの計算書（文書）に結び付ける。金額は必ず計算し直す。
@@ -6369,6 +6511,8 @@ export function createRoutes(database: Transactable) {
       res.json({
         lines: applyLineLabels(await statementLines(previews, input), input.manualInputs ?? {}),
         totals: bundleTotals(previews),
+        // 清算済みの線（中間・最終清算）より前の実績を載せるなら二重請求の確認（止めない）。
+        settledWarnings: await settledEventWarnings(database, input.entries.flatMap((e) => e.eventIds ?? [])),
         // 前金・後金の説明（報告の備考）。計算書の備考に出す。
         stageNotes: stageNotesOf(previews.flatMap((p) => p.events ?? [])),
         // 共著の取り分（A-068）。受取人を選ぶ前は全体の額で、取り分ごとの内訳を添える。

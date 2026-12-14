@@ -1,4 +1,5 @@
 import type { Queryable } from "../core/db.js";
+import { requestOfTask } from "../matters/light.js";
 import { DomainError } from "../core/errors.js";
 import type { ConditionSummary, TradeContext } from "../core/model.js";
 import type { MatterRepository } from "../matters/repository.js";
@@ -222,7 +223,8 @@ export class WorkbenchPlanService {
       linked = await this.documentsById((linkedDocs.rows as Array<{ target_id: unknown }>).map((x) => Number(x.target_id)));
       const pattern = query.pattern ?? inferPattern(conditions, { kind: r.kind });
       const taskRow = query.taskId
-        ? (await this.database.query("SELECT purpose FROM tasks WHERE id = $1", [query.taskId])).rows[0] as { purpose: unknown } | undefined
+        ? (await this.database.query(
+            "SELECT m.purpose FROM tasks t JOIN matters m ON m.id = t.matter_id WHERE t.id = $1", [query.taskId])).rows[0] as { purpose: unknown } | undefined
         : undefined;
       ctx = {
         kind: "task", requestId, requestNo: r.requestNo, taskId: query.taskId ?? null,
@@ -414,10 +416,9 @@ export class WorkbenchPlanService {
   }
 
   private async requestIdOfTask(taskId: number): Promise<number> {
-    const r = await this.database.query("SELECT request_id FROM tasks WHERE id = $1", [taskId]);
-    const row = r.rows[0] as { request_id: unknown } | undefined;
-    if (!row?.request_id) throw new DomainError("NOT_FOUND", `作業 ${taskId} が見つかりません（依頼に繋がっていません）`);
-    return Number(row.request_id);
+    const requestId = await requestOfTask(this.database, taskId);
+    if (!requestId) throw new DomainError("NOT_FOUND", `作業 ${taskId} が見つかりません（依頼に繋がっていません）`);
+    return requestId;
   }
 
   private async party(id: number): Promise<{ id: number; name: string; kind: "corporate" | "individual" } | null> {
