@@ -1,3 +1,4 @@
+import { lateRowsOf } from "../documents/late-interest.js";
 import { isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } from "../documents/settlement-docs.js";
 
 /**
@@ -57,6 +58,10 @@ export interface RawStatement { id: number; period: string | null; currency: str
 export interface RawEvent {
   id: number; occurredOn: string | null; quantity: number | null; amount: number;
   period: string | null; conditionName: string | null; conditionNo: string | null; currency: string | null;
+  /** 条件の種類（late_interest … 遅延損害金）。 */
+  kind?: string | null;
+  /** 取り消していない支払に割り当て済みか。 */
+  hasPayment?: boolean;
 }
 export interface RawPayment {
   id: number; paymentNo: string | null; currency: string; amount: number; taxAmount: number;
@@ -72,6 +77,8 @@ export interface RawDoc {
   /** 発行時点のスナップショット（rendered_values）のうち、明細と合計に使うもの。 */
   rendered: {
     deliveryLines?: unknown; otherFees?: unknown; expenses?: unknown;
+    /** 遅延損害金の行（検収書の late_fees）。 */
+    lateFees?: unknown;
     subtotal?: unknown; tax?: unknown; grand?: unknown; period?: unknown;
   };
   statements: RawStatement[];
@@ -184,7 +191,7 @@ const rows = (value: unknown): Array<Record<string, unknown>> =>
 // 明細
 // ---------------------------------------------------------------------------
 
-/** 検収書・役務提供完了通知書の明細：紙に刷った行（delivery_line_items・other_fees・expenses）。 */
+/** 検収書・役務提供完了通知書の明細：紙に刷った行（delivery_line_items・other_fees・expenses・late_fees）。 */
 function inspectionLines(doc: RawDoc, currency: string): ReportLine[] {
   const out: ReportLine[] = [];
   for (const r of rows(doc.rendered.deliveryLines)) {
@@ -216,7 +223,19 @@ function inspectionLines(doc: RawDoc, currency: string): ReportLine[] {
                dateText: compact(isoDate(r.spent_date)), payOn: null,
                quantityStr: null, unitStr: null, amount, amountStr: moneyText(amount, currency) });
   }
+  // 遅延損害金：紙と同じ根拠（発注番号・元本・年率・日数・支払期日 → 支払日）を添える。額は計算し直す（late-interest.ts）。
+  for (const r of lateRowsOf(doc.rendered.lateFees)) {
+    if (!(r.amount > 0)) continue;
+    out.push({ name: `${r.late_name}（消費税・源泉徴収の対象外）`, detail: r.basis, dateText: null, payOn: null,
+               quantityStr: `${r.days}日`, unitStr: `年${Number(r.rate_pct.toFixed(3))}%`,
+               amount: r.amount, amountStr: moneyText(r.amount, currency) });
+  }
   return out;
+}
+
+/** 遅延損害金の実績のうち、支払に割り当てていない額。 */
+function unpaidLateAmount(doc: RawDoc): number {
+  return doc.events.filter((e) => e.kind === "late_interest" && e.hasPayment === false).reduce((s, e) => s + e.amount, 0);
 }
 
 /** 計算書の明細（statement_lines）。料率があれば料率、無ければ単価。 */
@@ -290,6 +309,9 @@ export function buildReportDoc(doc: RawDoc): Omit<ReportDoc, "index"> {
     amount = doc.payments.reduce((s, p) => s + share(p.amount, p), 0);
     tax = doc.payments.reduce((s, p) => s + share(p.taxAmount, p), 0);
     withholding = doc.payments.reduce((s, p) => s + share(p.withholdingAmount, p), 0);
+    // 遅延損害金の実績で、まだ支払を立てていない分（本体の支払だけ先にある検収書）。明細に載せているので合計にも足す
+    // （消費税・源泉はかけない）。足さないと、明細の合計と文書の金額が食い違う。
+    amount += unpaidLateAmount(doc);
   } else {
     amountSource = "document";
     withholding = 0;
@@ -311,7 +333,11 @@ export function buildReportDoc(doc: RawDoc): Omit<ReportDoc, "index"> {
   const net = amount + tax - withholding;
 
   // 支払日：支払があれば支払済みは支払日、未払いは期日（最も遅い日）。無ければ紙の予定日。
+  // 未払いの支払の遅延損害金を載せた検収書は、紙のお支払予定日（その日まで数えた）が実際に払う日。期日より後ならそちら。
   const dates = doc.payments.map((p) => (p.status === "paid" ? p.paidOn ?? p.dueOn : p.dueOn)).filter((d): d is string => !!d);
+  const lateUnpaid = lateRowsOf(doc.rendered.lateFees).some((r) => r.unpaid)
+    && doc.payments.some((p) => p.status !== "paid") && doc.printedPayOn;
+  if (lateUnpaid) dates.push(doc.printedPayOn!);
   const payOn = dates.length ? dates.sort().at(-1)! : doc.printedPayOn;
   const paidCount = doc.payments.filter((p) => p.status === "paid").length;
   const payStatus: PayStatus = !doc.payments.length ? "unregistered"

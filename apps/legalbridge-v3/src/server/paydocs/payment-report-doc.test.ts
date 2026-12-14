@@ -176,3 +176,41 @@ test("ひな形を描くと、支払日・文書番号・明細・合計が紙�
   assert.match(html, /検収書 1 件・利用許諾料計算書 1 件/);
   assert.doesNotMatch(html, /\{\{|\}\}/);
 });
+
+test("検収書の遅延損害金の行も明細に出す（根拠・日数・年率つき）。支払が無ければ紙のお支払額から合計を戻す", () => {
+  const d = buildReportDoc(raw({
+    rendered: {
+      deliveryLines: [{ item_name: "ルールブック修正業務", quantity: 1, unit_price: 20000, amount_ex_tax: 20000, delivery_date: "2026-09-08" }],
+      lateFees: [{ late_name: "遅延損害金", payment_id: 8, order_no: "ARC-PO-2026-9018", principal: 20000,
+                   due_on: "2026-10-31", end_on: "2026-12-25", unpaid: true, rate_pct: 14.6 }],
+      subtotal: "20,000", tax: "2,000", grand: "22,440"
+    }
+  }));
+  const late = d.lines.find((l) => /遅延損害金/.test(l.name))!;
+  assert.equal(late.name, "遅延損害金（消費税・源泉徴収の対象外）");
+  assert.equal(late.amount, 440);
+  assert.equal(late.quantityStr, "55日");
+  assert.equal(late.unitStr, "年14.6%");
+  assert.match(String(late.detail), /^発注番号 ARC-PO-2026-9018　元本 20,000円 × 年14.6% × 55日 ÷ 365/);
+  assert.equal(d.amount, 20440, "お支払額 22,440 − 消費税 2,000");
+  assert.equal(d.tax, 2000);
+});
+
+test("本体の支払だけ立っている検収書：まだ支払の無い遅延損害金を金額に足し、支払日は紙のお支払予定日", () => {
+  const d = buildReportDoc(raw({
+    printedPayOn: "2026-12-25",
+    rendered: {
+      deliveryLines: [{ item_name: "本体", amount_ex_tax: 20000 }],
+      lateFees: [{ late_name: "遅延損害金", principal: 20000, due_on: "2026-10-31", end_on: "2026-12-25", unpaid: true, rate_pct: 14.6 }]
+    },
+    events: [
+      { id: 1, occurredOn: "2026-09-08", quantity: null, amount: 20000, period: null, conditionName: "本体", conditionNo: null, currency: "JPY", kind: "service", hasPayment: true },
+      { id: 2, occurredOn: "2026-12-14", quantity: null, amount: 440, period: null, conditionName: "遅延損害金", conditionNo: null, currency: "JPY", kind: "late_interest", hasPayment: false }
+    ],
+    payments: [pay({ amount: 20000, taxAmount: 2000, withholdingAmount: 0, allocated: 20000, allocatedTotal: 20000, dueOn: "2026-10-31" })]
+  }));
+  assert.equal(d.amount, 20440);
+  assert.equal(d.tax, 2000);
+  assert.equal(d.net, 22440);
+  assert.equal(d.payOn, "2026-12-25", "支払期日 10/31 ではなく、遅延損害金を数えた払う日");
+});

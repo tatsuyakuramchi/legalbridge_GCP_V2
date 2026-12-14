@@ -51,6 +51,7 @@ export class PaymentReportDocService {
                 d.rendered_values->'delivery_line_items' AS delivery_lines,
                 d.rendered_values->'other_fees' AS other_fees,
                 d.rendered_values->'expenses' AS expenses,
+                d.rendered_values->'late_fees' AS late_fees,
                 d.rendered_values->>'taxableSubtotalExTaxStr' AS subtotal,
                 d.rendered_values->>'combinedTaxStr' AS tax,
                 d.rendered_values->>'grandTotalPayableStr' AS grand,
@@ -73,7 +74,7 @@ export class PaymentReportDocService {
           id: Number(r.id), documentNo: str(r.document_no), templateKey: str(r.template_key),
           templateLabel: str(r.template_label), title: str(r.title), issuedOn: isoOrNull(r.issued_on),
           printedPayOn: isoOrNull(r.printed_pay_on),
-          rendered: { deliveryLines: r.delivery_lines, otherFees: r.other_fees, expenses: r.expenses,
+          rendered: { deliveryLines: r.delivery_lines, otherFees: r.other_fees, expenses: r.expenses, lateFees: r.late_fees,
                       subtotal: r.subtotal, tax: r.tax, grand: r.grand, period: r.period },
           statements: [], statementLines: [], events: [], payments: []
         });
@@ -111,7 +112,9 @@ export class PaymentReportDocService {
         }
         const events = (await this.database.query(
           `SELECT ev.id, ev.document_id, ev.occurred_on::text AS occurred_on, ev.quantity, ev.amount, ev.period,
-                  c.name AS condition_name, c.condition_no, c.currency
+                  c.name AS condition_name, c.condition_no, c.currency, c.kind,
+                  EXISTS (SELECT 1 FROM payment_allocations a JOIN payments y ON y.id = a.payment_id
+                           WHERE a.event_id = ev.id AND y.status <> 'canceled') AS has_payment
              FROM condition_events ev
              JOIN conditions c ON c.id = ev.condition_id
             WHERE ev.status = 'active' AND ev.document_id = ANY($1::bigint[])
@@ -120,7 +123,7 @@ export class PaymentReportDocService {
           docs.get(Number(e.document_id))?.events.push({
             id: Number(e.id), occurredOn: isoOrNull(e.occurred_on), quantity: nn(e.quantity), amount: n(e.amount),
             period: str(e.period), conditionName: str(e.condition_name), conditionNo: str(e.condition_no),
-            currency: str(e.currency)
+            currency: str(e.currency), kind: str(e.kind), hasPayment: e.has_payment === true
           });
         }
         // 文書の実績（文書が結ぶ実績と、計算書の明細が指す実績）に割り当てた支払。この相手先への支払だけ。
