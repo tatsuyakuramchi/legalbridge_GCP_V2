@@ -59,7 +59,7 @@ function issueOne_(p) {
     '最も遅い納期': latest('due'), '最も遅い支払期日': latest('payDue'), 'GoogleドキュメントURL': files.docUrl, 'PDF URL': files.pdfUrl,
     '最終修正日時': nowText_(), '最終修正者': p.by
   };
-  if (p.source) { row['元の進行表'] = p.source.id; row['元のシート'] = p.source.sheetName; row['読み込み日時'] = nowText_(); }
+  if (p.source) { row['元の進行表'] = p.source.id; row['元のシート'] = p.source.sheetName; row['進行表の鍵'] = p.source.key; row['読み込み日時'] = nowText_(); }
   var ledger = sheet_(CONFIG.SHEETS.ledger, CONFIG.LEDGER_HEADER);
   if (p.existing) writeObject_(ledger, row, p.existing._row);
   else { row['発注日'] = issueDate; row['作成日時'] = nowText_(); row['作成者'] = p.by; writeObject_(ledger, row, null); }
@@ -128,7 +128,7 @@ function issueFromProgress_(url, titleCode, sheetName, selections, by) {
         var vendor = vendors.filter(function (v) { return v.key === o.vendorKey; })[0];
         done.push(issueOne_({
           cfg: cfg, vendor: vendor, artists: o.artists, lines: o.lines, subject: subjectOf_(cfg, pv.period, vendor), specialTerms: sel.specialTerms,
-          source: { id: pv.sourceId, fileName: pv.fileName, sheetName: pv.sheetName }, existing: existing, reason: sel.reason, consent: sel.consent, diff: o.diff, by: by
+          source: { id: pv.sourceId, fileName: pv.fileName, sheetName: pv.sheetName, key: pv.progressKey }, existing: existing, reason: sel.reason, consent: sel.consent, diff: o.diff, by: by
         }));
       } catch (e) { skipped.push({ vendorKey: sel.vendorKey, vendorName: o.vendorName, reason: e.message }); }
     });

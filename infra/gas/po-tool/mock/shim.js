@@ -34,17 +34,40 @@ function mockBook_(name, id) {
   return b;
 }
 
-var PropertiesService = { getScriptProperties: function () { return { getProperties: function () { return Object.assign({}, MOCK.props); }, setProperty: function (k, v) { MOCK.props[k] = v; } }; } };
+var PropertiesService = { getScriptProperties: function () { return { getProperties: function () { return Object.assign({}, MOCK.props); }, getProperty: function (k) { return k in MOCK.props ? MOCK.props[k] : null; }, setProperty: function (k, v) { MOCK.props[k] = v; } }; } };
 var Session = { getActiveUser: function () { return { getEmail: function () { return MOCK.me; } }; }, getEffectiveUser: function () { return { getEmail: function () { return 'owner@arclight.co.jp'; } }; } };
 var SpreadsheetApp = { openById: function (id) { if (!MOCK.books[id]) throw new Error('ファイルがありません（モック）'); return MOCK.books[id]; }, create: function (n) { return mockBook_(n); } };
 var MimeType = { GOOGLE_SHEETS: 'application/vnd.google-apps.spreadsheet', PDF: 'application/pdf' };
 var DriveApp = {
   getFileById: function (id) { var f = MOCK.files[id]; if (!f) throw new Error('no'); return { getMimeType: function () { return f.mime; }, getName: function () { return f.name; }, moveTo: function () {}, setTrashed: function () {} }; },
-  getFolderById: function (id) { return { getId: function () { return id; }, getUrl: function () { return '#folder'; }, createFolder: function () { return { getId: function () { return 'folder' + (++MOCK.seq); }, getUrl: function () { return '#folder'; } }; } }; },
+  getFolderById: function (id) {
+    return {
+      getId: function () { return id; }, getUrl: function () { return '#folder'; },
+      createFolder: function () { return DriveApp.getFolderById('folder' + (++MOCK.seq)); },
+      createFile: function (blob) { var fid = 'upload' + ('0000000000000000000000' + (++MOCK.seq)).slice(-22); MOCK.files[fid] = { name: blob.name, mime: blob.mime, bytes: blob.bytes }; return { getId: function () { return fid; }, getName: function () { return blob.name; } }; }
+    };
+  },
   getRootFolder: function () { return { createFolder: function () { return { getId: function () { return 'folder' + (++MOCK.seq); } }; } }; }
 };
+// Drive API（v3）の Files.copy：xlsx を Google スプレッドシートに変換する。モックでは SheetJS で読んで表にする
+var Drive = { Files: { copy: function (meta, id) {
+  var f = MOCK.files[id];
+  if (typeof XLSX === 'undefined') throw new Error('モックに Excel を読む部品（SheetJS）が入っていません');
+  var wb = XLSX.read(f.bytes, { type: 'array', cellDates: true });
+  var b = mockBook_(meta.name);
+  b._sheets = wb.SheetNames.map(function (n) {
+    var sh = mockSheet_(n);
+    sh._v = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' }).map(function (r) {
+      return r.map(function (c) { return c instanceof Date ? new Date(c.getTime() + 60000 * 0) : c; });
+    });
+    return sh;
+  });
+  return { id: b._id };
+} } };
 var LockService = { getScriptLock: function () { return { tryLock: function () { return true; }, releaseLock: function () {} }; } };
 var Utilities = {
+  base64Decode: function (b64) { var bin = atob(b64), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; },
+  newBlob: function (bytes, mime, name) { return { bytes: bytes, mime: mime, name: name }; },
   formatDate: function (d, tz, f) {
     var p = function (n) { return ('0' + n).slice(-2); };
     return f.replace('yyyy', d.getFullYear()).replace('MM', p(d.getMonth() + 1)).replace('dd', p(d.getDate())).replace('HH', p(d.getHours())).replace('mm', p(d.getMinutes()));

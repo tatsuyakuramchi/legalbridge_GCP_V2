@@ -189,11 +189,10 @@ function findOrder_(number) {
   return o;
 }
 
-/** 同じ進行表・シート・タイトル・発注先から出した、取消でない発注（訂正の候補）。 */
-function findOrderFor_(titleCode, sourceId, sheetName, vendorKey) {
+/** 同じ進行表の鍵（タイトル＋月＋シート名。Lib.progressKey）・発注先から出した、取消でない発注（訂正の候補）。 */
+function findOrderFor_(progressKey, vendorKey) {
   return listOrders_().filter(function (o) {
-    return o['状態'] !== CONFIG.STATUS.canceled && String(o['タイトル']) === titleCode && String(o['元の進行表']) === sourceId &&
-      String(o['元のシート']) === sheetName && String(o['発注先コード']) === vendorKey;
+    return o['状態'] !== CONFIG.STATUS.canceled && String(o['進行表の鍵']) === progressKey && String(o['発注先コード']) === vendorKey;
   })[0] || null;
 }
 

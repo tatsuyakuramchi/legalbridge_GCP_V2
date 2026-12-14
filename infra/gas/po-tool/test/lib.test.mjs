@@ -174,3 +174,7 @@ test('作家本人への発注は、空白の違う作家名を 1 人にそろ�
   assert.deepEqual(g.artists, ['藤原ひさし']);
   assert.ok(g.lines.every((l) => l.artist === '藤原ひさし'));
 });
+
+test('進行表の鍵：タイトル＋月＋シート名（ファイルによらない）', () => {
+  assert.equal(Lib.progressKey('OP', { y: 2026, m: 9 }, 'OP_09月進行用'), 'OP|2026-09|op_09月進行用');
+});

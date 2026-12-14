@@ -44,23 +44,30 @@ function makeGas() {
   const props = {};
   const mails = [];
   const g = {
-    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }), setProperty: (k, v) => { props[k] = v; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }), getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; } }) },
     Session: { getActiveUser: () => ({ getEmail: () => g._me }), getEffectiveUser: () => ({ getEmail: () => 'owner@arclight.co.jp' }) },
     SpreadsheetApp: { openById: (id) => { if (!books[id]) throw new Error('no'); return books[id]; }, create: (n) => makeBook(n) },
     MimeType: { GOOGLE_SHEETS: 'application/vnd.google-apps.spreadsheet', PDF: 'application/pdf' },
     DriveApp: {
-      getFileById: (id) => { if (!files[id]) throw new Error('no'); return { getMimeType: () => files[id].mime, getName: () => files[id].name, moveTo: () => {}, setTrashed: () => {} }; },
-      getFolderById: (id) => ({ getId: () => id, getUrl: () => 'folder:' + id, createFolder: (n) => ({ getId: () => 'f' + (++seq), getUrl: () => '' }) }),
+      getFileById: (id) => { if (!files[id]) throw new Error('no'); return { getMimeType: () => files[id].mime, getName: () => files[id].name, moveTo: () => {}, setTrashed: () => { files[id].trashed = true; } }; },
+      getFolderById: (id) => ({
+        getId: () => id, getUrl: () => 'folder:' + id, createFolder: (n) => g.DriveApp.getFolderById('f' + (++seq)),
+        createFile: (blob) => { const fid = 'up' + String(++seq).padStart(24, '0'); files[fid] = { name: blob.name, mime: blob.mime, bytes: blob.bytes }; return { getId: () => fid, getName: () => blob.name }; }
+      }),
       getRootFolder: () => ({ createFolder: () => ({ getId: () => 'out' + (++seq) }) })
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
     Utilities: {
+      base64Decode: (b64) => Buffer.from(b64, 'base64').toString('utf8'),
+      newBlob: (bytes, mime, name) => ({ bytes, mime, name }),
       formatDate: (d, tz, f) => {
         const p = (n) => String(n).padStart(2, '0');
         return f.replace('yyyy', d.getFullYear()).replace('MM', p(d.getMonth() + 1)).replace('dd', p(d.getDate())).replace('HH', p(d.getHours())).replace('mm', p(d.getMinutes()));
       }
     },
     MailApp: { sendEmail: (m) => mails.push(m) },
+    // アップロード：Excel の中身のかわりに、値（JSON）を base64 にして渡す。Drive.Files.copy（Google スプレッドシートへの変換）でそれを表にする
+    Drive: { Files: { copy: (meta, id) => { const sheets = JSON.parse(files[id].bytes); const b = makeBook(meta.name); b._sheets = Object.entries(sheets).map(([n, v]) => { const s = b.insertSheet(n); s._v = v; return s; }); b._sheets = b._sheets.filter((s) => s._v.length); return { id: b._id }; } } },
     _me: 'staff@arclight.co.jp', _books: books, _files: files, _mails: mails, _makeBook: makeBook, _rendered: []
   };
   return g;
@@ -88,7 +95,7 @@ function setupWithProgress(g, ctx, rows) {
     .forEach(([k, n, kind, al, wh]) => ctx.writeObject_(vend, { '取引先コード': k, '名称（紙に書く名前）': n, '区分（個人／法人）': kind, '別名（進行表での書き方。読点区切り）': al, '源泉徴収（する／しない）': wh, 'メール': 'x@example.com', '住所': '東京都' }, null));
   const prog = g._makeBook('NARUTO_2026年10月分_進行用');
   prog._sheets[0]._name = 'NARUTO_10月進行用';
-  prog._sheets[0]._v = [['NARUTO_10月進行用'], header, ...rows, ['', '', '', '', '', '', '', '', '', '', '', '', '¥300,000', '', '', '', '', '', '', '', '11/20振込', '', '']];
+  prog._sheets[0]._v = [['NARUTO_10月進行用'], header.slice(), ...rows, ['', '', '', '', '', '', '', '', '', '', '', '', '¥300,000', '', '', '', '', '', '', '', '11/20振込', '', '']];
   g._me = 'staff@arclight.co.jp';
   return 'https://docs.google.com/spreadsheets/d/' + prog._id + '/edit#gid=' + prog._sheets[0]._id;
 }
@@ -196,4 +203,37 @@ test('取引先にない作家は発行しない・タイトル設定の列の�
   t.columns.roles.due.push('完成日');
   ctx.apiSaveTitle(t);
   assert.deepEqual(J(ctx.apiPreview(url, 'NARUTO', '')).problems, []);
+});
+
+
+test('Excel のアップロード：保存して読み込み、直した Excel をもう一度アップロードすると前の発注に当たって第 2 版になる', () => {
+  const g = makeGas(), ctx = load(g);
+  setupWithProgress(g, ctx, []);
+  const sheetOf = (rows) => ({ 'カードリスト（関係ないシート）': [['ワンピースカードゲーム：カードリスト'], ['カードNo.', 'カード名', 'AL作家名']], 'NARUTO_10月進行用': [['NARUTO_10月進行用'], header, ...rows] });
+  const b64 = (o) => Buffer.from(JSON.stringify(o), 'utf8').toString('base64');
+
+  assert.throws(() => ctx.apiUploadSource('進行表.pdf', b64({})), /Excel/);
+  const up = J(ctx.apiUploadSource('NARUTO_2026年10月分_進行用.xlsx', b64(sheetOf([row('NT01-014', 'エビス', 'かんくろう', '¥60,000', '9月15日', '9月24日', '9月30日')]))));
+  assert.match(up.savedAs, /^\d{8}-\d{4}_NARUTO_2026年10月分_進行用\.xlsx$/);
+
+  const pv = J(ctx.apiPreview(up.url, 'NARUTO', ''));
+  assert.equal(pv.sheetName, 'NARUTO_10月進行用');          // 関係ないシートは選ばない
+  assert.equal(pv.progressKey, 'NARUTO|2026-10|naruto_10月進行用');
+  const r1 = J(ctx.apiIssueFromProgress(up.url, 'NARUTO', pv.sheetName, [{ vendorKey: 'V001' }]));
+  assert.equal(r1.done[0].number, 'ARC-POX-2026-0001');
+  assert.ok(Object.values(g._files).filter((f) => f.name.startsWith('[読み込み用]')).every((f) => f.trashed));   // 変換した写しは消す
+
+  // 直した Excel（別のファイル）をアップロード → 同じタイトル・月・シート・発注先の発注に当たる
+  const up2 = J(ctx.apiUploadSource('NARUTO_2026年10月分_進行用（修正）.xlsx', b64(sheetOf([row('NT01-014', 'エビス', 'かんくろう', '¥70,000', '9月15日', '9月24日', '9月30日')]))));
+  const pv2 = J(ctx.apiPreview(up2.url, 'NARUTO', ''));
+  assert.equal(pv2.orders[0].existing.number, 'ARC-POX-2026-0001');
+  const r2 = J(ctx.apiIssueFromProgress(up2.url, 'NARUTO', pv2.sheetName, [{ vendorKey: 'V001', reason: '報酬の増額' }]));
+  assert.deepEqual(r2.done.map((d) => [d.number, d.rev]), [['ARC-POX-2026-0001', 2]]);
+
+  // 訂正のタブからも：発注番号で読み込み、直した Excel で比べる
+  const up3 = J(ctx.apiUploadSource('NARUTO_2026年10月分_進行用.xlsx', b64(sheetOf([row('NT01-014', 'エビス', 'かんくろう', '¥70,000', '9月15日', '9月28日', '9月30日')]))));
+  const rv = J(ctx.apiPreviewRevision('ARC-POX-2026-0001', up3.url, ''));
+  assert.deepEqual(rv.orders[0].diff.changed.map((c) => c.label), ['納期']);
+  const r3 = J(ctx.apiIssueRevisionFromProgress('ARC-POX-2026-0001', up3.url, '', '納期の延長', false));
+  assert.equal(r3.rev, 3);
 });

@@ -73,17 +73,27 @@ document.addEventListener('DOMContentLoaded', function () {
   bar.id = 'mockbar';
   bar.innerHTML = '<b>モック</b>：データはこのページの中だけ（再読み込みで最初に戻ります）。PDF は同じ組み方の HTML で見せます。　見ている人：<select id="mockUser">' +
     '<option value="owner@arclight.co.jp">法務（管理者）</option><option value="staff@arclight.co.jp">事業部の担当者</option><option value="other@arclight.co.jp">登録していない人</option></select>' +
-    '　進行表のサンプル：' + MOCK_PROGRESS.map(function (p, i) { return '<a href="#" data-fill="' + i + '">' + p.title + '</a>'; }).join('・') + '（押すと URL とタイトルが入ります）';
+    '　サンプルの進行表（Excel）をダウンロード：' + MOCK_PROGRESS.map(function (p, i) { return '<a href="#" data-xlsx="' + i + '">' + p.title + '</a>'; }).join('・') +
+    '（ダウンロードした Excel を「進行表から発行」の枠に落としてください。手元の本物の進行表でも試せます）';
   document.body.insertBefore(bar, document.body.firstChild);
   document.getElementById('mockUser').onchange = function () { MOCK.me = this.value; boot(); };
-  bar.querySelectorAll('[data-fill]').forEach(function (a) {
-    a.onclick = function (ev) { ev.preventDefault(); var p = MOCK_PROGRESS[Number(a.dataset.fill)]; showTab('progress'); document.getElementById('pTitle').value = p.title; document.getElementById('pUrl').value = p.url; };
+  bar.querySelectorAll('[data-xlsx]').forEach(function (a) {
+    a.onclick = function (ev) {
+      ev.preventDefault();
+      if (typeof XLSX === 'undefined') { alert('このモックには Excel を作る部品（SheetJS）が入っていません'); return; }
+      var p = MOCK_PROGRESS[Number(a.dataset.xlsx)], wb = XLSX.utils.book_new();
+      // 関係のないシートも 1 枚入れる（本物の進行表と同じく、どのシートを読むかを見分けるところを試す）
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['カードリスト（関係ないシート）'], ['カードNo.', 'カード名', 'AL作家名']]), 'Sheet1');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(MOCK.books[p.id]._sheets[0]._v), p.sheet.slice(0, 31));
+      document.getElementById('pTitle').value = p.title;
+      XLSX.writeFile(wb, p.name);
+    };
   });
 
   var nav = document.getElementById('tabs');
   nav.insertAdjacentHTML('beforeend', '<button data-t="mockedit">（モック）進行表を直す</button><button data-t="mockledger">（モック）台帳・知らせ</button>');
   document.querySelector('main').insertAdjacentHTML('beforeend',
-    '<section id="mockedit"><p class="faint">進行表のセルを直接直せます（セルを押して書き換え）。直したあと「訂正・再発行」で発注番号を読み込み、「読み直して前の版と比べる」で差の出方を見てください。列の並びを変える・見出しの名前を変えると、読み込みがどうなるかも試せます。</p><select id="mockPick" style="width:auto"></select> <button class="s" id="mockSwap">作家名と原稿料の列を入れ替える</button><div id="mockGrid"></div></section>' +
+    '<section id="mockedit"><p class="faint">（Excel を直してアップロードし直すかわりに）サンプルの進行表のセルをここで直接直せます。直したら、上の帯から Excel をダウンロードし直してアップロードするか、「訂正・再発行」で発注番号を読み込んで「読み直して前の版と比べる」を押してください。列の並びを変える・見出しの名前を変えると、読み込みがどうなるかも試せます。</p><select id="mockPick" style="width:auto"></select> <button class="s" id="mockSwap">作家名と原稿料の列を入れ替える</button><div id="mockGrid"></div></section>' +
     '<section id="mockledger"><div id="mockLedgerOut"></div></section>');
   nav.querySelectorAll('button[data-t^="mock"]').forEach(function (b) { b.onclick = function () { showTab(b.dataset.t); if (b.dataset.t === 'mockedit') drawGrid(); else drawLedger(); }; });
 

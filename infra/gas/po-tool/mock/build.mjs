@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 const mock = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(mock, '..');
 const read = (p) => fs.readFileSync(p, 'utf8').replace(/<\/script/gi, '<\\/script');
+// Excel を読む部品（SheetJS）。mock/node_modules に入れてあれば埋め込む（npm install --no-save --prefix infra/gas/po-tool/mock xlsx@0.18.5）
+const sheetjs = path.join(mock, 'node_modules', 'xlsx', 'dist', 'xlsx.full.min.js');
 const parts = [
+  ...(fs.existsSync(sheetjs) ? [sheetjs] : []),
   path.join(mock, 'sample-data.js'), path.join(mock, 'shim.js'),
   ...['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'Render.gs', 'Issue.gs', 'Code.gs'].map((f) => path.join(root, f)),
   path.join(mock, 'after.js')

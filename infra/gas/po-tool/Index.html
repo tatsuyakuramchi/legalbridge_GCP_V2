@@ -34,6 +34,9 @@
   details summary { cursor: pointer; color: var(--accent); font-size: 12px; }
   #busy { position: fixed; inset: 0; background: rgba(255,255,255,.6); display: none; align-items: center; justify-content: center; font-size: 15px; }
   .lineform td { padding: 4px; } .lineform input { padding: 4px 6px; }
+  .drop { border: 2px dashed var(--line); border-radius: 8px; padding: 18px; text-align: center; margin: 10px 0; background: var(--bg); cursor: pointer; }
+  .drop.over { border-color: var(--accent); background: #ddf4ff; }
+  .drop b { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -52,13 +55,14 @@
 
   <!-- 進行表から発行 -->
   <section id="progress" class="on">
-    <p class="faint">タイトルの進行表（xlsx か Google スプレッドシート）の URL を貼って「読み込む」。作家（会社経由なら会社）ごとに発注書の案が出ます。内容を確かめ、発行する発注先を選んで発行します。列は見出しの名前で読むので、列の並びが変わっても読めます。</p>
-    <div class="row">
-      <label class="f" style="flex:0 1 240px"><span>タイトル</span><select id="pTitle"></select></label>
-      <label class="f" style="flex:3 1 400px"><span>進行表の URL</span><input type="url" id="pUrl" placeholder="https://docs.google.com/spreadsheets/d/…/edit#gid=…"></label>
-    </div>
+    <p class="faint">タイトルを選び、進行表の Excel を選ぶ（ここに落とす）だけで読み込みます。作家（会社経由なら会社）ごとに発注書の案が出ます。内容を確かめ、発行する発注先を選んで発行します。列は見出しの名前で読むので、列の並びが変わっても読めます。</p>
+    <label class="f" style="max-width:360px"><span>タイトル</span><select id="pTitle"></select></label>
+    <div class="drop" id="pDrop"><b>進行表の Excel を選ぶ</b>　またはここにドラッグ＆ドロップ<div class="faint" id="pFileName">.xlsx（取り込んだファイルは出力フォルダの「取り込んだ進行表」に残ります）</div><input type="file" id="pFile" accept=".xlsx,.xlsm,.xls" hidden></div>
+    <details><summary>ドライブにある進行表の URL から読む</summary>
+      <label class="f"><span>進行表の URL（xlsx か Google スプレッドシート）</span><input type="url" id="pUrl" placeholder="https://docs.google.com/spreadsheets/d/…/edit#gid=…"></label>
+    </details>
     <div id="pSheetPick"></div>
-    <button class="p" onclick="preview()">読み込む</button>
+    <button class="p" id="pRead" onclick="preview()">読み込む</button>
     <div id="pOut"></div>
   </section>
 
@@ -136,6 +140,12 @@ function showTab(t) {
   if (t === 'settings') call('apiGetSettings', [], renderSettings);
 }
 
+var WIRED = false;
+function wireOnce() {
+  if (WIRED) return; WIRED = true;
+  wireDrop('pDrop', 'pFile', function (url, name) { $('pUrl').value = url; $('pFileName').textContent = '取り込みました：' + name; preview(); });
+}
+
 function boot() {
   call('apiBootstrap', [], function (b) {
     B = b;
@@ -149,14 +159,33 @@ function boot() {
     if (INITIAL_TITLE) { $('pTitle').value = INITIAL_TITLE; $('fTitle').value = INITIAL_TITLE; }
     $('fVendor').innerHTML = '<option value="">（選ぶ）</option>' + b.vendors.map(function (v) { return '<option value="' + esc(v.key) + '">' + esc(v.name) + '（' + esc(v.kind) + '）</option>'; }).join('');
     resetForm();
+    wireOnce();
   });
+}
+
+// ───────────── Excel のアップロード ─────────────
+
+/** ファイル選択とドロップを 1 つの枠にまとめる。選んだら保存して URL を返し、done(url, name) を呼ぶ。 */
+function wireDrop(dropId, inputId, done) {
+  var drop = $(dropId), input = $(inputId);
+  drop.onclick = function () { input.click(); };
+  input.onchange = function () { if (input.files[0]) upload(input.files[0], done); input.value = ''; };
+  drop.ondragover = function (e) { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = function () { drop.classList.remove('over'); };
+  drop.ondrop = function (e) { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0], done); };
+}
+function upload(file, done) {
+  if (!/\.(xlsx|xlsm|xls)$/i.test(file.name)) { alert('Excel のファイル（.xlsx）を選んでください'); return; }
+  var r = new FileReader();
+  r.onload = function () { call('apiUploadSource', [file.name, String(r.result).split(',')[1]], function (u) { done(u.url, u.name); }); };
+  r.readAsDataURL(file);
 }
 
 // ───────────── 進行表から発行 ─────────────
 
 function preview(sheetName) {
   var url = $('pUrl').value.trim();
-  if (!url) { alert('進行表の URL を貼ってください'); return; }
+  if (!url) { alert('進行表の Excel を選んでください'); return; }
   call('apiPreview', [url, $('pTitle').value, sheetName || ''], function (pv) { LAST = { pv: pv, url: url }; renderPreview(pv, $('pOut'), false); });
 }
 
@@ -278,11 +307,13 @@ function loadOrder() {
     if (o.status === '取消') { $('rOut').innerHTML = h + box('ng', ['取消の発注は訂正できません']); return; }
     if (o.fromProgress) {
       h += '<div class="card"><b>進行表を読み直して訂正する</b><p class="faint">元の進行表を直したなら、そのまま「読み直す」。直した進行表が別のファイルなら URL を貼ってください。</p>' +
-        '<label class="f"><span>進行表の URL（空なら元の進行表）</span><input type="url" id="rUrl"></label><button class="p" onclick="revPreview()">読み直して前の版と比べる</button></div>';
+        '<div class="drop" id="rDrop"><b>直した進行表の Excel を選ぶ</b>　またはここにドラッグ＆ドロップ<div class="faint" id="rFileName">選ばずに下のボタンを押すと、前に取り込んだ進行表を読み直します</div><input type="file" id="rFile" accept=".xlsx,.xlsm,.xls" hidden></div>' +
+        '<details><summary>ドライブにある進行表の URL から読む</summary><label class="f"><span>進行表の URL</span><input type="url" id="rUrl"></label></details><button class="p" onclick="revPreview()">読み直して前の版と比べる</button></div>';
     }
     h += '<div class="card"><b>入力フォームで直す</b><p class="faint">いまの内容をフォームに入れて開きます。' + (o.fromProgress ? '進行表から出した発注をフォームで直すと、進行表と食い違います。なるべく進行表を直して読み直してください。' : '') + '</p><button class="s" onclick="toForm()">フォームで直す</button></div>';
     h += '<div id="rPreview"></div>';
     $('rOut').innerHTML = h;
+    if ($('rDrop')) wireDrop('rDrop', 'rFile', function (url, name) { $('rUrl').value = url; $('rFileName').textContent = '取り込みました：' + name; revPreview(); });
   });
 }
 function revPreview(sheetName) {

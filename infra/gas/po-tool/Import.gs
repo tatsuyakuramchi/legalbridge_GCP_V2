@@ -50,6 +50,31 @@ function readSource_(url, cfg, sheetName) {
   }
 }
 
+/**
+ * アップロードされた進行表（Excel）を、出力フォルダの「取り込んだ進行表」に保存して、その URL を返す。
+ * 以後は URL から読むのと同じ流れ（保存したファイルが「元の進行表」として台帳に残る）。
+ */
+function saveUpload_(fileName, base64) {
+  var name = String(fileName || '').trim();
+  if (!/\.(xlsx|xlsm|xls)$/i.test(name)) throw new Error('Excel のファイル（.xlsx）を選んでください（' + name + '）');
+  var bytes = Utilities.base64Decode(String(base64 || ''));
+  if (!bytes.length) throw new Error('ファイルが空です');
+  if (bytes.length > 20 * 1024 * 1024) throw new Error('ファイルが大きすぎます（20MB まで）');
+  var mime = /\.xls$/i.test(name) ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  var stamp = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyyMMdd-HHmm');
+  var file = uploadFolder_().createFile(Utilities.newBlob(bytes, mime, stamp + '_' + name));
+  return { url: 'https://drive.google.com/file/d/' + file.getId() + '/view', name: name, savedAs: file.getName() };
+}
+
+function uploadFolder_() {
+  var s = getSettings_(), props = PropertiesService.getScriptProperties();
+  var id = props.getProperty('uploadFolderId');
+  if (id) { try { return DriveApp.getFolderById(id); } catch (e) { /* 作り直す */ } }
+  var f = DriveApp.getFolderById(s.outputFolderId).createFolder('取り込んだ進行表');
+  props.setProperty('uploadFolderId', f.getId());
+  return f;
+}
+
 function tmpFolder_() {
   var s = getSettings_();
   if (s.tmpFolderId) { try { return DriveApp.getFolderById(s.tmpFolderId); } catch (e) { /* 作り直す */ } }
@@ -81,7 +106,7 @@ function buildPreview_(url, titleCode, sheetName) {
   }
   var read = Lib.readSheet(src.values, cfg, { period: period, payRule: cfg.payRule });
   var res = {
-    title: { code: cfg.code, name: cfg.name }, sourceId: src.sourceId, fileName: src.fileName, sheetName: src.sheetName, sheetNames: src.sheetNames,
+    title: { code: cfg.code, name: cfg.name }, sourceId: src.sourceId, progressKey: Lib.progressKey(cfg.code, period, src.sheetName), fileName: src.fileName, sheetName: src.sheetName, sheetNames: src.sheetNames,
     period: period, problems: read.problems, notices: notices.concat(read.notices), footer: read.footer, excluded: [], unresolved: [], orders: []
   };
   if (read.problems.length) return res;
@@ -105,7 +130,7 @@ function buildPreview_(url, titleCode, sheetName) {
       lines: grp.lines, totals: Lib.totals(grp.lines, { taxRate: taxRate, withholding: grp.vendor.withholding }),
       errors: errors, warnings: warnings, existing: null, diff: null
     };
-    var ex = findOrderFor_(cfg.code, src.sourceId, src.sheetName, grp.vendorKey);
+    var ex = findOrderFor_(res.progressKey, grp.vendorKey);
     if (ex) {
       o.existing = { number: String(ex['発注番号']), rev: Number(ex['版']), status: String(ex['状態']) };
       o.diff = Lib.diffLines(linesOf_(ex['発注番号'], ex['版']), grp.lines);

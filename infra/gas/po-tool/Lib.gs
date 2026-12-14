@@ -342,7 +342,16 @@ var Lib = (function () {
     return res;
   }
 
+  /**
+   * 進行表の鍵：タイトル＋月（「2026年10月分」）＋シート名。訂正のときに、前に出した発注をこれで探す。
+   * ファイルでは探さない（アップロードするたびにファイルが変わる・直した進行表が別のファイルのことがある）。
+   */
+  function progressKey(code, period, sheetName) {
+    return [code, period ? period.y + '-' + pad(period.m) : '', norm(sheetName)].join('|');
+  }
+
   return {
+    progressKey: progressKey,
     norm: norm, text: text, amount: amount, parseDate: parseDate, inferPeriod: inferPeriod, daysBetween: daysBetween,
     ROLES: ROLES, findHeaderRow: findHeaderRow, mapColumns: mapColumns, readSheet: readSheet, payDue: payDue,
     resolveVendor: resolveVendor, groupByVendor: groupByVendor, assignKeys: assignKeys, totals: totals, diffLines: diffLines

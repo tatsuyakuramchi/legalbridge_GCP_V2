@@ -83,10 +83,15 @@ function apiIssueRevisionFromProgress(number, url, sheetName, reason, consent) {
       checkRevision_(diff, reason, consent);
       return issueOne_({
         cfg: cfg, vendor: vendor, artists: grp.artists, lines: grp.lines, subject: String(existing['件名']), specialTerms: '',
-        source: { id: pv.sourceId, fileName: pv.fileName, sheetName: pv.sheetName }, existing: existing, reason: reason, consent: consent, diff: diff, by: me
+        source: { id: pv.sourceId, fileName: pv.fileName, sheetName: pv.sheetName, key: pv.progressKey }, existing: existing, reason: reason, consent: consent, diff: diff, by: me
       });
     });
   });
+}
+
+/** Excel のアップロード：保存して URL を返す（画面はこの URL で「読み込む」）。 */
+function apiUploadSource(fileName, base64) {
+  return run_(false, function () { return saveUpload_(fileName, base64); });
 }
 
 function apiRecentOrders() {
