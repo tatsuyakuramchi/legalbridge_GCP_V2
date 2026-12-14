@@ -124,12 +124,15 @@ const TARGETS = [
     // r2（189）：頭書きの契約種別を、今回検収する行の契約形式を重複なく並べたもの（請負／準委任）にする（A-118）。
     // r3（236）：明細の品目の下に「算定: 固定／定期払い／ロイヤリティ／時間積算 ＋ 根拠の行」を出す
     //            （役務提供完了通知書と同じ欄 calc_label・basis_text。documents/calc-basis.ts）。
-    no: "236", key: "inspection_certificate", label: "検収書",
+    // r4（278）：遅延損害金の行（late_fees。支払期日に遅れた代金の遅延損害金。消費税・源泉徴収の対象外）と
+    //            合計の「遅延損害金（対象外）」、備考の計算方法（documents/late-interest.ts）。236 の SQL はそのまま残す。
+    // r5（280）：遅延損害金の行があるとき、備考に清算条項（記載の遅延損害金の支払で支払遅延に係る遅延損害金を清算）。278 の SQL はそのまま残す。
+    no: "280", key: "inspection_certificate", label: "検収書",
     body: "templates/inspection_certificate_v2_body.html", css: "templates/inspection_certificate_v2_css.txt",
-    mark: 'data-layout="ins-v2-2026-12r3"', family: 'data-layout="ins-v2',
-    out: "236_inspection_layout_v2_r3.sql",
+    mark: 'data-layout="ins-v2-2026-12r5"', family: 'data-layout="ins-v2',
+    out: "280_inspection_layout_v2_r5.sql",
     termsPlaceholder: null,
-    title: "検収書のひな形 v2 r3：明細に算定方式と根拠の行（役務提供完了通知書と同じ出し方）",
+    title: "検収書のひな形 v2 r5：遅延損害金の行・合計の欄と、備考の清算条項",
     intro: `--   役務提供完了通知書（169）と同じ考え方で検収書を組み直す。
 --   宛先と当社を横に並べ、件名〜基本契約を「■ 検収概要」の表に、明細は 1 本の表（No.・品目・
 --   発注番号・納品日・数量・単価・金額）、合計は表の下に右寄せの小さな欄（小計・消費税・実費・
@@ -141,9 +144,12 @@ const TARGETS = [
 --     項目の宣言（variables）も現行版のまま。
 --   ・r3：明細の品目の下に「算定: 固定／定期払い／ロイヤリティ／時間積算」と根拠の行（単価 × 数量、
 --     1回あたり × 全n回、料率と式、基本委託料・超過・控除）を出す。ひな形は契約の種類で決まり
---     （請負 → 検収書、準委任 → 役務提供完了通知書）、算定方式は行ごとの別の軸。`,
+--     （請負 → 検収書、準委任 → 役務提供完了通知書）、算定方式は行ごとの別の軸。
+--   ・r4：遅延損害金の行（late_fees。元本 × 年率 × 遅れた日数 ÷ 365）と合計の「遅延損害金（対象外）」。
+--     お支払額（grandTotalPayableStr）に含める。消費税・源泉徴収の対象外。277（条件の種類）を先に流す。`,
     checks: `       (strpos(v.html_source, '■ 検収概要') > 0) AS 検収概要,
        (strpos(v.html_source, '{{calc_label}}') > 0) AS 算定方式,
+       (strpos(v.html_source, 'late_fees') > 0) AS 遅延損害金,
        (strpos(v.html_source, '■ 検収内容') > 0) AS 検収内容,
        (strpos(v.html_source, 'signature-section') > 0) AS 署名欄,`
   }

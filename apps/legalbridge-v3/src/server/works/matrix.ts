@@ -26,6 +26,7 @@ import { conditionNameFor, NAME_SEPARATOR, USAGE_NAME_LABEL } from "../condition
 import { readSublicenseKind, takesTargetParty, type ConditionUsageType } from "../core/condition-usage.js";
 import { readDigitalCycle, settlementCycleOf } from "../conditions/pub-digital-cycle.js";
 import type { SettlementCycle } from "../conditions/settlement-mode.js";
+import { parseLanguages, parseRegions, type ScopeOption } from "../core/rights-scope.js";
 import { upsertCredit } from "./credits.js";
 import { editionsOfWorks, publicationOuts } from "./editions.js";
 import type { FlowEdition, PubMedia } from "./pub-flow.js";
@@ -52,6 +53,8 @@ export interface MatrixCondition {
   paymentTerms?: string | null;
   /** 作品の部分（work_parts）。分配の表の役割の列に出す（works/allocation.ts）。 */
   partName?: string | null;
+  /** 許諾地域・許諾言語（表示名。空は指定なし＝制限なし）。 */
+  regions?: string[]; languages?: string[];
   status: string; effectiveFrom: string | null; termStart: string | null; termEnd: string | null;
   counterpartyId: number | null; counterpartyName: string | null;
   /** 対象の許諾先（再許諾先・版元）。空は一律（その作品の許諾先すべて）。 */
@@ -109,6 +112,12 @@ export interface MatrixConditionChange {
    * そのときは決済の型も「期間で決まる・その周期」にそろえる。料率と同じく改訂・訂正の別に従う（支払の回が変わるため）。
    */
   paymentTerms?: string | null;
+  /**
+   * 許諾地域・許諾言語（表示名の並び。空は指定なし）。条件明細の画面と同じく、版を立てずにその場で差し替える
+   * （媒体・チャネルの許諾範囲は残す）。送らなければ変えない。
+   */
+  regions?: string[];
+  languages?: string[];
 }
 export interface MatrixWorkChange { id: number; copyrightNotice?: string; thirdPartyRights?: string | null }
 
@@ -197,6 +206,24 @@ export function matrixSuggestedName(
   const keep = /^[（(].*[）)]$/.test(tail) ? tail.replace(/^\(/, "（").replace(/\)$/, "）") : "";
   const next = `${rule}${keep}`;
   return next === cur ? null : next;
+}
+
+/**
+ * 許諾地域・許諾言語を直すときの差し替え（純粋関数）。名前から地域・言語のコードを引き当てる（当たらない語はコード無しで残す。
+ * 条件明細の画面と同じ）。送らなかったほうは今のまま（next は null）。
+ */
+export function matrixScopePlan(
+  before: { regions: string[]; languages: string[] }, change: { regions?: string[]; languages?: string[] }
+): { next: { regions: ScopeOption[] | null; languages: ScopeOption[] | null };
+     after: { regions: string[]; languages: string[] }; changed: boolean } {
+  const next = {
+    regions: change.regions !== undefined ? parseRegions(change.regions.join("、")) : null,
+    languages: change.languages !== undefined ? parseLanguages(change.languages.join("、")) : null
+  };
+  const after = { regions: next.regions ? next.regions.map((x) => x.name) : before.regions,
+                  languages: next.languages ? next.languages.map((x) => x.name) : before.languages };
+  const changed = after.regions.join("、") !== before.regions.join("、") || after.languages.join("、") !== before.languages.join("、");
+  return { next, after, changed };
 }
 
 /**
@@ -491,6 +518,7 @@ export class WorkMatrixService {
     if (c.mgAmount !== undefined || c.agAmount !== undefined) what.push("MG・AG");
     if (c.termStart !== undefined || c.termEnd !== undefined) what.push("期間");
     if (c.exclusivity !== undefined) what.push("独占性");
+    if (c.regions !== undefined || c.languages !== undefined) what.push("地域・言語");
     if (c.paymentTerms !== undefined) what.push(head?.usage_type === "pub_digital" ? "集計のしかた（支払条件）" : "支払条件");
     if (c.shares !== undefined) what.push("取り分");
     if (c.distribution !== undefined) what.push("分配方法");
@@ -675,6 +703,32 @@ export class WorkMatrixService {
                       mode: "in_place", reason, via: "matrix", ...(target !== c.id ? { revisedFrom: c.id } : {}) }
           });
         }
+        // 4. 許諾地域・許諾言語。条件明細の画面と同じくその場で差し替える（改訂で新しい版ができていれば、その版）。媒体などは残す。
+        if (c.regions !== undefined || c.languages !== undefined) {
+          const cur = (await db.query(
+            `SELECT scope_type, label FROM condition_scopes WHERE condition_id = $1 AND scope_type IN ('region', 'language')
+              ORDER BY sort_order, label`, [target])).rows as Array<{ scope_type: string; label: string }>;
+          const before = { regions: cur.filter((x) => x.scope_type === "region").map((x) => x.label),
+                           languages: cur.filter((x) => x.scope_type === "language").map((x) => x.label) };
+          const { next, after, changed } = matrixScopePlan(before, c);
+          if (changed) {
+            const base = Number((await db.query("SELECT COALESCE(max(sort_order), -1) + 1 AS n FROM condition_scopes WHERE condition_id = $1", [target])).rows[0]?.n ?? 0);
+            let order = base;
+            for (const [type, list] of [["region", next.regions], ["language", next.languages]] as const) {
+              if (!list) continue;
+              await db.query("DELETE FROM condition_scopes WHERE condition_id = $1 AND scope_type = $2", [target, type]);
+              for (const x of list) {
+                await db.query(
+                  `INSERT INTO condition_scopes (condition_id, scope_type, label, code, sort_order) VALUES ($1, $2, $3, $4, $5)
+                   ON CONFLICT (condition_id, scope_type, label) DO NOTHING`, [target, type, x.name, x.code || null, order++]);
+              }
+            }
+            await recordAudit(db, {
+              actor, action: "condition.replace_scopes", targetType: "condition", targetId: target,
+              detail: { from: before, to: after, mode: "in_place", reason, via: "matrix", ...(target !== c.id ? { revisedFrom: c.id } : {}) }
+            });
+          }
+        }
         if (target !== c.id) {
           const v = (await db.query("SELECT id, condition_no, effective_from, status FROM conditions WHERE id = $1", [target])).rows[0] as any;
           result.revisedTo = { id: target, conditionNo: str(v?.condition_no), effectiveFrom: dateStr(v?.effective_from), status: String(v?.status ?? "") };
@@ -717,6 +771,10 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
               (to_jsonb(c) ->> 'publisher_sublicense') AS publisher_sublicense, to_jsonb(c) ->> 'publisher_sublicensee' AS publisher_sublicensee,
               c.counterparty_id, p.name AS counterparty_name, c.distribution, c.sublicense_kind, wp.name AS part_name,
               c.target_party_id, (SELECT tp.name FROM parties tp WHERE tp.id = c.target_party_id) AS target_party_name,
+              (SELECT array_agg(sc.label ORDER BY sc.sort_order, sc.label) FROM condition_scopes sc
+                WHERE sc.condition_id = c.id AND sc.scope_type = 'region') AS regions,
+              (SELECT array_agg(sc.label ORDER BY sc.sort_order, sc.label) FROM condition_scopes sc
+                WHERE sc.condition_id = c.id AND sc.scope_type = 'language') AS languages,
               EXISTS (SELECT 1 FROM document_conditions dc JOIN documents d ON d.id = dc.document_id
                        WHERE dc.condition_id = c.id AND d.status IN ('issued', 'superseded')) AS has_document,
               EXISTS (SELECT 1 FROM condition_events e WHERE e.condition_id = c.id AND e.status = 'active') AS has_events,
@@ -757,6 +815,8 @@ async function loadMatrix(db: Queryable, ids: number[]): Promise<MatrixWork[]> {
           autoRenew: c.auto_renew === true, renewMonths: c.renew_months === null || c.renew_months === undefined ? null : Number(c.renew_months),
           paymentTerms: str(c.payment_terms),
           partName: str(c.part_name),
+          regions: Array.isArray(c.regions) ? c.regions.map(String) : [],
+          languages: Array.isArray(c.languages) ? c.languages.map(String) : [],
           status: String(c.status), effectiveFrom: dateStr(c.effective_from), termStart: dateStr(c.term_start), termEnd: dateStr(c.term_end),
           counterpartyId: int(c.counterparty_id), counterpartyName: str(c.counterparty_name),
           ...(c.target_party_id ? { targetPartyId: int(c.target_party_id), targetPartyName: str(c.target_party_name) } : {}),

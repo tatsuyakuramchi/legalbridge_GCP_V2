@@ -12,6 +12,7 @@
  * 出す名前は V1 と同じにしてある。名前を変えると本文が差せなくなる。
  */
 
+import { type LateFeeRow, LATE_FEES_FIELD, lateFeeLinesFrom, lateRowsOf, normalizeLateRow } from "./late-interest.js";
 import {
   aggregateItemDates, computeInspectionTotals, inspectionTaxBreakdown,
   num, purchaseOrderTotals, rows, taxRatePercentFor, yen, type Row, pickRow } from "./legacy-totals.js";
@@ -110,7 +111,12 @@ export const isStatementTemplate = (templateKey: string): boolean =>
  */
 export function lineFieldsFor(templateKey: string): string[] {
   if (PURCHASE_ORDER_KEYS.has(templateKey)) return ["items", "other_fees", "expenses"];
-  if (INSPECTION_KEYS.has(templateKey)) return ["delivery_line_items", "other_fees", "expenses"];
+  // 国内の検収書（支払通知）は遅延損害金の行も持つ（どの検収書にも任意に足せる。late-interest.ts）。
+  if (INSPECTION_KEYS.has(templateKey)) {
+    return templateKey === INTL_INSPECTION_KEY
+      ? ["delivery_line_items", "other_fees", "expenses"]
+      : ["delivery_line_items", "other_fees", "expenses", LATE_FEES_FIELD];
+  }
   // 条件書は「明細」ではなく2つの表（取引形態・構成要素）。画面は名前で
   // 専用の編集欄に振り分ける。
   if (isLicenseTermsTemplate(templateKey)) {
@@ -156,6 +162,7 @@ export function seedLines(templateKey: string, context: Ctx): Record<string, Row
       // 作った条件が、作り直しでも同じ行として戻る。
       : name === "other_fees" ? feeLinesFrom((context.conditions ?? []) as Ctx[])
       : name === "expenses" ? expenseLinesFrom((context.conditions ?? []) as Ctx[])
+      : name === LATE_FEES_FIELD ? lateFeeLinesFrom((context.conditions ?? []) as Ctx[]).map((r) => ({ ...r, ...normalizeLateRow(r) }))
       : [];
   }
   return out;
@@ -884,9 +891,14 @@ export function buildTemplateContext(
     const ref = CONTRACT_REF_INSPECTION_KEYS.has(templateKey)
       ? withLegacyOrderNo(inspectionContractRef(context, manual), context, manual) : undefined;
     if (templateKey === SERVICE_COMPLETION_KEY) {
-      return { ...common, ...block, ...(ref ? { parent_po_number: ref } : {}), ...serviceCompletionExtras(context, block, manual) };
+      const extras = serviceCompletionExtras(context, block, manual);
+      const payOn = latePayOn(block, String(extras.sc_payment_date ?? ""));
+      return { ...common, ...block, ...(ref ? { parent_po_number: ref } : {}), ...extras,
+        ...(payOn ? { sc_payment_date: payOn, PAYMENT_DATE: payOn } : {}) };
     }
-    return { ...common, ...block, ...(ref ? { parent_po_number: ref } : {}) };
+    const payOn = latePayOn(block, String(resolveLegacyVariable("PAYMENT_DATE", context) ?? ""));
+    return { ...common, ...block, ...(ref ? { parent_po_number: ref } : {}),
+      ...(payOn ? { PAYMENT_DATE: payOn, summaryPaymentDate: payOn } : {}) };
   }
   if (PURCHASE_ORDER_KEYS.has(templateKey)) {
     return { ...common, ...orderBlock(templateKey, context, manual) };
@@ -1014,6 +1026,21 @@ export function withInspectionLines(templateKey: string, context: Ctx, manual: R
   return now.length ? { ...context, inspectionLines: now } : context;
 }
 
+/**
+ * 未払いの支払の遅延損害金を載せた検収書のお支払予定日。
+ * 未払いの行は「この書面で払う日」まで数えるので、紙のお支払予定日もその日にする（支払期日のままだと、
+ * 期日より後まで数えた遅延損害金と、期日に払うと書いた予定日が食い違う）。行の日付と、行の支払日（支払の期日）
+ * のうち遅いほう。未払いの行が無ければ null（いままでどおり）。
+ * 書いた値は計算した値なので、支払の期日（payments.due_on）へは書き戻さない（write-back は人が入れた値だけ）。
+ */
+function latePayOn(block: { late_fees?: LateFeeRow[]; delivery_line_items?: Row[] }, current: string): string | null {
+  const ends = (block.late_fees ?? []).filter((r) => r.unpaid && r.end_on).map((r) => r.end_on!) ;
+  if (!ends.length) return null;
+  const own = (block.delivery_line_items ?? []).map((l) => String(l.payment_date ?? "").slice(0, 10))
+    .concat(String(current).slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  return [...ends, ...own].sort().at(-1) ?? null;
+}
+
 function inspectionBlock(context: Ctx, manual: Record<string, unknown>, taxRate: number) {
   const lines = inspectionLines(context, manual);
   // 手数料・経費は画面が条件から種を作って手入力として送ってくる。欄そのものが無い
@@ -1022,6 +1049,10 @@ function inspectionBlock(context: Ctx, manual: Record<string, unknown>, taxRate:
     ? feeLinesFrom((context.conditions ?? []) as Ctx[]) : rows(manual.other_fees);
   const expenses = manual.expenses === undefined
     ? expenseLinesFrom((context.conditions ?? []) as Ctx[]) : rows(manual.expenses);
+  // 遅延損害金：元本・日付・年率から計算し直した行。消費税はかけず、お支払額に足す（late-interest.ts）。
+  const lateFees = lateRowsOf(manual[LATE_FEES_FIELD] === undefined
+    ? lateFeeLinesFrom((context.conditions ?? []) as Ctx[]) : manual[LATE_FEES_FIELD]);
+  const lateTotal = lateFees.reduce((s, r) => s + r.amount, 0);
   // 消費税の端数処理（書類ごとに人が選ぶ。既定は切り上げ）。発注書と 1 円ずれるときに合わせる。
   const rounding = taxRoundingOf(manual[TAX_ROUNDING_INPUT]);
   const source: Row = { delivery_line_items: lines, other_fees: otherFees, expenses, taxRate, taxRounding: rounding };
@@ -1132,12 +1163,15 @@ function inspectionBlock(context: Ctx, manual: Record<string, unknown>, taxRate:
     hasSettlement: totals.hasSettlement,
     otherFeesTotalStr: yen(totals.otherFeesExTax),
     expensesTotalIncTaxStr: yen(totals.expensesIncTax),
+    late_fees: lateFees,
+    lateFeesTotal: lateTotal,
+    lateFeesTotalStr: yen(lateTotal),
     taxableSubtotalExTaxStr: yen(taxableSubtotal),
     combinedTaxStr: yen(combinedTax),
     taxableTotalIncTaxStr: yen(taxableTotal),
-    grandTotalPayableStr: yen(taxableTotal + totals.expensesIncTax),
+    grandTotalPayableStr: yen(taxableTotal + totals.expensesIncTax + lateTotal),
     // 数でも出す（海外用は通貨コード付きで formatMoney に渡す）。
-    grandTotalPayable: taxableTotal + totals.expensesIncTax,
+    grandTotalPayable: taxableTotal + totals.expensesIncTax + lateTotal,
     // 経理提出用の税区分内訳。列がある本文だけが使う。
     taxBreakdown: breakdown
   };

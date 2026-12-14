@@ -295,7 +295,7 @@ function narrowBy(scope: DealsScope, args: unknown[]): string {
     parts.push(`EXISTS (SELECT 1 FROM matter_links ml WHERE ml.matter_id = $${args.length}
                   AND ml.target_type = 'condition' AND ml.target_ref = c.id::text)`);
   }
-  if (scope.kind === "service") parts.push("c.kind IN ('service', 'expense', 'fee')");
+  if (scope.kind === "service") parts.push("c.kind IN ('service', 'expense', 'fee', 'late_interest')");
   if (scope.kind === "license") parts.push("c.kind IN ('license', 'product')");
   const q = String(scope.q ?? "").trim();
   if (q) {

@@ -67,7 +67,7 @@ export const SERVICE_CONDITION_EXPORT_HEADERS = [
 
 /** 条件の種類の CSV 表記。画面（client/labels.tsx の CONDITION_KIND_LABEL）と同じ言い方。 */
 export const CONDITION_KIND_CSV: Record<string, string> = {
-  license: "許諾料", product: "製品", service: "委託料", expense: "実費", fee: "手数料"
+  license: "許諾料", product: "製品", service: "委託料", expense: "実費", fee: "手数料", late_interest: "遅延損害金"
 };
 /** 計算方式の CSV 表記。画面の PRICING_MODEL_LABEL と同じ。 */
 export const PRICING_MODEL_CSV: Record<string, string> = {

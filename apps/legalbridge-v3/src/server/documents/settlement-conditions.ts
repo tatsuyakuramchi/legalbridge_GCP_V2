@@ -17,6 +17,7 @@
 import type { Queryable } from "../core/db.js";
 import { dateStr, int, str } from "../core/db.js";
 import type { ConditionWriteService } from "../conditions/write-service.js";
+import { LATE_FEES_FIELD, lateMemo, normalizeLateRow } from "./late-interest.js";
 
 type Row = Record<string, unknown>;
 
@@ -53,7 +54,7 @@ export interface SettlementResult {
   /** condition_id を書き戻した手入力。行が無ければ元のまま。 */
   manual: Record<string, unknown>;
   /** 作った条件。文書と案件に繋いである。 */
-  created: Array<{ id: number; conditionNo: string | null; kind: "fee" | "expense"; name: string }>;
+  created: Array<{ id: number; conditionNo: string | null; kind: "fee" | "expense" | "late_interest"; name: string }>;
 }
 
 /**
@@ -67,10 +68,16 @@ export async function materializeSettlementRows(
   if (!SETTLEMENT_TEMPLATES.has(source.templateKey)) return { manual: source.manual, created };
   const fees = rowsOf(source.manual.other_fees);
   const expenses = rowsOf(source.manual.expenses);
-  const pending = [
+  // 遅延損害金は検収書（支払通知）だけ。発注書には載せない。
+  const lateFees = LATE_TEMPLATES.has(source.templateKey) ? rowsOf(source.manual[LATE_FEES_FIELD]) : [];
+  const pending: Array<{ kind: "fee" | "expense" | "late_interest"; row: Row; name: string; amount: number | null }> = [
     ...fees.map((row) => ({ kind: "fee" as const, row, name: text(row.fee_name), amount: amountOf(row.amount) })),
     ...expenses.map((row) => ({ kind: "expense" as const, row, name: text(row.expense_name),
-                                amount: firstAmount(row, "amount_inc_tax", "amount") }))
+                                amount: firstAmount(row, "amount_inc_tax", "amount") })),
+    // 額は元本・日付・年率から計算し直す（late-interest.ts）。0 円の行は作らない。
+    ...lateFees.map((row) => { const r = normalizeLateRow(row);
+      return { kind: "late_interest" as const, row, name: r.late_name, amount: r.amount }; })
+      .filter((p) => (p.amount ?? 0) > 0)
   ].filter((p) => !int(p.row.condition_id) && (p.name || (p.amount ?? 0) > 0));
   if (!pending.length) return { manual: source.manual, created };
 
@@ -89,7 +96,10 @@ export async function materializeSettlementRows(
   let lineNo = Number((last.rows[0] as { n: number } | undefined)?.n ?? 0);
 
   for (const p of pending) {
-    const name = p.name || (p.kind === "fee" ? "その他手数料" : "経費");
+    const late = p.kind === "late_interest" ? normalizeLateRow(p.row) : null;
+    const name = late
+      ? `${late.late_name}（${late.order_no ? `発注番号 ${late.order_no}・` : ""}支払期日 ${late.due_on ?? ""}）`
+      : p.name || (p.kind === "fee" ? "その他手数料" : "経費");
     const made = await writes.createWithin(client, {
       matterId: source.matterId,
       name,
@@ -102,9 +112,11 @@ export async function materializeSettlementRows(
       flatAmount: p.amount ?? 0,
       // 手数料は税抜で受け、経費は税込の実費なので消費税を重ねない。
       // 海外の取引（元の条件が税込・内税）の手数料は、元の条件と同じく税込にする。
-      taxCategory: p.kind === "expense" ? "exempt" : primary.tax_category === "included" ? "included" : "taxable",
+      // 遅延損害金も消費税をかけない（exempt。源泉徴収の基礎からも外れる。payments/service.ts の withholdingBaseOf）。
+      taxCategory: p.kind === "expense" || p.kind === "late_interest" ? "exempt"
+        : primary.tax_category === "included" ? "included" : "taxable",
       termStart: dateStr(primary.term_start), termEnd: dateStr(primary.term_end),
-      notes: p.kind === "expense"
+      notes: late ? lateMemo(late) : p.kind === "expense"
         ? [text(p.row.spent_date) ? `利用日 ${text(p.row.spent_date)}` : "", text(p.row.remarks), "税込の実費"]
             .filter(Boolean).join("／")
         : text(p.row.remarks) || null
@@ -120,7 +132,8 @@ export async function materializeSettlementRows(
   return {
     manual: { ...source.manual,
       ...(fees.length ? { other_fees: fees } : {}),
-      ...(expenses.length ? { expenses } : {}) },
+      ...(expenses.length ? { expenses } : {}),
+      ...(lateFees.length ? { [LATE_FEES_FIELD]: lateFees } : {}) },
     created
   };
 }
@@ -141,11 +154,16 @@ export function expenseLinesFrom(conditions: Array<Record<string, any>>): Row[] 
 }
 
 /** 発注書の品目から外す種類。手数料・経費は別の表（other_fees / expenses）に出る。 */
-export const isSettlementKind = (kind: unknown): boolean => kind === "fee" || kind === "expense";
+export const isSettlementKind = (kind: unknown): boolean => kind === "fee" || kind === "expense" || kind === "late_interest";
+
+/** 遅延損害金の行を持つひな形（国内の検収書・支払通知。海外版と発注書は持たない）。 */
+const LATE_TEMPLATES = new Set([
+  "inspection_certificate", "delivery_note", "acceptance_certificate", "service_completion_notice"
+]);
 
 /** 実績を立てる行（検収書の経費・その他手数料のうち、条件の付いたもの）。 */
 export interface SettlementEventRow {
-  conditionId: number; kind: "fee" | "expense"; name: string; amount: number;
+  conditionId: number; kind: "fee" | "expense" | "late_interest"; name: string; amount: number;
   /** 利用日。無ければ決定日で立てる。 */
   occurredOn: string | null; remarks: string | null;
 }
@@ -173,6 +191,17 @@ export function settlementEventRows(templateKey: string, values: Record<string, 
     if (id && amount && amount > 0) {
       out.push({ conditionId: id, kind: "expense", name: text(row.expense_name) || "経費", amount,
                  occurredOn: date(row.spent_date), remarks: text(row.remarks) || null });
+    }
+  }
+  // 遅延損害金：決定のときに焼き付けた行（計算済み）。実績の日付は終わりの日（払った日・払う予定の日）。
+  if (LATE_TEMPLATES.has(templateKey)) {
+    for (const row of rowsOf(values[LATE_FEES_FIELD])) {
+      const id = int(row.condition_id);
+      const r = normalizeLateRow(row);
+      if (id && r.amount > 0) {
+        out.push({ conditionId: id, kind: "late_interest", name: r.late_name, amount: r.amount,
+                   occurredOn: null, remarks: r.basis });
+      }
     }
   }
   for (const row of rowsOf(values.other_fees)) {

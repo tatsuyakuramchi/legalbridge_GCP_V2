@@ -29,12 +29,14 @@ export const CONDITION_KINDS_BY_MATTER: Record<MatterKind, Array<{ value: string
     { value: "product", label: "製品（グッズ等）" },
     { value: "service", label: "委託料" },
     { value: "expense", label: "実費" },
-    { value: "fee", label: "手数料" }
+    { value: "fee", label: "手数料" },
+    { value: "late_interest", label: "遅延損害金" }
   ],
   outsourcing: [
     { value: "service", label: "委託料" },
     { value: "expense", label: "実費" },
-    { value: "fee", label: "手数料" }
+    { value: "fee", label: "手数料" },
+    { value: "late_interest", label: "遅延損害金" }
   ],
   // その他案件（新しい契約スキームの立案・プロジェクト単位の運用）でも、
   // 金銭の条件を持つことはある。中身が決め打ちにならないので、どの種類も繋げる。
@@ -43,7 +45,8 @@ export const CONDITION_KINDS_BY_MATTER: Record<MatterKind, Array<{ value: string
     { value: "product", label: "製品（グッズ等）" },
     { value: "service", label: "委託料" },
     { value: "expense", label: "実費" },
-    { value: "fee", label: "手数料" }
+    { value: "fee", label: "手数料" },
+    { value: "late_interest", label: "遅延損害金" }
   ]
 };
 
@@ -241,7 +244,7 @@ export class MatterLinkService {
       });
       // 作品案件に委託料系の条件、または成果物が受注者に帰属する条件を繋いだら、
       // 「制作委託あり」が未決定のうちは自動で あり に倒す。人が なし と決めたものは触らない。
-      const productionLike = ["service", "expense", "fee"].includes(String(condition.kind))
+      const productionLike = ["service", "expense", "fee", "late_interest"].includes(String(condition.kind))
         || condition.deliverable_ownership === "contractor";
       if (matter.kind === "work" && matter.production === null && productionLike) {
         await client.query("UPDATE matters SET production = true WHERE id = $1", [matterId]);
@@ -480,7 +483,7 @@ export class MatterLinkService {
         workTitle: matter.work_title ?? null,
         production: matter.production ?? null,
         serviceConditions: rows.filter((r) => r.status === "active"
-          && ["service", "expense", "fee"].includes(String(r.kind))).length,
+          && ["service", "expense", "fee", "late_interest"].includes(String(r.kind))).length,
         licenseConditions: rows.filter((r) => r.status === "active"
           && ["license", "product"].includes(String(r.kind))).length,
         contractorOwned: rows.filter((r) => r.deliverable_ownership === "contractor").length,
@@ -533,6 +536,6 @@ const labelOf = (kind: MatterKind) =>
  */
 export function matterKindForCondition(conditionKind: string): MatterKind | null {
   if (conditionKind === "license" || conditionKind === "product") return "work";
-  if (conditionKind === "service" || conditionKind === "expense" || conditionKind === "fee") return "outsourcing";
+  if (conditionKind === "service" || conditionKind === "expense" || conditionKind === "fee" || conditionKind === "late_interest") return "outsourcing";
   return null;
 }

@@ -276,7 +276,7 @@ test("発注の行は 1 × 金額 を単価に置く（本文が「¥0」を印�
 
 test("明細の欄はひな形で決まり、種の行は条件・実績から組む", () => {
   assert.deepEqual(lineFieldsFor("purchase_order"), ["items", "other_fees", "expenses"]);
-  assert.deepEqual(lineFieldsFor("inspection_certificate"), ["delivery_line_items", "other_fees", "expenses"]);
+  assert.deepEqual(lineFieldsFor("inspection_certificate"), ["delivery_line_items", "other_fees", "expenses", "late_fees"]);
   assert.deepEqual(lineFieldsFor("license_master"), []);
   const seeds = seedLines("purchase_order", ctx({ schedules: [], conditions: [
     { id: 1, name: "翻訳", flatAmount: 100000, pricingModel: "fixed", taxCategory: "taxable" }
@@ -1414,4 +1414,20 @@ test("計算書の行の見出し：出版（利用形態の無い報告）の�
   } as any);
   assert.deepEqual(rows.map((r) => [r.eventId, r.productName, r.contractTitle, r.contractNumber]),
     [[41, "クトゥルフ神話怪物図鑑", "", ""], [42, "製品A", "", ""]]);
+});
+
+// ---- 遅延損害金とお支払予定日 ----
+
+test("未払いの支払の遅延損害金を載せた検収書は、お支払予定日を払う日（行の日付）にする。払った支払の行では変えない", () => {
+  const late = { late_name: "遅延損害金", payment_id: 8, order_no: "ARC-PO-2026-0001", principal: 280000,
+                 due_on: "2026-09-20", end_on: "2026-12-25", unpaid: true, rate_pct: 14.6 };
+  const before = buildTemplateContext("inspection_certificate", ctx(), {});
+  const c = buildTemplateContext("inspection_certificate", ctx(), { late_fees: [late] });
+  assert.notEqual(before.PAYMENT_DATE, "2026-12-25");
+  assert.equal(c.PAYMENT_DATE, "2026-12-25", "支払期日（09-20）のままだと、12-25 まで数えた遅延損害金と食い違う");
+  assert.equal(c.lateFeesTotal, 10752); // 280,000 × 14.6% × 96日 ÷ 365
+  const paid = buildTemplateContext("inspection_certificate", ctx(), { late_fees: [{ ...late, unpaid: false, end_on: "2026-10-01" }] });
+  assert.equal(paid.PAYMENT_DATE, undefined, "払った支払の遅延損害金だけなら、お支払予定日は自動のまま（束縛で決まる）");
+  const scn = buildTemplateContext("service_completion_notice", ctx(), { late_fees: [late] });
+  assert.equal(scn.sc_payment_date, "2026-12-25");
 });

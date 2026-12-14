@@ -35,6 +35,56 @@ const TARGETS = [
 --   ・署名欄は金額が発注時の合意と違うとき（超過・未消化の精算、予定と違う額）だけ出る。
 --   ・採番は SC（ARC-SC-年-連番）。分類は国内の検収書と同じ。`
   },
+  // r3（279）：遅延損害金の行（late_fees）と合計の欄。169 と同じ本文から組む（本文が違えば新しい版として入る）。
+  {
+    no: "279", key: "service_completion_notice", label: "役務提供完了通知書",
+    body: "templates/service_completion_notice.html", mark: 'data-layout="scn-v1',
+    prefix: "SC",
+    // 分類は国内の検収書と同じ（文書の一覧・送付・経理提出で検収書と同じ扱い）。
+    categoryFrom: "inspection_certificate",
+    out: "279_service_completion_notice_r3.sql",
+    variables: [
+      { name: "confirm_deadline", label: "確認期限", type: "date", group: "I. 基本情報",
+        helpText: "送付日から 10 営業日。空なら発行日から数えて仮置きする" },
+      { name: "remarks", label: "備考（追記）", type: "textarea", group: "III. 備考",
+        helpText: "備考の末尾に 1 項目として出る" }
+    ],
+    title: "役務提供完了通知書（service_completion_notice）r3：遅延損害金の行と合計の欄",
+    intro: `--   準委任で時間精算（月間包括枠＋実績時間。A-073）の委託料の決済文書。検収書の役務提供版：
+--   成果物の検収ではなく、その月の役務の提供が完了したことを確認する。
+--
+--   ・V3 は、決済文書を作るときに条件が時間精算（conditions.time_settlement）なら
+--     検収書ではなくこのひな形を既定にする（作業テーブル・取引管理・支払文書処理）。
+--   ・明細は実績 1 件を 包括枠／超過／未消化の控除 の行に分けて出す（template-context.ts）。
+--   ・受注者に登録番号があれば副題「兼 仕入明細書」。確認期限は送付日から 10 営業日。
+--   ・署名欄は金額が発注時の合意と違うとき（超過・未消化の精算、予定と違う額）だけ出る。
+--   ・採番は SC（ARC-SC-年-連番）。分類は国内の検収書と同じ。`
+  },
+  // r4（281）：遅延損害金の行があるとき、備考に清算条項。169 と同じ本文から組む（本文が違えば新しい版として入る）。
+  {
+    no: "281", key: "service_completion_notice", label: "役務提供完了通知書",
+    body: "templates/service_completion_notice.html", mark: 'data-layout="scn-v1',
+    prefix: "SC",
+    // 分類は国内の検収書と同じ（文書の一覧・送付・経理提出で検収書と同じ扱い）。
+    categoryFrom: "inspection_certificate",
+    out: "281_service_completion_notice_r4.sql",
+    variables: [
+      { name: "confirm_deadline", label: "確認期限", type: "date", group: "I. 基本情報",
+        helpText: "送付日から 10 営業日。空なら発行日から数えて仮置きする" },
+      { name: "remarks", label: "備考（追記）", type: "textarea", group: "III. 備考",
+        helpText: "備考の末尾に 1 項目として出る" }
+    ],
+    title: "役務提供完了通知書（service_completion_notice）r3：遅延損害金の行と合計の欄",
+    intro: `--   準委任で時間精算（月間包括枠＋実績時間。A-073）の委託料の決済文書。検収書の役務提供版：
+--   成果物の検収ではなく、その月の役務の提供が完了したことを確認する。
+--
+--   ・V3 は、決済文書を作るときに条件が時間精算（conditions.time_settlement）なら
+--     検収書ではなくこのひな形を既定にする（作業テーブル・取引管理・支払文書処理）。
+--   ・明細は実績 1 件を 包括枠／超過／未消化の控除 の行に分けて出す（template-context.ts）。
+--   ・受注者に登録番号があれば副題「兼 仕入明細書」。確認期限は送付日から 10 営業日。
+--   ・署名欄は金額が発注時の合意と違うとき（超過・未消化の精算、予定と違う額）だけ出る。
+--   ・採番は SC（ARC-SC-年-連番）。分類は国内の検収書と同じ。`
+  },
   {
     no: "198", key: "payment_report", label: "支払報告書",
     body: "templates/payment_report.html", mark: 'data-layout="prp-v1',

@@ -437,3 +437,40 @@ test("非居住者の源泉の照合は国内法 20.42%／条約の税率で見�
   assert.equal(expectedWithholding(100000, 0, { ...party, treatyDocsReceivedOn: null }, "2026-10-31"), 20420);
   assert.equal(expectedWithholding(100000, 0, { ...party, withholding: false }, "2026-10-31"), 0, "非居住者の個人は自動で対象にしない");
 });
+
+// ---- 遅延損害金（late_interest）----
+
+test("遅延損害金は立替金に入れる（小計・源泉の計算には入れない）。立替金のうち遅延損害金は確認用の列に", () => {
+  const row = buildAccountingRow(source({
+    amount: 103800, taxAmount: 10000, withholdingAmount: 11231,
+    lines: [line({ amount: 100000 }),
+            line({ name: "遅延損害金（PAY-8・支払期日 2026-09-30）", kind: "late_interest", taxCategory: "exempt", amount: 800 }),
+            line({ name: "交通費", kind: "expense", taxCategory: "exempt", amount: 3000 })]
+  }));
+  assert.equal(row.lateInterest, 800);
+  assert.equal(row.reimbursement, 3800, "立替金は経費と遅延損害金の合計");
+  assert.equal(row.subtotal, 100000);
+  assert.equal(row.exempt, 3800);
+  assert.equal(row.withholdingExpected, 11231, "源泉は報酬（税込 110,000）だけに");
+  assert.deepEqual(row.flags, []);
+  assert.equal(row.netTransfer, 100000 + 10000 - 11231 + 3800);
+  // V1：立替金・小計（税込）・源泉税・税引後・差引振込額
+  assert.deepEqual(v1AccountingCells(row).slice(-6, -1), [3800, 110000, 11231, 98769, 102569]);
+  const headers = ACCOUNTING_COLUMNS.map((c) => c.header);
+  const i = headers.indexOf("立替金のうち遅延損害金");
+  assert.ok(i > 0);
+  assert.equal(ACCOUNTING_COLUMNS[i]!.value(row), 800);
+});
+
+test("検収書の遅延損害金の行は、支払内容に1行ずつ出す（元の支払と期日を添える）", () => {
+  const lines = documentLinesFrom({
+    delivery_line_items: [{ item_name: "本体", amount_ex_tax: 200000, inspection_status: "now" }],
+    late_fees: [{ late_name: "遅延損害金", payment_no: "PAY-8", order_no: "ARC-PO-2026-0001", principal: 110000, due_on: "2026-10-31",
+                  end_on: "2026-11-20", rate_pct: 14.6 },
+                { late_name: "遅延損害金", principal: 0 }]
+  });
+  assert.deepEqual(lines.map((l) => [l.content, l.amount]), [
+    ["本体", 200000],
+    ["遅延損害金（発注番号 ARC-PO-2026-0001・支払期日 2026-10-31・20日・年14.6%）", 880]
+  ]);
+});

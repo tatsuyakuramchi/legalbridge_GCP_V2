@@ -66,7 +66,7 @@
   .remarks li { margin: 1px 0; }
 </style>
 </head>
-<body data-layout="scn-v1-2026-12r2">
+<body data-layout="scn-v1-2026-12r4">
 
 <div class="doc-head">
   <h1 class="doc-title">役務提供完了通知書</h1>
@@ -164,6 +164,17 @@
       <td class="num">{{formatCurrency (or amount_inc_tax amount)}}</td>
     </tr>
     {{/each}}
+    {{#each late_fees}}
+    <tr>
+      <td class="center"></td>
+      <td><div class="item-name">{{late_name}}（消費税・源泉徴収の対象外）</div><div class="item-spec">{{basis}}</div>{{#if remarks}}<div class="item-spec">{{remarks}}</div>{{/if}}</td>
+      <td class="center">—</td>
+      <td class="center">—</td>
+      <td class="num">{{days}}日</td>
+      <td class="num">年{{rate_pct}}%</td>
+      <td class="num">{{formatCurrency amount}}</td>
+    </tr>
+    {{/each}}
   </tbody>
 </table>
 
@@ -171,6 +182,7 @@
   <tr><th>小計（税抜）</th><td>{{taxableSubtotalExTaxStr}}</td></tr>
   <tr><th>消費税（{{taxRate}}%）</th><td>{{combinedTaxStr}}</td></tr>
   {{#if expenses.length}}<tr><th>実費（税込）</th><td>{{expensesTotalIncTaxStr}}</td></tr>{{/if}}
+  {{#if late_fees.length}}<tr><th>遅延損害金（対象外）</th><td>{{lateFeesTotalStr}}</td></tr>{{/if}}
   <tr class="grand"><th>源泉徴収税計算前お支払額</th><td>{{grandTotalPayableStr}}</td></tr>
   {{#if sc_payment_date}}<tr class="date"><th>お支払予定日</th><td>{{formatDate sc_payment_date}}</td></tr>{{/if}}
   {{#if BANK_NAME}}<tr class="date"><th>振込先</th><td>{{BANK_NAME}} {{BRANCH_NAME}}　{{ACCOUNT_TYPE}} {{ACCOUNT_NUMBER}}　{{ACCOUNT_HOLDER_KANA}}</td></tr>{{/if}}
@@ -184,6 +196,8 @@
     <li>本通知書は役務提供完了の確認であり、成果物の検収ではありません。</li>
     {{#if sc_time_settlement}}<li>実績時間は月次業務報告書によります。報告書にない作業は精算しません。</li>{{/if}}
     <li>実費は税込の実費精算です。その他の経費は事前承認分に限ります。</li>
+    {{#if late_fees.length}}<li>遅延損害金は、支払期日に遅れた代金（税抜）に対し、元本 × 年率 × 遅れた日数 ÷ 365（円未満切り捨て）で計算しています。遅れた日数は支払期日の翌日から支払日（未払いのものは支払予定日）までです。消費税・源泉徴収の対象外です。</li>{{/if}}
+    {{#if late_fees.length}}<li>本書に記載した遅延損害金の支払をもって、本書に記載した各代金の支払遅延に係る遅延損害金はすべて清算されたものとし、受注者及び当社は、当該支払遅延に関し、本書に記載するもののほか何らの債権債務も存在しないことを相互に確認します。ただし、当社が上記のお支払予定日までに本書記載のお支払額を支払わなかったときは、この限りではありません。</li>{{/if}}
     <li>受注者の請求書と記載が異なる場合は本通知書を優先します。</li>
     {{#if remarks}}<li>{{remarks}}</li>{{/if}}
   </ol>

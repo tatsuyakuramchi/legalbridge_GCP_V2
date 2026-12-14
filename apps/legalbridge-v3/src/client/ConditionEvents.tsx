@@ -402,7 +402,7 @@ export function ConditionEvents(
 
   const openSchedules = schedules.filter((s) => !s.eventId);
   // 業務委託（委託料・実費・手数料）は、条件の内容 → 実績 → 差分 → 次のアクション の流れで記録する。
-  const serviceFlow = kind === "service" || kind === "expense" || kind === "fee";
+  const serviceFlow = kind === "service" || kind === "expense" || kind === "fee" || kind === "late_interest";
   /**
    * 実績に基づいて作る決済文書。出どころは発注書だが、実績が結びつくのは
    * 検収書（業務委託）か計算書（許諾）だけ。発注書は実績を占有しない。

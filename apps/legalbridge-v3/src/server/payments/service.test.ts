@@ -449,6 +449,18 @@ test("検収書：予定の回も支払条件も無くても、納品日から�
   assert.equal(r.dueOn, "2026-07-20", "個人：納品 2026-06-20 → 7/20（検収日 6/25 ではなく納品日）");
 });
 
+test("検収書：未払いの代金の遅延損害金を載せた検収書は、紙のお支払予定日（遅延損害金の行の日）で支払を立てる", async () => {
+  const late = [{ unpaid: true, end_on: "2026-12-25", amount: 440 }];
+  const r = await new PaymentService(inspectionDb({ party_kind: "corporate", withholding: false,
+    occurred_on: "2026-09-08", inspected_on: "2026-09-08", printed_late: late })).createFromInspection(31, "kuramochi");
+  assert.equal(r.dueOn, "2026-12-25", "行の支払日（10/31）ではなく、紙のお支払予定日");
+  // 支払済みの代金の遅延損害金だけなら、行の支払日のまま。
+  const paid = await new PaymentService(inspectionDb({ party_kind: "corporate", withholding: false,
+    occurred_on: "2026-09-08", inspected_on: "2026-09-08",
+    printed_late: [{ unpaid: false, end_on: "2026-12-25", amount: 440 }] })).createFromInspection(31, "kuramochi");
+  assert.equal(paid.dueOn, "2026-10-31");
+});
+
 test("検収書：消費税は紙と同じ丸め方。選ばなければ切り上げ、検収書で選んだ丸め方があればそれ", async () => {
   // 12,345 × 10% = 1,234.5。以前は実績ごとに切り捨てで、紙（切り上げ）と 1 円ずれていた。
   const taxOf = async (over: Record<string, unknown>) => {

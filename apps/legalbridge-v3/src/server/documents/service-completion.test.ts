@@ -147,5 +147,5 @@ test("決済文書の振り分け：準委任の委託料だけ役務提供完�
   assert.equal(settlementDocFor("service").templateKey, "inspection_certificate");
   assert.equal(settlementDocFor({ kind: "license", timeSettlement: true }).templateKey, "royalty_statement");
   assert.equal(settlesEvents(SERVICE_COMPLETION_KEY), true);
-  assert.deepEqual(lineFieldsFor(SERVICE_COMPLETION_KEY), ["delivery_line_items", "other_fees", "expenses"]);
+  assert.deepEqual(lineFieldsFor(SERVICE_COMPLETION_KEY), ["delivery_line_items", "other_fees", "expenses", "late_fees"]);
 });
