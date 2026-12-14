@@ -20,7 +20,7 @@ import { hoursText, settleHours, timeSettlementLabel } from "../server/condition
  * 支払文書処理の行入力は、同じ送り方（saveRoundEvent）だけを共有する（表の形は残す）。
  * 許諾料の台帳（RoundReport）は「来るはず」の行に数字を打つ表で、送り先は同じ実績 API。
  */
-export const SERVICE_KINDS = new Set(["service", "expense", "fee"]);
+export const SERVICE_KINDS = new Set(["service", "expense", "fee", "late_interest"]);
 
 interface ConditionForEntry {
   id: number; kind: string; currency: string; status: string; pricingModel: string; direction: string;
@@ -228,7 +228,7 @@ export function ServiceEntry(
     onCancel: () => void;
   }
 ) {
-  const settlement = kind === "expense" || kind === "fee";
+  const settlement = kind === "expense" || kind === "fee" || kind === "late_interest";
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

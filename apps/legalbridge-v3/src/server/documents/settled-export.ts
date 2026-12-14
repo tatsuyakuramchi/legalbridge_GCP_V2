@@ -388,7 +388,7 @@ export class SettledExportService {
 }
 
 /** 発注書の items に出ない種類。自分の行は other_fees / expenses にある。 */
-const isOwnLineKind = (kind: unknown): boolean => kind === "fee" || kind === "expense";
+const isOwnLineKind = (kind: unknown): boolean => kind === "fee" || kind === "expense" || kind === "late_interest";
 
 /**
  * 品目名が条件名にどれだけ近いか。2＝同じ、1＝片方がもう片方を含む、0＝別物。

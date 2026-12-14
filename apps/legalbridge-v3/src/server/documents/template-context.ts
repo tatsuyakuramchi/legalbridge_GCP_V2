@@ -12,6 +12,7 @@
  * 出す名前は V1 と同じにしてある。名前を変えると本文が差せなくなる。
  */
 
+import { LATE_FEES_FIELD, lateFeeLinesFrom, lateRowsOf, normalizeLateRow } from "./late-interest.js";
 import {
   aggregateItemDates, computeInspectionTotals, inspectionTaxBreakdown,
   num, purchaseOrderTotals, rows, taxRatePercentFor, yen, type Row, pickRow } from "./legacy-totals.js";
@@ -110,7 +111,12 @@ export const isStatementTemplate = (templateKey: string): boolean =>
  */
 export function lineFieldsFor(templateKey: string): string[] {
   if (PURCHASE_ORDER_KEYS.has(templateKey)) return ["items", "other_fees", "expenses"];
-  if (INSPECTION_KEYS.has(templateKey)) return ["delivery_line_items", "other_fees", "expenses"];
+  // 国内の検収書（支払通知）は遅延損害金の行も持つ（どの検収書にも任意に足せる。late-interest.ts）。
+  if (INSPECTION_KEYS.has(templateKey)) {
+    return templateKey === INTL_INSPECTION_KEY
+      ? ["delivery_line_items", "other_fees", "expenses"]
+      : ["delivery_line_items", "other_fees", "expenses", LATE_FEES_FIELD];
+  }
   // 条件書は「明細」ではなく2つの表（取引形態・構成要素）。画面は名前で
   // 専用の編集欄に振り分ける。
   if (isLicenseTermsTemplate(templateKey)) {
@@ -156,6 +162,7 @@ export function seedLines(templateKey: string, context: Ctx): Record<string, Row
       // 作った条件が、作り直しでも同じ行として戻る。
       : name === "other_fees" ? feeLinesFrom((context.conditions ?? []) as Ctx[])
       : name === "expenses" ? expenseLinesFrom((context.conditions ?? []) as Ctx[])
+      : name === LATE_FEES_FIELD ? lateFeeLinesFrom((context.conditions ?? []) as Ctx[]).map((r) => ({ ...r, ...normalizeLateRow(r) }))
       : [];
   }
   return out;
@@ -1022,6 +1029,10 @@ function inspectionBlock(context: Ctx, manual: Record<string, unknown>, taxRate:
     ? feeLinesFrom((context.conditions ?? []) as Ctx[]) : rows(manual.other_fees);
   const expenses = manual.expenses === undefined
     ? expenseLinesFrom((context.conditions ?? []) as Ctx[]) : rows(manual.expenses);
+  // 遅延損害金：元本・日付・年率から計算し直した行。消費税はかけず、お支払額に足す（late-interest.ts）。
+  const lateFees = lateRowsOf(manual[LATE_FEES_FIELD] === undefined
+    ? lateFeeLinesFrom((context.conditions ?? []) as Ctx[]) : manual[LATE_FEES_FIELD]);
+  const lateTotal = lateFees.reduce((s, r) => s + r.amount, 0);
   // 消費税の端数処理（書類ごとに人が選ぶ。既定は切り上げ）。発注書と 1 円ずれるときに合わせる。
   const rounding = taxRoundingOf(manual[TAX_ROUNDING_INPUT]);
   const source: Row = { delivery_line_items: lines, other_fees: otherFees, expenses, taxRate, taxRounding: rounding };
@@ -1132,12 +1143,15 @@ function inspectionBlock(context: Ctx, manual: Record<string, unknown>, taxRate:
     hasSettlement: totals.hasSettlement,
     otherFeesTotalStr: yen(totals.otherFeesExTax),
     expensesTotalIncTaxStr: yen(totals.expensesIncTax),
+    late_fees: lateFees,
+    lateFeesTotal: lateTotal,
+    lateFeesTotalStr: yen(lateTotal),
     taxableSubtotalExTaxStr: yen(taxableSubtotal),
     combinedTaxStr: yen(combinedTax),
     taxableTotalIncTaxStr: yen(taxableTotal),
-    grandTotalPayableStr: yen(taxableTotal + totals.expensesIncTax),
+    grandTotalPayableStr: yen(taxableTotal + totals.expensesIncTax + lateTotal),
     // 数でも出す（海外用は通貨コード付きで formatMoney に渡す）。
-    grandTotalPayable: taxableTotal + totals.expensesIncTax,
+    grandTotalPayable: taxableTotal + totals.expensesIncTax + lateTotal,
     // 経理提出用の税区分内訳。列がある本文だけが使う。
     taxBreakdown: breakdown
   };

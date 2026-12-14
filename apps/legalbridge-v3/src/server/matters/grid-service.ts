@@ -486,7 +486,7 @@ export class MatterGridService {
       const r = await this.database.query(
         `WITH mine AS (
            SELECT c.counterparty_id AS party_id,
-                  bool_or(c.kind IN ('service', 'expense', 'fee')) AS has_service,
+                  bool_or(c.kind IN ('service', 'expense', 'fee', 'late_interest')) AS has_service,
                   bool_or(c.kind IN ('license', 'product')) AS has_license
              FROM matter_links ml
              JOIN conditions c ON ml.target_type = 'condition' AND c.id::text = ml.target_ref

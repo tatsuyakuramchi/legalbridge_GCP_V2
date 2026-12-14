@@ -443,7 +443,7 @@ export function DealsWorkspace(
                         {rowTag?.(r.conditionId) && <span className="tag code" style={{ marginLeft: 6 }}>{rowTag(r.conditionId)}</span>}</div>
                       <div className="faint">
                         {r.party?.name ?? "—"} ・ <span className={`tag ${r.direction === "in" ? "in" : "out"}`}>{r.direction === "in" ? "IN 払う（取得）" : "OUT 受け取る（許諾）"}</span>
-                        ・ {r.kind === "service" || r.kind === "expense" || r.kind === "fee" ? "業務委託" : "ライセンス"}
+                        ・ {r.kind === "service" || r.kind === "expense" || r.kind === "fee" || r.kind === "late_interest" ? "業務委託" : "ライセンス"}
                         {r.work && <> ・ {r.work.title}</>}
                         {r.matter && onOpenMatter && <> ・ <button className="linky" onClick={() => onOpenMatter(r.matter!.id)}>{r.matter.title}</button></>}
                       </div>

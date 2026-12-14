@@ -892,11 +892,11 @@ export function MatterDocuments(
 /** 取引モデルごとに繋げる条件の種類。サーバの CONDITION_KINDS_BY_MATTER と対。 */
 const ALLOWED_KINDS: Record<MatterKind, string[]> = {
   // 作品案件は 制作委託 → 許諾 を包むので委託料系も繋げる（繋ぐと制作委託ありになる）。
-  work: ["license", "product", "service", "expense", "fee"],
-  outsourcing: ["service", "expense", "fee"],
+  work: ["license", "product", "service", "expense", "fee", "late_interest"],
+  outsourcing: ["service", "expense", "fee", "late_interest"],
   // その他案件でも金銭の条件を持つことはある。
   // サーバ側の CONDITION_KINDS_BY_MATTER と同じ並びにしておくこと。
-  single: ["license", "product", "service", "expense", "fee"]
+  single: ["license", "product", "service", "expense", "fee", "late_interest"]
 };
 
 /**

@@ -26,7 +26,7 @@ export function MatterEvents(
   const live = detail.conditions.filter((c) => c.status !== "void" && c.status !== "superseded");
   const [reloadKey, setReloadKey] = useState(0);
   // 既定は委託料・許諾料の条件。実費・手数料に実績を付けることは少ない。
-  const primary = live.find((c) => c.kind !== "expense" && c.kind !== "fee") ?? live[0] ?? null;
+  const primary = live.find((c) => c.kind !== "expense" && c.kind !== "fee" && c.kind !== "late_interest") ?? live[0] ?? null;
   const chosen = live.find((c) => c.id === conditionId) ?? primary;
 
   useEffect(() => {

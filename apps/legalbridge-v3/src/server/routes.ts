@@ -145,6 +145,7 @@ import {
 import { buildXlsx } from "./exports/xlsx.js";
 import { buildAccountingBundle, combinedAccountingSheets } from "./exports/accounting-bundle.js";
 import { draftSublicenseNotice } from "./documents/sublicense-notice.js";
+import { LATE_RATES, lateCandidates } from "./documents/late-interest.js";
 import { FEE_AMENDMENT_KEY, applyFeeAmendment, assertFeeAmendmentApplicable, draftFeeAmendment, previewFeeAmendment, updateFeeAmendmentDraft } from "./documents/fee-amendment.js";
 import { XLS_MIME, toXls, withXlsBom, xlsFilename } from "./exports/xls.js";
 import { PaymentReportRepository } from "./exports/payment-report.js";
@@ -2902,7 +2903,7 @@ export function createRoutes(database: Transactable) {
     publisherSublicensee: z.string().trim().max(200).nullable().optional(),
     purpose: z.string().trim().max(200).nullable().optional(),
     direction: z.enum(["in", "out"]),
-    kind: z.enum(["license", "product", "service", "expense", "fee"]),
+    kind: z.enum(["license", "product", "service", "expense", "fee", "late_interest"]),
     counterpartyId: z.coerce.number().int().positive(),
     agreementId: z.coerce.number().int().positive().nullable().optional(),
     workId: z.coerce.number().int().positive().nullable().optional(),
@@ -3375,7 +3376,7 @@ export function createRoutes(database: Transactable) {
     ...settlementRuleFields,
     reportDueDays: z.coerce.number().int().min(0).max(366).nullable().optional(),
     // 直接編集のときだけ通る（サービス側で確かめる）。
-    kind: z.enum(["license", "product", "service", "expense", "fee"]).optional(),
+    kind: z.enum(["license", "product", "service", "expense", "fee", "late_interest"]).optional(),
     pricingModel: z.enum(["fixed", "unit_rate", "revenue_rate", "subscription", "none"]).optional()
   });
   // effectiveFrom に未来の日付を渡すと「予約された改訂」になる。
@@ -3862,7 +3863,7 @@ export function createRoutes(database: Transactable) {
                   WHERE ml.target_type = 'condition' AND ml.target_ref = c.id::text ORDER BY ml.id LIMIT 1) AS matter_id
            FROM conditions c WHERE c.id = $1`, [baseId])).rows[0] as Record<string, any> | undefined;
       if (!base) throw new DomainError("NOT_FOUND", `条件 ${baseId} が見つかりません`);
-      if (!["service", "expense", "fee"].includes(String(base.kind))) {
+      if (!["service", "expense", "fee", "late_interest"].includes(String(base.kind))) {
         throw new DomainError("VALIDATION", "実費・手数料を足せるのは業務委託の条件（委託料・実費・手数料）からです");
       }
       const who = actor(res);
@@ -4256,6 +4257,17 @@ export function createRoutes(database: Transactable) {
     reason: z.string().trim().max(200)
   })).min(1).max(50);
   const amendDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().or(z.literal(""));
+  // 遅延損害金：相手先の遅れた支払（当社が払う側）と、その遅延損害金の試算（late-interest.ts）。
+  // 検収書の「遅延損害金」の行に足す候補。未払いは asOf（検収書のお支払予定日。無ければ今日）まで数える。
+  router.get("/late-interest/candidates", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const input = z.object({
+      partyId: z.coerce.number().int().positive(),
+      asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
+      documentId: z.coerce.number().int().positive().optional()
+    }).parse(req.query ?? {});
+    res.json({ candidates: await lateCandidates(database, input.partyId, input.asOf || tokyoToday(), input.documentId ?? null),
+               rates: LATE_RATES });
+  }));
   router.get("/fee-amendments/preview", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
     // eventIds は conditionIds と同じ並び（定期払い・レベニューシェアの回。ほかは 0 か空）。
     const input = z.object({ conditionIds: z.string().regex(/^\d+(,\d+)*$/),
