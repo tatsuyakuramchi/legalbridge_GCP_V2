@@ -140,3 +140,17 @@ test("取引先の下：紐づかない条件が無ければその行を出さ�
   const db = new FakeDatabase((t) => t.includes("c.agreement_id IS NULL OR") ? [{ n: 0 }] : undefined);
   assert.deepEqual(await new DeskService(db, tools(), NOW).partyChildren(7), []);
 });
+
+test("今日やること：取引中の案件の期日は出さず、検収済み・未払を出す（§13）", async () => {
+  const r = await new DeskService(new FakeDatabase(), tools({
+    money: { watch: async () => ({
+      trading: [30],
+      inspectedUnpaid: [{ matterId: 31, matterNo: "MTR-31", title: "翻訳", amount: 50000, latestOn: "2026-10-30" }]
+    }) }
+  }), NOW).today(5);
+  assert.ok(!r.items.some((x) => x.key === "deadline:matter:30"), "締結で役目を終えた期日は期限に出さない");
+  const unpaid = r.items.find((x) => x.key === "deadline:money:31")!;
+  assert.equal(unpaid.when, "today");
+  assert.match(unpaid.sub ?? "", /検収済み・未払 50,000 円/);
+  assert.deepEqual(unpaid.desk, { root: "matter", id: 31 });
+});

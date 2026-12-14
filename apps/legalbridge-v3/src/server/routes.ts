@@ -158,7 +158,7 @@ import { ContractCheckRepository } from "./monitoring/contract-check.js";
 import { AUDIT_CSV, AuditReportRepository, isAuditCsvSection, parsePeriod } from "./monitoring/audit-report.js";
 import { DailyJob } from "./jobs/daily.js";
 import { MatterSettlementService } from "./matters/settlement-service.js";
-import { inspectedUnpaidMatters } from "./matters/phase.js";
+import { openMatterWatch } from "./matters/phase.js";
 import { buildCompletionView, IntakeFieldError, parseSubmission } from "./integrations/slack-intake.js";
 import { SlackCommandHandler } from "./integrations/slack-commands.js";
 import { LegalSearchService } from "./search/legal-search.js";
@@ -6249,7 +6249,7 @@ export function createRoutes(database: Transactable) {
   // ---- ホームの「今日やること」と作業台（docs/desk-home.md）----
   // 旧ホームの盤面（/home/stations・/summary）は呼ばない。開いたときに読むのはここだけ。
   const desk = new DeskService(database, { intake: intakeRepo, tasks: dailyTasks, deadlines: ops,
-                                           money: { inspectedUnpaid: () => inspectedUnpaidMatters(database) } });
+                                           money: { watch: () => openMatterWatch(database) } });
   router.get("/desk/today", asyncRoute(async (req, res) => {
     res.json(await desk.today(assigneeOf(req.query.assignee)));
   }));

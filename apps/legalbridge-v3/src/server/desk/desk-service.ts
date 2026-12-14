@@ -80,8 +80,11 @@ export interface TodayTools {
    * 支払の期日超過は deadlines の支払の期限で出る。
    */
   money?: {
-    inspectedUnpaid(): Promise<Array<{ matterId: number; matterNo: string | null; title: string; amount: number;
-                                       latestOn: string | null }>>;
+    watch(): Promise<{
+      inspectedUnpaid: Array<{ matterId: number; matterNo: string | null; title: string; amount: number; latestOn: string | null }>;
+      /** 取引中の案件。案件の期日は締結で役目を終えたので、期限に出さない。 */
+      trading: number[];
+    }>;
   };
 }
 
@@ -187,7 +190,9 @@ export class DeskService {
     const updated = await safe(() => this.tools.intake.list("updated"), []);
     const tasks = await safe(() => this.tools.tasks.list("open", assignee), []);
     const deadlines = await safe(() => this.tools.deadlines.deadlines(14), []);
-    const unpaid = this.tools.money ? await safe(() => this.tools.money!.inspectedUnpaid(), []) : [];
+    const watch = this.tools.money ? await safe(() => this.tools.money!.watch(), null) : null;
+    const unpaid = watch?.inspectedUnpaid ?? [];
+    const trading = new Set(watch?.trading ?? []);
 
     const items: TodayItem[] = [];
     const seen = new Set<number>();
@@ -214,6 +219,8 @@ export class DeskService {
     for (const d of deadlines) {
       // 作業（tasks）はデイリータスクとして上で出している。
       if (d.source === "task") continue;
+      // 取引中の案件の期日（法務の作業の期日）は出さない。お金は支払の期限と検収済み・未払で見る。
+      if (d.source === "matter" && trading.has(d.refId)) continue;
       items.push({
         key: `deadline:${d.source}:${d.refId}`, kind: "deadline", source: d.source, refId: d.refId, refNo: d.refNo,
         title: d.title, sub: [DEADLINE_SUB[d.source] ?? null, d.refNo].filter(Boolean).join(" ・ ") || null,

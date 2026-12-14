@@ -361,6 +361,8 @@ function withPhase(row: LedgerRow, info: PhaseInfo | undefined): LedgerRow {
   row.mark = info.mark;
   row.attention = info.attention;
   row.money = info.phase === "done" || info.phase === "canceled" ? null : info.money;
+  // 案件の期日は法務の作業（締結まで）の期日。取引中になったら期限切れにしない（お金は札で見る）。
+  if (info.phase === "trading") row.overdue = false;
   return row;
 }
 
