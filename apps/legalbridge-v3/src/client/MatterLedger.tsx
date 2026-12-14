@@ -314,7 +314,12 @@ export function MatterLedger({ initialId, initialScale, onSelectId, onOpenWork, 
                       </td>
                       <td>
                         <div>{r.ownerName ?? "未定"}</div>
-                        <div className={r.overdue ? "danger" : "faint"}>{r.dueOn ? `期日 ${r.dueOn}${r.overdue ? "（過ぎた）" : ""}` : "期日なし"}</div>
+                        {/* 取引中の案件の期日は締結までの期日なので出さない（お金は札で見る）。 */}
+                        {r.phase !== "trading" && (
+                          <div className={r.overdue ? "danger" : "faint"} style={{ whiteSpace: "nowrap" }}>
+                            {r.dueOn ? `期日 ${r.dueOn}${r.overdue ? "（過ぎた）" : ""}` : "期日なし"}
+                          </div>
+                        )}
                       </td>
                       <td className="md-list-extra">
                         <div className="row" style={{ gap: 4, flexWrap: "wrap" }}>

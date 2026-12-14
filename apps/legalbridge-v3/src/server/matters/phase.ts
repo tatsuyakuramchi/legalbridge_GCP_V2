@@ -99,12 +99,14 @@ async function signingOf(db: Queryable, ids: number[]): Promise<Set<number>> {
 }
 
 /**
- * 今日やることに出す「検収済み・未払」（取引中の案件）。支払の期日超過は支払の期限として
- * 今日やることに出ているので、ここでは検収済み・未払だけを返す。
+ * 今日やることに使う、開いている通常の案件の見張り。
+ *   inspectedUnpaid … 取引中の案件の「検収済み・未払」（支払の期日超過は支払の期限として出ている）
+ *   trading         … 取引中の案件。案件の期日（法務の作業の期日）は締結で役目を終えたので、期限切れに出さない
  */
-export async function inspectedUnpaidMatters(db: Queryable): Promise<Array<{
-  matterId: number; matterNo: string | null; title: string; amount: number; latestOn: string | null;
-}>> {
+export async function openMatterWatch(db: Queryable): Promise<{
+  inspectedUnpaid: Array<{ matterId: number; matterNo: string | null; title: string; amount: number; latestOn: string | null }>;
+  trading: number[];
+}> {
   const r = await db.query(
     `SELECT m.id, m.matter_no, m.title, m.status FROM matters m
       WHERE m.scale = 'full' AND m.merged_into_id IS NULL AND m.status NOT IN ('done', 'canceled')
@@ -112,11 +114,14 @@ export async function inspectedUnpaidMatters(db: Queryable): Promise<Array<{
   const heads = (r.rows as any[]).map((x) => ({ id: Number(x.id), status: String(x.status), scale: "full" as const }));
   const info = await phasesOf(db, heads);
   const out: Array<{ matterId: number; matterNo: string | null; title: string; amount: number; latestOn: string | null }> = [];
+  const trading: number[] = [];
   for (const x of r.rows as any[]) {
     const i = info.get(Number(x.id));
-    if (!i || i.phase !== "trading" || !i.money.inspectedUnpaid.count) continue;
+    if (!i || i.phase !== "trading") continue;
+    trading.push(Number(x.id));
+    if (!i.money.inspectedUnpaid.count) continue;
     out.push({ matterId: Number(x.id), matterNo: x.matter_no ? String(x.matter_no) : null, title: String(x.title ?? ""),
                amount: i.money.inspectedUnpaid.amount, latestOn: i.money.inspectedUnpaid.latestOn });
   }
-  return out;
+  return { inspectedUnpaid: out, trading };
 }
