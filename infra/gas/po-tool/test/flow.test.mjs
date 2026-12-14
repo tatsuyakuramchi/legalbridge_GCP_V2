@@ -1,0 +1,199 @@
+// 発行と訂正の流れ（Store・Import・Issue・Code）を、GAS の部品を模したもので通す。
+// 文書の組み立て（Render.gs の DocumentApp）は差し替えて、渡された中身だけを記録する。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function makeGas() {
+  let seq = 0;
+  const books = {};
+  const files = {};
+  function makeSheet(name) {
+    const sh = {
+      _name: name, _id: ++seq, _v: [],
+      getName: () => sh._name, setName: (n) => { sh._name = n; return sh; }, getSheetId: () => sh._id,
+      getLastRow: () => sh._v.length,
+      getLastColumn: () => sh._v.reduce((m, r) => Math.max(m, r.length), 0),
+      setFrozenRows: () => sh,
+      appendRow: (row) => { sh._v.push(row.slice()); return sh; },
+      getDataRange: () => ({ getValues: () => sh._v.map((r) => { const w = sh.getLastColumn(); return Array.from({ length: w }, (_, i) => (r[i] === undefined ? '' : r[i])); }) }),
+      getRange: (r, c, nr = 1, nc = 1) => ({
+        getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => { const v = (sh._v[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })),
+        getValue: () => { const v = (sh._v[r - 1] || [])[c - 1]; return v === undefined ? '' : v; },
+        setValues: (vals) => { vals.forEach((row, i) => { const R = r - 1 + i; while (sh._v.length <= R) sh._v.push([]); row.forEach((v, j) => { sh._v[R][c - 1 + j] = v; }); }); return { setFontWeight: () => {} }; }
+      })
+    };
+    return sh;
+  }
+  function makeBook(name, id) {
+    const b = { _id: id || 'book' + String(++seq).padStart(24, '0'), _name: name, _sheets: [makeSheet('シート1')] };
+    Object.assign(b, {
+      getId: () => b._id, getUrl: () => 'https://docs.google.com/spreadsheets/d/' + b._id,
+      getSheets: () => b._sheets, getSheetByName: (n) => b._sheets.find((s) => s._name === n) || null,
+      insertSheet: (n) => { const s = makeSheet(n); b._sheets.push(s); return s; }
+    });
+    books[b._id] = b;
+    files[b._id] = { name, mime: 'application/vnd.google-apps.spreadsheet' };
+    return b;
+  }
+  const props = {};
+  const mails = [];
+  const g = {
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }), setProperty: (k, v) => { props[k] = v; } }) },
+    Session: { getActiveUser: () => ({ getEmail: () => g._me }), getEffectiveUser: () => ({ getEmail: () => 'owner@arclight.co.jp' }) },
+    SpreadsheetApp: { openById: (id) => { if (!books[id]) throw new Error('no'); return books[id]; }, create: (n) => makeBook(n) },
+    MimeType: { GOOGLE_SHEETS: 'application/vnd.google-apps.spreadsheet', PDF: 'application/pdf' },
+    DriveApp: {
+      getFileById: (id) => { if (!files[id]) throw new Error('no'); return { getMimeType: () => files[id].mime, getName: () => files[id].name, moveTo: () => {}, setTrashed: () => {} }; },
+      getFolderById: (id) => ({ getId: () => id, getUrl: () => 'folder:' + id, createFolder: (n) => ({ getId: () => 'f' + (++seq), getUrl: () => '' }) }),
+      getRootFolder: () => ({ createFolder: () => ({ getId: () => 'out' + (++seq) }) })
+    },
+    LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
+    Utilities: {
+      formatDate: (d, tz, f) => {
+        const p = (n) => String(n).padStart(2, '0');
+        return f.replace('yyyy', d.getFullYear()).replace('MM', p(d.getMonth() + 1)).replace('dd', p(d.getDate())).replace('HH', p(d.getHours())).replace('mm', p(d.getMinutes()));
+      }
+    },
+    MailApp: { sendEmail: (m) => mails.push(m) },
+    _me: 'staff@arclight.co.jp', _books: books, _files: files, _mails: mails, _makeBook: makeBook, _rendered: []
+  };
+  return g;
+}
+
+function load(gas) {
+  const ctx = vm.createContext(gas);
+  for (const f of ['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'Render.gs', 'Issue.gs', 'Code.gs']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
+  // 文書の組み立ては差し替える（DocumentApp は模さない）
+  vm.runInContext(`renderOrder_ = function (po) { _rendered.push(JSON.parse(JSON.stringify(po))); return { docUrl: 'doc:' + po.number + '-' + po.rev, pdfUrl: 'pdf:' + po.number + '-' + po.rev }; };`, ctx);
+  return ctx;
+}
+
+const J = (x) => JSON.parse(JSON.stringify(x));
+
+const header = ['カードNo.', 'カード名', '色', 'レアリティ', 'サポート名', '特徴', '画角', 'アニメ大区分（想定時期）', 'シーン想定', 'イラスト指定', '作家名', 'ヨミ', '原稿料', '管理費込み', 'ラフ', '完成', '使用用途', 'ラフ希望', '完成希望', '備考', 'AL〆', 'B〆', ''];
+const row = (no, name, artist, fee, rough, due, al, note = '') => [no, name, '赤', '', '', '木ノ葉', 'A4', '中忍試験編', '', name + 'をお願いします', artist, '', fee, '', rough, due, 'NT01', '', '', '', al, '11月20日', note];
+
+function setupWithProgress(g, ctx, rows) {
+  g._me = 'owner@arclight.co.jp';
+  ctx.apiSetup('');
+  ctx.apiSaveSettings({ users: 'staff@arclight.co.jp', legalEmail: 'legal@arclight.co.jp', companyName: '株式会社アークライト' });
+  const vend = ctx.sheet_('取引先', ctx.CONFIG.VENDORS_HEADER);
+  [['V001', 'かんくろう', '個人', '', 'する'], ['V002', '藤原ひさし', '個人', '', 'する'], ['C001', '株式会社スタジオエンカウント', '法人', 'スタジオエンカウント', 'しない'], ['V003', '安達洋介', '個人', '', 'する']]
+    .forEach(([k, n, kind, al, wh]) => ctx.writeObject_(vend, { '取引先コード': k, '名称（紙に書く名前）': n, '区分（個人／法人）': kind, '別名（進行表での書き方。読点区切り）': al, '源泉徴収（する／しない）': wh, 'メール': 'x@example.com', '住所': '東京都' }, null));
+  const prog = g._makeBook('NARUTO_2026年10月分_進行用');
+  prog._sheets[0]._name = 'NARUTO_10月進行用';
+  prog._sheets[0]._v = [['NARUTO_10月進行用'], header, ...rows, ['', '', '', '', '', '', '', '', '', '', '', '', '¥300,000', '', '', '', '', '', '', '', '11/20振込', '', '']];
+  g._me = 'staff@arclight.co.jp';
+  return 'https://docs.google.com/spreadsheets/d/' + prog._id + '/edit#gid=' + prog._sheets[0]._id;
+}
+
+test('進行表を読んで作家ごとに発行し、直した進行表を読み直して第 2 版を出す', () => {
+  const g = makeGas(), ctx = load(g);
+  const url = setupWithProgress(g, ctx, [
+    row('NT01-014', 'エビス', 'かんくろう', '¥60,000', '9月15日', '9月24日', '9月30日'),
+    row('NT01-023', 'テウチ', 'かんくろう', '¥60,000', '9月15日', '9月24日', '9月30日'),
+    row('NT01-006', 'うずまきナルト', '安達洋介', '¥130,000', '9月16日', '10月7日', '10月31日', '※株式会社スタジオエンカウント'),
+    row('NT01-005', '犬塚キバ', '藤原 ひさし', '¥60,000', '9月18日', '9月30日', '9月30日')
+  ]);
+
+  const pv = J(ctx.apiPreview(url, 'NARUTO', ''));
+  assert.deepEqual(pv.problems, []);
+  assert.deepEqual(pv.orders.map((o) => [o.vendorName, o.lines.length, o.totals.subtotal]), [['かんくろう', 2, 120000], ['株式会社スタジオエンカウント', 1, 130000], ['藤原ひさし', 1, 60000]]);
+  assert.equal(pv.orders[0].totals.withholding, 12252);
+  assert.equal(pv.orders[1].totals.withholding, 0);
+
+  const res = J(ctx.apiIssueFromProgress(url, 'NARUTO', pv.sheetName, pv.orders.map((o) => ({ vendorKey: o.vendorKey }))));
+  assert.deepEqual(res.skipped, []);
+  assert.deepEqual(res.done.map((d) => [d.number, d.rev]), [['ARC-POX-2026-0001', 1], ['ARC-POX-2026-0002', 1], ['ARC-POX-2026-0003', 1]]);
+  assert.equal(g._mails.length, 3);
+  assert.equal(g._mails[0].to, 'legal@arclight.co.jp');
+  assert.equal(g._rendered[0].subject, 'NARUTO カードゲーム イラスト制作（2026年10月分）');
+  assert.equal(g._rendered[1].artists[0], '安達洋介');
+
+  // 同じ進行表を読み直すと、発行済み・変わりなし
+  const again = J(ctx.apiPreview(url, 'NARUTO', ''));
+  assert.ok(again.orders.every((o) => o.existing && o.diff.same));
+  const none = J(ctx.apiIssueFromProgress(url, 'NARUTO', again.sheetName, [{ vendorKey: 'V001' }]));
+  assert.match(none.skipped[0].reason, /変わりがありません/);
+
+  // 進行表を直す：エビスの報酬を下げ、テウチを取りやめ、新しい行を足す
+  const sh = g._books[url.split('/d/')[1].split('/')[0]]._sheets[0];
+  sh._v[2][12] = '¥50,000';
+  sh._v.splice(3, 1);
+  sh._v.splice(5, 0, row('NT01-099', '新規', 'かんくろう', '¥70,000', '9月20日', '9月28日', '9月30日'));
+  const pv2 = J(ctx.apiPreview(url, 'NARUTO', ''));
+  const kan = pv2.orders.find((o) => o.vendorKey === 'V001');
+  assert.equal(kan.diff.same, false);
+  assert.equal(kan.diff.consent.length, 2);   // 報酬を下げる・取りやめ
+
+  // 理由がない・同意がない → 発行しない
+  let r = J(ctx.apiIssueFromProgress(url, 'NARUTO', pv2.sheetName, [{ vendorKey: 'V001' }]));
+  assert.match(r.skipped[0].reason, /理由/);
+  r = J(ctx.apiIssueFromProgress(url, 'NARUTO', pv2.sheetName, [{ vendorKey: 'V001', reason: '先方と協議のうえ' }]));
+  assert.match(r.skipped[0].reason, /同意/);
+  r = J(ctx.apiIssueFromProgress(url, 'NARUTO', pv2.sheetName, [{ vendorKey: 'V001', reason: '先方と協議のうえ', consent: true }]));
+  assert.deepEqual(r.done.map((d) => [d.number, d.rev]), [['ARC-POX-2026-0001', 2]]);
+
+  // 台帳は最新の版に書き換わり、明細は版ごとに残り、修正履歴に理由と差が残る
+  const ord = J(ctx.loadOrder_('ARC-POX-2026-0001'));
+  assert.equal(ord.rev, 2);
+  assert.deepEqual(ord.lines.map((l) => [l.itemName, l.amount]), [['エビス', 50000], ['新規', 70000]]);
+  assert.equal(ctx.linesOf_('ARC-POX-2026-0001', 1).length, 2);
+  const hist = ctx.readObjects_(ctx.sheet_('修正履歴', ctx.CONFIG.HISTORY_HEADER));
+  assert.equal(hist.length, 1);
+  assert.match(hist[0]['変わった項目'], /取りやめ：NT01-023 テウチ/);
+  assert.match(hist[0]['変わった項目'], /報酬：¥60,000 → ¥50,000/);
+  assert.match(hist[0]['受注者の同意'], /^得た/);
+  assert.equal(hist[0]['前の版のPDF'], 'pdf:ARC-POX-2026-0001-1');
+  assert.equal(g._rendered.at(-1).rev, 2);
+  assert.match(g._rendered.at(-1).reason, /協議/);
+});
+
+test('入力フォームで作り、フォームで直す・使える人でなければ断る', () => {
+  const g = makeGas(), ctx = load(g);
+  setupWithProgress(g, ctx, []);
+  const first = J(ctx.apiIssueFromForm({
+    titleCode: 'OP', vendorKey: 'V002', lines: [{ itemNo: 'OP20-024', itemName: 'イヌアラシ三銃士', amount: '60000', rough: '2026-09-07', due: '2026-09-11', closing: '', spec: { 'イラスト指定': 'スーロン化', '画角': 'A4' } }]
+  }));
+  assert.equal(first.number, 'ARC-POX-2026-0001');
+  const rendered = J(g._rendered[0]);
+  assert.equal(rendered.lines[0].payDue, '2026-10-20');   // 締め日が空 → 納期の月の翌月 20 日
+  assert.deepEqual(rendered.lines[0].spec.map((s) => s.label), ['画角', 'イラスト指定']);   // タイトル設定の順
+
+  assert.throws(() => ctx.apiIssueFromForm({ titleCode: 'OP', vendorKey: 'V002', lines: [{ itemName: 'x', amount: '1000' }] }), /納期を入れてください/);
+
+  const loaded = J(ctx.apiLoadOrder('ARC-POX-2026-0001'));
+  loaded.lines[0].due = '2026-09-18';
+  const rev = J(ctx.apiIssueFromForm({ titleCode: 'OP', vendorKey: 'V002', revisionOf: loaded.number, reason: '納期の延長', lines: loaded.lines }));
+  assert.deepEqual([rev.number, rev.rev], ['ARC-POX-2026-0001', 2]);
+  assert.throws(() => ctx.apiIssueFromForm({ titleCode: 'OP', vendorKey: 'V002', revisionOf: loaded.number, reason: 'x', lines: loaded.lines }), /変わりがありません/);
+  assert.throws(() => ctx.apiIssueFromForm({ titleCode: 'OP', vendorKey: 'V001', revisionOf: loaded.number, reason: 'x', lines: loaded.lines }), /発注先は変えられません/);
+
+  g._me = 'someone@arclight.co.jp';
+  assert.throws(() => ctx.apiPreview('x', 'OP', ''), /使えません/);
+  assert.throws(() => ctx.apiSaveTitle({}), /管理者/);
+});
+
+test('取引先にない作家は発行しない・タイトル設定の列の対応で読み方が変わる', () => {
+  const g = makeGas(), ctx = load(g);
+  const url = setupWithProgress(g, ctx, [row('NT01-001', 'テスト', '未登録の作家', '¥60,000', '9月15日', '9月24日', '9月30日')]);
+  const pv = J(ctx.apiPreview(url, 'NARUTO', ''));
+  assert.equal(pv.orders.length, 0);
+  assert.match(pv.unresolved[0].error, /取引先にありません/);
+
+  // 「完成」の見出しを「完成日」に変えると止まる → タイトル設定に別名を足すと読める
+  const sh = g._books[url.split('/d/')[1].split('/')[0]]._sheets[0];
+  sh._v[1][15] = '完成日';
+  assert.match(J(ctx.apiPreview(url, 'NARUTO', '')).problems[0], /納期/);
+  g._me = 'owner@arclight.co.jp';
+  const t = J(ctx.apiGetTitle('NARUTO'));
+  t.columns.roles.due.push('完成日');
+  ctx.apiSaveTitle(t);
+  assert.deepEqual(J(ctx.apiPreview(url, 'NARUTO', '')).problems, []);
+});

@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --ink:#1f2328; --faint:#656d76; --line:#d0d7de; --bg:#f6f8fa; --accent:#0b5cad; --ng:#b42318; --warn:#9a6700; --ok:#1a7f37; }
+  * { box-sizing: border-box; }
+  body { font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; color: var(--ink); margin: 0; font-size: 14px; line-height: 1.55; }
+  header { padding: 14px 20px 0; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; margin: 0 0 10px; }
+  nav button { border: 0; background: none; padding: 8px 14px; font-size: 14px; cursor: pointer; border-bottom: 3px solid transparent; color: var(--faint); }
+  nav button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  main { padding: 18px 20px 60px; max-width: 1180px; }
+  section { display: none; } section.on { display: block; }
+  label.f { display: block; margin: 10px 0; } label.f > span { display: block; font-size: 12px; color: var(--faint); margin-bottom: 3px; }
+  input[type=text], input[type=url], input[type=date], input[type=number], select, textarea { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  textarea { min-height: 54px; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; } .row > * { flex: 1 1 200px; }
+  button.p { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 16px; font: inherit; cursor: pointer; }
+  button.s { background: #fff; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin: 12px 0; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: var(--bg); font-weight: 600; white-space: nowrap; }
+  td.n { text-align: right; white-space: nowrap; }
+  .ng { color: var(--ng); } .warn { color: var(--warn); } .ok { color: var(--ok); } .faint { color: var(--faint); font-size: 12px; }
+  .box { border-radius: 6px; padding: 8px 10px; margin: 8px 0; white-space: pre-wrap; }
+  .box.ng { background: #ffebe9; } .box.warn { background: #fff8c5; } .box.ok { background: #dafbe1; } .box.info { background: var(--bg); }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); margin-left: 6px; }
+  details summary { cursor: pointer; color: var(--accent); font-size: 12px; }
+  #busy { position: fixed; inset: 0; background: rgba(255,255,255,.6); display: none; align-items: center; justify-content: center; font-size: 15px; }
+  .lineform td { padding: 4px; } .lineform input { padding: 4px 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>業務委託 発注書 作成ツール <span class="faint" id="who"></span></h1>
+  <nav id="tabs">
+    <button data-t="progress" class="on">進行表から発行</button>
+    <button data-t="form">入力フォームで作成</button>
+    <button data-t="revise">訂正・再発行</button>
+    <button data-t="titles" class="admin">タイトル設定</button>
+    <button data-t="settings" class="admin">設定</button>
+  </nav>
+</header>
+<main>
+  <div id="gate"></div>
+
+  <!-- 進行表から発行 -->
+  <section id="progress" class="on">
+    <p class="faint">タイトルの進行表（xlsx か Google スプレッドシート）の URL を貼って「読み込む」。作家（会社経由なら会社）ごとに発注書の案が出ます。内容を確かめ、発行する発注先を選んで発行します。列は見出しの名前で読むので、列の並びが変わっても読めます。</p>
+    <div class="row">
+      <label class="f" style="flex:0 1 240px"><span>タイトル</span><select id="pTitle"></select></label>
+      <label class="f" style="flex:3 1 400px"><span>進行表の URL</span><input type="url" id="pUrl" placeholder="https://docs.google.com/spreadsheets/d/…/edit#gid=…"></label>
+    </div>
+    <div id="pSheetPick"></div>
+    <button class="p" onclick="preview()">読み込む</button>
+    <div id="pOut"></div>
+  </section>
+
+  <!-- 入力フォーム -->
+  <section id="form">
+    <div id="fRevBanner"></div>
+    <div class="row">
+      <label class="f"><span>タイトル</span><select id="fTitle" onchange="renderFormLines()"></select></label>
+      <label class="f"><span>発注先（取引先シートから）</span><select id="fVendor"></select></label>
+      <label class="f" style="flex:2 1 300px"><span>件名（空なら タイトル名＋「イラスト制作」）</span><input type="text" id="fSubject"></label>
+    </div>
+    <h3>明細</h3>
+    <div id="fLines"></div>
+    <button class="s" onclick="addFormLine()">＋ 行を足す</button>
+    <label class="f"><span>特約（本文と違う定めをするときだけ。どの条項をどう変えるかを書く）</span><textarea id="fSpecial"></textarea></label>
+    <div id="fRevFields"></div>
+    <button class="p" id="fIssue" onclick="issueForm()">発注書を発行（Google ドキュメントと PDF）</button>
+    <div id="fOut"></div>
+  </section>
+
+  <!-- 訂正・再発行 -->
+  <section id="revise">
+    <p class="faint">発注番号を入れて「読み込む」。進行表から出した発注は、直した進行表を読み直して前の版と比べ、同じ発注番号で第 2 版、第 3 版…を発行します。前の版のファイルは消えません。</p>
+    <div class="row">
+      <label class="f" style="flex:0 1 260px"><span>発注番号</span><input type="text" id="rNo" placeholder="ARC-POX-2026-0001"></label>
+      <div style="align-self:end;margin-bottom:10px"><button class="p" onclick="loadOrder()">読み込む</button></div>
+    </div>
+    <div id="rOut"></div>
+    <h3>最近の発注</h3>
+    <div id="rRecent"></div>
+  </section>
+
+  <!-- タイトル設定 -->
+  <section id="titles">
+    <p class="faint">タイトルごとに、進行表の列の対応（どの見出しがどの欄か）と、仕様書に出す列、支払のきまり、紙に書く既定の文を持ちます。見出しの別名は読点「、」区切り。全角半角・空白・「込／込み」の違いは気にしなくてよいです。</p>
+    <div class="row">
+      <label class="f" style="flex:0 1 260px"><span>タイトル</span><select id="tPick" onchange="loadTitle(this.value)"></select></label>
+      <div style="align-self:end;margin-bottom:10px">
+        <button class="s" onclick="loadTitle('')">新しく足す</button>
+        <button class="s" onclick="copyTitle()">複製して足す</button>
+      </div>
+    </div>
+    <div id="tForm"></div>
+  </section>
+
+  <!-- 設定 -->
+  <section id="settings">
+    <div id="sForm"></div>
+  </section>
+</main>
+<div id="busy">処理中…（PDF の作成は 1 通 10 秒ほどかかります）</div>
+
+<script>
+var INITIAL_TITLE = <?!= JSON.stringify(initialTitle) ?>;
+var B = null, LAST = null, FORM_REV = null, TITLE_EDIT = null;
+var $ = function (id) { return document.getElementById(id); };
+function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function yen(n) { return '¥' + Math.round(n || 0).toLocaleString('ja-JP'); }
+function busy(on) { $('busy').style.display = on ? 'flex' : 'none'; }
+function call(fn, args, ok) {
+  busy(true);
+  var r = google.script.run.withSuccessHandler(function (v) { busy(false); ok(v); }).withFailureHandler(function (e) { busy(false); alert(e.message || e); });
+  r[fn].apply(r, args);
+}
+function box(cls, items) { return items && items.length ? '<div class="box ' + cls + '">' + items.map(esc).join('\n') + '</div>' : ''; }
+
+document.querySelectorAll('#tabs button').forEach(function (b) {
+  b.onclick = function () { showTab(b.dataset.t); };
+});
+function showTab(t) {
+  document.querySelectorAll('#tabs button').forEach(function (x) { x.classList.toggle('on', x.dataset.t === t); });
+  document.querySelectorAll('main section').forEach(function (x) { x.classList.toggle('on', x.id === t); });
+  if (t === 'revise') call('apiRecentOrders', [], renderRecent);
+  if (t === 'titles') renderTitlePick();
+  if (t === 'settings') call('apiGetSettings', [], renderSettings);
+}
+
+function boot() {
+  call('apiBootstrap', [], function (b) {
+    B = b;
+    $('who').textContent = b.me || '';
+    document.querySelectorAll('.admin').forEach(function (x) { x.style.display = b.admin ? '' : 'none'; });
+    if (!b.allowed) { $('gate').innerHTML = box('ng', ['このツールは使えません（' + (b.me || 'ログインしていません') + '）。法務に連絡してください。']); document.querySelectorAll('main section').forEach(function (s) { s.style.display = 'none'; }); return; }
+    if (!b.ready) { $('gate').innerHTML = box('warn', ['まだ初期設定がされていません。' + (b.admin ? '「設定」タブで「初期設定を実行」を押してください。' : '法務に連絡してください。')]); if (b.admin) showTab('settings'); return; }
+    $('gate').innerHTML = '';
+    var opts = b.titles.filter(function (t) { return t.enabled; }).map(function (t) { return '<option value="' + esc(t.code) + '">' + esc(t.name) + '（' + esc(t.code) + '）</option>'; }).join('');
+    $('pTitle').innerHTML = opts; $('fTitle').innerHTML = opts;
+    if (INITIAL_TITLE) { $('pTitle').value = INITIAL_TITLE; $('fTitle').value = INITIAL_TITLE; }
+    $('fVendor').innerHTML = '<option value="">（選ぶ）</option>' + b.vendors.map(function (v) { return '<option value="' + esc(v.key) + '">' + esc(v.name) + '（' + esc(v.kind) + '）</option>'; }).join('');
+    resetForm();
+  });
+}
+
+// ───────────── 進行表から発行 ─────────────
+
+function preview(sheetName) {
+  var url = $('pUrl').value.trim();
+  if (!url) { alert('進行表の URL を貼ってください'); return; }
+  call('apiPreview', [url, $('pTitle').value, sheetName || ''], function (pv) { LAST = { pv: pv, url: url }; renderPreview(pv, $('pOut'), false); });
+}
+
+function renderPreview(pv, el, revisionMode) {
+  if (pv.needChoice) {
+    el.innerHTML = '<div class="box warn">このファイルには発注の表らしいシートが複数あります。読み込むシートを選んでください。</div>' +
+      pv.sheetNames.map(function (n) { return '<button class="s" onclick="' + (revisionMode ? 'revPreview' : 'preview') + '(\'' + esc(n).replace(/'/g, "\\'") + '\')">' + esc(n) + '</button> '; }).join('');
+    return;
+  }
+  var h = '<div class="card"><b>' + esc(pv.fileName) + '</b> ／ シート「' + esc(pv.sheetName) + '」 ／ ' + pv.period.y + '年' + pv.period.m + '月分として読みました' + (pv.footer.length ? '<div class="faint">合計の行：' + esc(pv.footer.join(' ／ ')) + '</div>' : '') + '</div>';
+  h += box('ng', pv.problems) + box('warn', pv.notices);
+  if (pv.problems.length) { el.innerHTML = h; return; }
+  if (pv.unresolved.length) h += box('ng', ['取引先に当てられない行（発行されません。取引先シートに登録して読み直してください）：'].concat(pv.unresolved.map(function (u) { return u.rowNumber + '行目 ' + u.itemName + '（' + u.artist + '）：' + u.error; })));
+  if (pv.excluded.length) h += '<details><summary>発注から外した行 ' + pv.excluded.length + ' 件</summary>' + box('info', pv.excluded.map(function (x) { return x.rowNumber + '行目 ' + x.itemName + '（' + x.artist + '）：' + x.reason; })) + '</details>';
+  pv.orders.forEach(function (o, i) {
+    var blocked = o.errors.length > 0, same = o.diff && o.diff.same;
+    h += '<div class="card" data-i="' + i + '"><h3>';
+    if (!revisionMode) h += '<input type="checkbox" class="pick" data-vk="' + esc(o.vendorKey) + '"' + (blocked || same ? ' disabled' : ' checked') + '> ';
+    h += esc(o.vendorName) + '<span class="tag">' + esc(o.kind) + '</span>' + (o.kind === '法人' ? '<span class="tag">作家：' + esc(o.artists.join('、')) + '</span>' : '');
+    if (o.existing) h += '<span class="tag">発行済 ' + esc(o.existing.number) + '（第' + o.existing.rev + '版）</span>';
+    h += '</h3>';
+    h += '<table><tr><th>行</th><th>番号</th><th>品目</th><th>報酬（税抜）</th><th>ラフ</th><th>納期</th><th>支払期日</th><th>仕様</th></tr>';
+    o.lines.forEach(function (l) {
+      h += '<tr><td>' + l.rowNumber + '</td><td>' + esc(l.itemNo) + '</td><td>' + esc(l.itemName) + (o.artists.length > 1 ? '<div class="faint">' + esc(l.artist) + '</div>' : '') + '</td><td class="n">' + yen(l.amount) + '</td><td>' + esc(l.rough || '—') + '</td><td>' + esc(l.due || '—') + '</td><td>' + esc(l.payDue || '—') + '</td><td><details><summary>' + l.spec.length + ' 項目</summary>' + l.spec.map(function (s) { return '<div><b>' + esc(s.label) + '</b>：' + esc(s.value) + '</div>'; }).join('') + '</details></td></tr>';
+    });
+    var t = o.totals;
+    h += '</table><div style="text-align:right;margin-top:4px">報酬 ' + yen(t.subtotal) + '　消費税 ' + yen(t.tax) + '　合計 <b>' + yen(t.total) + '</b>' + (t.withholding ? '　源泉 −' + yen(t.withholding) + '　差引 ' + yen(t.net) : '') + '</div>';
+    h += box('ng', o.errors) + box('warn', o.warnings);
+    if (o.diff) h += renderDiff(o.diff, 'r' + i);
+    h += '</div>';
+  });
+  if (!pv.orders.length) h += box('warn', ['発行できる発注先がありません']);
+  else if (revisionMode) {
+    var o = pv.orders[0];
+    if (o.diff && !o.diff.same && !o.errors.length) h += '<button class="p" onclick="revIssue()">第' + (o.existing.rev + 1) + '版を発行（同じ発注番号）</button>';
+  } else h += '<button class="p" onclick="issueProgress()">選んだ発注先の発注書を発行</button>';
+  h += '<div id="' + (revisionMode ? 'rIssueOut' : 'pIssueOut') + '"></div>';
+  el.innerHTML = h;
+}
+
+function renderDiff(d, id) {
+  if (d.same) return box('ok', ['前の版と変わりがありません（発行しません）']);
+  var items = [];
+  d.added.forEach(function (l) { items.push('＋ 追加：' + (l.itemNo ? l.itemNo + ' ' : '') + l.itemName + '（' + yen(l.amount) + '）'); });
+  d.removed.forEach(function (l) { items.push('− 取りやめ：' + (l.itemNo ? l.itemNo + ' ' : '') + l.itemName); });
+  d.changed.forEach(function (c) { var f = function (v) { return c.field === 'amount' ? yen(v) : (v || '（空）'); }; items.push('△ ' + c.title + '・' + c.label + '：' + f(c.before) + ' → ' + f(c.after)); });
+  var h = '<div class="box info"><b>前の版との差（訂正になります）</b>\n' + items.map(esc).join('\n') + '</div>';
+  h += '<label class="f"><span>訂正の理由（必須。修正履歴と紙に残ります）</span><input type="text" id="' + id + 'reason"></label>';
+  if (d.consent.length) h += box('warn', ['受注者の同意が要る訂正です（取適法・フリーランス法の減額・不当な給付内容の変更にあたりうるため）：'].concat(d.consent)) + '<label><input type="checkbox" id="' + id + 'consent"> 受注者の同意を得た</label>';
+  return h;
+}
+
+function issueProgress() {
+  var sel = [];
+  document.querySelectorAll('#pOut .pick').forEach(function (c) {
+    if (!c.checked) return;
+    var i = c.closest('.card').dataset.i, r = $('r' + i + 'reason'), k = $('r' + i + 'consent');
+    sel.push({ vendorKey: c.dataset.vk, reason: r ? r.value : '', consent: k ? k.checked : false });
+  });
+  if (!sel.length) { alert('発行する発注先を選んでください'); return; }
+  if (!confirm(sel.length + ' 通の発注書を発行します。よろしいですか？')) return;
+  call('apiIssueFromProgress', [LAST.url, $('pTitle').value, LAST.pv.sheetName, sel], function (res) { $('pIssueOut').innerHTML = renderIssued(res); });
+}
+
+function renderIssued(res) {
+  var done = res.done || [res];
+  var h = done.map(function (d) { return '<div class="box ok">発行しました：<b>' + esc(d.number) + '</b>（第' + d.rev + '版） ' + esc(d.vendorName) + ' 合計 ' + yen(d.total) + '　<a href="' + esc(d.pdfUrl) + '" target="_blank">PDF</a>　<a href="' + esc(d.docUrl) + '" target="_blank">Google ドキュメント</a></div>'; }).join('');
+  (res.skipped || []).forEach(function (s) { h += box('ng', ['発行しませんでした：' + (s.vendorName || s.vendorKey) + '\n' + s.reason]); });
+  return h;
+}
+
+// ───────────── 入力フォーム ─────────────
+
+function titleOf(code) { return (B.titles || []).filter(function (t) { return t.code === code; })[0] || { spec: [] }; }
+
+function resetForm() { FORM_REV = null; $('fRevBanner').innerHTML = ''; $('fRevFields').innerHTML = ''; $('fSubject').value = ''; $('fSpecial').value = ''; $('fVendor').disabled = false; $('fTitle').disabled = false; renderFormLines([{}]); }
+
+function renderFormLines(lines) {
+  if (!lines) lines = readFormLines();
+  var spec = titleOf($('fTitle').value).spec;
+  var h = '<table class="lineform"><tr><th>番号</th><th>品目（カード名など）</th><th>作家</th><th>報酬（税抜）</th><th>ラフの期日</th><th>納期</th><th>締め日</th><th></th></tr>';
+  lines.forEach(function (l, i) {
+    h += '<tr class="fl"><td><input type="text" data-k="itemNo" value="' + esc(l.itemNo) + '" style="width:110px"></td><td><input type="text" data-k="itemName" value="' + esc(l.itemName) + '"></td><td><input type="text" data-k="artist" value="' + esc(l.artist) + '" style="width:110px" placeholder="空なら発注先"></td>' +
+      '<td><input type="number" data-k="amount" value="' + esc(l.amount) + '" style="width:110px"></td><td><input type="date" data-k="rough" value="' + esc(l.rough) + '"></td><td><input type="date" data-k="due" value="' + esc(l.due) + '"></td><td><input type="date" data-k="closing" value="' + esc(l.closing) + '" title="空なら納期の月末で締める"></td>' +
+      '<td><button class="s" onclick="removeFormLine(' + i + ')">削除</button></td></tr><tr class="fs"><td></td><td colspan="7"><details' + (l.itemName ? '' : ' open') + '><summary>仕様（' + spec.length + ' 項目）</summary><div class="row">' +
+      spec.map(function (s) { return '<label class="f"><span>' + esc(s) + '</span><textarea data-s="' + esc(s) + '">' + esc((l.spec || {})[s]) + '</textarea></label>'; }).join('') + '</div></details></td></tr>';
+  });
+  $('fLines').innerHTML = h + '</table>';
+}
+function readFormLines() {
+  var out = [], rows = document.querySelectorAll('#fLines tr.fl'), specs = document.querySelectorAll('#fLines tr.fs');
+  rows.forEach(function (r, i) {
+    var l = { spec: {} };
+    r.querySelectorAll('[data-k]').forEach(function (x) { l[x.dataset.k] = x.value; });
+    specs[i].querySelectorAll('[data-s]').forEach(function (x) { l.spec[x.dataset.s] = x.value; });
+    out.push(l);
+  });
+  return out;
+}
+function addFormLine() { var l = readFormLines(); l.push({}); renderFormLines(l); }
+function removeFormLine(i) { var l = readFormLines(); l.splice(i, 1); renderFormLines(l.length ? l : [{}]); }
+
+function issueForm() {
+  var payload = { titleCode: $('fTitle').value, vendorKey: $('fVendor').value, subject: $('fSubject').value, specialTerms: $('fSpecial').value, lines: readFormLines() };
+  if (FORM_REV) { payload.revisionOf = FORM_REV.number; payload.reason = ($('fReason') || {}).value; payload.consent = ($('fConsent') || {}).checked; }
+  if (!confirm(FORM_REV ? FORM_REV.number + ' の第' + (FORM_REV.rev + 1) + '版を発行します。よろしいですか？' : '発注書を発行します。よろしいですか？')) return;
+  call('apiIssueFromForm', [payload], function (res) { $('fOut').innerHTML = renderIssued(res); if (FORM_REV) resetForm(); });
+}
+
+// ───────────── 訂正・再発行 ─────────────
+
+var REV = null;
+function loadOrder() {
+  var no = $('rNo').value.trim();
+  if (!no) return;
+  call('apiLoadOrder', [no], function (o) {
+    REV = o;
+    var h = '<div class="card"><h3>' + esc(o.number) + '（第' + o.rev + '版）<span class="tag">' + esc(o.status) + '</span></h3>' + esc(o.vendorName) + '　' + esc(o.subject) + '　<a href="' + esc(o.pdfUrl) + '" target="_blank">いまの PDF</a></div>';
+    if (o.status === '取消') { $('rOut').innerHTML = h + box('ng', ['取消の発注は訂正できません']); return; }
+    if (o.fromProgress) {
+      h += '<div class="card"><b>進行表を読み直して訂正する</b><p class="faint">元の進行表を直したなら、そのまま「読み直す」。直した進行表が別のファイルなら URL を貼ってください。</p>' +
+        '<label class="f"><span>進行表の URL（空なら元の進行表）</span><input type="url" id="rUrl"></label><button class="p" onclick="revPreview()">読み直して前の版と比べる</button></div>';
+    }
+    h += '<div class="card"><b>入力フォームで直す</b><p class="faint">いまの内容をフォームに入れて開きます。' + (o.fromProgress ? '進行表から出した発注をフォームで直すと、進行表と食い違います。なるべく進行表を直して読み直してください。' : '') + '</p><button class="s" onclick="toForm()">フォームで直す</button></div>';
+    h += '<div id="rPreview"></div>';
+    $('rOut').innerHTML = h;
+  });
+}
+function revPreview(sheetName) {
+  REV.url = ($('rUrl') || {}).value || '';
+  call('apiPreviewRevision', [REV.number, REV.url, sheetName || ''], function (pv) { REV.pv = pv; renderPreview(pv, $('rPreview'), true); });
+}
+function revIssue() {
+  var reason = ($('r0reason') || {}).value, consent = ($('r0consent') || {}).checked;
+  if (!confirm(REV.number + ' の第' + (REV.rev + 1) + '版を発行します。よろしいですか？')) return;
+  call('apiIssueRevisionFromProgress', [REV.number, REV.url, REV.pv.sheetName, reason, consent], function (res) { $('rIssueOut').innerHTML = renderIssued(res); });
+}
+function toForm() {
+  var o = REV;
+  showTab('form');
+  $('fTitle').value = o.titleCode; $('fVendor').value = o.vendorKey; $('fSubject').value = o.subject;
+  $('fTitle').disabled = true; $('fVendor').disabled = true;
+  FORM_REV = o;
+  renderFormLines(o.lines);
+  $('fRevBanner').innerHTML = box('warn', [o.number + ' の訂正（第' + (o.rev + 1) + '版を作成中）。直したい項目を変えて発行してください。']) + '<button class="s" onclick="resetForm()">訂正をやめて新規作成に戻る</button>';
+  $('fRevFields').innerHTML = '<label class="f"><span>訂正の理由（必須）</span><input type="text" id="fReason"></label><label><input type="checkbox" id="fConsent"> 受注者の同意を得た（報酬を下げる・納期を早める・報酬を変えずに仕様を変える・品目を取りやめる訂正のとき）</label>';
+}
+function renderRecent(list) {
+  $('rRecent').innerHTML = '<table><tr><th>発注番号</th><th>版</th><th>状態</th><th>タイトル</th><th>発注先</th><th>件名</th><th>合計</th><th></th></tr>' + list.map(function (o) {
+    return '<tr><td><a href="#" onclick="$(\'rNo\').value=\'' + esc(o.number) + '\';loadOrder();return false">' + esc(o.number) + '</a></td><td>' + o.rev + '</td><td>' + esc(o.status) + '</td><td>' + esc(o.title) + '</td><td>' + esc(o.vendor) + '</td><td>' + esc(o.subject) + '</td><td class="n">' + yen(o.total) + '</td><td><a href="' + esc(o.pdfUrl) + '" target="_blank">PDF</a></td></tr>';
+  }).join('') + '</table>';
+}
+
+// ───────────── タイトル設定（管理者） ─────────────
+
+var ROLE_LABELS = [['itemNo', '品目の番号'], ['itemName', '品目の名前（必須）'], ['artist', '作家名（必須）'], ['amount', '報酬（必須）'], ['due', '納期（必須）'], ['rough', 'ラフの期日'], ['closing', '締め日'], ['purpose', '使用用途'], ['note', '備考（社内。紙に出さない。会社経由の判定に使う）']];
+function renderTitlePick() {
+  $('tPick').innerHTML = '<option value="">（選ぶ）</option>' + B.titles.map(function (t) { return '<option value="' + esc(t.code) + '">' + esc(t.name) + '（' + esc(t.code) + '）' + (t.enabled ? '' : ' 使わない') + '</option>'; }).join('');
+}
+function loadTitle(code) { call('apiGetTitle', [code], function (t) { TITLE_EDIT = t; renderTitleForm(t, !code); }); }
+function copyTitle() {
+  var from = $('tPick').value; if (!from) { alert('複製元のタイトルを選んでください'); return; }
+  var code = prompt('新しいタイトルコード（半角英数字。URL に使います）'); if (!code) return;
+  var name = prompt('新しいタイトル名') || code;
+  call('apiCopyTitle', [from, code, name], function (b) { B = b; renderTitlePick(); $('tPick').value = code; loadTitle(code); });
+}
+function csv(a) { return (a || []).join('、'); }
+function uncsv(s) { return String(s || '').split(/[、,]/).map(function (x) { return x.trim(); }).filter(Boolean); }
+function renderTitleForm(t, isNew) {
+  var h = '<div class="row"><label class="f"><span>タイトルコード（半角英数字。URL に使う）</span><input type="text" id="tCode" value="' + esc(t.code) + '"' + (isNew ? '' : ' disabled') + '></label>' +
+    '<label class="f"><span>タイトル名</span><input type="text" id="tName" value="' + esc(t.name) + '"></label>' +
+    '<label class="f" style="flex:0 1 140px"><span>使う</span><select id="tEnabled"><option value="1">使う</option><option value="0"' + (t.enabled === false ? ' selected' : '') + '>使わない</option></select></label></div>';
+  h += '<h3>列の対応（進行表の見出し → 欄）</h3><table>' + ROLE_LABELS.map(function (r) { return '<tr><th>' + esc(r[1]) + '</th><td><input type="text" data-role="' + r[0] + '" value="' + esc(csv(t.columns.roles[r[0]])) + '"></td></tr>'; }).join('') + '</table>';
+  h += '<h3>仕様書に出す列（上から順に紙に出ます）</h3><table id="tSpec"><tr><th>紙での表示名</th><th>進行表の見出し（別名を読点区切り）</th><th></th></tr>' + (t.columns.spec || []).map(specRow).join('') + '</table><button class="s" onclick="addSpecRow()">＋ 列を足す</button>';
+  h += '<label class="f"><span>紙に出さない列（社内・版元向け。ここにも仕様にもない見出しの列があると「新しい列」として知らせます）</span><input type="text" id="tHidden" value="' + esc(csv(t.columns.hidden)) + '"></label>';
+  h += '<h3>支払・件名</h3><div class="row"><label class="f"><span>支払期日：締め日（無ければ納期の月末）の何か月後</span><input type="number" id="tPayM" value="' + esc(t.payRule.monthOffset) + '"></label>' +
+    '<label class="f"><span>の何日（月末は end）</span><input type="text" id="tPayD" value="' + esc(t.payRule.payDay) + '"></label>' +
+    '<label class="f" style="flex:2 1 300px"><span>件名の型（{タイトル名}・{期}・{発注先}）</span><input type="text" id="tSubject" value="' + esc(t.subject) + '"></label></div>';
+  h += '<h3>紙に書く既定の文</h3>' + [['workType', '業務の内容'], ['delivery', '納品の場所・方法'], ['inspection', '検査'], ['rights', '権利の帰属'], ['specialTerms', '既定の特約（空でよい）']].map(function (d) {
+    return '<label class="f"><span>' + d[1] + '</span><textarea data-def="' + d[0] + '">' + esc(t.defaults[d[0]]) + '</textarea></label>';
+  }).join('');
+  h += '<label class="f"><span>出力フォルダ（空なら共通。URL か ID）</span><input type="text" id="tFolder" value="' + esc(t.outputFolderId) + '"></label>';
+  h += '<button class="p" onclick="saveTitle()">保存</button> <span class="faint">保存したら「進行表から発行」で読み込んで、列が当たっているか確かめてください（読み込むだけでは発行しません）。</span>';
+  $('tForm').innerHTML = h;
+}
+function specRow(s) { return '<tr class="sr"><td><input type="text" data-sl value="' + esc(s.label) + '"></td><td><input type="text" data-sa value="' + esc(csv(s.aliases)) + '"></td><td><button class="s" onclick="this.closest(\'tr\').remove()">削除</button></td></tr>'; }
+function addSpecRow() { $('tSpec').insertAdjacentHTML('beforeend', specRow({ label: '', aliases: [] })); }
+function saveTitle() {
+  var t = TITLE_EDIT;
+  t.code = $('tCode').value.trim(); t.name = $('tName').value.trim(); t.enabled = $('tEnabled').value === '1';
+  document.querySelectorAll('[data-role]').forEach(function (x) { t.columns.roles[x.dataset.role] = uncsv(x.value); });
+  t.columns.spec = []; document.querySelectorAll('#tSpec tr.sr').forEach(function (r) { var l = r.querySelector('[data-sl]').value.trim(); if (l) t.columns.spec.push({ label: l, aliases: uncsv(r.querySelector('[data-sa]').value).length ? uncsv(r.querySelector('[data-sa]').value) : [l] }); });
+  t.columns.hidden = uncsv($('tHidden').value);
+  t.payRule = { monthOffset: Number($('tPayM').value) || 0, payDay: $('tPayD').value.trim() === 'end' ? 'end' : Number($('tPayD').value) };
+  t.subject = $('tSubject').value;
+  document.querySelectorAll('[data-def]').forEach(function (x) { t.defaults[x.dataset.def] = x.value; });
+  t.outputFolderId = $('tFolder').value.trim().replace(/^.*\/folders\/([A-Za-z0-9_-]+).*$/, '$1');
+  call('apiSaveTitle', [t], function (b) { B = b; boot(); alert('保存しました'); });
+}
+
+// ───────────── 設定（管理者） ─────────────
+
+var SETTING_FIELDS = [
+  ['users', '使える人（メール。読点区切り）'], ['admins', '管理者（メール。読点区切り。デプロイした人は常に管理者）'],
+  ['numberPrefix', '発注番号の頭（例 ARC-POX → ARC-POX-2026-0001）'], ['legalEmail', '発行の知らせを送る法務の宛先'],
+  ['companyName', '当社の名称'], ['companyAddress', '当社の住所'], ['companyRep', '当社の代表者'], ['companyDept', '担当部署'],
+  ['termsDocId', '約款のドキュメント（URL か ID。PDF の末尾に写します）'], ['contractText', '承諾欄の下の文（契約の成立と約款の適用）'],
+  ['taxRate', '消費税率（0.1）'], ['outputFolderId', '出力フォルダ（URL か ID）'], ['ledgerId', '台帳（URL か ID。初期設定で作られます）']
+];
+function renderSettings(s) {
+  var h = SETTING_FIELDS.map(function (f) { return '<label class="f"><span>' + esc(f[1]) + '</span>' + (f[0] === 'contractText' ? '<textarea data-set="' + f[0] + '">' + esc(s[f[0]]) + '</textarea>' : '<input type="text" data-set="' + f[0] + '" value="' + esc(s[f[0]]) + '">') + '</label>'; }).join('');
+  h += '<button class="p" onclick="saveSettings()">保存</button>';
+  h += '<div class="card"><b>初期設定</b><p class="faint">出力フォルダ・台帳（台帳・明細・修正履歴・取引先・タイトル設定）を作り、タイトル設定の初期値（NARUTO・OP・BS）を入れます。何度押しても既存のデータは消えません。</p>' +
+    '<label class="f"><span>出力フォルダを作る場所（共有ドライブのフォルダの URL。空ならマイドライブ）</span><input type="text" id="sParent"></label><button class="s" onclick="setup()">初期設定を実行</button><div id="sSetupOut"></div></div>';
+  $('sForm').innerHTML = h;
+}
+function saveSettings() { var o = {}; document.querySelectorAll('[data-set]').forEach(function (x) { o[x.dataset.set] = x.value; }); call('apiSaveSettings', [o], function (s) { renderSettings(s); alert('保存しました'); }); }
+function setup() { call('apiSetup', [$('sParent').value.trim()], function (r) { $('sSetupOut').innerHTML = box('ok', ['できました。']) + '<a href="' + esc(r.ledgerUrl) + '" target="_blank">台帳</a>　<a href="' + esc(r.outputFolderUrl) + '" target="_blank">出力フォルダ</a><p class="faint">次に、台帳の「取引先」シートに作家・会社を登録し、「使える人」に担当者のメールを入れてください。</p>'; boot(); }); }
+
+boot();
+</script>
+</body>
+</html>
