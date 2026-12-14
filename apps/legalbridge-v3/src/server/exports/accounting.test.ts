@@ -465,12 +465,12 @@ test("遅延損害金は立替金に入れる（小計・源泉の計算には�
 test("検収書の遅延損害金の行は、支払内容に1行ずつ出す（元の支払と期日を添える）", () => {
   const lines = documentLinesFrom({
     delivery_line_items: [{ item_name: "本体", amount_ex_tax: 200000, inspection_status: "now" }],
-    late_fees: [{ late_name: "遅延損害金", payment_no: "PAY-8", principal: 110000, due_on: "2026-10-31",
+    late_fees: [{ late_name: "遅延損害金", payment_no: "PAY-8", order_no: "ARC-PO-2026-0001", principal: 110000, due_on: "2026-10-31",
                   end_on: "2026-11-20", rate_pct: 14.6 },
                 { late_name: "遅延損害金", principal: 0 }]
   });
   assert.deepEqual(lines.map((l) => [l.content, l.amount]), [
     ["本体", 200000],
-    ["遅延損害金（PAY-8・支払期日 2026-10-31・20日・年14.6%）", 880]
+    ["遅延損害金（発注番号 ARC-PO-2026-0001・支払期日 2026-10-31・20日・年14.6%）", 880]
   ]);
 });

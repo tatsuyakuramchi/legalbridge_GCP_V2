@@ -55,6 +55,8 @@ export interface LateFeeRow {
   late_name: string;
   payment_id: number | null;
   payment_no: string | null;
+  /** 元の支払の発注番号（相手に分かる番号。紙・条件名・経理の支払内容はこれで出す。支払番号は社内の番号なので出さない）。 */
+  order_no: string | null;
   principal: number;
   due_on: string | null;
   end_on: string | null;
@@ -85,13 +87,14 @@ export function normalizeLateRow(row: Row): LateFeeRow {
   const amount = lateInterestAmount(principal, rate, days);
   const unpaid = row.unpaid === true || row.unpaid === "true";
   const no = str(row.payment_no) ?? null;
+  const orderNo = str(row.order_no) ?? null;
   return {
     condition_id: int(row.condition_id) ?? null,
     late_name: String(row.late_name ?? "").trim() || "遅延損害金",
     payment_id: int(row.payment_id) ?? null,
-    payment_no: no,
+    payment_no: no, order_no: orderNo,
     principal, due_on: due, end_on: end, unpaid, days, rate_pct: rate, amount,
-    basis: `${no ? `${no}　` : ""}元本 ${yen(principal)}円 × 年${rateStr(rate)} × ${days}日 ÷ 365`
+    basis: `${orderNo ? `発注番号 ${orderNo}　` : ""}元本 ${yen(principal)}円 × 年${rateStr(rate)} × ${days}日 ÷ 365`
       + `（支払期日 ${jp(due)} → ${unpaid ? "支払予定日" : "支払日"} ${jp(end)}）`,
     remarks: str(row.remarks) ?? null
   };
@@ -114,7 +117,7 @@ export function lateFeeLinesFrom(conditions: Array<Record<string, any>>): Row[] 
 
 /** 条件の備考に控える計算の元（次に開いたときに行を組み直せるように）。 */
 export function lateMemo(r: LateFeeRow): string {
-  return `遅延損害金｜payment=${r.payment_id ?? ""}｜no=${r.payment_no ?? ""}｜principal=${r.principal}｜due=${r.due_on ?? ""}`
+  return `遅延損害金｜payment=${r.payment_id ?? ""}｜no=${r.payment_no ?? ""}｜order=${r.order_no ?? ""}｜principal=${r.principal}｜due=${r.due_on ?? ""}`
     + `｜end=${r.end_on ?? ""}｜rate=${r.rate_pct}｜unpaid=${r.unpaid ? 1 : 0}`;
 }
 export function parseLateMemo(notes: unknown): Row {
@@ -125,6 +128,7 @@ export function parseLateMemo(notes: unknown): Row {
     const [, k, v] = m;
     if (k === "payment") out.payment_id = int(v) ?? null;
     else if (k === "no") out.payment_no = v || null;
+    else if (k === "order") out.order_no = v || null;
     else if (k === "principal") out.principal = Number(v) || 0;
     else if (k === "due") out.due_on = v || null;
     else if (k === "end") out.end_on = v || null;
@@ -136,6 +140,8 @@ export function parseLateMemo(notes: unknown): Row {
 
 export interface LateCandidate {
   paymentId: number; paymentNo: string | null; status: string;
+  /** 発注番号（条件に控えた番号 → その条件から出した発注書の番号）。分からなければ null。 */
+  orderNo: string | null;
   dueOn: string; paidOn: string | null;
   /** 元本（税抜）。 */
   principal: number;
@@ -162,6 +168,16 @@ export async function lateCandidates(
             to_char(p.due_on, 'YYYY-MM-DD') AS due_on, to_char(p.paid_on, 'YYYY-MM-DD') AS paid_on,
             (SELECT array_agg(DISTINCT c.name ORDER BY c.name) FROM payment_allocations al JOIN conditions c ON c.id = al.condition_id
               WHERE al.payment_id = p.id AND c.kind <> 'late_interest') AS names,
+            (SELECT string_agg(DISTINCT btrim(c.order_no), '・') FROM payment_allocations al JOIN conditions c ON c.id = al.condition_id
+              WHERE al.payment_id = p.id AND c.kind <> 'late_interest' AND btrim(COALESCE(c.order_no, '')) <> '') AS cond_order_no,
+            (SELECT string_agg(DISTINCT regexp_replace(d.document_no, '-R[0-9]+$', ''), '・')
+               FROM payment_allocations al
+               JOIN document_conditions dc ON dc.condition_id = al.condition_id
+               JOIN documents d ON d.id = dc.document_id
+               JOIN document_template_versions tv ON tv.id = d.template_version_id
+               JOIN document_templates t ON t.id = tv.template_id
+              WHERE al.payment_id = p.id AND t.template_key IN ('purchase_order', 'intl_purchase_order')
+                AND d.status NOT IN ('draft', 'void', 'superseded') AND d.document_no IS NOT NULL) AS doc_order_no,
             (SELECT bool_or(c.kind = 'late_interest') FROM payment_allocations al JOIN conditions c ON c.id = al.condition_id
               WHERE al.payment_id = p.id) AS is_late_fee
        FROM payments p
@@ -190,6 +206,8 @@ export async function lateCandidates(
     const id = Number(r.id);
     return {
       paymentId: id, paymentNo: str(r.payment_no) ?? null, status: String(r.status),
+      // 相手の発注書の番号（条件に控えたもの）が先。無ければ当社が出した発注書の番号。
+      orderNo: str(r.cond_order_no) ?? str(r.doc_order_no) ?? null,
       dueOn: String(r.due_on), paidOn, principal, endOn, unpaid, days,
       ratePct: LATE_RATE_ACT, rateReason,
       amount: lateInterestAmount(principal, LATE_RATE_ACT, days),
