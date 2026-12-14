@@ -1,3 +1,5 @@
-test/**
-README.md
-**/*.mjs
+# GAS に送るのは .gs・Index.html・appsscript.json だけ
+**/**
+!appsscript.json
+!*.gs
+!Index.html

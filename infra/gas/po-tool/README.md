@@ -19,14 +19,20 @@
 
 ## 導入（法務）
 
-1. clasp でプロジェクトを作って送る（売買基本契約書の作成ツールと同じ手順）
+1. clasp でプロジェクトを作って送る（clasp 3 系。先に https://script.google.com/home/usersettings で「Google Apps Script API」をオンにする）
 
    ```bash
    cd infra/gas/po-tool
-   clasp create --type webapp --title "業務委託 発注書 作成ツール"
+   clasp login
+   clasp create --type webapp --title "業務委託 発注書 作成ツール" --rootDir .
+   git checkout appsscript.json   # create が既定の manifest で上書きしたときに戻す
+   clasp status                   # 送るのが .gs 7 本・Index.html・appsscript.json の 9 つだけか確かめる
    clasp push
-   clasp deploy
+   clasp deploy --description "初版"
    ```
+
+   直したあとは `clasp push` のあと `clasp redeploy <デプロイID> --description "…"`（ID は `clasp deployments`）。`clasp deploy` をもう一度すると URL が変わる。
+   `.clasp.json`（スクリプト ID）は git に入れない。`.claspignore` で mock・manual・test は送らない（mock の .js は GAS を模す部品なので、送ると壊れる）。
 
    `appsscript.json` で Drive API（v3。xlsx の変換に使う）を有効にしている。ウェブアプリは「自分（デプロイした人）として実行」「組織内の全員」。デプロイした人は進行表のある共有ドライブを読めること。
 2. ウェブアプリの URL を開き、「設定」タブ → 「初期設定を実行」（出力フォルダを作る共有ドライブのフォルダの URL を入れる）。出力フォルダ・台帳（台帳・明細・修正履歴・取引先・タイトル設定）ができ、NARUTO・OP・BS のタイトル設定が入る。
