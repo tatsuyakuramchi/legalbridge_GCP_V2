@@ -99,8 +99,12 @@ function buildPreview_(url, titleCode, sheetName) {
 
   var period = Lib.inferPeriod(src.fileName, src.sheetName, (src.values[0] || []).join(' '));
   var notices = [];
+  var now = new Date(), head = (src.values[0] || []).join(' ');
   if (!period) {
-    var now = new Date();
+    period = Lib.inferMonth(now, src.sheetName, head, src.fileName);
+    if (period) notices.push('年が書かれていないので「' + period.m + '月」を ' + period.y + '年' + period.m + '月分として読みました（年は今日に近い年）。違うときはファイル名に「2026年10月分」のように入れてください');
+  }
+  if (!period) {
     period = { y: now.getFullYear(), m: now.getMonth() + 1 };
     notices.push('ファイル名・表題から「◯年◯月分」が読めないので、年のない日付は今月（' + period.y + '年' + period.m + '月）に近い年にしました');
   }

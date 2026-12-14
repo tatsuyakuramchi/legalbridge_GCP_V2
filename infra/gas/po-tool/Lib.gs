@@ -92,6 +92,18 @@ var Lib = (function () {
     return null;
   }
 
+  /** 年のない「10月」だけが書かれているとき（シート名「NARUTO_10月進行用」など）。年は今日に近い年（前後 6 か月）にする。 */
+  function inferMonth(now) {
+    for (var i = 1; i < arguments.length; i++) {
+      var r = /(?:^|[^\d])(\d{1,2})\s*月(?!\s*\d{1,2}\s*日)/.exec(text(arguments[i]).normalize('NFKC'));
+      if (!r || +r[1] < 1 || +r[1] > 12) continue;
+      var m = +r[1], y = now.getFullYear(), diff = m - (now.getMonth() + 1);
+      if (diff > 6) y--; else if (diff < -6) y++;
+      return { y: y, m: m };
+    }
+    return null;
+  }
+
   // ───────────── 列の当て方 ─────────────
 
   /** 役割（固定）。紙に出す・計算に使う列。 */
@@ -352,7 +364,7 @@ var Lib = (function () {
 
   return {
     progressKey: progressKey,
-    norm: norm, text: text, amount: amount, parseDate: parseDate, inferPeriod: inferPeriod, daysBetween: daysBetween,
+    norm: norm, text: text, amount: amount, parseDate: parseDate, inferPeriod: inferPeriod, inferMonth: inferMonth, daysBetween: daysBetween,
     ROLES: ROLES, findHeaderRow: findHeaderRow, mapColumns: mapColumns, readSheet: readSheet, payDue: payDue,
     resolveVendor: resolveVendor, groupByVendor: groupByVendor, assignKeys: assignKeys, totals: totals, diffLines: diffLines
   };

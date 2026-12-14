@@ -178,3 +178,11 @@ test('作家本人への発注は、空白の違う作家名を 1 人にそろ�
 test('進行表の鍵：タイトル＋月＋シート名（ファイルによらない）', () => {
   assert.equal(Lib.progressKey('OP', { y: 2026, m: 9 }, 'OP_09月進行用'), 'OP|2026-09|op_09月進行用');
 });
+
+test('年のない月だけのとき今日に近い年で読む', () => {
+  const now = new Date(2026, 11, 14);
+  assert.deepEqual({ ...Lib.inferMonth(now, 'NARUTO_10月進行用') }, { y: 2026, m: 10 });
+  assert.deepEqual({ ...Lib.inferMonth(now, 'OP_02月進行用') }, { y: 2027, m: 2 });
+  assert.deepEqual({ ...Lib.inferMonth(new Date(2027, 0, 10), 'BS_12月分') }, { y: 2026, m: 12 });
+  assert.equal(Lib.inferMonth(now, '9月16日締め', 'naruto.xlsx'), null);
+});

@@ -63,3 +63,8 @@ node infra/gas/po-tool/mock/build.mjs   # → infra/gas/po-tool/mock/po-tool-moc
 ```
 
 進行表のサンプル（`mock/sample-data.js`。作家名・原稿料を含む）はリポジトリに入れていない。手元に置いてから作る。
+
+## マニュアル
+
+`manual/index.html`（スクショ入りの操作マニュアル。画面はすべて架空データ）。
+スクショを撮り直すときは `node mock/build.mjs --demo` で架空データのモック（`mock/po-tool-demo.html`）を作り、それを撮ります。

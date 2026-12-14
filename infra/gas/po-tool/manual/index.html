@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>業務委託 発注書 作成ツール 操作マニュアル</title>
+<style>
+  body { font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif; color: #1f2328; line-height: 1.75; max-width: 920px; margin: 0 auto; padding: 32px 24px 80px; font-size: 15px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 20px; border-bottom: 2px solid #0b5cad; padding-bottom: 4px; margin: 48px 0 12px; break-after: avoid; }
+  h3 { font-size: 16px; margin: 28px 0 8px; break-after: avoid; }
+  .sub { color: #59636e; margin: 0 0 24px; }
+  figure { margin: 12px 0 24px; break-inside: avoid; }
+  figure img { width: 100%; border: 1px solid #d0d7de; border-radius: 6px; display: block; }
+  figure.half img { width: 70%; }
+  figcaption { color: #59636e; font-size: 13px; margin-top: 4px; }
+  ol.steps > li { margin-bottom: 6px; }
+  .note { background: #fff8c5; border-left: 4px solid #d4a72c; padding: 8px 12px; margin: 12px 0; break-inside: avoid; }
+  .ng { background: #ffebe9; border-left: 4px solid #cf222e; padding: 8px 12px; margin: 12px 0; break-inside: avoid; }
+  .ok { background: #dafbe1; border-left: 4px solid #1a7f37; padding: 8px 12px; margin: 12px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; font-size: 14px; break-inside: avoid; }
+  th, td { border: 1px solid #d0d7de; padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: #f6f8fa; white-space: nowrap; }
+  .toc { background: #f6f8fa; padding: 12px 20px; border-radius: 6px; }
+  .toc ol { margin: 0; padding-left: 20px; }
+  .tag { display: inline-block; font-size: 12px; background: #eaeef2; border-radius: 10px; padding: 0 8px; margin-left: 6px; vertical-align: 2px; }
+  @media print { body { padding: 0; font-size: 12.5px; } h2 { break-before: page; } h2.first { break-before: auto; } a { color: inherit; text-decoration: none; } }
+</style>
+</head>
+<body>
+
+<h1>業務委託 発注書 作成ツール 操作マニュアル</h1>
+<p class="sub">イラスト制作の発注書（契約書なし）を、進行表の Excel から作って発行・訂正するツールです。画面の例はすべて架空のデータです。</p>
+
+<div class="toc">
+<b>目次</b>
+<ol>
+  <li><a href="#about">このツールでできること</a></li>
+  <li><a href="#progress">進行表の Excel から発行する（いつもの使い方）</a></li>
+  <li><a href="#form">入力フォームで作る（進行表にない発注）</a></li>
+  <li><a href="#revise">訂正・再発行する</a></li>
+  <li><a href="#trouble">困ったとき（よく出る知らせ）</a></li>
+  <li><a href="#admin">管理者向け：タイトル設定・取引先・設定</a></li>
+  <li><a href="#rules">決まりごと（支払期日・源泉・同意の要る訂正）</a></li>
+</ol>
+</div>
+
+<h2 id="about" class="first">1. このツールでできること</h2>
+<ul>
+  <li><b>進行表の Excel を落とすだけ</b>で、作家（会社経由なら会社）ごとの発注書の案を作ります。内容を確かめて「発行」を押すと、Google ドキュメントと PDF ができ、台帳に記録されます。</li>
+  <li>進行表の<b>列は見出しの名前で読みます</b>。列の並びが変わったり、列が増えたりしても読めます（知らない列があれば画面でお知らせします）。</li>
+  <li>タイトル（NARUTO・OP・BS など）ごとに、仕様書に出す列や支払のきまりを設定できます。</li>
+  <li>発行した発注書は、<b>同じ発注番号のまま第 2 版、第 3 版…として訂正・再発行</b>できます。前の版のファイルは残ります。</li>
+  <li>発行・訂正のたびに法務へメールで知らせが届きます（承認待ちはありません。事業部がそのまま発行します）。</li>
+</ul>
+<table>
+  <tr><th>紙に書くこと</th><th>進行表のどこから</th></tr>
+  <tr><td>報酬（税抜）</td><td>「原稿料」の列（「管理費込み」は紙に出しません）</td></tr>
+  <tr><td>納期</td><td>「完成」の列</td></tr>
+  <tr><td>ラフの期日</td><td>「ラフ」の列</td></tr>
+  <tr><td>支払期日</td><td>「AL〆」（締め日）の翌月 20 日。締め日がなければ納期の月末の翌月 20 日</td></tr>
+  <tr><td>仕様書（2 ページ目）</td><td>タイトル設定で選んだ列（色・レアリティ・イラスト指定など）</td></tr>
+  <tr><td>発注先</td><td>「作家名」。備考などに「※株式会社◯◯」とあれば、その会社あての発注書になります</td></tr>
+</table>
+<p>ツールの URL は法務から案内します。タイトルを決めて開くときは、URL の末尾に <code>?title=NARUTO</code> のように付けると、最初からそのタイトルが選ばれます。</p>
+
+<h2 id="progress">2. 進行表の Excel から発行する</h2>
+
+<h3>2-1. タイトルを選び、Excel を落とす</h3>
+<ol class="steps">
+  <li>「<b>進行表から発行</b>」タブを開きます。</li>
+  <li>「タイトル」で、進行表のタイトルを選びます。</li>
+  <li>点線の枠に<b>進行表の Excel（.xlsx）をドラッグ＆ドロップ</b>します（枠をクリックしてファイルを選んでも同じです）。</li>
+</ol>
+<figure><img src="img/01-start.png" alt="進行表から発行の最初の画面"><figcaption>図 1　最初の画面。点線の枠に Excel を落とします。</figcaption></figure>
+<div class="note">
+  <b>ファイル名に「2026年10月分」のように年と月を入れておく</b>と確実です。年のない日付（「9月16日」など）を何年と読むかをここで決めます。ファイル名に年月がないときは、シート名の「10月」などから今日に近い年で読み、画面に黄色でお知らせします。<br>
+  取り込んだ Excel は、出力フォルダの「取り込んだ進行表」に日時つきで残ります。<br>
+  Google ドライブにある進行表を読むときは、「ドライブにある進行表の URL から読む」を開いて URL を貼り、「読み込む」を押します。
+</div>
+
+<h3>2-2. 発注書の案を確かめる</h3>
+<p>読み込むと、発注先ごとに案が出ます。上から順に確かめてください。</p>
+<figure><img src="img/02-preview.png" alt="読み込んだ結果"><figcaption>図 2　読み込んだ結果。発注先ごとに 1 枚の案が出ます。</figcaption></figure>
+<table>
+  <tr><th>見るところ</th><th>確かめること</th></tr>
+  <tr><td>いちばん上の枠</td><td>読んだファイル・シート、「◯年◯月分として読みました」が正しいか。進行表の合計の行も参考に出ます。</td></tr>
+  <tr><td>発注先の名前</td><td><span class="tag">法人</span> は会社あて（担当する作家名も出ます）、<span class="tag">個人</span> は作家個人あて。屋号がある人は「屋号こと氏名」になります。</td></tr>
+  <tr><td>明細</td><td>品目・報酬・ラフ・納期・支払期日。「▶ 6 項目」を押すと仕様書に出る内容が開きます。</td></tr>
+  <tr><td>右下の合計</td><td>報酬・消費税・合計。個人には源泉徴収額と差引のお支払額も出ます。</td></tr>
+  <tr><td>黄色・赤の枠</td><td>注意（黄）と、直さないと発行できないこと（赤）。<a href="#trouble">5 章</a>を見てください。</td></tr>
+</table>
+<p>報酬が 0 円の行（ストック使用・支払済みなど）は発注から外し、「発注から外した行」にまとめて出します。</p>
+
+<h3>2-3. 発行する</h3>
+<ol class="steps">
+  <li>発行する発注先にチェックを入れます（最初は発行できるもの全部に入っています）。</li>
+  <li>いちばん下の「<b>選んだ発注先の発注書を発行</b>」を押し、確認で OK を押します。1 通 10 秒ほどかかります。</li>
+  <li>発行すると緑の枠に発注番号と、PDF・Google ドキュメントへのリンクが出ます。</li>
+</ol>
+<figure><img src="img/03-issued.png" alt="発行した結果"><figcaption>図 3　発行した結果。発注番号（ARC-POX-年-連番）が付きます。</figcaption></figure>
+<figure><img src="img/04-pdf.png" alt="発注書の例"><figcaption>図 4　発注書の 1 ページ目（例）。2 ページ目が仕様書、その後に約款が付きます。</figcaption></figure>
+<p>PDF を作家（会社）に送り、署名をもらってください。発注書には「受注者が署名した時に契約が成立し、約款が適用される」旨が書かれています。</p>
+<div class="note">一度発行した発注先は、同じ進行表をもう一度読み込んでも「発行済」と出て、二重には発行されません。内容を変えたいときは <a href="#revise">4 章</a> の訂正を使います。</div>
+
+<h2 id="form">3. 入力フォームで作る</h2>
+<p>進行表に載っていない発注（単発の依頼など）は、「<b>入力フォームで作成</b>」タブで作ります。</p>
+<figure><img src="img/06-form.png" alt="入力フォーム"><figcaption>図 5　入力フォーム。仕様の欄はタイトル設定の列が出ます。</figcaption></figure>
+<ol class="steps">
+  <li>タイトルと発注先（取引先シートに登録した相手）を選びます。件名は空なら「タイトル名 イラスト制作」になります。</li>
+  <li>明細に、番号・品目・報酬・ラフの期日・納期・締め日を入れます。作家は空なら発注先と同じです。</li>
+  <li>「仕様」を開いて、仕様書に出す内容を書きます。品目が複数なら「＋ 行を足す」。</li>
+  <li>本文と違う定めをするときだけ「特約」を書きます（例：「第◯条の◯◯は適用しない」）。</li>
+  <li>「<b>発注書を発行</b>」を押します。</li>
+</ol>
+
+<h2 id="revise">4. 訂正・再発行する</h2>
+<p>金額・納期・仕様を変えたいときは、<b>同じ発注番号で新しい版</b>を発行します。前の版のファイルはそのまま残り、台帳の「修正履歴」に何をなぜ変えたかが残ります。</p>
+
+<h3>4-1. 訂正する発注を開く</h3>
+<ol class="steps">
+  <li>「<b>訂正・再発行</b>」タブを開きます。下に最近の発注が並んでいます。</li>
+  <li>発注番号をクリックするか、番号を入れて「読み込む」を押します。</li>
+</ol>
+<figure><img src="img/07-revise-list.png" alt="訂正・再発行タブ"><figcaption>図 6　訂正・再発行タブ。最近の発注から選べます。</figcaption></figure>
+
+<h3>4-2. 直した進行表を落とす（進行表から出した発注）</h3>
+<ol class="steps">
+  <li>進行表の Excel を直します（金額・日付・仕様など）。</li>
+  <li>「<b>直した進行表の Excel を選ぶ</b>」の枠に、直した Excel を落とします。ツールが <b>タイトル＋月＋シート名＋発注先</b> で前の版を見つけて比べます。</li>
+  <li>「前の版との差」を確かめ、<b>訂正の理由</b>（必須）を書きます。</li>
+  <li>黄色で「受注者の同意が要る訂正です」と出たら、作家（会社）の同意を得てから「受注者の同意を得た」にチェックします。</li>
+  <li>「<b>第 2 版を発行（同じ発注番号）</b>」を押します。</li>
+</ol>
+<figure><img src="img/08-revise-loaded.png" alt="発注を読み込んだところ"><figcaption>図 7　発注を読み込んだところ。直した Excel を落とす枠と、フォームで直す方法が出ます。</figcaption></figure>
+<figure><img src="img/09-revise-diff.png" alt="前の版との差"><figcaption>図 8　前の版との差。減額なので同意のチェックが要ります。</figcaption></figure>
+<figure><img src="img/10-revised.png" alt="第2版を発行した結果"><figcaption>図 9　第 2 版を発行した結果。</figcaption></figure>
+<figure><img src="img/11-revised-pdf.png" alt="訂正版の発注書"><figcaption>図 10　訂正版の発注書。「訂正版・第 2 版」と、どの版を訂正したかが書かれます。</figcaption></figure>
+<p>訂正版の PDF も作家（会社）に送り、署名をもらい直してください。</p>
+
+<h3>4-3. 入力フォームで直す</h3>
+<p>入力フォームで作った発注は、図 7 の「<b>フォームで直す</b>」を押すと、いまの内容が入ったフォームが開きます。直して発行すると次の版になります。進行表から出した発注もフォームで直せますが、進行表と食い違うので、なるべく進行表を直して落としてください。</p>
+
+<h2 id="trouble">5. 困ったとき</h2>
+<figure><img src="img/05-unresolved.png" alt="取引先に当てられない行"><figcaption>図 11　取引先に登録されていない作家がいるとき。その行は発行されません。</figcaption></figure>
+<table>
+  <tr><th>出る知らせ</th><th>どうする</th></tr>
+  <tr><td class="ng-c">取引先に当てられない行</td><td>作家名（会社名）が取引先シートにありません。法務（管理者）に登録を頼み、もう一度 Excel を落としてください。似た名前でも自動ではまとめません。進行表の書き方が違うだけなら、取引先の「別名」に足してもらえば読めます。</td></tr>
+  <tr><td>必須の列が見つかりません</td><td>カード名・作家名・原稿料・完成の見出しが読めません。見出しの名前が変わっていないか確かめ、変えたならタイトル設定の別名に足してもらいます。</td></tr>
+  <tr><td>新しい列「◯◯」があります</td><td>紙に出すなら、タイトル設定の「仕様書に出す列」に足します。出さないなら「紙に出さない列」に足すと知らせが消えます。そのままでも発行できます。</td></tr>
+  <tr><td>仕様の列が見つかりません</td><td>タイトル設定にある列が進行表にありません。その欄は紙に出ないだけで、発行はできます。</td></tr>
+  <tr><td>納期が締め日より後です／ラフが納期より後です</td><td>日付の打ち間違いがないか確かめてください。正しければそのまま発行できます。</td></tr>
+  <tr><td>支払期日が受領から 60 日を超えます</td><td>発行できません。法律（取適法・フリーランス法）で 60 日以内が決まりです。締め日や納期を確かめてください。</td></tr>
+  <tr><td>「◯年◯月分」が読めない</td><td>ファイル名に「2026年10月分」のように入れて落とし直すと確実です。</td></tr>
+  <tr><td>シートを選んでください</td><td>発注の表らしいシートが複数あります。読むシートのボタンを押します。</td></tr>
+  <tr><td>このツールは使えません</td><td>使える人に登録されていません。法務に連絡してください。</td></tr>
+</table>
+
+<h2 id="admin">6. 管理者向け</h2>
+<p>「タイトル設定」「設定」タブは管理者（法務）にだけ見えます。</p>
+
+<h3>6-1. タイトル設定</h3>
+<figure><img src="img/12-titles.png" alt="タイトル設定"><figcaption>図 12　タイトル設定。</figcaption></figure>
+<ul>
+  <li><b>列の対応</b>：役割（品目の名前・作家名・報酬・納期など）ごとに、進行表の見出しを読点「、」区切りで書きます。全角半角・空白・「込／込み」の違いは気にしなくてかまいません。</li>
+  <li><b>仕様書に出す列</b>：上から順に仕様書に出ます。「紙での表示名」と「進行表の見出し（別名）」を組にします。</li>
+  <li><b>紙に出さない列</b>：ヨミ・管理費込みなど、社内向けの列。ここに書くと「新しい列」の知らせが出なくなります。</li>
+  <li><b>支払・件名</b>：支払期日（締め日の何か月後の何日）と件名の型。</li>
+  <li><b>紙に書く既定の文</b>：業務の内容・納品・検査・権利の帰属・既定の特約・出力フォルダ。</li>
+  <li>新しいタイトルは「複製して足す」で近いタイトルから作ると楽です。保存したら、進行表を落として列が当たっているか確かめてください（読み込むだけでは発行されません）。</li>
+</ul>
+
+<h3>6-2. 取引先シート</h3>
+<p>台帳のスプレッドシートの「取引先」シートに、発注先を 1 行ずつ登録します。</p>
+<table>
+  <tr><th>列</th><th>書き方</th></tr>
+  <tr><td>取引先コード</td><td>重ならない記号（例 V001、C001）</td></tr>
+  <tr><td>名称（紙に書く名前）</td><td>個人は氏名（ペンネームで契約するならペンネーム）、法人は正式な社名</td></tr>
+  <tr><td>区分（個人／法人）</td><td>個人は源泉徴収とフリーランス法の表示、法人は取適法の表示になります</td></tr>
+  <tr><td>別名</td><td>進行表での書き方が違うとき（例「サンプルスタジオ」）。読点区切り</td></tr>
+  <tr><td>屋号</td><td>あれば「屋号こと氏名」で紙に出ます</td></tr>
+  <tr><td>住所・担当者・メール・インボイス登録番号・振込先</td><td>発注書に出ます。住所・メールが空だと画面で注意が出ます</td></tr>
+  <tr><td>源泉徴収（する／しない）</td><td>個人のイラスト料は原則「する」</td></tr>
+</table>
+
+<h3>6-3. 設定</h3>
+<figure><img src="img/13-settings.png" alt="設定"><figcaption>図 13　設定。</figcaption></figure>
+<ul>
+  <li><b>使える人</b>・<b>管理者</b>：メールを読点区切りで。ツールをデプロイした人は常に管理者です。</li>
+  <li><b>発注番号の頭</b>：ARC-POX なら ARC-POX-2026-0001 のように付きます（年ごとに連番）。</li>
+  <li><b>発行の知らせを送る法務の宛先</b>、<b>当社の名称・住所・代表者・担当部署</b>。</li>
+  <li><b>約款のドキュメント</b>：Google ドキュメントの URL。PDF の末尾にその本文が付きます。</li>
+  <li><b>初期設定を実行</b>：最初に一度だけ。出力フォルダと台帳（台帳・明細・修正履歴・取引先・タイトル設定）を作ります。何度押してもデータは消えません。</li>
+</ul>
+
+<h2 id="rules">7. 決まりごと</h2>
+<table>
+  <tr><th>項目</th><th>内容</th></tr>
+  <tr><td>支払期日</td><td>締め日（AL〆）の翌月 20 日（タイトル設定で変えられます）。受領（納期）から 60 日を超える日は発行できません。</td></tr>
+  <tr><td>消費税</td><td>報酬（税抜）の 10%。</td></tr>
+  <tr><td>源泉徴収</td><td>取引先で「する」にした個人：報酬 100 万円までは 10.21%、超える部分は 20.42%。差引のお支払額を紙に出します。</td></tr>
+  <tr><td>同意の要る訂正</td><td>報酬を下げる、納期を早める、支払期日を遅らせる、品目を外す、報酬を変えずに仕様を変える ―― これらは受注者の同意が要ります（取適法・フリーランス法）。同意を得てからチェックを入れて発行してください。</td></tr>
+  <tr><td>訂正の理由</td><td>訂正のときは必須。修正履歴と訂正版の紙に残ります。</td></tr>
+  <tr><td>取り消し</td><td>発行した発注をなかったことにするときは、法務に連絡してください（台帳の状態を「取消」にします）。</td></tr>
+</table>
+
+</body>
+</html>
