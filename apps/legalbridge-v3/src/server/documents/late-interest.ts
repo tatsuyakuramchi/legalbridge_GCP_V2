@@ -4,7 +4,7 @@ import { dateStr, int, str, type Queryable } from "../core/db.js";
  * 遅延損害金。支払が支払期日に遅れた分を、検収書（支払通知）の行として足して清算する。
  *
  *   遅延損害金 = 元本 × 年率 × 遅れた日数 ÷ 365（円未満切り捨て）
- *   元本       … 遅れた支払の額（税込・源泉徴収税計算前。支払うべきだった代金）
+ *   元本       … 遅れた支払の額（税抜。消費税は含めない）
  *   遅れた日数 … 支払期日の翌日から、実際に払った日（未払いなら払う予定の日）まで
  *   年率       … 取適法・フリーランス法の取引は 14.6%、それ以外は 3%（法定利率）。基本契約 v5 の条文と同じ
  *
@@ -137,7 +137,7 @@ export function parseLateMemo(notes: unknown): Row {
 export interface LateCandidate {
   paymentId: number; paymentNo: string | null; status: string;
   dueOn: string; paidOn: string | null;
-  /** 元本（税込・源泉徴収税計算前）。 */
+  /** 元本（税抜）。 */
   principal: number;
   /** 終わりの日（支払日。未払いなら asOf）。 */
   endOn: string; unpaid: boolean; days: number;
@@ -185,7 +185,7 @@ export async function lateCandidates(
     const paidOn = dateStr(r.paid_on) ?? null;
     const unpaid = String(r.status) !== "paid";
     const endOn = unpaid ? asOf : paidOn!;
-    const principal = Number(r.amount ?? 0) + Number(r.tax_amount ?? 0);
+    const principal = Number(r.amount ?? 0); // 税抜（消費税 tax_amount は含めない）
     const days = lateDays(r.due_on, endOn);
     const id = Number(r.id);
     return {

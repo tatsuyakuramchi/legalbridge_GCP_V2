@@ -440,28 +440,26 @@ test("非居住者の源泉の照合は国内法 20.42%／条約の税率で見�
 
 // ---- 遅延損害金（late_interest）----
 
-test("遅延損害金は立替金ではなく小計に入れ、源泉の計算からは外す（経費は立替金のまま）", () => {
+test("遅延損害金は立替金に入れる（小計・源泉の計算には入れない）。立替金のうち遅延損害金は確認用の列に", () => {
   const row = buildAccountingRow(source({
-    amount: 103880, taxAmount: 10000, withholdingAmount: 11231,
+    amount: 103800, taxAmount: 10000, withholdingAmount: 11231,
     lines: [line({ amount: 100000 }),
-            line({ name: "遅延損害金（PAY-8・支払期日 2026-09-30）", kind: "late_interest", taxCategory: "exempt", amount: 880 }),
+            line({ name: "遅延損害金（PAY-8・支払期日 2026-09-30）", kind: "late_interest", taxCategory: "exempt", amount: 800 }),
             line({ name: "交通費", kind: "expense", taxCategory: "exempt", amount: 3000 })]
   }));
-  assert.equal(row.lateInterest, 880);
-  assert.equal(row.reimbursement, 3000, "立替金は経費だけ");
-  assert.equal(row.subtotal, 100880);
-  assert.equal(row.exempt, 3880, "非課税・不課税の列は両方の合計（遅延損害金はその内数）");
-  assert.equal(row.withholdingExpected, 11231, "源泉は報酬（税込 110,000）だけに（遅延損害金 880 を含めると 11,321）");
+  assert.equal(row.lateInterest, 800);
+  assert.equal(row.reimbursement, 3800, "立替金は経費と遅延損害金の合計");
+  assert.equal(row.subtotal, 100000);
+  assert.equal(row.exempt, 3800);
+  assert.equal(row.withholdingExpected, 11231, "源泉は報酬（税込 110,000）だけに");
   assert.deepEqual(row.flags, []);
-  assert.equal(row.afterTax, 100880 + 10000 - 11231);
-  assert.equal(row.netTransfer, 100880 + 10000 - 11231 + 3000);
-  const cells = v1AccountingCells(row);
+  assert.equal(row.netTransfer, 100000 + 10000 - 11231 + 3800);
   // V1：立替金・小計（税込）・源泉税・税引後・差引振込額
-  assert.deepEqual(cells.slice(-6, -1), [3000, 110880, 11231, 99649, 102649]);
+  assert.deepEqual(v1AccountingCells(row).slice(-6, -1), [3800, 110000, 11231, 98769, 102569]);
   const headers = ACCOUNTING_COLUMNS.map((c) => c.header);
-  const i = headers.indexOf("うち遅延損害金（不課税・源泉なし）");
+  const i = headers.indexOf("立替金のうち遅延損害金");
   assert.ok(i > 0);
-  assert.equal(ACCOUNTING_COLUMNS[i]!.value(row), 880);
+  assert.equal(ACCOUNTING_COLUMNS[i]!.value(row), 800);
 });
 
 test("検収書の遅延損害金の行は、支払内容に1行ずつ出す（元の支払と期日を添える）", () => {

@@ -60,7 +60,7 @@ test("決定した検収書の遅延損害金の行から実績を立てる（�
   assert.match(String(rows[0]!.remarks), /年14.6%/);
 });
 
-test("候補：期日より後に払った支払・期日を過ぎた未払いを拾い、載せた書面を添える", async () => {
+test("候補：期日より後に払った支払・期日を過ぎた未払いを拾い、載せた書面を添える（元本は税抜。消費税は含めない）", async () => {
   const db = new FakeDatabase((text) => {
     if (text.includes("SELECT kind FROM parties")) return [{ kind: "individual" }];
     if (text.includes("FROM payments p")) {
@@ -75,8 +75,8 @@ test("候補：期日より後に払った支払・期日を過ぎた未払い�
   });
   const c = await lateCandidates(db, 9, "2026-12-10");
   assert.deepEqual(c.map((x) => [x.paymentId, x.principal, x.endOn, x.unpaid, x.days, x.amount, x.claimedIn]), [
-    [8, 110000, "2026-10-15", false, 15, 660, ["INS-3"]],
-    [9, 55000, "2026-12-10", true, 10, 220, []]
+    [8, 100000, "2026-10-15", false, 15, 600, ["INS-3"]],
+    [9, 50000, "2026-12-10", true, 10, 200, []]
   ], "遅延損害金の支払そのものは候補にしない");
   assert.match(c[0]!.rateReason, /フリーランス法/);
 });

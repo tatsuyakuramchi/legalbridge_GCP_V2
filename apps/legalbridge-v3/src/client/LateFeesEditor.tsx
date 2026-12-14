@@ -59,7 +59,7 @@ export function LateFeesEditor({ rows, seed, partyId, documentId, asOf, onChange
       </div>
       <div className="panel-bd stack" style={{ gap: 10 }}>
         <div className="faint">
-          支払期日に遅れた支払の遅延損害金を、この書面のお支払額に足します。元本（税込・源泉徴収税計算前）× 年率 × 遅れた日数 ÷ 365（円未満切り捨て）。
+          支払期日に遅れた支払の遅延損害金を、この書面のお支払額に足します。元本（税抜）× 年率 × 遅れた日数 ÷ 365（円未満切り捨て）。
           遅れた日数は支払期日の翌日から支払日（未払いはこの書面のお支払予定日）まで。消費税・源泉徴収はかけません。
         </div>
         {error && <div className="note warn">{error}</div>}

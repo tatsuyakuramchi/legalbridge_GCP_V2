@@ -114,8 +114,8 @@ export interface AccountingRow {
   /** 担当者（帳票には出さない。searchAPI の一覧と絞り込みに使う）。 */
   ownerName?: string | null;
   ownerEmail?: string | null;
-  reimbursement: number;          // 立替金（非課税・不課税。遅延損害金は除く）
-  subtotal: number;               // 税抜小計（課税対象 ＋ 税込（海外）＋ 遅延損害金）
+  reimbursement: number;          // 立替金（非課税・不課税。遅延損害金も含む）
+  subtotal: number;               // 課税対象の税抜小計
   consumptionTax: number;
   withholdingTax: number;
   afterTax: number;               // 税込 − 源泉
@@ -127,8 +127,8 @@ export interface AccountingRow {
   /** 税込（海外・内税）。消費税を上乗せしない報酬。立替金ではなく小計に入る（源泉の対象にもなる）。 */
   taxIncluded: number;
   /**
-   * 遅延損害金（不課税・源泉なし）。非課税・不課税（exempt）の内数。
-   * 立替金ではなく相手への支払なので小計に入れる（消費税・源泉はかけない）。
+   * 遅延損害金（不課税・源泉なし）。非課税・不課税（exempt）と立替金の内数。
+   * 経理は立替金として受ける（小計に入れず、消費税・源泉はかけない）。
    */
   lateInterest?: number;
   /**
@@ -263,19 +263,20 @@ export function buildAccountingRow(source: AccountingSource): AccountingRow {
   const reduced8 = covered ? byCategory("reduced") : 0;
   const exempt = covered ? byCategory("exempt") : 0;
   const taxIncluded = covered ? byCategory("included") : 0;
-  // 遅延損害金は非課税・不課税の条件だが、立替金ではない（相手への支払）。小計に入れ、源泉はかけない。
+  // 遅延損害金は非課税・不課税の条件。経理は立替金として受ける（小計に入れず、源泉もかけない）。
+  // 立替金のうちいくらが遅延損害金かは、確認用の列で分かるようにする。
   const lateInterest = covered
     ? source.lines.filter((l) => l.kind === "late_interest" && l.taxCategory === "exempt").reduce((sum, l) => sum + l.amount, 0)
     : 0;
 
   // 税込（海外）は報酬なので小計に入れる。非課税（立替金）とは分ける。
-  const subtotal = taxable10 + reduced8 + taxIncluded + lateInterest;
-  const reimbursement = exempt - lateInterest;
+  const subtotal = taxable10 + reduced8 + taxIncluded;
+  const reimbursement = exempt;
   const consumptionTax = source.taxAmount;
   const withholdingTax = source.withholdingAmount;
   const afterTax = subtotal + consumptionTax - withholdingTax;
 
-  const withholdingExpected = expectedWithholding(subtotal - lateInterest, consumptionTax, source.party,
+  const withholdingExpected = expectedWithholding(subtotal, consumptionTax, source.party,
     source.paidOn ?? source.dueOn);
   // 源泉が違うと申告が狂う。黙って出さずに印を付ける。
   if (withholdingExpected !== withholdingTax) flags.push("withholdingGap");
@@ -443,7 +444,7 @@ export const ACCOUNTING_COLUMNS: Array<XlsColumn<AccountingRow>> = [
   { header: "課税対象（8%）税抜", value: money((r) => r.reduced8) },
   { header: "非課税・不課税", value: money((r) => r.exempt) },
   { header: "税込（海外・内税）", value: money((r) => r.taxIncluded) },
-  { header: "うち遅延損害金（不課税・源泉なし）", value: money((r) => r.lateInterest ?? 0) },
+  { header: "立替金のうち遅延損害金", value: money((r) => r.lateInterest ?? 0) },
   { header: "通貨", value: (r) => r.currency },
   { header: "支払番号", value: (r) => r.paymentNo ?? "" },
   // 経理が受け取った表の中で「確かめるべき行」が分かるようにする。
@@ -460,7 +461,7 @@ export const BREAKDOWN_COLUMNS: Array<XlsColumn<AccountingRow>> = [
   { header: "課税対象（8%）税抜", value: (r) => r.reduced8 },
   { header: "非課税・不課税", value: (r) => r.exempt },
   { header: "税込（海外・内税）", value: (r) => r.taxIncluded },
-  { header: "うち遅延損害金", value: (r) => r.lateInterest ?? 0 },
+  { header: "立替金のうち遅延損害金", value: (r) => r.lateInterest ?? 0 },
   { header: "消費税", value: (r) => r.consumptionTax },
   { header: "源泉税", value: (r) => r.withholdingTax },
   { header: "源泉税（計算値）", value: (r) => r.withholdingExpected },
