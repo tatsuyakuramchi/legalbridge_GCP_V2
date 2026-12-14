@@ -12,7 +12,7 @@
  * 出す名前は V1 と同じにしてある。名前を変えると本文が差せなくなる。
  */
 
-import { LATE_FEES_FIELD, lateFeeLinesFrom, lateRowsOf, normalizeLateRow } from "./late-interest.js";
+import { type LateFeeRow, LATE_FEES_FIELD, lateFeeLinesFrom, lateRowsOf, normalizeLateRow } from "./late-interest.js";
 import {
   aggregateItemDates, computeInspectionTotals, inspectionTaxBreakdown,
   num, purchaseOrderTotals, rows, taxRatePercentFor, yen, type Row, pickRow } from "./legacy-totals.js";
@@ -891,9 +891,14 @@ export function buildTemplateContext(
     const ref = CONTRACT_REF_INSPECTION_KEYS.has(templateKey)
       ? withLegacyOrderNo(inspectionContractRef(context, manual), context, manual) : undefined;
     if (templateKey === SERVICE_COMPLETION_KEY) {
-      return { ...common, ...block, ...(ref ? { parent_po_number: ref } : {}), ...serviceCompletionExtras(context, block, manual) };
+      const extras = serviceCompletionExtras(context, block, manual);
+      const payOn = latePayOn(block, String(extras.sc_payment_date ?? ""));
+      return { ...common, ...block, ...(ref ? { parent_po_number: ref } : {}), ...extras,
+        ...(payOn ? { sc_payment_date: payOn, PAYMENT_DATE: payOn } : {}) };
     }
-    return { ...common, ...block, ...(ref ? { parent_po_number: ref } : {}) };
+    const payOn = latePayOn(block, String(resolveLegacyVariable("PAYMENT_DATE", context) ?? ""));
+    return { ...common, ...block, ...(ref ? { parent_po_number: ref } : {}),
+      ...(payOn ? { PAYMENT_DATE: payOn, summaryPaymentDate: payOn } : {}) };
   }
   if (PURCHASE_ORDER_KEYS.has(templateKey)) {
     return { ...common, ...orderBlock(templateKey, context, manual) };
@@ -1019,6 +1024,21 @@ export function withInspectionLines(templateKey: string, context: Ctx, manual: R
   if (!INSPECTION_KEYS.has(templateKey)) return context;
   const now = inspectionLines(context, manual).filter((l) => String(l.inspection_status ?? "now") === "now");
   return now.length ? { ...context, inspectionLines: now } : context;
+}
+
+/**
+ * 未払いの支払の遅延損害金を載せた検収書のお支払予定日。
+ * 未払いの行は「この書面で払う日」まで数えるので、紙のお支払予定日もその日にする（支払期日のままだと、
+ * 期日より後まで数えた遅延損害金と、期日に払うと書いた予定日が食い違う）。行の日付と、行の支払日（支払の期日）
+ * のうち遅いほう。未払いの行が無ければ null（いままでどおり）。
+ * 書いた値は計算した値なので、支払の期日（payments.due_on）へは書き戻さない（write-back は人が入れた値だけ）。
+ */
+function latePayOn(block: { late_fees?: LateFeeRow[]; delivery_line_items?: Row[] }, current: string): string | null {
+  const ends = (block.late_fees ?? []).filter((r) => r.unpaid && r.end_on).map((r) => r.end_on!) ;
+  if (!ends.length) return null;
+  const own = (block.delivery_line_items ?? []).map((l) => String(l.payment_date ?? "").slice(0, 10))
+    .concat(String(current).slice(0, 10)).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  return [...ends, ...own].sort().at(-1) ?? null;
 }
 
 function inspectionBlock(context: Ctx, manual: Record<string, unknown>, taxRate: number) {

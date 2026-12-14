@@ -98,7 +98,7 @@ export async function materializeSettlementRows(
   for (const p of pending) {
     const late = p.kind === "late_interest" ? normalizeLateRow(p.row) : null;
     const name = late
-      ? `${late.late_name}（${late.payment_no ?? "支払"}・支払期日 ${late.due_on ?? ""}）`
+      ? `${late.late_name}（${late.order_no ? `発注番号 ${late.order_no}・` : ""}支払期日 ${late.due_on ?? ""}）`
       : p.name || (p.kind === "fee" ? "その他手数料" : "経費");
     const made = await writes.createWithin(client, {
       matterId: source.matterId,

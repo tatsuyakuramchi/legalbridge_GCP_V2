@@ -24,21 +24,23 @@ test("遅延損害金 = 元本 × 年率 × 日数 ÷ 365（円未満切り捨�
 });
 
 test("行は元本・日付・年率から日数・額・根拠を計算し直す（手で打った額は使わない）", () => {
-  const r = normalizeLateRow({ payment_id: "8", payment_no: "PAY-8", principal: "110,000", due_on: "2026-09-30",
+  const r = normalizeLateRow({ payment_id: "8", payment_no: "PAY-8", order_no: "ARC-PO-2026-0001", principal: "110,000", due_on: "2026-09-30",
     end_on: "2026-10-15", rate_pct: "14.6", amount: 999999, unpaid: false });
   assert.equal(r.days, 15);
   assert.equal(r.amount, 660);
   assert.equal(r.late_name, "遅延損害金");
-  assert.match(r.basis, /PAY-8　元本 110,000円 × 年14.6% × 15日 ÷ 365（支払期日 2026\/9\/30 → 支払日 2026\/10\/15）/);
+  assert.match(r.basis, /^発注番号 ARC-PO-2026-0001　元本 110,000円 × 年14.6% × 15日 ÷ 365（支払期日 2026\/9\/30 → 支払日 2026\/10\/15）/);
   assert.match(normalizeLateRow({ ...r, unpaid: true }).basis, /支払予定日/);
+  assert.doesNotMatch(r.basis, /PAY-8/, "支払番号は社内の番号なので紙に出さない");
+  assert.match(normalizeLateRow({ ...r, order_no: null }).basis, /^元本/, "発注番号が分からなければ番号は出さない");
   assert.equal(lateFeesTotal([r, { principal: 110000, due_on: "2026-09-30", end_on: "2026-10-15", rate_pct: 3 }, { principal: 0 }]), 660 + 135);
 });
 
 test("条件の備考の控えから、行を組み直せる", () => {
-  const r = normalizeLateRow({ payment_id: 8, payment_no: "PAY-8", principal: 110000, due_on: "2026-09-30",
+  const r = normalizeLateRow({ payment_id: 8, payment_no: "PAY-8", order_no: "ARC-PO-2026-0001", principal: 110000, due_on: "2026-09-30",
     end_on: "2026-10-15", rate_pct: 3, unpaid: true });
   const memo = lateMemo(r);
-  assert.deepEqual(parseLateMemo(memo), { payment_id: 8, payment_no: "PAY-8", principal: 110000,
+  assert.deepEqual(parseLateMemo(memo), { payment_id: 8, payment_no: "PAY-8", order_no: "ARC-PO-2026-0001", principal: 110000,
     due_on: "2026-09-30", end_on: "2026-10-15", rate_pct: 3, unpaid: true });
   const seeds = lateFeeLinesFrom([{ id: 70, kind: "late_interest", name: "遅延損害金（PAY-8）", notes: memo },
     { id: 71, kind: "expense", name: "交通費" }]);
@@ -65,8 +67,10 @@ test("候補：期日より後に払った支払・期日を過ぎた未払い�
     if (text.includes("SELECT kind FROM parties")) return [{ kind: "individual" }];
     if (text.includes("FROM payments p")) {
       return [
-        { id: 8, payment_no: "PAY-8", status: "paid", amount: 100000, tax_amount: 10000, due_on: "2026-09-30", paid_on: "2026-10-15", names: ["翻訳"], is_late_fee: false },
-        { id: 9, payment_no: "PAY-9", status: "planned", amount: 50000, tax_amount: 5000, due_on: "2026-11-30", paid_on: null, names: null, is_late_fee: false },
+        { id: 8, payment_no: "PAY-8", status: "paid", amount: 100000, tax_amount: 10000, due_on: "2026-09-30", paid_on: "2026-10-15", names: ["翻訳"], is_late_fee: false,
+          cond_order_no: "T-123", doc_order_no: "ARC-PO-2026-0001" },
+        { id: 9, payment_no: "PAY-9", status: "planned", amount: 50000, tax_amount: 5000, due_on: "2026-11-30", paid_on: null, names: null, is_late_fee: false,
+          cond_order_no: null, doc_order_no: "ARC-PO-2026-0002" },
         { id: 10, payment_no: "PAY-10", status: "paid", amount: 660, tax_amount: 0, due_on: "2026-11-30", paid_on: "2026-12-05", names: null, is_late_fee: true }
       ];
     }
@@ -79,6 +83,7 @@ test("候補：期日より後に払った支払・期日を過ぎた未払い�
     [9, 50000, "2026-12-10", true, 10, 200, []]
   ], "遅延損害金の支払そのものは候補にしない");
   assert.match(c[0]!.rateReason, /フリーランス法/);
+  assert.deepEqual(c.map((x) => x.orderNo), ["T-123", "ARC-PO-2026-0002"], "条件に控えた相手の発注番号 → 当社の発注書の番号");
 });
 
 test("決定で、遅延損害金の行から late_interest の条件（非課税・源泉なし）を作る。発注書では作らない", async () => {
@@ -86,7 +91,7 @@ test("決定で、遅延損害金の行から late_interest の条件（非課�
   const build = (templateKey: string) => new FakeDatabase((text) => {
     if (text.includes("FROM documents WHERE id = $1 FOR UPDATE")) {
       return [{ id: 1, status: "draft", template_version_id: 401, matter_id: null, agreement_id: null,
-        manual_inputs: { late_fees: [{ late_name: "遅延損害金", payment_id: 8, payment_no: "PAY-8", principal: 110000,
+        manual_inputs: { late_fees: [{ late_name: "遅延損害金", payment_id: 8, payment_no: "PAY-8", order_no: "ARC-PO-2026-0001", principal: 110000,
           due_on: "2026-09-30", end_on: "2026-10-15", rate_pct: 14.6 }] } }];
     }
     if (text.includes("FROM document_template_versions tv JOIN document_templates t")) {
@@ -120,7 +125,7 @@ test("決定で、遅延損害金の行から late_interest の条件（非課�
   assert.equal(inserts.length, 1);
   const p = inserts[0]!.params;
   assert.equal(p[3], "late_interest");
-  assert.match(String(p[4]), /^遅延損害金（PAY-8・支払期日 2026-09-30）$/);
+  assert.match(String(p[4]), /^遅延損害金（発注番号 ARC-PO-2026-0001・支払期日 2026-09-30）$/);
   assert.equal(p[18], 660);
   assert.equal(p[21], "exempt");
   assert.match(String(p[24]), /^遅延損害金｜payment=8｜/);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, ApiError, money } from "./api.js";
 import type { Row } from "./LineItems.js";
 import { LATE_RATES, normalizeLateRow, type LateCandidate } from "../server/documents/late-interest.js";
@@ -21,12 +21,40 @@ export function LateFeesEditor({ rows, seed, partyId, documentId, asOf, onChange
   const taken = new Set(current.map((r) => Number((r as Record<string, unknown>).payment_id)).filter((n) => n > 0));
   const total = current.reduce((s, r) => s + normalizeLateRow(r as Record<string, unknown>).amount, 0);
 
+  // 前に足した行に発注番号が無ければ（支払番号で出していた頃の行）、候補から埋める。紙は発注番号で出す。
+  const missing = current.filter((r) => Number((r as Record<string, unknown>).payment_id) > 0
+    && !String((r as Record<string, unknown>).order_no ?? "").trim() && !(r as Record<string, unknown>).condition_id).length;
+  useEffect(() => {
+    if (!missing || !partyId) return;
+    let live = true;
+    const qs = new URLSearchParams({ partyId: String(partyId) });
+    if (documentId) qs.set("documentId", String(documentId));
+    api.get<{ candidates: LateCandidate[] }>(`/late-interest/candidates?${qs}`).then((res) => {
+      if (!live) return;
+      const byId = new Map(res.candidates.map((c) => [c.paymentId, c.orderNo]));
+      let changed = false;
+      const next = current.map((r) => {
+        const x = r as Record<string, unknown>;
+        const no = byId.get(Number(x.payment_id));
+        if (no && !String(x.order_no ?? "").trim()) { changed = true; return { ...r, order_no: no }; }
+        return r;
+      });
+      if (changed) onChange(next);
+    }).catch(() => undefined);
+    return () => { live = false; };
+    // 行が増えた・相手先が変わったときだけ見直す。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [missing, partyId, documentId]);
+
   async function load() {
     if (!partyId) return;
     setBusy(true); setError(null);
     try {
       const qs = new URLSearchParams({ partyId: String(partyId) });
-      if (asOf && /^\d{4}-\d{2}-\d{2}/.test(asOf)) qs.set("asOf", asOf.slice(0, 10));
+      // 未払いの支払はこの書面で払う日まで数える。書面のお支払予定日が今日より前（支払期日のまま）なら今日まで。
+      const today = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+      const day = asOf && /^\d{4}-\d{2}-\d{2}/.test(asOf) ? asOf.slice(0, 10) : today;
+      qs.set("asOf", day > today ? day : today);
       if (documentId) qs.set("documentId", String(documentId));
       const res = await api.get<{ candidates: LateCandidate[] }>(`/late-interest/candidates?${qs}`);
       setCands(res.candidates);
@@ -37,7 +65,7 @@ export function LateFeesEditor({ rows, seed, partyId, documentId, asOf, onChange
   const set = (i: number, patch: Record<string, unknown>) =>
     onChange(current.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const add = (c: LateCandidate) => onChange([...current, {
-    late_name: "遅延損害金", payment_id: c.paymentId, payment_no: c.paymentNo, principal: c.principal,
+    late_name: "遅延損害金", payment_id: c.paymentId, payment_no: c.paymentNo, order_no: c.orderNo, principal: c.principal,
     due_on: c.dueOn, end_on: c.endOn, unpaid: c.unpaid, rate_pct: c.ratePct, remarks: ""
   }]);
 
@@ -67,11 +95,11 @@ export function LateFeesEditor({ rows, seed, partyId, documentId, asOf, onChange
           <div className="note">
             {cands.length === 0 ? <span>遅れた支払はありません（{asOf ? `${asOf.slice(0, 10)} 時点` : "今日時点"}）。</span> : (
               <table className="tbl">
-                <thead><tr><th>支払</th><th>元本</th><th>支払期日 → 支払日</th><th>日数</th><th>14.6% の額</th><th>条件</th><th /></tr></thead>
+                <thead><tr><th>発注番号／支払</th><th>元本</th><th>支払期日 → 支払日</th><th>日数</th><th>14.6% の額</th><th>条件</th><th /></tr></thead>
                 <tbody>
                   {cands.map((c) => (
                     <tr key={c.paymentId}>
-                      <td style={{ whiteSpace: "nowrap" }}>{c.paymentNo ?? `#${c.paymentId}`}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>{c.orderNo ?? "（発注番号なし）"}<div className="faint">{c.paymentNo ?? `#${c.paymentId}`}</div></td>
                       <td className="num">{money(c.principal)}</td>
                       <td>{c.dueOn} → {c.endOn}{c.unpaid ? "（未払い・予定日まで）" : ""}</td>
                       <td className="num">{c.days}日</td>
@@ -107,9 +135,9 @@ export function LateFeesEditor({ rows, seed, partyId, documentId, asOf, onChange
                     {x}%{x === LATE_RATES[0] ? "（取適法・フリーランス法）" : "（法定利率）"}</option>)}
                 </select>
               </label>
-              <label className="field"><span>{r.unpaid ? "支払予定日まで" : "支払日"}</span>
+              <label className="field"><span>{r.unpaid ? "この書面で払う日（お支払予定日になる）" : "支払日"}</span>
                 <input type="date" value={r.end_on ?? ""} disabled={!r.unpaid}
-                       title={r.unpaid ? "未払いの支払は、払う予定の日まで数える" : "実際に払った日（支払の記録から）"}
+                       title={r.unpaid ? "未払いの支払は、この書面で払う日まで数える。紙のお支払予定日もこの日になる（支払期日は元のまま）" : "実際に払った日（支払の記録から）"}
                        onChange={(e) => set(i, { end_on: e.target.value })} />
               </label>
               <div className="field"><span>額</span><b>{money(r.amount)}</b></div>

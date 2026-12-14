@@ -295,7 +295,7 @@ export function documentLinesFrom(rendered: unknown): DocumentLine[] {
   for (const late of lateRowsOf(values[LATE_FEES_FIELD])) {
     if (!(late.amount > 0)) continue;
     lines.push({
-      content: `${late.late_name}（${[late.payment_no, late.due_on ? `支払期日 ${late.due_on}` : ""].filter(Boolean).join("・")}・${late.days}日・年${late.rate_pct}%）`,
+      content: `${late.late_name}（${[late.order_no ? `発注番号 ${late.order_no}` : "", late.due_on ? `支払期日 ${late.due_on}` : ""].filter(Boolean).join("・")}・${late.days}日・年${late.rate_pct}%）`,
       unitPrice: null, quantity: null,
       amount: late.amount,
       deliveryDate: null
