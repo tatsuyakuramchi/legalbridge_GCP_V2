@@ -8,6 +8,7 @@ import { CreateForm, int, text } from "./CreateForm.js";
 import { PaymentReport } from "./PaymentReport.js";
 import { PaymentStatementDoc } from "./PaymentStatementDoc.js";
 import { PaidOnDialog } from "./PaidOnDialog.js";
+import { AmendPanel } from "./AmendPanel.js";
 
 interface Balance {
   conditionId: number; conditionNo: string | null; name: string; direction: string;
@@ -22,6 +23,7 @@ interface Payment {
   currency: string; amount: number; taxAmount: number; withholdingAmount: number;
   basisReceivedOn: string | null; dueOn: string | null; paidOn: string | null; status: string;
   allocations: Array<{ conditionNo: string | null; amount: number }>;
+  note: string | null;
   due: DueCheck;
 }
 interface Statement {
@@ -39,7 +41,7 @@ const DUE_LABEL: Record<DueCheck["verdict"], { text: string; tone: string }> = {
   not_applicable: { text: "対象外", tone: "" }
 };
 
-export function MoneyWorkspace() {
+export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) {
   const [tab, setTab] = useState<Tab>("balances");
   const [balances, setBalances] = useState<Balance[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
@@ -53,6 +55,8 @@ export function MoneyWorkspace() {
   const [allocating, setAllocating] = useState<AllocationTarget | null>(null);
   /** 支払済みにする支払（実際の支払日を聞く）。 */
   const [paying, setPaying] = useState<{ id: number; paymentNo: string | null; dueOn: string | null; direction: string } | null>(null);
+  /** 管理者が直す支払（期日・受領日・源泉・備考。理由と前後の値が監査に残る）。 */
+  const [amending, setAmending] = useState<Payment | null>(null);
   const search = useDebounced(keyword);
 
   useEffect(() => { void reload(); }, []);
@@ -237,6 +241,35 @@ export function MoneyWorkspace() {
           <PaidOnDialog label={paying.paymentNo ?? `支払 #${paying.id}`} dueOn={paying.dueOn} incoming={paying.direction === "in"}
             onConfirm={(paidOn) => markPaid(paying.id, paidOn)} onClose={() => setPaying(null)} />
         )}
+        {amending && (
+          <AmendPanel
+            title={`支払 ${amending.paymentNo ?? `#${amending.id}`} を直す`}
+            path={`/payments/${amending.id}`}
+            targetType="payment" targetId={amending.id} actionPrefix="payment.amend"
+            note={"金額はここでは直せません（割当の合計＝実績の金額です）。"
+              + "金額が違うなら実績を直して、この支払は取り消して立て直してください。"}
+            fields={[
+              { name: "dueOn", label: "支払期日", type: "date", value: amending.dueOn ?? "",
+                hint: "検収書・計算書に印字したお支払予定日と合わせる" },
+              { name: "basisReceivedOn", label: "受領日（起算日）", type: "date",
+                value: amending.basisReceivedOn ?? "",
+                hint: "60日の検査はこの日から数える" },
+              { name: "paidOn", label: "支払済みの日", type: "date", value: amending.paidOn ?? "" },
+              ...(amending.status !== "paid" ? [{
+                name: "withholdingAmount", label: "源泉税額", type: "number" as const,
+                value: String(amending.withholdingAmount ?? 0),
+                hint: amending.currency === "JPY"
+                  ? "自動の計算（非居住者は 20.42%、条約の書類があれば条約の税率）が合わないときに直す"
+                  : `最小通貨単位で入れる（${amending.currency} は 100 分の 1 単位）`
+              }] : []),
+              { name: "note", label: "備考", type: "textarea", value: amending.note ?? "" }
+            ]}
+            onDone={(changed) => {
+              setNotice(`${amending.paymentNo ?? `#${amending.id}`} を直しました（${changed.join("・") || "変更なし"}）`);
+              setAmending(null); void reload();
+            }}
+            onCancel={() => setAmending(null)} />
+        )}
         {allocating && (
           <PaymentAllocation payment={allocating}
             onClose={() => setAllocating(null)}
@@ -306,6 +339,12 @@ export function MoneyWorkspace() {
                           無かったことにすると、帳簿と現金が合わなくなる。 */}
                       {p.status !== "paid" && p.status !== "canceled" && (
                         <button className="btn btn-sm" onClick={() => void cancelPayment(p)}>取り消す</button>
+                      )}
+                      {/* 管理者だけ。日付・源泉・備考を直し、理由と前後の値を監査に残す（案件の画面の「修正」と同じ）。 */}
+                      {isAdmin && p.status !== "canceled" && (
+                        <button className="btn btn-sm" aria-pressed={amending?.id === p.id}
+                                title="期日・受領日・源泉・備考を直す（理由と前後の値が監査に残る）"
+                                onClick={() => { setAmending(amending?.id === p.id ? null : p); setError(null); setNotice(null); }}>修正</button>
                       )}
                     </td>
                   </tr>
