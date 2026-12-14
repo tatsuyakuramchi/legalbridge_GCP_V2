@@ -166,3 +166,11 @@ test('訂正：前の版との差・同じ品目が 2 行あれば並び順で�
   assert.equal(d.consent.length, 3);   // 報酬を下げる・報酬を変えずに仕様を変える・取りやめ
   assert.equal(Lib.diffLines(before, before).same, true);
 });
+
+test('作家本人への発注は、空白の違う作家名を 1 人にそろえる', () => {
+  const b = Lib.readSheet(bs, title('BS'), { period: { y: 2026, m: 12 } });
+  const lines = b.rows.concat([Object.assign({}, b.rows[3], { artist: '藤原ひさし', itemName: '別の品目', rowNumber: 99, key: undefined })]);
+  const g = Lib.groupByVendor(lines, vendors).groups.find((x) => x.vendor.name === '藤原ひさし');
+  assert.deepEqual(g.artists, ['藤原ひさし']);
+  assert.ok(g.lines.every((l) => l.artist === '藤原ひさし'));
+});

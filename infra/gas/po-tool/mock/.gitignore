@@ -1,0 +1,3 @@
+# 進行表の抜き書き（作家名・原稿料）はリポジトリに入れない。手元に置いて build.mjs で埋め込む
+sample-data.js
+po-tool-mock.html

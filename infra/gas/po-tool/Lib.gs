@@ -261,10 +261,13 @@ var Lib = (function () {
       var r = resolveVendor(l, vendors);
       if (r.error) { unresolved.push({ line: l, error: r.error }); return; }
       l.viaCompany = r.via;
+      // 作家本人への発注なら、作家名は取引先の名前にそろえる（「藤原 ひさし」と「藤原ひさし」を 1 人にする）
+      if (!r.via) l.artist = r.vendor.name;
       var k = r.vendor.key;
       if (!groups[k]) { groups[k] = { vendorKey: k, vendor: r.vendor, lines: [], artists: [] }; order.push(k); }
       groups[k].lines.push(l);
-      if (groups[k].artists.indexOf(l.artist) < 0) groups[k].artists.push(l.artist);
+      var known = groups[k].artists.map(norm);
+      if (known.indexOf(norm(l.artist)) < 0) groups[k].artists.push(l.artist);
     });
     return { groups: order.map(function (k) { assignKeys(groups[k].lines); return groups[k]; }), unresolved: unresolved };
   }
@@ -292,6 +295,8 @@ var Lib = (function () {
   }
 
   // ───────────── 訂正：前の版との差 ─────────────
+
+  function yenText(n) { return '¥' + String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 
   var FIELDS = [['itemName', '品目の名前'], ['amount', '報酬'], ['rough', 'ラフの期日'], ['due', '納期'], ['payDue', '支払期日']];
 
@@ -324,7 +329,7 @@ var Lib = (function () {
 
     // 取適法：減額・不当な給付内容の変更にあたりうる訂正は、受注者の同意を確かめる
     res.changed.forEach(function (c) {
-      if (c.field === 'amount' && Number(c.after) < Number(c.before)) res.consent.push(c.title + '：報酬を下げる（' + c.before + ' → ' + c.after + '）');
+      if (c.field === 'amount' && Number(c.after) < Number(c.before)) res.consent.push(c.title + '：報酬を下げる（' + yenText(c.before) + ' → ' + yenText(c.after) + '）');
       if (c.field === 'due' && c.after && c.before && c.after < c.before) res.consent.push(c.title + '：納期を早める（' + c.before + ' → ' + c.after + '）');
       if (c.field === 'payDue' && c.after && c.before && c.after > c.before) res.consent.push(c.title + '：支払期日を遅らせる（' + c.before + ' → ' + c.after + '）');
     });
