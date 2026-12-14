@@ -55,6 +55,8 @@ export interface PaymentRow {
   paidOn: string | null;
   status: string;
   allocations: Array<{ conditionId: number; conditionNo: string | null; eventId: number | null; amount: number }>;
+  /** 備考（お金の画面の「修正」で直す）。 */
+  note: string | null;
   due: DueCheck;
 }
 
@@ -1064,7 +1066,7 @@ export class PaymentService {
     try {
       const r = await this.database.query(
         `SELECT p.id, p.payment_no, p.direction, p.currency, p.amount, p.tax_amount,
-                p.withholding_amount, p.basis_received_on, p.due_on, p.paid_on, p.status,
+                p.withholding_amount, p.basis_received_on, p.due_on, p.paid_on, p.status, p.note,
                 pt.id AS party_id, pt.name AS party_name, pt.kind AS party_kind,
                 COALESCE(a.allocations, '[]'::jsonb) AS allocations
            FROM payments p
@@ -1098,6 +1100,7 @@ export class PaymentService {
           dueOn, paidOn: dateStr(row.paid_on),
           status: String(row.status),
           allocations: (row.allocations as PaymentRow["allocations"]) ?? [],
+          note: str(row.note),
           due: checkPaymentDue({
             applicable: row.direction === "out" && isFreelanceActTarget(str(row.party_kind)),
             basisDate: basis, dueOn

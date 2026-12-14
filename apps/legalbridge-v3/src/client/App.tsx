@@ -871,7 +871,7 @@ export function App() {
                           onOpen={(kind, id) => openEntity(kind, id)} onSelectId={pickFor("ringi")} />
         )}
         {view === "rpt" && <RptWorkspace />}
-        {view === "money" && <MoneyWorkspace />}
+        {view === "money" && <MoneyWorkspace isAdmin={isAdmin} />}
         {view === "drift" && (
           <DriftWorkspace key={`dr${driftMatter ?? 0}`} initialMatterId={driftMatter}
             onOpenDocument={openDocumentAt} onOpenCondition={openCondition}
