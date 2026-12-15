@@ -146,7 +146,7 @@ export function coauthorWarnings(context: Data, values: Data = {}): Warning[] {
   const representative = conditions.filter((c) => text(c.distribution) === "representative");
   if (representative.length) {
     out.push({ kind: "other", message: `条件明細 ${representative.map((c) => text(c.conditionNo) || `#${c.id}`).join("・")} は代表が受け取って分配する形です。`
-      + "この契約書は当社が共著者それぞれに直接払う形（第4条・第14条）なので、代表宛ての通常の条件書で作るか、分配を「当社が各人に払う」にしてください" });
+      + "この契約書は当社が共著者それぞれに直接払う形（第4条・第13条）なので、代表宛ての通常の条件書で作るか、分配を「当社が各人に払う」にしてください" });
   }
   const payeeId = num(context.payee?.partyId ?? coauthorContext(context).payee?.partyId);
   const solo = conditions.filter((c) => list(c.shares).length > 0 && payeeId != null

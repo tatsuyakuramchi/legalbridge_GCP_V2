@@ -462,7 +462,7 @@ const TARGETS = [
   ,{
     // 同じ方式の独立版（基本契約なし。一般条項 30 条を本文に持つ）。
     no: "267", key: "pub_collected_license", label: "著作物利用許諾契約書（出版用・独立版）",
-    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r3 -->",
+    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r4 -->",
     prefix: "PUBL",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "267_pub_collected_templates.sql",
@@ -475,26 +475,26 @@ const TARGETS = [
   ,{
     // 出版許諾契約書（共著用・基本契約なしの 1 通）。画集の独立版から別紙と対象著作物明細の条を外し、第4条を「共著」に。叩き台。
     no: "282", key: "pub_coauthor_license", label: "出版許諾契約書（共著用）",
-    body: "templates/pub_coauthor_license.html", mark: "<!-- pub_coauthor_license r2 -->",
+    body: "templates/pub_coauthor_license.html", mark: "<!-- pub_coauthor_license r3 -->",
     prefix: "PUBL",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "282_pub_coauthor_license.sql",
     variables: [],
     title: "出版許諾契約書 共著用・基本契約なしの 1 通（pub_coauthor_license）の登録",
     intro: `--   共著の作品しか無い人と、基本契約を結ばずに 1 通で済ませるための契約書（server/documents/coauthor-license.ts）。
---   ・要目と契約条項（第1条〜第31条。第4条が共著）だけで、別紙は無い。共著者 1 人に 1 通。
+--   ・要目と契約条項（第1条〜第28条。第4条が共著）だけで、別紙は無い。共著者 1 人に 1 通。
 --   ・書目は出版の条件書V5 と同じく条件明細から組み、料率は甲（共著者）の取り分で「2%（全体 10%）」の形で出る。
 --   ・採番は独立版と同じ PUBL（ARC-PUBL-年-連番）。項目はコードが持つ（variables は空）。
 --   ・叩き台。法務部の確認の前に本番で使うときは、止めるとき の SQL で選べないようにしておく。`
   }
   ,{
     no: "283", key: "pub_collected_license", label: "著作物利用許諾契約書（出版用・独立版）",
-    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r3 -->",
+    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r4 -->",
     prefix: "PUBL",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "283_pub_contracts_review.sql",
     variables: [],
-    title: "著作物利用許諾契約書 出版用・独立版（pub_collected_license）r3：出版全般で使える形に（第1条〜第31条）",
+    title: "著作物利用許諾契約書 出版用・独立版（pub_collected_license）r4：出版全般で使える形に（第1条〜第31条）",
     intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
 --   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
 --   戻すときは、ひとつ前の版へ current_version_id を向け直す。

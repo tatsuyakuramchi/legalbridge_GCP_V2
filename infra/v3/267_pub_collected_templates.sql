@@ -324,7 +324,7 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- pub_collected_license r3 -->
+  html constant text := $tpl$<!-- pub_collected_license r4 -->
 <!--
   著作物利用許諾契約書（出版用・独立版。pub_collected_license）。基本契約なしで単独で完結する出版の許諾契約。
   r3（2026-12）：画集・アンソロジー専用（収録作品リスト方式）から、出版全般で使える形に改めた（第1条〜第31条）。
@@ -492,7 +492,7 @@ DECLARE
 <p>3 前項は、本著作物に係る甲または第三者の権利に影響せず、乙による本著作物の利用は、本契約に定める許諾の範囲に従う。</p>
 <p>4 対象出版物の制作に伴い新たに作成される翻訳その他の二次的著作物の権利の帰属および利用の条件は、要目、特約事項または別途の契約に定める。</p>
 
-<h3>第6条（著作者人格権）</h3>
+<h3>第6条（著作者人格権の尊重）</h3>
 <p>乙は、本著作物の著作者の著作者人格権を尊重し、著作者の意思と本著作物の趣旨に配慮する。乙は、要目または甲の希望に従い著作者の氏名（筆名を含む。）を表示し、著作者の名誉または声望を害する方法で本著作物を利用しない。</p>
 <p>2 誤字脱字の訂正、表記の統一、トリミング、レイアウト・判型・色調の調整その他対象出版物の制作に通常必要な範囲の修正は、本著作物の趣旨を損なわない範囲で行うことができる。これを超えて本著作物の内容を実質的に変更するときは、乙は甲の事前の承諾を得る。</p>
 <p>3 甲は、自らが著作者である本著作物について、乙が前2項に従って行う利用および修正に対し、著作者人格権を行使しない。</p>
@@ -720,7 +720,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- pub_collected_license r3 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- pub_collected_license r4 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'pub_collected_license';
