@@ -14,7 +14,7 @@ import { LIST_NONE, requireCollectedWorks,
 } from "./pub-collected.js";
 
 /**
- * 画集（収録作品リスト方式）の 2 本。本文は infra/v3/267 が運ぶ（make-template-sql.mjs で templates から作る）。
+ * 画集（対象著作物明細方式）の 2 本。本文は infra/v3/267 が運ぶ（make-template-sql.mjs で templates から作る）。
  * 見張るのは：SQL が本文と同じ、本文の差し込みがすべて値から出る、改訂の合意のきまり（最新の判定）、表の貼り付け。
  */
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -92,7 +92,7 @@ for (const [key, html, label] of [[PUB_COLLECTED_TERMS_KEY, TERMS, "条件書版
     assert.match(out, /乙が自らその権利者の許諾を取得し|乙が行う（第16条第4項A）/);
   });
 
-  test(`${label}：収録作品を別途協議にすると、別紙は表の代わりに別途協議の文`, () => {
+  test(`${label}：対象著作物を別途協議にすると、別紙は表の代わりに別途協議の文`, () => {
     const v = values(key, manual({ [CW.listMode]: "別途協議（改訂リストで定める）", [CW_WORKS_FIELD]: [] }));
     const out = strip(renderDocumentHtml(html, v));
     assert.match(out, key === PUB_COLLECTED_LICENSE_KEY ? /対象著作物は、甲乙別途協議のうえ、本契約第4条による改訂明細により定める。/
@@ -154,14 +154,14 @@ test("第三者の権利：既定は乙が処理、「甲が処理する」を�
   assert.ok(!w.some((m) => m.includes("甲以外の権利者")));
 });
 
-test("警告：収録作品が空、書目が一覧に無い、甲のメールが無い、甲以外の権利者（甲が処理するのとき）", () => {
+test("警告：対象著作物が空、書目が一覧に無い、甲のメールが無い、甲以外の権利者（甲が処理するのとき）", () => {
   const v = values(PUB_COLLECTED_TERMS_KEY, manual({ [CW_WORKS_FIELD]: [{ book_no: "2", title: "X", holder: "版元Y" }], "許諾者連絡先": "甲野 ／ 03-0000-0000" }));
   const w = collectedWarnings(PUB_COLLECTED_TERMS_KEY, manual({ [CW_WORKS_FIELD]: [{ book_no: "2", title: "X", holder: "版元Y" }], [CW.thirdParty]: THIRD_PARTY_LICENSOR }), v).map((x) => x.message);
   assert.ok(w.some((m) => m.includes("書目 2")));
   assert.ok(w.some((m) => m.includes("メールアドレス")));
   assert.ok(w.some((m) => m.includes("甲以外の権利者")));
   const empty = collectedWarnings(PUB_COLLECTED_TERMS_KEY, { [CW_WORKS_FIELD]: [] }, {}).map((x) => x.message);
-  assert.ok(empty.some((m) => m.includes("収録作品がありません")));
+  assert.ok(empty.some((m) => m.includes("対象著作物がありません")));
   // 画面の注意にも出る（基本契約V5 の下なので版の注意は無い）。
   const all = templateWarnings(PUB_COLLECTED_TERMS_KEY, context as any, manual()).map((x) => x.message);
   assert.ok(!all.some((m) => m.includes("基本契約が選ばれていません")));
@@ -201,7 +201,7 @@ test("特約の箇条：番号・記号を外し、なし・電子署名の一�
   assert.deepEqual(specialItems("1. A\n（2）B\n・C\nなし\n本条件書は電子署名により締結し、電磁的記録をもって原本とする。"), ["A", "B", "C"]);
 });
 
-test("収録作品が空なら未入力に足す（作業テーブルの一括決定でも止まる）", async () => {
+test("対象著作物が空なら未入力に足す（作業テーブルの一括決定でも止まる）", async () => {
   const { requireCollectedWorks } = await import("./pub-collected.js");
   const missing: Array<{ name: string; label: string }> = [];
   requireCollectedWorks("pub_collected_license", {}, missing);
@@ -214,7 +214,7 @@ test("収録作品が空なら未入力に足す（作業テーブルの一括�
   assert.deepEqual(other, [], "画集以外は触らない");
 });
 
-test("収録作品を別途協議にすると、空でも決定でき、別紙は別途協議の文になる", async () => {
+test("対象著作物を別途協議にすると、空でも決定でき、別紙は別途協議の文になる", async () => {
   const { requireCollectedWorks, collectedPatch, collectedWarnings, CW, LIST_PENDING, initialVersion } = await import("./pub-collected.js");
   const manual = { [CW.listMode]: LIST_PENDING };
   const missing: Array<{ name: string; label: string }> = [];

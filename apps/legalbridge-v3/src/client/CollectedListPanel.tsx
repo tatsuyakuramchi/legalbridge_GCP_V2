@@ -1,8 +1,8 @@
 /**
- * 画集（収録作品リスト方式）の契約の「収録作品リスト」。決定済みの文書の詳細に出す（documents/pub-collected-store.ts）。
+ * 画集（対象著作物明細方式）の契約の「対象著作物明細」。決定済みの文書の詳細に出す（documents/pub-collected-store.ts）。
  *
  *   ・版の一覧と最終の合意（受領済みの版のうち日付が最も新しいもの。同じ日付なら改訂番号が大きいもの）
- *   ・改訂リストを作る：最終の合意の作品を下敷きに、足す・消す・差し替える → 保存で Rev.n（日付は今日）
+ *   ・改訂明細を作る：最終の合意の作品を下敷きに、足す・消す・差し替える → 保存で Rev.n（日付は今日）
  *   ・別紙だけの PDF を出して、担当者がいつものメールで送る（このシステムからは送らない）
  *   ・合意の記録：送信者・方法・合意日。合意日を入れた版から合意になり、直せなくなる
  *     合意日＝甲が改訂案を承認した日（届いてから 10 営業日以内に異議が無ければその満了日）。
@@ -50,25 +50,25 @@ export function CollectedListPanel({ documentId, canEdit }: { documentId: number
     try { setState(await fn()); return true; } catch (e) { setError((e as Error).message); return false; } finally { setBusy(false); }
   };
 
-  if (error && !state) return <div className="panel"><div className="panel-bd note warn">収録作品リスト：{error}</div></div>;
+  if (error && !state) return <div className="panel"><div className="panel-bd note warn">対象著作物明細：{error}</div></div>;
   if (!state) return null;
   const latest = state.versions.find((v) => v.rev === state.latestRev) ?? null;
 
   return (
     <div className="panel">
       <div className="panel-hd">
-        <h2>収録作品リスト</h2>
+        <h2>対象著作物明細</h2>
         {latest && <span className="tag accent">最終の合意 Rev.{latest.rev}（{latest.works.length} 点）</span>}
         {canEdit && state.ready && !draft && (
           <button type="button" className="btn btn-sm primary" style={{ marginLeft: "auto" }} disabled={busy}
                   onClick={() => setDraft({ rev: null, works: (latest?.works ?? []).map((w) => ({ ...w })), note: "" })}>
-            改訂リストを作る（Rev.{state.nextRev}）
+            改訂明細を作る（Rev.{state.nextRev}）
           </button>
         )}
       </div>
       <div className="panel-bd stack" style={{ gap: 10 }}>
         {!state.ready && (
-          <div className="note warn">収録作品リストの台帳（268）がまだありません。<code>ops upgrade</code> を流すと使えます。</div>
+          <div className="note warn">対象著作物明細の台帳（268）がまだありません。<code>ops upgrade</code> を流すと使えます。</div>
         )}
         <div className="faint">
           変更は、当社（乙）が改訂番号と日付を付けた改訂案を PDF で甲に送ります（このシステムからは送りません。PDF を落として、いつものメールに添付）。
@@ -92,7 +92,7 @@ export function CollectedListPanel({ documentId, canEdit }: { documentId: number
                     <td className="code">{v.rev}</td>
                     <td>{v.initial ? "締結日" : dot(v.docDate)}</td>
                     <td>{v.works.length}</td>
-                    <td>{v.note || (v.initial ? "当初リスト" : "")}</td>
+                    <td>{v.note || (v.initial ? "当初明細" : "")}</td>
                     <td>{exchangeLabel(v)}</td>
                     <td><span className={`tag${v.agreed ? (v.rev === state.latestRev ? " accent" : "") : " warn"}`}>{v.state}</span></td>
                     <td className="row" style={{ gap: 6, whiteSpace: "nowrap" }}>
@@ -155,7 +155,7 @@ export function CollectedListPanel({ documentId, canEdit }: { documentId: number
         {draft && (
           <div className="stack" style={{ gap: 8 }}>
             <CollectedWorksEditor rows={draft.works} onChange={(works) => setDraft({ ...draft, works })}
-              title={draft.rev === null ? `改訂リスト Rev.${state.nextRev}（日付は保存した日）` : `Rev.${draft.rev} を直す（日付は保存した日に付け直す）`}
+              title={draft.rev === null ? `改訂明細 Rev.${state.nextRev}（日付は保存した日）` : `Rev.${draft.rev} を直す（日付は保存した日に付け直す）`}
               hint={`下敷きは${draft.rev === null ? `最終の合意（Rev.${state.latestRev ?? 0}）` : `Rev.${draft.rev}`}の作品です。足す・外す・差し替えるをして保存します。No. は紙で 1 から振り直します`} />
             <label className="field"><span>改訂内容（改訂履歴に出る）</span>
               <input value={draft.note} placeholder="例：No.4〜6 を追加、No.2 を削除" onChange={(e) => setDraft({ ...draft, note: e.target.value })} />

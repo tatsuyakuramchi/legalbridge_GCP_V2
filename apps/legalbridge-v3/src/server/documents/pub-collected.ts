@@ -1,5 +1,5 @@
 /**
- * 出版・収録作品リスト方式（画集・アンソロジー）の契約。法務部の引継ぎ資料（pub-collected-works）の 2 本。
+ * 出版・対象著作物明細方式（画集・アンソロジー）の契約。法務部の引継ぎ資料（pub-collected-works）の 2 本。
  *
  *   pub_collected_terms_v5 … 個別利用許諾条件書V5（基本契約V5 の下。条 01〜12）
  *   pub_collected_license  … 著作物利用許諾契約書（独立版。基本契約なし。第1条〜第30条を本文に持つ）
@@ -7,7 +7,7 @@
  * 対象出版物（書目）は出版の条件書V5 と同じく条件明細から組む（pubTermsPatch の titles。料率・独占・許諾期間は
  * 条件明細の写し）。ここが足すのは次のもの：
  *   ・欄：第三者権利の処理（甲／乙）、監修の対象、改訂リストの送信時期、特約事項（1 行 1 項）
- *   ・別紙「収録作品リスト」：作品の行（cw_works）。決定すると Rev.0 として台帳（pub-collected-store.ts）に残る
+ *   ・別紙「対象著作物明細」：作品の行（cw_works）。決定すると Rev.0 として台帳（pub-collected-store.ts）に残る
  *   ・改訂のきまり（第02条／第4条）：最終の合意は受領済みの版のうち、日付が最も新しいもの（同じ日付なら改訂番号が大きいもの）
  *
  * 条文は固定（法務部の指示でしか変えない）。値は要目・一覧・別紙にだけ差す。
@@ -34,14 +34,14 @@ export const CW = {
 } as const;
 
 export const THIRD_PARTY_LICENSOR = "甲が処理する";
-/** 収録作品の確定のしかた。「別途協議」なら収録作品が空でも決定でき、別紙は改訂リストで定める旨の文になる。 */
+/** 収録作品の確定のしかた。「別途協議」なら対象著作物が空でも決定でき、別紙は改訂明細で定める旨の文になる。 */
 export const LIST_FIXED = "この契約で定める";
 export const LIST_PENDING = "別途協議（改訂リストで定める）";
 /** 独立版だけ：別紙（対象著作物明細）を付けず、要目の一覧で対象著作物を特定する（小説・一般書など 1 冊＝1 著作物）。 */
 export const LIST_NONE = "別紙なし（要目の一覧で特定）";
 export const listNoneMode = (key: string, manual: Data): boolean =>
   key === PUB_COLLECTED_LICENSE_KEY && text(manual[CW.listMode]) === LIST_NONE;
-/** 収録作品を別途協議にしているか。 */
+/** 対象著作物を別途協議にしているか。 */
 export const listPendingMode = (manual: Data): boolean => text(manual[CW.listMode]) === LIST_PENDING;
 export const THIRD_PARTY_LICENSEE = "乙が処理する";
 export const SUPERVISION_DEFAULT = "色校正、トリミング、表紙および帯";
@@ -84,7 +84,7 @@ export function collectedVariables(key: string, base: TemplateVariable[]): Templ
       if (v.name === "更新期間") return { ...v, helpText: "書目ごとの許諾期間の満了の 3 か月前までに終了の通知が無ければ、この単位で自動更新（空なら条件の更新の単位、無ければ基本契約の期間／1年）" };
       return v;
     });
-  const group = "VI. 収録作品リスト・権利処理";
+  const group = "VI. 対象著作物明細・権利処理";
   return [
     ...kept,
     { name: CW.thirdParty, label: "第三者の権利の処理", type: "select", options: [THIRD_PARTY_LICENSOR, THIRD_PARTY_LICENSEE],
@@ -99,15 +99,15 @@ export function collectedVariables(key: string, base: TemplateVariable[]): Templ
       helpText: "当社が対象著作物明細の改訂案を送る時期（例：最終の校正刷りの提示と併せて）" },
     { name: CW.listMode, label: "対象著作物の確定", type: "select",
       options: key === PUB_COLLECTED_LICENSE_KEY ? [LIST_FIXED, LIST_PENDING, LIST_NONE] : [LIST_FIXED, LIST_PENDING],
-      group: "VII. 収録作品リスト", noGuess: true, default: LIST_FIXED,
+      group: "VII. 対象著作物明細", noGuess: true, default: LIST_FIXED,
       helpText: "「別途協議」にすると、対象著作物が空でも決定できます。別紙には「甲乙別途協議のうえ、改訂明細により定める」と出ます。"
-        + "決まったら文書の「収録作品リスト」から改訂案（Rev.1）を作って送り、合意日（承認の日。10 営業日以内に異議が無ければその満了日）を記録します。"
+        + "決まったら文書の「対象著作物明細」から改訂案（Rev.1）を作って送り、合意日（承認の日。10 営業日以内に異議が無ければその満了日）を記録します。"
         + (key === PUB_COLLECTED_LICENSE_KEY ? "「別紙なし」は小説・一般書など 1 冊＝1 著作物のとき。別紙を付けず、要目の一覧の「対象著作物・利用範囲」で特定します" : "") },
-    { name: CW_WORKS_FIELD, label: "収録作品", type: "array", group: "VII. 収録作品リスト" }
+    { name: CW_WORKS_FIELD, label: "対象著作物", type: "array", group: "VII. 対象著作物明細" }
   ];
 }
 
-// ------------------------------------------------------------------ 収録作品の行
+// ------------------------------------------------------------------ 対象著作物の行
 
 export interface CollectedWork {
   bookNo: string;
@@ -146,10 +146,10 @@ export function printedWorks(works: CollectedWork[]): Data[] {
 
 const HEADER_ALIASES: Record<keyof CollectedWork, string[]> = {
   bookNo: ["書目", "書目no", "書目no.", "書目番号", "book", "book_no"],
-  title: ["作品名", "作品", "タイトル", "カード名", "title"],
+  title: ["著作物名", "対象著作物", "著作物", "作品名", "作品", "タイトル", "カード名", "title"],
   firstPub: ["初出", "初出（媒体・番号・発行年）", "媒体", "first_pub"],
   holder: ["権利者", "著作権者", "holder"],
-  form: ["収録形態", "形態", "form"],
+  form: ["利用範囲", "収録形態", "形態", "form"],
   note: ["備考", "メモ", "note"]
 };
 const POSITIONAL: Array<keyof CollectedWork> = ["bookNo", "title", "firstPub", "holder", "form", "note"];
@@ -187,8 +187,8 @@ function logicalLines(src: string): string[] {
 }
 
 /**
- * 収録作品の表を読む。1 行目が見出し（作品名・初出・権利者 …）ならその並び、無ければ
- * 書目・作品名・初出・権利者・収録形態・備考 の順。No. の列は読み捨てる（紙で振り直す）。
+ * 対象著作物の表を読む。1 行目が見出し（作品名・初出・権利者 …）ならその並び、無ければ
+ * 書目・著作物名・初出・権利者・利用範囲・備考 の順（旧い見出し「作品名」「収録形態」も読む）。No. の列は読み捨てる（紙で振り直す）。
  */
 export function parseCollectedTable(src: string): { works: CollectedWork[]; problems: string[] } {
   const lines = logicalLines(src);
@@ -208,16 +208,16 @@ export function parseCollectedTable(src: string): { works: CollectedWork[]; prob
     const cells = splitLine(line, sep);
     const w: CollectedWork = { bookNo: "", title: "", firstPub: "", holder: "", form: "", note: "" };
     cols.forEach((k, j) => { if (k && cells[j] != null) w[k] = cells[j]; });
-    if (!w.title) { problems.push(`${i + (header ? 2 : 1)} 行目：作品名が空なので読み飛ばしました`); return; }
+    if (!w.title) { problems.push(`${i + (header ? 2 : 1)} 行目：著作物名が空なので読み飛ばしました`); return; }
     works.push(w);
   });
-  if (header && !cols.includes("title")) problems.unshift("見出しに「作品名」がありません");
+  if (header && !cols.includes("title")) problems.unshift("見出しに「著作物名」がありません");
   return { works, problems };
 }
 
 // ------------------------------------------------------------------ 版と改訂履歴
 
-/** 収録作品リストの版（台帳 v3.pub_collected_list_versions の 1 行）。 */
+/** 対象著作物明細の版（台帳 v3.pub_collected_list_versions の 1 行）。 */
 export interface ListVersion {
   rev: number;
   /** リストの日付（紙に刷る）。Rev.0 は決定の日。 */
@@ -237,7 +237,7 @@ export const dotDate = (v: string | null | undefined): string => {
   return m ? `${m[1]}.${m[2]}.${m[3]}` : text(v);
 };
 
-/** 合意済みか（締結時の別紙、または受領日のある改訂リスト）。 */
+/** 合意済みか（締結時の別紙、または受領日のある改訂明細）。 */
 export const isAgreed = (v: ListVersion): boolean => v.initial || Boolean(v.receivedAt);
 
 /**
@@ -285,7 +285,7 @@ export function listValues(key: string, shown: ListVersion, versions: ListVersio
   const works = printedWorks(shown.works);
   return { listRev: String(shown.rev), listDate: versionDate(key, shown), listCount: String(works.length),
            listWorks: works, listHistory: history,
-           // 作品の無い版（収録作品を別途協議にして決定した Rev.0）。別紙は表の代わりに別途協議の文を出す。
+           // 作品の無い版（対象著作物を別途協議にして決定した Rev.0）。別紙は表の代わりに別途協議の文を出す。
            listPending: works.length === 0 };
 }
 
@@ -305,8 +305,8 @@ export function specialItems(value: unknown): string[] {
 }
 
 /**
- * 収録作品リスト方式の値（pubTermsPatch の値に足す）。base は pubTermsPatch の値。
- * listOnly（別紙だけ）は改訂リストの紙を描くときに pub-collected-store が入れる。
+ * 対象著作物明細方式の値（pubTermsPatch の値に足す）。base は pubTermsPatch の値。
+ * listOnly（別紙だけ）は改訂明細の紙を描くときに pub-collected-store が入れる。
  */
 export function collectedPatch(key: string, manual: Data, base: Data = {}): Data {
   const pick = (name: string): string => text(manual[name]);
@@ -334,9 +334,9 @@ const hasEmail = (s: string): boolean => /[^\s@／/]+@[^\s@／/]+\.[^\s@／/]+/.
 
 /** 作成画面の注意。values は差し込みの値（titles・licensorContact）。 */
 /**
- * 収録作品が 1 行も無ければ未入力に足す（束縛の missing。空の配列は束縛では未入力にならない）。
+ * 対象著作物が 1 行も無ければ未入力に足す（束縛の missing。空の配列は束縛では未入力にならない）。
  * 別紙が空のまま決定させない。作業テーブルの一括決定（/document-sets）もここで止まる。
- * 「収録作品の確定」を別途協議にしていれば止めない（別紙は改訂リストで定める旨の文になる）。
+ * 「収録作品の確定」を別途協議にしていれば止めない（別紙は改訂明細で定める旨の文になる）。
  */
 export function requireCollectedWorks(key: string, manual: Data, missing: Array<{ name: string; label: string }>): void {
   if (!isPubCollectedTemplate(key)) return;
@@ -354,17 +354,17 @@ export function collectedWarnings(key: string, manual: Data, values: Data = {}):
       + "画集・アンソロジーなど著作物が複数あるときは「この契約で定める」にして別紙に並べてください" });
   } else if (!works.length && listPendingMode(manual)) {
     out.push({ kind: "other", message: "対象著作物は別途協議です。別紙には「甲乙別途協議のうえ、改訂明細により定める」と出ます。"
-      + "決まったら文書の「収録作品リスト」から改訂案（Rev.1）を作って送り、合意日を記録してください" });
+      + "決まったら文書の「対象著作物明細」から改訂案（Rev.1）を作って送り、合意日を記録してください" });
   } else if (!works.length) {
-    out.push({ kind: "other", message: "収録作品がありません。1 行以上入れないと決定できません。"
-      + "「収録作品」の表に行を足すか、Excel・CSV から貼り付けてください。"
+    out.push({ kind: "other", message: "対象著作物がありません。1 行以上入れないと決定できません。"
+      + "「対象著作物」の表に行を足すか、Excel・CSV から貼り付けてください。"
       + "決まっていなければ「対象著作物の確定」を「別途協議（改訂リストで定める）」にすると決定できます" });
   }
   if (titles.length) {
     const nos = new Set(titles.map((t) => text(t.no)));
     const stray = [...new Set(works.map((w) => w.bookNo || "1").filter((n) => !nos.has(n)))];
     if (stray.length) {
-      out.push({ kind: "other", message: `収録作品の書目 ${stray.join("・")} が対象出版物の一覧（No. ${[...nos].join("・")}）にありません。`
+      out.push({ kind: "other", message: `対象著作物の書目 ${stray.join("・")} が対象出版物の一覧（No. ${[...nos].join("・")}）にありません。`
         + "書目の欄には、作品を収録する対象出版物の No. を入れます" });
     }
   }

@@ -124,7 +124,7 @@ export function lineFieldsFor(templateKey: string): string[] {
     return ["v3_conds", "v3_lcs", "v3_sublicensees", "v3_calc_base_rows", "v3_special_extras"];
   }
   // 出版の条件書は「対象著作物の一覧」1つ。作品1点が1行で、紙・電子の条件が畳まれる。
-  // 画集（収録作品リスト方式）は、書目の一覧に加えて別紙の収録作品の表。
+  // 画集（対象著作物明細方式）は、書目の一覧に加えて別紙の対象著作物の表。
   if (isPubCollectedTemplate(templateKey)) return [PUB_TITLES_FIELD, CW_WORKS_FIELD];
   if (isPubTermsTemplate(templateKey)) return [PUB_TITLES_FIELD];
   // 二次利用追加条件書は「許諾する二次利用」の表 1 つ。1 行が 1 つの利用で、決定のときに条件明細になる。
@@ -145,7 +145,7 @@ export function seedLines(templateKey: string, context: Ctx): Record<string, Row
   if (isIntlLicenseTemplate(templateKey)) return intlLicenseSeeds(templateKey, context);
   if (isPubTermsTemplate(templateKey)) {
     const titles = withPubRateDigits(isPubTermsV5(templateKey), () => pubTitleSeeds(context)) as Row[];
-    // 画集：収録作品の表は種が無い（空の表から入れる・貼り付ける）。
+    // 画集：対象著作物の表は種が無い（空の表から入れる・貼り付ける）。
     return isPubCollectedTemplate(templateKey) ? { [PUB_TITLES_FIELD]: titles, [CW_WORKS_FIELD]: [] } : { [PUB_TITLES_FIELD]: titles };
   }
   const out: Record<string, Row[]> = {};
@@ -919,7 +919,7 @@ export function buildTemplateContext(
   }
   if (isPubTermsTemplate(templateKey)) {
     const pub = pubTermsPatch(context, { ...manual, ...bound }, { v5: isPubTermsV5(templateKey), keepOrder: isPubTermsMulti(templateKey) });
-    // 画集（収録作品リスト方式）：欄（第三者権利・監修・送信時期・特約の箇条）と別紙の Rev.0 を足す。
+    // 画集（対象著作物明細方式）：欄（第三者権利・監修・送信時期・特約の箇条）と別紙の Rev.0 を足す。
     if (isPubCollectedTemplate(templateKey)) return { ...common, ...pub, ...collectedPatch(templateKey, { ...manual, ...bound }, pub) };
     return { ...common, ...pub };
   }

@@ -6384,7 +6384,7 @@ export function createRoutes(database: Transactable) {
     res.send(file.data);
   }));
 
-  // ---- 収録作品リスト（画集・収録作品リスト方式の別紙の版。documents/pub-collected-store.ts） ----
+  // ---- 対象著作物明細（画集・対象著作物明細方式の別紙の版。documents/pub-collected-store.ts） ----
   const collectedLists = new PubCollectedLists(database, documents, pdf);
   router.get("/documents/:id/collected-list", asyncRoute(async (req, res) => {
     res.json(await collectedLists.state(Number(req.params.id)));

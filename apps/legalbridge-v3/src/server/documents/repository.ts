@@ -250,7 +250,7 @@ function variablesFor(templateKey: string, declared: TemplateVariable[]): Templa
   }
   // V5 の条件書（出版・ボードゲーム）の署名欄は、記名を自動で刷り、署名でも押印でもよい枠（ハイブリッド）。
   // 選ぶのは出すか出さないかだけ（基本契約と一括で署名するときは「表示しない」）。
-  // 収録作品リスト方式（画集）：V5 の欄から本文に無いものを外し、この方式の欄を足す（pub-collected.ts）。
+  // 対象著作物明細方式（画集）：V5 の欄から本文に無いものを外し、この方式の欄を足す（pub-collected.ts）。
   if (isPubCollectedTemplate(templateKey)) return collectedVariables(templateKey, PUB_TERMS_VARIABLES.map(v5SignatureField));
   // 出版許諾契約書（共著用）：V5 の欄から本文に無いものを外し、第三者権利・監修を足す（coauthor-license.ts）。
   if (isPubCoauthorTemplate(templateKey)) return coauthorVariables(PUB_TERMS_VARIABLES.map(v5SignatureField));

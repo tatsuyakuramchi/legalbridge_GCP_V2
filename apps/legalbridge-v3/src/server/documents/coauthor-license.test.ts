@@ -76,7 +76,7 @@ test("本文の差し込みはすべて値から出る（空欄が無い）・�
   assert.deepEqual(blanks.filter((n) => !rowNames.has(n)), []);
   const out = strip(renderDocumentHtml(BODY, v));
   assert.match(out, /出版許諾契約書/);
-  assert.doesNotMatch(out, /別紙|収録作品リスト|改訂リスト/);
+  assert.doesNotMatch(out, /別紙|対象著作物明細|改訂明細/);
   assert.match(out, /第4条（共著）/);
   assert.match(out, /第31条（存続）/);
   assert.match(out, /第5条（権利の帰属）/);
@@ -138,7 +138,7 @@ test("警告：作品が多い・取り分が無い・代表が分配する・�
   assert.ok(!pubTermsWarnings(contextWith(twoWorks()), PUB_COAUTHOR_LICENSE_KEY).some((w) => /別紙形式/.test(w.message)));
 });
 
-test("欄：基本契約・署名欄・収録作品の欄は無く、第三者権利・監修がある", () => {
+test("欄：基本契約・署名欄・対象著作物の欄は無く、第三者権利・監修がある", () => {
   const names = coauthorVariables(PUB_TERMS_VARIABLES).map((v) => v.name);
   for (const gone of ["基本契約番号", "基本契約名", "署名欄", "cw_works", "改訂リストの送信時期"]) assert.ok(!names.includes(gone), gone);
   for (const kept of ["第三者権利の処理", "監修の対象", "特記事項", "許諾者名称"]) assert.ok(names.includes(kept), kept);

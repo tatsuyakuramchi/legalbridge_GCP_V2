@@ -31,7 +31,7 @@ export const TEMPLATE_GUIDE: Record<string, TemplateGuide> = {
   individual_license_terms_v5: { group: "利用許諾（IN）", use: "基本契約V5 の下の個別条件（ボードゲーム）" },
   pub_license_terms_v5: { group: "利用許諾（IN）", use: "基本契約V5 の下の個別条件（出版・一覧形式）" },
   pub_license_terms_v5_annex: { group: "利用許諾（IN）", use: "基本契約V5 の下の個別条件（出版・別紙形式。作品が多いとき）" },
-  pub_collected_terms_v5: { group: "利用許諾（IN）", use: "画集・アンソロジー（収録作品リスト方式。基本契約V5 の下）" },
+  pub_collected_terms_v5: { group: "利用許諾（IN）", use: "画集・アンソロジー（対象著作物明細方式。基本契約V5 の下）" },
   pub_collected_license: { group: "利用許諾（IN）", use: "出版全般（基本契約なしの 1 通。画集・アンソロジーは別紙の対象著作物明細、小説・一般書は別紙なし）" },
   pub_coauthor_license: { group: "利用許諾（IN）", use: "共著の作品（基本契約なしの 1 通。共著者 1 人に 1 通。別紙なし）" },
   secondary_use_terms: { group: "利用許諾（IN）", use: "許諾済みの作品に二次利用を足す" },

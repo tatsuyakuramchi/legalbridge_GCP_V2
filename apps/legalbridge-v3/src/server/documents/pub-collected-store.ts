@@ -1,10 +1,10 @@
 /**
- * 収録作品リスト方式（pub-collected.ts）の別紙の版を台帳（v3.pub_collected_list_versions、268）に入れる・引く。
+ * 対象著作物明細方式（pub-collected.ts）の別紙の版を台帳（v3.pub_collected_list_versions、268）に入れる・引く。
  *
- *   決定したとき：別紙（画面の収録作品）を Rev.0 として残す（締結による合意。受領日＝決定の日）。
- *   文書の「収録作品リスト」画面：
+ *   決定したとき：別紙（画面の対象著作物）を Rev.0 として残す（締結による合意。受領日＝決定の日）。
+ *   文書の「対象著作物明細」画面：
  *     ・版の一覧と最終の合意（受領済みの版のうち日付が最も新しいもの。同じ日付なら改訂番号が大きいもの）
- *     ・改訂リストを作る（改訂番号は最大＋1、日付は今日）。受領前の版は作品・内容を直せる・消せる
+ *     ・改訂明細を作る（改訂番号は最大＋1、日付は今日）。受領前の版は作品・内容を直せる・消せる
  *     ・送受信の記録（送信者、方法、受領日）。受領日を入れた版から合意になり、以後は直せない
  *     ・別紙だけの紙（listOnly。改訂履歴はその版までを全部）を HTML・PDF で出す。担当者が普通のメールで送る
  *   268 を流していない環境では何もしない（画面は「台帳がありません」と出す）。
@@ -108,14 +108,14 @@ export class PubCollectedLists {
     const document = await this.documents.find(documentId);
     if (!document) throw new DomainError("NOT_FOUND", `文書 ${documentId} が見つかりません`);
     if (!document.templateKey || !isPubCollectedTemplate(document.templateKey)) {
-      throw new DomainError("VALIDATION", "収録作品リスト方式（画集）の契約ではありません");
+      throw new DomainError("VALIDATION", "対象著作物明細方式（画集）の契約ではありません");
     }
     return document;
   }
 
   private async issuedOf(documentId: number) {
     const document = await this.documentOf(documentId);
-    if (document.status === "draft") throw new DomainError("VALIDATION", "下書きです。決定すると収録作品リストの版を作れます（いまの別紙が Rev.0 になります）");
+    if (document.status === "draft") throw new DomainError("VALIDATION", "下書きです。決定すると対象著作物明細の版を作れます（いまの別紙が Rev.0 になります）");
     if (document.status === "void") throw new DomainError("VALIDATION", "無効にした文書です");
     return document;
   }
@@ -142,23 +142,23 @@ export class PubCollectedLists {
   }
 
   /**
-   * 改訂リストを作る（rev を渡せば、その受領前の版を直す）。日付は今日（直したときも今日に付け直す。
+   * 改訂明細を作る（rev を渡せば、その受領前の版を直す）。日付は今日（直したときも今日に付け直す。
    * 紙の日付が最新の判定の基準なので、送る前に直したら日付も新しくする）。
    */
   async saveRevision(documentId: number, input: { rev?: number | null; works: Data[]; note: string }, actor: string): Promise<ListState> {
     await this.issuedOf(documentId);
     const works: CollectedWork[] = collectedWorks(input.works);
-    if (!works.length) throw new DomainError("VALIDATION", "収録作品が 1 つもありません。作品名のある行を入れてください");
+    if (!works.length) throw new DomainError("VALIDATION", "対象著作物が 1 つもありません。作品名のある行を入れてください");
     const note = (input.note ?? "").trim();
     if (!note) throw new DomainError("VALIDATION", "改訂内容（例：No.4〜6 を追加、No.2 を削除）を入れてください。改訂履歴に出ます");
     await inTransaction(this.database, async (client) => {
-      if (!(await hasListTable(client))) throw new DomainError("VALIDATION", "収録作品リストの台帳（268）がまだありません。ops upgrade を流してください");
+      if (!(await hasListTable(client))) throw new DomainError("VALIDATION", "対象著作物明細の台帳（268）がまだありません。ops upgrade を流してください");
       await client.query("SELECT id FROM documents WHERE id = $1 FOR UPDATE", [documentId]);
       const versions = await versionsOf(client, documentId);
       if (input.rev != null) {
         const v = versions.find((x) => x.rev === input.rev);
         if (!v) throw new DomainError("NOT_FOUND", `Rev.${input.rev} がありません`);
-        if (!editable(v)) throw new DomainError("CONFLICT", `Rev.${v.rev} は合意済みなので直せません。新しい改訂リストを作ってください`);
+        if (!editable(v)) throw new DomainError("CONFLICT", `Rev.${v.rev} は合意済みなので直せません。新しい改訂明細を作ってください`);
         await client.query(
           `UPDATE pub_collected_list_versions SET items = $3::jsonb, note = $4, doc_date = CURRENT_DATE, updated_at = now()
             WHERE document_id = $1 AND rev = $2`, [documentId, v.rev, JSON.stringify(works.map(workRow)), note]);
@@ -220,7 +220,7 @@ export class PubCollectedLists {
   async listHtml(documentId: number, rev: number): Promise<{ html: string; fileName: string }> {
     const state = await this.state(documentId);
     const document = await this.documentOf(documentId);
-    if (!state.ready) throw new DomainError("VALIDATION", "収録作品リストの台帳（268）がまだありません。ops upgrade を流してください");
+    if (!state.ready) throw new DomainError("VALIDATION", "対象著作物明細の台帳（268）がまだありません。ops upgrade を流してください");
     const versions = await versionsOf(this.database, documentId);
     const shown = versions.find((v) => v.rev === rev);
     if (!shown) throw new DomainError("NOT_FOUND", `Rev.${rev} がありません`);
@@ -228,7 +228,7 @@ export class PubCollectedLists {
     const template = await this.documents.templateSource(this.database, { versionId: document.templateVersionId });
     const values = { ...document.renderedValues, ...listValues(state.templateKey, shown, versions), listOnly: true, hideAnnex: false };
     const html = renderDocumentHtml(template.htmlSource, values, await this.documents.partials());
-    return { html, fileName: `${state.documentNo ?? `document-${documentId}`}_収録作品リスト_Rev${rev}` };
+    return { html, fileName: `${state.documentNo ?? `document-${documentId}`}_対象著作物明細_Rev${rev}` };
   }
 
   async listPdf(documentId: number, rev: number): Promise<{ pdf: Uint8Array; fileName: string }> {

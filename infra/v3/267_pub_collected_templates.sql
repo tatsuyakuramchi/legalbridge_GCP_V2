@@ -1,10 +1,10 @@
 -- =====================================================================
--- 267 個別利用許諾条件書V5・出版 収録作品リスト方式（pub_collected_terms_v5）の登録
+-- 267 個別利用許諾条件書V5・出版 対象著作物明細方式（pub_collected_terms_v5）の登録
 --
 --   画集・アンソロジーなど、1 冊に多数の著作物を収録する出版物の契約（server/documents/pub-collected.ts）。
 --   ・対象出版物（書目）は出版の条件書V5 と同じく条件明細から組む（料率・独占・許諾期間は条件明細の写し）。
---   ・収録する著作物は別紙「収録作品リスト」。決定すると Rev.0 として v3.pub_collected_list_versions（268）に残り、
---     以後は文書の「収録作品リスト」から改訂リスト（Rev.1, 2 …）を作り、受領日を記録する（最新の合意は受領済みの版から）。
+--   ・収録する著作物は別紙「対象著作物明細」。決定すると Rev.0 として v3.pub_collected_list_versions（268）に残り、
+--     以後は文書の「対象著作物明細」から改訂明細（Rev.1, 2 …）を作り、受領日を記録する（最新の合意は受領済みの版から）。
 --   ・項目はコードが持つ（variables は空）。採番は出版の条件書と同じ PUBT。
 --
 --   本文は infra/v3/templates/pub_collected_terms_v5.html（このファイルは infra/v3/tools/make-template-sql.mjs が組み立てる）。
@@ -304,10 +304,10 @@ SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t
  WHERE t.template_key = 'pub_collected_terms_v5';
 
 -- =====================================================================
--- 267 著作物利用許諾契約書 出版・収録作品リスト方式・独立版（pub_collected_license）の登録
+-- 267 著作物利用許諾契約書 出版・対象著作物明細方式・独立版（pub_collected_license）の登録
 --
---   基本契約を結ばない単発の取引用。要目・契約条項（第1条〜第30条）・別紙「収録作品リスト」からなる。
---   ・差し込み・収録作品リストの扱いは条件書版（pub_collected_terms_v5）と同じ。採番は PUBL（ARC-PUBL-年-連番）。
+--   基本契約を結ばない単発の取引用。要目・契約条項（第1条〜第30条）・別紙「対象著作物明細」からなる。
+--   ・差し込み・対象著作物明細の扱いは条件書版（pub_collected_terms_v5）と同じ。採番は PUBL（ARC-PUBL-年-連番）。
 --   ・項目はコードが持つ（variables は空）。
 --
 --   本文は infra/v3/templates/pub_collected_license.html（このファイルは infra/v3/tools/make-template-sql.mjs が組み立てる）。

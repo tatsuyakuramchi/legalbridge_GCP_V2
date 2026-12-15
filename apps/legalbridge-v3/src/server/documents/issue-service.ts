@@ -779,7 +779,7 @@ export class DocumentIssueService {
           issuedOn, conditionIds, supersedesId: int(row.supersedes_id)
         }, actor);
 
-        // 画集（収録作品リスト方式）：別紙の収録作品を Rev.0 として台帳に残す（以後の改訂リストの起点）。
+        // 画集（対象著作物明細方式）：別紙の対象著作物を Rev.0 として台帳に残す（以後の改訂明細の起点）。
         const collectedList = await recordInitialList(client, {
           documentId, templateKey: template.templateKey, manual: (manual as Record<string, unknown>) ?? {}, issuedOn
         }, actor);
