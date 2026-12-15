@@ -492,6 +492,8 @@ DECLARE
   .annex { break-before: page; }
   .annex-head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1.4px solid #222; padding-bottom: 1.5mm; margin-bottom: 2mm; }
   .annex-head h1 { font-size: 15pt; }
+  .annex-head h1 .alt { font-size: 10pt; font-weight: 400; letter-spacing: 0; white-space: nowrap; }
+  .annex-head h1, .annex-head .rev { white-space: nowrap; }
   .rev { font-size: 9pt; }
   .rev b { font-size: 6.5pt; letter-spacing: .1em; color: #666; font-weight: 500; margin: 0 1.5mm 0 4mm; }
   .pending { border: 0.3mm solid #999; padding: 4mm; margin: 3mm 0; font-size: 10pt; }
@@ -654,7 +656,7 @@ DECLARE
 <section{{#unless listOnly}} class="annex"{{/unless}}>
   <div class="runhead">ARC-LICENSE / INDIVIDUAL TERMS / ANNEX</div>
   <div class="annex-head">
-    <h1>別紙　対象著作物明細（収録作品リスト）</h1>
+    <h1>別紙　対象著作物明細<span class="alt">（収録作品リスト）</span></h1>
     <div class="rev"><b>TERMS NO.</b>{{docNo}}<b>REV.</b>{{listRev}}<b>日付</b>{{listDate}}</div>
   </div>
   <p class="note">本別紙は {{docNo}}（以下「本条件書」という。）の別紙であり、本条件書第02条により改訂する。合意された明細が複数あるときは、日付が最も新しいもの（日付が同一のときは改訂番号が最も大きいもの）を最終の合意とする。本別紙は対象著作物の特定、利用範囲、権利者、著作物ごとの権利処理および表示を定め、許諾料、許諾期間その他の許諾条件を変更しない。「権利者」欄に甲以外の者が記載された著作物の権利処理は、本条件書第07条による。</p>
