@@ -36,13 +36,15 @@ export const CW = {
 export const THIRD_PARTY_LICENSOR = "甲が処理する";
 /** 収録作品の確定のしかた。「別途協議」なら対象著作物が空でも決定でき、別紙は改訂明細で定める旨の文になる。 */
 export const LIST_FIXED = "この契約で定める";
-export const LIST_PENDING = "別途協議（改訂リストで定める）";
+export const LIST_PENDING = "別途協議（改訂明細で定める）";
+/** 以前の選択肢の値。保存済みの下書きに残っているので、同じ意味として読む。 */
+export const LIST_PENDING_OLD = "別途協議（改訂リストで定める）";
 /** 独立版だけ：別紙（対象著作物明細）を付けず、要目の一覧で対象著作物を特定する（小説・一般書など 1 冊＝1 著作物）。 */
 export const LIST_NONE = "別紙なし（要目の一覧で特定）";
 export const listNoneMode = (key: string, manual: Data): boolean =>
   key === PUB_COLLECTED_LICENSE_KEY && text(manual[CW.listMode]) === LIST_NONE;
 /** 対象著作物を別途協議にしているか。 */
-export const listPendingMode = (manual: Data): boolean => text(manual[CW.listMode]) === LIST_PENDING;
+export const listPendingMode = (manual: Data): boolean => [LIST_PENDING, LIST_PENDING_OLD].includes(text(manual[CW.listMode]));
 export const THIRD_PARTY_LICENSEE = "乙が処理する";
 export const SUPERVISION_DEFAULT = "色校正、トリミング、表紙および帯";
 /** 改訂案の送信時期の既定。条の番号は版で違うので書かない（独立版 r2 は第8条・r3 は第9条、条件書版は第09条）。 */
@@ -358,7 +360,7 @@ export function collectedWarnings(key: string, manual: Data, values: Data = {}):
   } else if (!works.length) {
     out.push({ kind: "other", message: "対象著作物がありません。1 行以上入れないと決定できません。"
       + "「対象著作物」の表に行を足すか、Excel・CSV から貼り付けてください。"
-      + "決まっていなければ「対象著作物の確定」を「別途協議（改訂リストで定める）」にすると決定できます" });
+      + "決まっていなければ「対象著作物の確定」を「別途協議（改訂明細で定める）」にすると決定できます" });
   }
   if (titles.length) {
     const nos = new Set(titles.map((t) => text(t.no)));

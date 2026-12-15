@@ -253,6 +253,8 @@ export function DocumentFields(
                     ) : f.type === "select" && f.options?.length ? (
                       <select value={value} onChange={(e) => onChange(f.name, e.target.value)}>
                         <option value="">選んでください</option>
+                        {/* 保存済みの値が今の選択肢に無いとき（選択肢の文言を改めた後の下書き）も、その値のまま見せる。 */}
+                        {value && !f.options.includes(value) && <option value={value}>{value}</option>}
                         {f.options.map((o) => <option key={o} value={o}>{o}</option>)}
                       </select>
                     ) : f.type === "boolean" ? (

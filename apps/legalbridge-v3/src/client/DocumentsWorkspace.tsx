@@ -1435,7 +1435,8 @@ export function DocumentsWorkspace(
   // 画集（対象著作物明細方式）は対象著作物が 1 行以上ないと決定できない（サーバの requireCollectedWorks と同じ）。
   // 「収録作品の確定」を別途協議にしていれば空でよい。
   const worksMissing = templateKey.startsWith("pub_collected_")
-    && String(manual["収録作品の確定"] ?? "") !== "別途協議（改訂リストで定める）"
+    && String(manual["収録作品の確定"] ?? "") !== "別途協議（改訂明細で定める）"
+    && String(manual["収録作品の確定"] ?? "") !== "別途協議（改訂リストで定める）" // 以前の値（保存済みの下書き）
     && String(manual["収録作品の確定"] ?? "") !== "別紙なし（要目の一覧で特定）"
     && !(lines.cw_works ?? []).some((r) => String((r as Record<string, unknown>).title ?? "").trim());
   const remaining = (spec?.fields ?? [])

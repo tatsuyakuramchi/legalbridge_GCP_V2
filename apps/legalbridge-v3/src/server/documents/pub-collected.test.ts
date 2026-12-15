@@ -217,6 +217,11 @@ test("対象著作物が空なら未入力に足す（作業テーブルの一�
 test("対象著作物を別途協議にすると、空でも決定でき、別紙は別途協議の文になる", async () => {
   const { requireCollectedWorks, collectedPatch, collectedWarnings, CW, LIST_PENDING, initialVersion } = await import("./pub-collected.js");
   const manual = { [CW.listMode]: LIST_PENDING };
+  // 以前の値（改訂リスト）で保存した下書きも同じに読む。
+  const { listPendingMode } = await import("./pub-collected.js");
+  assert.equal(listPendingMode({ [CW.listMode]: "別途協議（改訂リストで定める）" }), true);
+  assert.equal(listPendingMode(manual), true);
+  assert.equal(LIST_PENDING, "別途協議（改訂明細で定める）");
   const missing: Array<{ name: string; label: string }> = [];
   requireCollectedWorks("pub_collected_license", manual, missing);
   assert.deepEqual(missing, []);
