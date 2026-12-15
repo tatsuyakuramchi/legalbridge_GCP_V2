@@ -9,6 +9,8 @@ import type { CoauthorDraftOutcome, WorkCoauthor } from "../server/documents/coa
  * 共著の作品（取り分を直接払う条件）の共著者を並べ、その人宛ての契約書・条件書が出ているかを見せる。
  * 「共著者全員分の契約書を作る」で、共著用の出版許諾契約書（別紙なし・基本契約なしの単体）の下書きを
  * 1 人 1 通ずつ作る（既にある人は飛ばす）。同じ共著者の組の作品（シリーズなど）を選べば 1 通に一緒に載せる。
+ * 「条件書がある人も作り直す（まき直し）」にすると、決定済みの旧い条件書・契約書がある人の分も共著用の契約書で作り直す。
+ * 特記事項に従前の合意を切り替える 1 行が入り、新しい契約書を決定したときに旧い文書が差し替え済みになる。
  * 中身は文書の画面で直して決定する。サーバは GET /works/:id/coauthors、POST /works/:id/coauthor-drafts。
  */
 
@@ -28,6 +30,14 @@ const ANNEX_HINT = 12;
 export const pendingCoauthors = (list: Pick<Listed, "coauthors">): number =>
   list.coauthors.filter((p) => p.missingConditionIds.length > 0).length;
 
+/** まき直せる共著者の数（純粋関数）：決定済みの旧い条件書・契約書（共著用でないもの）がある人。 */
+export const repaperCoauthors = (list: Pick<Listed, "coauthors">): number =>
+  list.coauthors.filter((p) => (p.repaperConditionIds ?? []).length > 0).length;
+
+/** 作る対象の人数（純粋関数）。まき直しなら、契約書の無い人と、作り直せる人。 */
+export const targetCoauthors = (list: Pick<Listed, "coauthors">, repaper: boolean): number =>
+  list.coauthors.filter((p) => p.missingConditionIds.length > 0 || (repaper && (p.repaperConditionIds ?? []).length > 0)).length;
+
 export function WorkCoauthorContracts({ workId, onOpenDocument }: { workId: number; onOpenDocument?: (id: number) => void }) {
   const readOnly = useReadOnly();
   const [list, setList] = useState<Listed | null>(null);
@@ -35,12 +45,13 @@ export function WorkCoauthorContracts({ workId, onOpenDocument }: { workId: numb
   const [extra, setExtra] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<CoauthorDraftOutcome[] | null>(null);
+  const [repaper, setRepaper] = useState(false);
 
   async function load() {
     try { setList(await api.get<Listed>(`/works/${workId}/coauthors`)); }
     catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
   }
-  useEffect(() => { setList(null); setExtra(new Set()); setDone(null); setError(null); void load(); }, [workId]);
+  useEffect(() => { setList(null); setExtra(new Set()); setDone(null); setError(null); setRepaper(false); void load(); }, [workId]);
 
   if (!list) return error ? <div className="alert">{error}</div> : null;
   // 共著でない作品では出さない（代表が分配する共著は注意だけ出す）。
@@ -49,15 +60,17 @@ export function WorkCoauthorContracts({ workId, onOpenDocument }: { workId: numb
       ? <div className="faint">共著（代表が分配）の作品です。共著者宛ての契約書は作りません（代表との契約で足ります）。</div>
       : null;
   }
-  const pending = pendingCoauthors(list);
+  const pending = targetCoauthors(list, repaper);
+  const redo = repaperCoauthors(list);
   const works = 1 + extra.size;
 
   async function make() {
-    if (!window.confirm(`${pending} 人分の共著用の出版許諾契約書の下書きを作ります（${works} 作品）。よいですか？`)) return;
+    if (!window.confirm(`${pending} 人分の共著用の出版許諾契約書の下書きを作ります（${works} 作品）。`
+      + (repaper ? "旧い条件書・契約書は、新しい契約書を決定したときに差し替え済みになります。" : "") + "よいですか？")) return;
     setBusy(true); setError(null);
     try {
       const r = await api.post<{ outcomes: CoauthorDraftOutcome[]; created: number }>(`/works/${workId}/coauthor-drafts`,
-        { extraWorkIds: [...extra] });
+        { extraWorkIds: [...extra], repaper });
       setDone(r.outcomes);
       await load();
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
@@ -107,9 +120,20 @@ export function WorkCoauthorContracts({ workId, onOpenDocument }: { workId: numb
             </div>
           </div>
         )}
+        {redo > 0 && (
+          <div className="stack" style={{ gap: 2 }}>
+            <label className="row" style={{ gap: 4, alignItems: "center" }}>
+              <input type="checkbox" checked={repaper} onChange={(e) => { setRepaper(e.target.checked); setDone(null); }} />
+              条件書がある人も作り直す（まき直し・{redo} 人）
+            </label>
+            {repaper && <span className="faint">
+              決定済みの旧い条件書・契約書がある人の分も、共著用の契約書で作り直します。特記事項に「従前の合意を本契約に切り替える」の 1 行が入ります。
+              旧い文書が差し替え済みになるのは、新しい契約書を決定したときです（ほかの条件も載っている文書は残ります）。</span>}
+          </div>
+        )}
         <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <button className="btn primary" disabled={readOnly || busy || !pending || !list.templateReady} onClick={() => void make()}>
-            {busy ? "作っています…" : pending ? `共著者全員分（${pending} 人）の契約書を作る` : "全員分あります"}
+            {busy ? "作っています…" : pending ? (repaper ? `${pending} 人分の契約書を作る（まき直しを含む）` : `共著者全員分（${pending} 人）の契約書を作る`) : "全員分あります"}
           </button>
           {works > ANNEX_HINT && <span className="tag warn">{works} 作品。別紙形式の条件書のほうが読みやすい数です</span>}
           <span className="faint">下書きを作ります。宛名・口座は各共著者、取り分は作品の「共著者と取り分」から入ります。</span>

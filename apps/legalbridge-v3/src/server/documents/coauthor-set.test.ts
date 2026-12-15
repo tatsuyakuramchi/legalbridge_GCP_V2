@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeDatabase } from "../core/fake-db.js";
-import { coauthorDraftFor, coauthorsOf, createCoauthorDrafts, listWorkCoauthors, type CoauthorShareRow } from "./coauthor-set.js";
+import { coauthorDraftFor, coauthorsOf, createCoauthorDrafts, listWorkCoauthors, repaperClause, repaperable, type CoauthorShareRow } from "./coauthor-set.js";
 
 /**
  * 作品X（#100）：紙（条件 1）・電子（条件 2）。相手先＝作家A（#11）。取り分 A 50%・D 30%・E 20%。
@@ -31,7 +31,7 @@ test("共著者：相手先を先に。条件書の無い条件だけが作る�
 });
 
 test("下書きの形：相手先は宛名そのまま、ほかの人は受取人宛て。合意は付けない。全部あれば作らない", () => {
-  assert.deepEqual(coauthorDraftFor(X, 11), { templateKey: "pub_coauthor_license", conditionIds: [1, 2], manualInputs: {}, agreementId: null, works: 1 });
+  assert.deepEqual(coauthorDraftFor(X, 11), { templateKey: "pub_coauthor_license", conditionIds: [1, 2], manualInputs: {}, agreementId: null, works: 1, replaced: [] });
   assert.deepEqual(coauthorDraftFor(X, 21)?.manualInputs, { _payeePartyId: 21 });
   assert.deepEqual(coauthorDraftFor(X, 14)?.conditionIds, [1]);
   assert.equal(coauthorDraftFor(X.filter((r) => r.partyId !== 14 || r.conditionId === 2), 14), null);
@@ -75,4 +75,63 @@ test("下書き：1 人ずつ作る。既にある人は飛ばす。選んだ同
 
   await assert.rejects(() => createCoauthorDrafts(fake(), make, { workId: 100, extraWorkIds: [555] }), /組が違う/);
   await assert.rejects(() => createCoauthorDrafts(fake(false), make, { workId: 100 }), /ひな形が未登録/);
+});
+
+
+// ---- まき直し：決定済みの旧い条件書がある人も、共著用の契約書に作り直す ----
+const OLD = { id: 700, documentNo: "ARC-PUBT-2025-0007", status: "issued" as const, templateKey: "pub_license_terms_v5" };
+const OLD2 = { id: 701, documentNo: "ARC-PUBT-2025-0008", status: "issued" as const, templateKey: "pub_license_terms_v5" };
+/** 作家D は紙・電子とも旧い条件書（#700・#701）。作家A は紙に下書きが開いている。作家E は電子が共著用の契約書（#900）。 */
+const R = [
+  row(1, 100, "pub_print", 11, 500000, [{ id: 800, documentNo: null, status: "draft", templateKey: "pub_license_terms_v5" }]),
+  row(1, 100, "pub_print", 21, 300000, [OLD]), row(1, 100, "pub_print", 14, 200000),
+  row(2, 100, "pub_digital", 11, 500000), row(2, 100, "pub_digital", 21, 300000, [OLD, OLD2]),
+  row(2, 100, "pub_digital", 14, 200000, [{ id: 900, documentNo: "PUBL-1", status: "issued", templateKey: "pub_coauthor_license" }])
+];
+
+test("まき直せる条件：載っている文書がどれも決定済みで共著用でない。下書きが開いている・共著用の契約書がある条件は対象外", () => {
+  assert.equal(repaperable([OLD]), true);
+  assert.equal(repaperable([]), false);
+  assert.equal(repaperable([OLD, { id: 1, documentNo: null, status: "draft", templateKey: "pub_license_terms_v5" }]), false);
+  assert.equal(repaperable([{ id: 900, documentNo: "PUBL-1", status: "issued", templateKey: "pub_coauthor_license" }]), false);
+  const list = coauthorsOf(R);
+  assert.deepEqual(list.map((p) => [p.partyName, p.missingConditionIds, p.repaperConditionIds]),
+    [["作家A", [2], []], ["作家D", [], [1, 2]], ["作家E", [1], []]]);
+});
+
+test("まき直しの下書き：旧い文書の id を控え、特記事項に従前の合意を切り替える 1 行。指定しなければ従来どおり作らない", () => {
+  assert.equal(coauthorDraftFor(R, 21), null, "まき直しを指定しなければ、条件書がある人は作らない");
+  const plan = coauthorDraftFor(R, 21, { repaper: true })!;
+  assert.deepEqual(plan.conditionIds, [1, 2]);
+  assert.deepEqual(plan.replaced.map((d) => d.id), [700, 701]);
+  assert.deepEqual(plan.manualInputs._repapers, [700, 701]);
+  assert.equal(plan.manualInputs._payeePartyId, 21);
+  assert.equal(plan.manualInputs["特記事項"], repaperClause(["ARC-PUBT-2025-0007", "ARC-PUBT-2025-0008"]));
+  assert.match(String(plan.manualInputs["特記事項"]), /従前の合意（ARC-PUBT-2025-0007、ARC-PUBT-2025-0008）のうち対象出版物に係る部分に代わるものとし、.*本契約に切り替える。既に発生した債権債務は影響を受けない。/);
+  // 下書きが開いている条件（作家A の紙）は載せない。条件書の無い条件だけ。控えも特記事項も付かない。
+  const a = coauthorDraftFor(R, 11, { repaper: true })!;
+  assert.deepEqual(a.conditionIds, [2]);
+  assert.deepEqual(a.manualInputs, {});
+  // 共著用の契約書がもうある条件（作家E の電子）は作り直さない。
+  assert.deepEqual(coauthorDraftFor(R, 14, { repaper: true })?.conditionIds, [1]);
+});
+
+test("まき直しで作る：旧い文書を控えた下書きができ、決定時に差し替える旨を返す", async () => {
+  const db = new FakeDatabase((text, params) => {
+    if (text.includes("FROM works WHERE id = $1")) return [{ id: 100, title: "作品X" }];
+    if (text.includes("AS rep")) return [{ rep: false }];
+    if (text.includes("FROM document_templates WHERE template_key")) return [{ ok: true }];
+    if (text.includes("SELECT DISTINCT w.id, w.title")) return [];
+    if (text.includes("AS terms")) return R.map(dbRow);
+    return undefined;
+  });
+  const made: Array<Record<string, unknown>> = [];
+  const r = await createCoauthorDrafts(db, async (x) => { made.push(x.manualInputs); return { id: 5000 + made.length }; },
+    { workId: 100, partyIds: [21], repaper: true });
+  assert.equal(r.created, 1);
+  assert.deepEqual(made[0]._repapers, [700, 701]);
+  assert.match(r.outcomes[0].message ?? "", /決定すると ARC-PUBT-2025-0007・ARC-PUBT-2025-0008 を差し替えます/);
+  // 指定しなければ従来どおり「あります」で飛ばす。
+  const plain = await createCoauthorDrafts(db, async () => ({ id: 1 }), { workId: 100, partyIds: [21] });
+  assert.deepEqual([plain.created, plain.outcomes[0].status], [0, "exists"]);
 });

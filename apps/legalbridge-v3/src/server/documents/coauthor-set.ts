@@ -17,7 +17,14 @@ import { PUB_COAUTHOR_LICENSE_KEY, PUB_TITLES_ANNEX_HINT } from "./pub-terms.js"
  *   - 同じ共著者の組の作品（シリーズなど）は「一緒に載せる作品」として出し、選べば 1 通に何作品も載せる。
  *     12 作品を超えるなら別紙形式の条件書のほうが読みやすい（PUB_TITLES_ANNEX_HINT）。
  *   - 既にその人宛ての条件書・契約書（決定済み・下書き）が載っている条件は外す。全部載っていれば作らない。
+ *   - まき直し（repaper）：決定済みの旧い条件書・契約書（共著用でないもの）が載っている条件も、共著用の契約書に載せ直す。
+ *     下書きの手入力に旧い文書の id（_repapers）を控え、特記事項に従前の合意を切り替える 1 行を入れる。
+ *     旧い文書が「差し替え済み」に退くのは新しい契約書を決定した瞬間（issue-service）。条件明細がすべて
+ *     新しい紙に載っている文書だけが退き、ほかの条件も載っている文書は残る。
  */
+
+/** 特約事項の欄の名前（coauthor-license.ts の CA.special と同じ）。 */
+const SPECIAL_FIELD = "特記事項";
 
 export const PUB_SHARE_USAGES = ["pub_print", "pub_digital", "pub_sub_print", "pub_sub_digital"] as const;
 
@@ -48,6 +55,8 @@ export interface WorkCoauthor {
   conditionIds: number[];
   /** その人宛ての条件書が無い条件。 */
   missingConditionIds: number[];
+  /** まき直せる条件：決定済みの旧い条件書・契約書（共著用でないもの）だけが載っている条件。 */
+  repaperConditionIds: number[];
   terms: CoauthorDoc[];
 }
 
@@ -111,6 +120,16 @@ async function shareRows(db: Queryable, workIds: number[]): Promise<CoauthorShar
   }));
 }
 
+/** まき直せる条件か（純粋関数）：載っている文書がどれも決定済みで、共著用の契約書ではない。下書きがあればそれを先に片付ける。 */
+export const repaperable = (terms: CoauthorDoc[]): boolean =>
+  terms.length > 0 && terms.every((d) => d.status === "issued" && d.templateKey !== PUB_COAUTHOR_LICENSE_KEY);
+
+/** まき直しの下書きの特記事項に入れる 1 行（純粋関数）。従前の合意を本契約に切り替える（第25条第1項(2)）。 */
+export function repaperClause(documentNos: string[]): string {
+  const nos = documentNos.filter(Boolean).join("、");
+  return `本契約は、甲乙間の従前の合意${nos ? `（${nos}）` : ""}のうち対象出版物に係る部分に代わるものとし、当該部分は本契約の締結日をもって本契約に切り替える。既に発生した債権債務は影響を受けない。`;
+}
+
 /** 取り分の行を人ごとにまとめる（純粋関数）。取り分が 2 人以上の作品だけが共著。 */
 export function coauthorsOf(rows: CoauthorShareRow[]): WorkCoauthor[] {
   const perCondition = new Map<number, number>();
@@ -119,11 +138,12 @@ export function coauthorsOf(rows: CoauthorShareRow[]): WorkCoauthor[] {
   const byParty = new Map<number, WorkCoauthor & { counterpartyOf: boolean[] }>();
   for (const r of shared) {
     const p = byParty.get(r.partyId) ?? { partyId: r.partyId, partyName: r.partyName, isCounterparty: false, sharePpm: null,
-                                            conditionIds: [], missingConditionIds: [], terms: [], counterpartyOf: [] };
+                                            conditionIds: [], missingConditionIds: [], repaperConditionIds: [], terms: [], counterpartyOf: [] };
     if (p.sharePpm === null || r.usageType === "pub_print") p.sharePpm = r.sharePpm;
     p.conditionIds.push(r.conditionId);
     p.counterpartyOf.push(r.counterpartyId === r.partyId);
     if (!r.terms.length) p.missingConditionIds.push(r.conditionId);
+    else if (repaperable(r.terms)) p.repaperConditionIds.push(r.conditionId);
     for (const d of r.terms) if (!p.terms.some((x) => x.id === d.id)) p.terms.push(d);
     byParty.set(r.partyId, p);
   }
@@ -132,18 +152,31 @@ export function coauthorsOf(rows: CoauthorShareRow[]): WorkCoauthor[] {
 }
 
 /** 共著者 1 人の下書きの形（純粋関数）。載せる条件が無ければ null。 */
-export function coauthorDraftFor(rows: CoauthorShareRow[], partyId: number) {
+export function coauthorDraftFor(rows: CoauthorShareRow[], partyId: number, opts: { repaper?: boolean } = {}) {
   const mine = coauthorsOf(rows).find((p) => p.partyId === partyId);
-  if (!mine || !mine.missingConditionIds.length) return null;
-  const chosen = rows.filter((r) => r.partyId === partyId && mine.missingConditionIds.includes(r.conditionId));
+  if (!mine) return null;
+  const ids = opts.repaper ? [...mine.missingConditionIds, ...mine.repaperConditionIds] : mine.missingConditionIds;
+  if (!ids.length) return null;
+  const chosen = rows.filter((r) => r.partyId === partyId && ids.includes(r.conditionId));
   const payee = chosen.some((r) => r.counterpartyId !== partyId);
+  // まき直す旧い文書（決定済み）。新しい契約書を決定したときに、条件明細がすべて載っているものが差し替え済みになる。
+  const old = new Map<number, CoauthorDoc>();
+  if (opts.repaper) {
+    for (const r of chosen) if (mine.repaperConditionIds.includes(r.conditionId)) for (const d of r.terms) old.set(d.id, d);
+  }
+  const replaced = [...old.values()].sort((a, b) => a.id - b.id);
   return {
     templateKey: PUB_COAUTHOR_LICENSE_KEY,
-    conditionIds: mine.missingConditionIds,
+    conditionIds: ids,
     // 相手先以外は受取人宛て（宛名・住所・口座が受取人になる）。単体の契約書なので合意は付けない。
-    manualInputs: payee ? { _payeePartyId: partyId } : {},
+    manualInputs: {
+      ...(payee ? { _payeePartyId: partyId } : {}),
+      ...(replaced.length ? { _repapers: replaced.map((d) => d.id),
+                              [SPECIAL_FIELD]: repaperClause(replaced.map((d) => d.documentNo ?? "")) } : {})
+    } as Record<string, unknown>,
     agreementId: null,
-    works: new Set(chosen.map((r) => r.workId)).size
+    works: new Set(chosen.map((r) => r.workId)).size,
+    replaced
   };
 }
 
@@ -193,6 +226,14 @@ export async function listWorkCoauthors(db: Queryable, workId: number): Promise<
   } catch (error) { throw translate(error); }
 }
 
+/** 作った下書きに添える注記（純粋関数）。 */
+function notes(plan: { works: number; replaced: CoauthorDoc[] }): string[] {
+  return [
+    ...(plan.replaced.length ? [`決定すると ${plan.replaced.map((d) => d.documentNo ?? `#${d.id}`).join("・")} を差し替えます（ほかの条件も載っている文書は残ります）`] : []),
+    ...(plan.works > PUB_TITLES_ANNEX_HINT ? [`${plan.works} 作品。別紙形式の条件書のほうが読みやすい数です`] : [])
+  ];
+}
+
 export interface CoauthorDraftOutcome {
   partyId: number; partyName: string;
   status: "created" | "exists" | "error";
@@ -209,7 +250,7 @@ export async function createCoauthorDrafts(
   db: Queryable,
   createDraft: (input: { templateKey: string; conditionIds: number[]; agreementId: number | null;
                          manualInputs: Record<string, unknown> }) => Promise<{ id: number }>,
-  input: { workId: number; extraWorkIds?: number[]; partyIds?: number[] }
+  input: { workId: number; extraWorkIds?: number[]; partyIds?: number[]; repaper?: boolean }
 ): Promise<{ outcomes: CoauthorDraftOutcome[]; created: number }> {
   const list = await listWorkCoauthors(db, input.workId);
   if (!list) throw new DomainError("NOT_FOUND", "作品が見つかりません");
@@ -227,14 +268,18 @@ export async function createCoauthorDrafts(
   let created = 0;
   for (const p of list.coauthors) {
     if (wanted && !wanted.has(p.partyId)) continue;
-    const plan = coauthorDraftFor(rows, p.partyId);
-    if (!plan) { outcomes.push({ partyId: p.partyId, partyName: p.partyName, status: "exists", message: "契約書・条件書があります" }); continue; }
+    const plan = coauthorDraftFor(rows, p.partyId, { repaper: input.repaper === true });
+    if (!plan) {
+      outcomes.push({ partyId: p.partyId, partyName: p.partyName, status: "exists",
+                      message: input.repaper ? "作り直す文書がありません（共著用の契約書があるか、下書きが開いています）" : "契約書・条件書があります" });
+      continue;
+    }
     try {
       const made = await createDraft({ templateKey: plan.templateKey, conditionIds: plan.conditionIds,
                                        agreementId: plan.agreementId, manualInputs: plan.manualInputs });
       created += 1;
       outcomes.push({ partyId: p.partyId, partyName: p.partyName, status: "created", documentId: made.id, works: plan.works,
-                      ...(plan.works > PUB_TITLES_ANNEX_HINT ? { message: `${plan.works} 作品。別紙形式の条件書のほうが読みやすい数です` } : {}) });
+                      ...(notes(plan).length ? { message: notes(plan).join("。") } : {}) });
     } catch (e) {
       outcomes.push({ partyId: p.partyId, partyName: p.partyName, status: "error", message: (e as Error).message });
     }
