@@ -955,12 +955,14 @@ export function createRoutes(database: Transactable) {
       const id = z.coerce.number().int().positive().parse(req.params.id);
       const body = z.object({
         extraWorkIds: z.array(z.coerce.number().int().positive()).max(60).default([]),
-        partyIds: z.array(z.coerce.number().int().positive()).max(50).default([])
+        partyIds: z.array(z.coerce.number().int().positive()).max(50).default([]),
+        // まき直し：決定済みの旧い条件書・契約書がある人も、共著用の契約書に作り直す。
+        repaper: z.boolean().default(false)
       }).parse(req.body ?? {});
       const who = actor(res);
       res.status(201).json(await createCoauthorDrafts(database,
         (x) => issues.createDraft({ ...x, matterId: null }, who),
-        { workId: id, extraWorkIds: body.extraWorkIds, partyIds: body.partyIds }));
+        { workId: id, extraWorkIds: body.extraWorkIds, partyIds: body.partyIds, repaper: body.repaper }));
     }));
 
   /**

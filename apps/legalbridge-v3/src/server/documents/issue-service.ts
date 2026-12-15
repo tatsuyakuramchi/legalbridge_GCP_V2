@@ -6,7 +6,7 @@ import { inTransaction, int, str, type Queryable, type Transactable } from "../c
 import { applyWriteBack, type WriteBackResult } from "./write-back.js";
 import { isAutoInLieuTerms } from "../conditions/royalty-in-lieu.js";
 import { MULTI_TERMS_TEMPLATE_KEY, alignMasterNumber, ensureAgreementForTerms, ensureWorkAgreements } from "../agreements/auto.js";
-import { TERMS_TEMPLATES } from "../conditions/contracts.js";
+import { TERMS_IMPORT_KINDS, TERMS_TEMPLATES } from "../conditions/contracts.js";
 import { ensureAgreementForOrder } from "../agreements/order-agreement.js";
 import { inContractRef } from "../royalty/in-contract.js";
 import { DomainError, translate } from "../core/errors.js";
@@ -37,7 +37,11 @@ import { requireCollectedWorks } from "./pub-collected.js";
 import { applyRefNoMode, loadCounterpartyNos, refNoModeOf, type RefNoMode } from "./cite-no.js";
 import { ConditionWriteService } from "../conditions/write-service.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, type TaxRounding } from "../core/rounding.js";
-import { isPubTermsTemplate, prevTitlesOf, type TitleNumbering } from "./pub-terms.js";
+import { PUB_COAUTHOR_LICENSE_KEY, isPubTermsTemplate, prevTitlesOf, type TitleNumbering } from "./pub-terms.js";
+
+/** 手入力に控えた文書の id の並び（正の整数だけ・重複なし・多くて 50）。 */
+export const idList = (v: unknown): number[] =>
+  [...new Set((Array.isArray(v) ? v : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
 import { loadReleaseDetails } from "../royalty/release-reports.js";
 import { attachLumpInstallments } from "../conditions/pub-lump-service.js";
 
@@ -748,6 +752,43 @@ export class DocumentIssueService {
           for (const old of covered.rows as Array<{ id: number; document_no: string | null }>) {
             await this.supersede(client, Number(old.id), documentId, documentNo,
               str(row.supersede_reason) ?? `作品ごとに番号を持つ条件書 ${documentNo} にまとめた`, actor);
+            coveredTerms.push(str(old.document_no) ?? `#${old.id}`);
+          }
+        }
+
+        // 共著用の契約書へのまき直し：下書きに控えた旧い文書（_repapers）を差し替える。
+        // 退かせるのは、条件書・契約書で、宛先がこの紙と同じ人で、条件明細（改訂の系列で見る）がすべてこの紙に載っているものだけ。
+        // 控えは手入力なので、ここで条件を確かめ直す（関係のない文書は退かせない）。
+        const repapers = template.templateKey === PUB_COAUTHOR_LICENSE_KEY
+          ? idList((row.manual_inputs as Record<string, unknown> | null)?._repapers) : [];
+        if (repapers.length) {
+          const covered = await client.query(
+            `WITH mine AS (SELECT DISTINCT COALESCE(c.series_id, c.id) AS s FROM conditions c WHERE c.id = ANY($2::bigint[])),
+                  me AS (SELECT COALESCE(CASE WHEN d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$'
+                                              THEN (d.manual_inputs->>'_payeePartyId')::bigint END,
+                                         (SELECT min(c.counterparty_id) FROM conditions c WHERE c.id = ANY($2::bigint[]))) AS party
+                           FROM documents d WHERE d.id = $1)
+             SELECT d.id, d.document_no
+               FROM documents d
+               LEFT JOIN document_template_versions tv ON tv.id = d.template_version_id
+               LEFT JOIN document_templates t ON t.id = tv.template_id
+              WHERE d.status = 'issued' AND d.id <> $1 AND d.id = ANY($3::bigint[])
+                AND COALESCE(t.template_key, '') <> $6
+                AND (t.template_key = ANY($4::text[]) OR d.manual_inputs->>'documentKind' = ANY($5::text[]))
+                AND EXISTS (SELECT 1 FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
+                             WHERE dc.document_id = d.id AND COALESCE(c.series_id, c.id) IN (SELECT s FROM mine))
+                AND NOT EXISTS (SELECT 1 FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
+                                 WHERE dc.document_id = d.id AND c.status <> 'void'
+                                   AND COALESCE(c.series_id, c.id) NOT IN (SELECT s FROM mine))
+                AND COALESCE(CASE WHEN d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$'
+                                  THEN (d.manual_inputs->>'_payeePartyId')::bigint END,
+                             (SELECT min(c.counterparty_id) FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
+                               WHERE dc.document_id = d.id)) = (SELECT party FROM me)
+              ORDER BY d.document_no`,
+            [documentId, conditionIds, repapers, TERMS_TEMPLATES, TERMS_IMPORT_KINDS, PUB_COAUTHOR_LICENSE_KEY]);
+          for (const old of covered.rows as Array<{ id: number; document_no: string | null }>) {
+            await this.supersede(client, Number(old.id), documentId, documentNo,
+              `共著用の出版許諾契約書 ${documentNo} に切り替えた（まき直し）`, actor);
             coveredTerms.push(str(old.document_no) ?? `#${old.id}`);
           }
         }
