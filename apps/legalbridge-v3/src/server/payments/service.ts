@@ -41,6 +41,9 @@ import { taxRoundingOf, taxWithRounding } from "../core/rounding.js";
 
 import { allocateNumber } from "../core/numbering.js";
 
+/** 支払の一覧の上限。これに達したら画面で「打ち切り」を出す。 */
+export const PAYMENT_LIST_MAX = 5000;
+
 export interface PaymentRow {
   id: number;
   paymentNo: string | null;
@@ -1062,7 +1065,9 @@ export class PaymentService {
     const params: unknown[] = [];
     if (query.status) { params.push(query.status); where.push(`p.status = $${params.length}`); }
     if (query.direction) { params.push(query.direction); where.push(`p.direction = $${params.length}`); }
-    params.push(Math.min(Math.max(query.limit ?? 200, 1), 500));
+    // 既定は全件（上限 PAYMENT_LIST_MAX）。以前は期日の早い順に 200 件で切っていたので、支払が 200 件を
+    // 超えると、期日の遅い新しい支払（PAY-2026-90050 など）がお金の画面に出ず、検索しても見つからなかった。
+    params.push(Math.min(Math.max(query.limit ?? PAYMENT_LIST_MAX, 1), PAYMENT_LIST_MAX));
     try {
       const r = await this.database.query(
         `SELECT p.id, p.payment_no, p.direction, p.currency, p.amount, p.tax_amount,
