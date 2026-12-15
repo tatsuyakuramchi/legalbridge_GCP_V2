@@ -32,3 +32,6 @@
 279_service_completion_notice_r3.sql
 280_inspection_layout_v2_r5.sql
 281_service_completion_notice_r4.sql
+282_pub_coauthor_license.sql
+283_pub_contracts_review.sql
+284_moral_rights_respect.sql
