@@ -201,7 +201,7 @@ const TARGETS = [
   },
   {
     no: "219", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
     prefix: "SUT",
     // 分類は出版の条件書と同じ（許諾の条件を定める紙）。
     categoryFrom: "pub_license_terms_v3",
@@ -244,7 +244,7 @@ const TARGETS = [
   }
   ,{
     no: "256", key: "service_master", label: "業務委託基本契約書",
-    body: "templates/service_master.html", mark: "<!-- service_master r4 -->",
+    body: "templates/service_master.html", mark: "<!-- service_master r5 -->",
     prefix: "SVC",
     categoryFrom: "license_master",
     out: "256_service_master_r4.sql",
@@ -323,7 +323,7 @@ const TARGETS = [
   ,{
     // 219 と同じ本文。219 は流し済みなので、直した版はこれが運ぶ。
     no: "260", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
     prefix: "SUT",
     categoryFrom: "pub_license_terms_v3",
     out: "260_secondary_use_terms_r2.sql",
@@ -347,7 +347,7 @@ const TARGETS = [
   ,{
     // 219・260 と同じ本文。260 は流し済みなので、直した版はこれが運ぶ。
     no: "261", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
     prefix: "SUT",
     categoryFrom: "pub_license_terms_v3",
     out: "261_secondary_use_terms_r3.sql",
@@ -369,7 +369,7 @@ const TARGETS = [
   ,{
     // 219・260・261 と同じ本文。261 は流し済みなので、直した版はこれが運ぶ。
     no: "262", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
     prefix: "SUT",
     categoryFrom: "pub_license_terms_v3",
     out: "262_secondary_use_terms_r4.sql",
@@ -391,7 +391,7 @@ const TARGETS = [
   },
   {
     no: "265", key: "intl_license_master", label: "ライセンス契約書（海外翻訳出版）",
-    body: "templates/intl_license_master.html", mark: "<!-- intl_license_master r1 -->",
+    body: "templates/intl_license_master.html", mark: "<!-- intl_license_master r2 -->",
     // 採番は基本契約と同じ LIC（ARC-LIC-年-連番）。基本契約の番号の揃え（alignMasterNumber）にそのまま乗る。
     prefix: "LIC", categoryFrom: "license_master",
     out: "265_intl_license_templates.sql",
@@ -554,10 +554,51 @@ const TARGETS = [
     intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
 --   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
 --   戻すときは、ひとつ前の版へ current_version_id を向け直す。
---   ・条の番号は変えない。第7条（人格権：本条の範囲の不行使・甲が処理する著作者の同意）、第8条（公表前の著作物の外部 AI への入力）、
+--   ・条の番号は変えない。第7条（著作者人格権の尊重：甲が処理する著作者の同意。不行使の定めは置かない）、第8条（公表前の著作物の外部 AI への入力）、
 --     第15条（改変の責任の切り分け）、第17条（侵害対応への協力）、第19条（個人番号）、第20条（承継人の通知・支払の留保）、
 --     第21条（不可抗力の通知・長期化）、第22条（是正できない重大な違反）、第24条・第25条（終了後：重ねて払わない・権利侵害のときは続けない）、
 --     第29条（通知先の変更）。`
+  }
+  ,{
+    no: "284", key: "service_master", label: "業務委託基本契約書",
+    body: "templates/service_master.html", mark: "<!-- service_master r5 -->",
+    prefix: "SVC",
+    categoryFrom: "license_master",
+    out: "284_moral_rights_respect.sql",
+    variables: [],
+    title: "業務委託基本契約書（service_master）r5：著作者人格権の尊重",
+    intro: `--   著作者人格権の定めを「尊重」に揃える（2026-12。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・第7条第1項の「著作者人格権を行使しない」を外し、第4項〜第6項を足した（尊重・氏名表示・名誉声望、
+--     通常必要な修正と実質的な変更の承諾、受注者以外の著作者の同意）。約款第2版（225）も同じ文言。`
+  }
+  ,{
+    no: "284", key: "secondary_use_terms", label: "二次利用追加条件書",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
+    prefix: "SUT",
+    categoryFrom: "pub_license_terms_v3",
+    out: "284_moral_rights_respect.sql",
+    variables: [],
+    title: "二次利用追加条件書（secondary_use_terms）r5：著作者人格権の尊重",
+    intro: `--   著作者人格権の定めを「尊重」に揃える（2026-12。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・「人格権への配慮」の行を「著作者人格権の尊重」に。実質的な変更は許諾者の事前の承諾、
+--     監修で承認した改変は承諾を得たものとする（「異議を述べない」をやめた）。`
+  }
+  ,{
+    no: "284", key: "intl_license_master", label: "ライセンス契約書（海外翻訳出版）",
+    body: "templates/intl_license_master.html", mark: "<!-- intl_license_master r2 -->",
+    prefix: "LIC", categoryFrom: "license_master",
+    out: "284_moral_rights_respect.sql",
+    variables: [],
+    title: "ライセンス契約書（海外翻訳出版。intl_license_master）r2：著作者人格権の尊重",
+    intro: `--   著作者人格権の定めを「尊重」に揃える（2026-12。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・第5条第6項（英文・和文）：制作者から不行使の約束を取る定めを、ローカライズ版の利用・修正への同意の取得と
+--     著作者人格権の尊重に改めた。`
   }
 ];
 
