@@ -34,7 +34,7 @@ export const MAIN_DOCS: Record<WorkbenchPattern, Array<{ key: string; label: str
            // 画集・アンソロジー（収録作品リスト方式）。条件書版は基本契約V5 の下、独立版は 1 通で完結（単体契約）。
            // 既定の並び（先頭）を変えないよう末尾に置く。
            { key: "pub_collected_terms_v5", label: "個別利用許諾条件書V5（画集・収録作品リスト方式）" },
-           { key: "pub_collected_license", label: "著作物利用許諾契約書（画集・収録作品リスト方式。基本契約なしの 1 通）" },
+           { key: "pub_collected_license", label: "著作物利用許諾契約書（出版用・独立版。基本契約なしの 1 通）" },
            // 共著の作品（基本契約なしの 1 通。共著者 1 人に 1 通。叩き台）。
            { key: "pub_coauthor_license", label: "出版許諾契約書（共著用。基本契約なしの 1 通）" }],
   game_out: [{ key: "pub_license_terms_v3", label: "利用許諾条件書（一覧形式）" },

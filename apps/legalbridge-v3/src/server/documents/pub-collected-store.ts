@@ -226,7 +226,7 @@ export class PubCollectedLists {
     if (!shown) throw new DomainError("NOT_FOUND", `Rev.${rev} がありません`);
     if (!document.templateVersionId) throw new DomainError("VALIDATION", "テンプレートを持たない文書です");
     const template = await this.documents.templateSource(this.database, { versionId: document.templateVersionId });
-    const values = { ...document.renderedValues, ...listValues(state.templateKey, shown, versions), listOnly: true };
+    const values = { ...document.renderedValues, ...listValues(state.templateKey, shown, versions), listOnly: true, hideAnnex: false };
     const html = renderDocumentHtml(template.htmlSource, values, await this.documents.partials());
     return { html, fileName: `${state.documentNo ?? `document-${documentId}`}_収録作品リスト_Rev${rev}` };
   }

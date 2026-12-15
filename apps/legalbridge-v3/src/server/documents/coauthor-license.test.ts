@@ -78,7 +78,8 @@ test("本文の差し込みはすべて値から出る（空欄が無い）・�
   assert.match(out, /出版許諾契約書/);
   assert.doesNotMatch(out, /別紙|収録作品リスト|改訂リスト/);
   assert.match(out, /第4条（共著）/);
-  assert.match(out, /第30条（存続）/);
+  assert.match(out, /第31条（存続）/);
+  assert.match(out, /第5条（権利の帰属）/);
   assert.match(out, /出版権を設定する。/);
   assert.equal((out.match(/電子署名により締結し/g) ?? []).length, 1);
 });

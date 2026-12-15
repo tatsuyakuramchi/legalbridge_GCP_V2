@@ -63,8 +63,8 @@ export function coauthorVariables(base: TemplateVariable[]): TemplateVariable[] 
     { name: CA.thirdParty, label: "第三者の権利の処理", type: "select", options: [THIRD_PARTY_LICENSEE, THIRD_PARTY_LICENSOR],
       group, noGuess: true, default: THIRD_PARTY_LICENSEE,
       helpText: "一覧の「第三者権利」に共著者以外の権利者（原作の版元・商標権者など）がいるとき、その許諾を誰が取るか。既定は当社（乙）" },
-    { name: CA.supervision, label: "監修の対象", group, noGuess: true, default: COAUTHOR_SUPERVISION_DEFAULT,
-      helpText: "第8条（監修）で甲に提示するもの" }
+    { name: CA.supervision, label: "校正・承認の対象", group, noGuess: true, default: COAUTHOR_SUPERVISION_DEFAULT,
+      helpText: "第9条（校正および承認）で甲に提示するもの" }
   ];
 }
 
@@ -146,7 +146,7 @@ export function coauthorWarnings(context: Data, values: Data = {}): Warning[] {
   const representative = conditions.filter((c) => text(c.distribution) === "representative");
   if (representative.length) {
     out.push({ kind: "other", message: `条件明細 ${representative.map((c) => text(c.conditionNo) || `#${c.id}`).join("・")} は代表が受け取って分配する形です。`
-      + "この契約書は当社が共著者それぞれに直接払う形（第4条・第13条）なので、代表宛ての通常の条件書で作るか、分配を「当社が各人に払う」にしてください" });
+      + "この契約書は当社が共著者それぞれに直接払う形（第4条・第14条）なので、代表宛ての通常の条件書で作るか、分配を「当社が各人に払う」にしてください" });
   }
   const payeeId = num(context.payee?.partyId ?? coauthorContext(context).payee?.partyId);
   const solo = conditions.filter((c) => list(c.shares).length > 0 && payeeId != null
