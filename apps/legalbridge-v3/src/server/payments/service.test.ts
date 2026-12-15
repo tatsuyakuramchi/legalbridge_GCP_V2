@@ -720,3 +720,13 @@ test("未払いの支払の源泉を計算し直す：前の規則（立替金�
   assert.deepEqual(db.find("UPDATE payments SET withholding_amount")!.params, [900, right]);
   assert.equal(db.find("INSERT INTO audit_events")!.params[1], "payment.recompute_withholding");
 });
+
+test("支払の一覧：既定は 200 件で切らない（期日の遅い新しい支払が画面から落ちていた）", async () => {
+  const db = new FakeDatabase(() => []);
+  await new PaymentService(db).list();
+  const q = db.find("FROM payments p")!;
+  assert.equal(q.params[q.params.length - 1], 5000);
+  await new PaymentService(db).list({ limit: 99999 });
+  const all = db.queries.filter((x: { text: string }) => x.text.includes("FROM payments p"));
+  assert.equal(all[all.length - 1].params.at(-1), 5000, "上限より多くは返さない");
+});

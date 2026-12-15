@@ -113,6 +113,8 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
     } catch (e) { throw new Error(e instanceof ApiError ? e.message : String(e)); }
   }
 
+  /** サーバの上限（payments/service.ts の PAYMENT_LIST_MAX）。達していれば全部は出ていない。 */
+  const truncated = payments.length >= 5000;
   const overLimit = payments.filter((p) => p.due.verdict === "over_limit").length;
 
   const unallocatedCount = payments.filter((p) => !p.allocations.length).length;
@@ -300,6 +302,9 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
               </button>
             </span>
           </ListCount>
+          {truncated && (
+            <div className="alert">支払が多いため、期日の早い順に {payments.length.toLocaleString("ja-JP")} 件までを出しています。これより期日の遅い支払はここに出ません。</div>
+          )}
           <div className="tablewrap">
             <table>
               <thead><tr>
