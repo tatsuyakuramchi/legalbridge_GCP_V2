@@ -472,6 +472,21 @@ const TARGETS = [
 --   ・差し込み・収録作品リストの扱いは条件書版（pub_collected_terms_v5）と同じ。採番は PUBL（ARC-PUBL-年-連番）。
 --   ・項目はコードが持つ（variables は空）。`
   }
+  ,{
+    // 出版許諾契約書（共著用・基本契約なしの 1 通）。画集の独立版から別紙と収録作品リストの条を外し、第4条を「共著」に。叩き台。
+    no: "282", key: "pub_coauthor_license", label: "出版許諾契約書（共著用）",
+    body: "templates/pub_coauthor_license.html", mark: "<!-- pub_coauthor_license r1 -->",
+    prefix: "PUBL",
+    categoryFrom: "pub_license_terms_v3_annex",
+    out: "282_pub_coauthor_license.sql",
+    variables: [],
+    title: "出版許諾契約書 共著用・基本契約なしの 1 通（pub_coauthor_license）の登録",
+    intro: `--   共著の作品しか無い人と、基本契約を結ばずに 1 通で済ませるための契約書（server/documents/coauthor-license.ts）。
+--   ・要目と契約条項（第1条〜第30条。第4条が共著）だけで、別紙は無い。共著者 1 人に 1 通。
+--   ・書目は出版の条件書V5 と同じく条件明細から組み、料率は甲（共著者）の取り分で「2%（全体 10%）」の形で出る。
+--   ・採番は独立版と同じ PUBL（ARC-PUBL-年-連番）。項目はコードが持つ（variables は空）。
+--   ・叩き台。法務部の確認の前に本番で使うときは、止めるとき の SQL で選べないようにしておく。`
+  }
 ];
 
 function build(t) {

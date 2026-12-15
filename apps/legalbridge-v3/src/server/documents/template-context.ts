@@ -26,6 +26,7 @@ import {
 } from "./license-master-term.js";
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
 import { CW_WORKS_FIELD, collectedPatch, collectedWarnings, isPubCollectedTemplate } from "./pub-collected.js";
+import { coauthorContext, coauthorPatch, coauthorWarnings, isPubCoauthorTemplate } from "./coauthor-license.js";
 import { intlLicenseLineFields, intlLicensePatch, intlLicenseSeeds, intlLicenseWarnings, isIntlLicenseTemplate } from "./intl-license.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticePatch, sublicenseNoticeWarnings } from "./sublicense-notice.js";
 import { feeAmendmentPatch, feeAmendmentWarnings, isFeeAmendmentTemplate } from "./fee-amendment.js";
@@ -910,6 +911,11 @@ export function buildTemplateContext(
   // 束縛に無い名前（明細の配列・内部の _ 付き）は手入力のまま通す。
   if (isLicenseTermsTemplate(templateKey)) {
     return { ...common, ...licenseTermsPatch(context, { ...manual, ...bound }) };
+  }
+  // 出版許諾契約書（共著用）：料率は甲（共著者）の取り分で。相手先が自分も共著者なら相手先を受取人として組む。
+  if (isPubCoauthorTemplate(templateKey)) {
+    const pub = pubTermsPatch(coauthorContext(context), { ...manual, ...bound }, { v5: true });
+    return { ...common, ...pub, ...coauthorPatch({ ...manual, ...bound }, pub) };
   }
   if (isPubTermsTemplate(templateKey)) {
     const pub = pubTermsPatch(context, { ...manual, ...bound }, { v5: isPubTermsV5(templateKey), keepOrder: isPubTermsMulti(templateKey) });
@@ -1838,6 +1844,10 @@ function templateWarningsBase(templateKey: string, context: Ctx, manual: Record<
   if (isIntlLicenseTemplate(templateKey)) return intlLicenseWarnings(templateKey, context, manual);
   if (isSublicenseNoticeTemplate(templateKey)) return sublicenseNoticeWarnings(templateKey, context, manual);
   if (isFeeAmendmentTemplate(templateKey)) return feeAmendmentWarnings(context, manual);
+  if (isPubCoauthorTemplate(templateKey)) {
+    const values = pubTermsPatch(coauthorContext(context), manual, { v5: true });
+    return [...version, ...pubTermsWarnings(context, templateKey), ...coauthorWarnings(context, values)];
+  }
   if (isPubCollectedTemplate(templateKey)) {
     const values = pubTermsPatch(context, manual, { v5: true });
     return [...version, ...pubTermsWarnings(context, templateKey), ...collectedWarnings(templateKey, manual, values)];

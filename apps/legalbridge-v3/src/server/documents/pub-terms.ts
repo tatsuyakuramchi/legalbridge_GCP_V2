@@ -67,7 +67,9 @@ export const PUB_COLLECTED_TERMS_KEY = "pub_collected_terms_v5";
 export const PUB_COLLECTED_LICENSE_KEY = "pub_collected_license";
 export const PUB_COLLECTED_KEYS: readonly string[] = [PUB_COLLECTED_TERMS_KEY, PUB_COLLECTED_LICENSE_KEY];
 export const isPubCollectedTemplate = (templateKey: string): boolean => PUB_COLLECTED_KEYS.includes(templateKey);
-export const PUB_TERMS_V5_KEYS: readonly string[] = [PUB_TERMS_V5_KEY, PUB_TERMS_V5_ANNEX_KEY, ...PUB_COLLECTED_KEYS];
+/** 出版許諾契約書（共著用・基本契約なしの 1 通。documents/coauthor-license.ts）。書目は V5 の条件書と同じく条件明細から。 */
+export const PUB_COAUTHOR_LICENSE_KEY = "pub_coauthor_license";
+export const PUB_TERMS_V5_KEYS: readonly string[] = [PUB_TERMS_V5_KEY, PUB_TERMS_V5_ANNEX_KEY, ...PUB_COLLECTED_KEYS, PUB_COAUTHOR_LICENSE_KEY];
 export const isPubTermsV5 = (templateKey: string): boolean => PUB_TERMS_V5_KEYS.includes(templateKey);
 export const PUB_TERMS_KEYS: readonly string[] = [PUB_TERMS_KEY, PUB_TERMS_ANNEX_KEY, PUB_TERMS_MULTI_KEY, ...PUB_TERMS_V5_KEYS];
 /** 作品ごとに番号を持つ条件書か。 */
@@ -94,7 +96,8 @@ export const PUB_TERMS_TEMPLATE_HINT: Record<string, string> = {
   [PUB_TERMS_V5_KEY]: `基本契約V5の相手先向け。作品が少ないとき（一覧が01に出る。${PUB_TITLES_ANNEX_HINT} 点あたりまで）`,
   [PUB_TERMS_V5_ANNEX_KEY]: "基本契約V5の相手先向け。作品が多いとき（一覧は末尾の別紙1に出る）",
   [PUB_COLLECTED_TERMS_KEY]: "画集・アンソロジー向け（基本契約V5の相手先）。書目は条件明細から、収録する作品は別紙「収録作品リスト」。決定後は改訂リストで足し引きする",
-  [PUB_COLLECTED_LICENSE_KEY]: "画集・アンソロジー向け（基本契約なしの単発の取引）。一般条項を本文に持つ。収録する作品は別紙「収録作品リスト」"
+  [PUB_COLLECTED_LICENSE_KEY]: "画集・アンソロジー向け（基本契約なしの単発の取引）。一般条項を本文に持つ。収録する作品は別紙「収録作品リスト」",
+  [PUB_COAUTHOR_LICENSE_KEY]: `共著の作品向け（基本契約なしの 1 通。共著者 1 人に 1 通）。料率は本人の取り分で出る。別紙は無い（${PUB_TITLES_ANNEX_HINT} 点あたりまで）`
 };
 
 /** 一覧の行の欄。画面の行編集（LineItems の pub_titles）と本文が同じ名前を読む。 */
@@ -861,7 +864,8 @@ export function pubTermsWarnings(context: Data, templateKey: string = PUB_TERMS_
   // 後ろに行く。逆に数点で別紙にすると、1点のために別紙が1枚増える。
   const count = pubTitleSeeds(context).length;
   // 収録作品リスト方式は一覧の形が決まっている（書目は少なく、作品は別紙）。形式の勧めは出さない。
-  if (isPubCollectedTemplate(templateKey)) return out;
+  // 共著用の 1 通は、作品が多いときの勧め（基本契約V5＋別紙形式）を coauthor-license.ts が出す。
+  if (isPubCollectedTemplate(templateKey) || templateKey === PUB_COAUTHOR_LICENSE_KEY) return out;
   if (!isPubTermsAnnex(templateKey) && count > PUB_TITLES_ANNEX_HINT) {
     out.push({ kind: "other",
       message: `対象の作品が ${count} 点あります。一覧が条文の前に何ページも続くので、`

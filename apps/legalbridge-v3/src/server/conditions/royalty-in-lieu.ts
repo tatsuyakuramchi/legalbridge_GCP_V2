@@ -196,7 +196,7 @@ export function companionOfTemplate(templateKey: unknown): CompanionDocument | n
   const k = String(templateKey ?? "");
   if (k === "pub_license_terms_v3" || k === "pub_license_terms_v3_annex" || k === "pub_license_terms_multi"
       || k === "pub_license_terms_v5" || k === "pub_license_terms_v5_annex"
-      || k === "pub_collected_terms_v5" || k === "pub_collected_license") return "pub_terms";
+      || k === "pub_collected_terms_v5" || k === "pub_collected_license" || k === "pub_coauthor_license") return "pub_terms";
   if (k === "individual_license_terms_v3" || k === "individual_license_terms_v4" || k === "individual_license_terms_v5") return "license_terms";
   return null;
 }
