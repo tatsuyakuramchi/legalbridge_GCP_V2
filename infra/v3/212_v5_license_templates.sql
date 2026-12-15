@@ -22,7 +22,7 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- license_master_v5 r7 -->
+  html constant text := $tpl$<!-- license_master_v5 r8 -->
 <!--
   著作物利用許諾基本契約書V5（license_master_v5）。出版・ボードゲーム共通の基本契約。本番へは infra/v3/212 が運ぶ
   （infra/v3/tools/make-template-sql.mjs で本文から作る。直すときはここを直して SQL を作り直す）。
@@ -128,7 +128,7 @@ DECLARE
 <span class="p">2　乙は、本製品に、個別条件書の定めまたは甲の希望に従い、著作者の氏名（筆名を含む。）を表示する。著作者が表示を望まないときは、その意向に従う。</span>
 <span class="p">3　乙は、本著作物の内容を実質的に変更するときは、第9条第2項により甲の事前の承諾を得る。誤字脱字の訂正、表記の統一、レイアウト・判型・色調の調整その他本製品の制作に通常必要な範囲の修正は、本著作物の趣旨を損なわない範囲で行い、甲から求めがあるときはその内容を説明する。</span>
 <span class="p">4　乙は、著作者の名誉または声望を害する方法で本著作物を利用しない。</span>
-<span class="p">5　甲以外に本著作物の著作者（共同著作者、甲の委託先その他実際に創作した者）があるときは、甲は、本条の内容をその者に伝え、その者の意向を乙に取り次ぐ。個別条件書により甲が第三者の権利の処理を行う本著作物については、甲は、乙が本条に従って行う利用および修正に対する当該著作者の同意を得る。甲は、自らが著作者である本著作物について、乙が本条に従って行う利用および修正に対し、著作者人格権を行使しない。</span></p>
+<span class="p">5　甲以外に本著作物の著作者（共同著作者、甲の委託先その他実際に創作した者）があるときは、甲は、本条の内容をその者に伝え、その者の意向を乙に取り次ぐ。個別条件書により甲が第三者の権利の処理を行う本著作物については、甲は、乙が本条に従って行う利用および修正に対する当該著作者の同意を得る。</span></p>
 <p class="art"><b>第8条（生成AIの取扱い）</b>　本条において「生成AI」とは、指示に応じて文章、画像、音声その他の表現を自動的に生成する人工知能技術をいう。
 <span class="p">2　甲は乙に対し、本著作物（甲が第三者に制作させた部分を含む。）が、生成AIにより生成された表現を含まず、甲または正当な権利者の創作によるものであることを表明し、保証する。ただし、個別条件書に生成AIの利用範囲と方法を明記して乙が承諾したものは除く。</span>
 <span class="p">3　誤字脱字の確認、資料の検索、表現を生成しない画像処理その他、本著作物の表現そのものを生成しない補助的な利用は、前項の生成AIの利用に当たらない。</span>
@@ -286,7 +286,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- license_master_v5 r7 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- license_master_v5 r8 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'license_master_v5';

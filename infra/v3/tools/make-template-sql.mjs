@@ -133,7 +133,7 @@ const TARGETS = [
   },
   {
     no: "212", key: "license_master_v5", label: "著作物利用許諾基本契約書V5",
-    body: "templates/license_master_v5.html", mark: "<!-- license_master_v5 r7 -->",
+    body: "templates/license_master_v5.html", mark: "<!-- license_master_v5 r8 -->",
     prefix: "LIC",
     categoryFrom: "license_master",
     out: "212_v5_license_templates.sql",
@@ -462,7 +462,7 @@ const TARGETS = [
   ,{
     // 同じ方式の独立版（基本契約なし。一般条項 30 条を本文に持つ）。
     no: "267", key: "pub_collected_license", label: "著作物利用許諾契約書（出版用・独立版）",
-    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r4 -->",
+    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r5 -->",
     prefix: "PUBL",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "267_pub_collected_templates.sql",
@@ -475,7 +475,7 @@ const TARGETS = [
   ,{
     // 出版許諾契約書（共著用・基本契約なしの 1 通）。画集の独立版から別紙と対象著作物明細の条を外し、第4条を「共著」に。叩き台。
     no: "282", key: "pub_coauthor_license", label: "出版許諾契約書（共著用）",
-    body: "templates/pub_coauthor_license.html", mark: "<!-- pub_coauthor_license r3 -->",
+    body: "templates/pub_coauthor_license.html", mark: "<!-- pub_coauthor_license r4 -->",
     prefix: "PUBL",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "282_pub_coauthor_license.sql",
@@ -489,12 +489,12 @@ const TARGETS = [
   }
   ,{
     no: "283", key: "pub_collected_license", label: "著作物利用許諾契約書（出版用・独立版）",
-    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r4 -->",
+    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r5 -->",
     prefix: "PUBL",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "283_pub_contracts_review.sql",
     variables: [],
-    title: "著作物利用許諾契約書 出版用・独立版（pub_collected_license）r4：出版全般で使える形に（第1条〜第31条）",
+    title: "著作物利用許諾契約書 出版用・独立版（pub_collected_license）r5：出版全般で使える形に（第1条〜第31条）",
     intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
 --   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
 --   戻すときは、ひとつ前の版へ current_version_id を向け直す。
@@ -545,12 +545,12 @@ const TARGETS = [
   }
   ,{
     no: "283", key: "license_master_v5", label: "著作物利用許諾基本契約書V5",
-    body: "templates/license_master_v5.html", mark: "<!-- license_master_v5 r7 -->",
+    body: "templates/license_master_v5.html", mark: "<!-- license_master_v5 r8 -->",
     prefix: "LIC",
     categoryFrom: "license_master",
     out: "283_pub_contracts_review.sql",
     variables: [],
-    title: "著作物利用許諾基本契約書V5（license_master_v5）r7",
+    title: "著作物利用許諾基本契約書V5（license_master_v5）r8",
     intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
 --   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
 --   戻すときは、ひとつ前の版へ current_version_id を向け直す。
