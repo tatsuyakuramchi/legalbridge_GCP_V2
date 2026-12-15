@@ -76,7 +76,7 @@ export function CollectedWorksEditor({ rows, onChange, title = "対象著作物�
         )}
       </div>
       <div className="panel-bd stack" style={{ gap: 8 }}>
-        <div className="faint">{hint ?? "1 行が 1 作品。書目は、作品を収録する対象出版物の No.（一覧の 1 行目なら 1）。No. は紙で 1 から振る。"
+        <div className="faint">{hint ?? "画集・アンソロジーでは収録作品のリスト。1 行が 1 作品。書目は、作品を収録する対象出版物の No.（一覧の 1 行目なら 1）。No. は紙で 1 から振る。"
           + "Excel の範囲をコピーして「表から貼り付け」に貼るか、CSV を読む（1 行目が見出しならその並び、無ければ 書目・著作物名・初出・権利者・利用範囲・備考 の順）"}</div>
         {paste !== null && (
           <div className="stack" style={{ gap: 6 }}>

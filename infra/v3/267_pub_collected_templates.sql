@@ -19,7 +19,7 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- pub_collected_terms_v5 r3 -->
+  html constant text := $tpl$<!-- pub_collected_terms_v5 r4 -->
 <!--
   個別利用許諾条件書V5・出版（収録作品リスト方式。pub_collected_terms_v5）。画集・アンソロジーなど、1 冊に多数の著作物を収録する出版物用。
   著作物利用許諾基本契約書V5（license_master_v5）の個別条件書。本番へは infra/v3/267 が運ぶ（infra/v3/tools/make-template-sql.mjs で本文から作る）。
@@ -105,7 +105,7 @@ DECLARE
 <p class="lead">甲と乙は、両者間の著作物利用許諾基本契約書{{#if agreementNo}}（{{agreementNo}}）{{/if}}（以下「基本契約」という。）に基づき、以下のとおり個別の利用許諾条件を定める。本条件書（別紙を含む。）は基本契約と一体をなし、本条件書に定めのない事項は基本契約による。</p>
 
 <h2><span class="no">01</span>対象出版物<span class="en">LICENSED PUBLICATIONS</span></h2>
-<p class="note">一覧の1行が対象出版物1点。各対象出版物に用いる著作物は、別紙「対象著作物明細」（第02条により改訂したものを含む。）に定める。紙・電子の料率と独占区分は、それぞれの媒体について甲乙間で合意した条件を示す（電子の料率の算定の基礎は第05条による）。「—」はその媒体の許諾が無いことを示す。許諾期間は対象出版物ごとに同じNo.の下の行に示す（第04条）。</p>
+<p class="note">一覧の1行が対象出版物1点。各対象出版物に用いる著作物は、別紙「対象著作物明細（収録作品リスト）」（第02条により改訂したものを含む。）に定める。紙・電子の料率と独占区分は、それぞれの媒体について甲乙間で合意した条件を示す（電子の料率の算定の基礎は第05条による）。「—」はその媒体の許諾が無いことを示す。許諾期間は対象出版物ごとに同じNo.の下の行に示す（第04条）。</p>
 <table class="list">
   <tr><th style="width:6mm">No.</th><th style="width:32mm">対象出版物名</th><th style="width:42mm">対象著作物・利用範囲</th><th style="width:26mm">著作権表示</th><th>第三者権利</th><th style="width:17mm">紙<br>料率／独占</th><th style="width:17mm">電子<br>料率／独占</th></tr>
   {{#each titles}}
@@ -119,7 +119,7 @@ DECLARE
 
 <h2><span class="no">02</span>対象著作物明細<span class="en">LICENSED WORKS SCHEDULE</span></h2>
 <table class="kv">
-  <tr><td class="k">対象著作物</td><td>本条件書の対象著作物（基本契約第2条第1号の「本著作物」をいう。）は、別紙「対象著作物明細」に記載された著作物とする。別紙に記載のない著作物の利用は、基本契約第3条第4項により許諾されない。</td></tr>
+  <tr><td class="k">対象著作物</td><td>本条件書の対象著作物（基本契約第2条第1号の「本著作物」をいう。）は、別紙「対象著作物明細（収録作品リスト）」（以下「対象著作物明細」という。）に記載された著作物（対象出版物に収録する作品をいう。）とする。別紙に記載のない著作物の利用は、基本契約第3条第4項により許諾されない。</td></tr>
   <tr><td class="k">明細の改訂</td><td>甲または乙は、対象著作物の追加、削除、差替えその他対象著作物明細の変更を希望するときは、相手方に変更の内容を提示する。乙は、変更の内容を反映し、改訂番号および日付を付した対象著作物明細の改訂案を、{{listTiming}}その他適切な時期に、PDFその他の電磁的記録により（電子メールに添付して送信する方法を含む。）甲に送信する。</td></tr>
   <tr><td class="k">合意の成立</td><td>改訂案は、甲が書面または電磁的方法（電子メールを含む。）により承認した時に、改訂後の対象著作物明細（以下「改訂明細」という。）として効力を生じ、基本契約第3条第4項の書面による合意があったものとする。甲が改訂案の受領（第12条の通知先の電子メールアドレスへの到達を含む。）後10営業日以内に異議を申し出ないときは、当該期間の満了の時に甲が承認したものとみなす。改訂明細は、本条件書の署名欄への署名または記名押印を要しない。</td></tr>
   <tr><td class="k">改訂の限界</td><td>許諾料、許諾期間、独占・非独占の別、許諾地域・言語その他第01条および第03条から第06条までに定める許諾条件は、対象著作物明細の改訂によっては変更されず、その変更は甲乙の明示の合意（書面または電磁的記録による。）による。甲以外の者が権利を有する著作物を追加したときは、乙は、第07条により必要な許諾が取得されるまで、当該著作物の利用を開始しない。誤記の訂正、管理番号の付与その他許諾の範囲および甲乙の権利義務に影響しない変更は、乙から甲への通知により効力を生じる。</td></tr>
@@ -230,7 +230,7 @@ DECLARE
 <section{{#unless listOnly}} class="annex"{{/unless}}>
   <div class="runhead">ARC-LICENSE / INDIVIDUAL TERMS / ANNEX</div>
   <div class="annex-head">
-    <h1>別紙　対象著作物明細</h1>
+    <h1>別紙　対象著作物明細（収録作品リスト）</h1>
     <div class="rev"><b>TERMS NO.</b>{{docNo}}<b>REV.</b>{{listRev}}<b>日付</b>{{listDate}}</div>
   </div>
   <p class="note">本別紙は {{docNo}}（以下「本条件書」という。）の別紙であり、本条件書第02条により改訂する。合意された明細が複数あるときは、日付が最も新しいもの（日付が同一のときは改訂番号が最も大きいもの）を最終の合意とする。本別紙は対象著作物の特定、利用範囲、権利者、著作物ごとの権利処理および表示を定め、許諾料、許諾期間その他の許諾条件を変更しない。「権利者」欄に甲以外の者が記載された著作物の権利処理は、本条件書第07条による。</p>
@@ -253,7 +253,7 @@ DECLARE
     <tr><td>{{rev}}</td><td>{{date}}</td><td>{{note}}</td><td>{{exchange}}</td></tr>
     {{/each}}
   </table>
-  <div class="foot">{{docNo}} 別紙 対象著作物明細 Rev.{{listRev}}</div>
+  <div class="foot">{{docNo}} 別紙 対象著作物明細（収録作品リスト） Rev.{{listRev}}</div>
 </section>
 
 </body>
@@ -298,7 +298,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- pub_collected_terms_v5 r3 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- pub_collected_terms_v5 r4 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'pub_collected_terms_v5';

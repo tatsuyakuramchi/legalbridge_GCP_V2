@@ -58,6 +58,7 @@ export function CollectedListPanel({ documentId, canEdit }: { documentId: number
     <div className="panel">
       <div className="panel-hd">
         <h2>対象著作物明細</h2>
+        <span className="faint">画集では収録作品のリスト</span>
         {latest && <span className="tag accent">最終の合意 Rev.{latest.rev}（{latest.works.length} 点）</span>}
         {canEdit && state.ready && !draft && (
           <button type="button" className="btn btn-sm primary" style={{ marginLeft: "auto" }} disabled={busy}

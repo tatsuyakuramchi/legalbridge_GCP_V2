@@ -447,7 +447,7 @@ const TARGETS = [
   ,{
     // 出版・対象著作物明細方式（画集・アンソロジー）。基本契約V5 の下の条件書版。条文は法務部の引継ぎ資料のまま。
     no: "267", key: "pub_collected_terms_v5", label: "個別利用許諾条件書V5（出版・対象著作物明細方式）",
-    body: "templates/pub_collected_terms_v5.html", mark: "<!-- pub_collected_terms_v5 r3 -->",
+    body: "templates/pub_collected_terms_v5.html", mark: "<!-- pub_collected_terms_v5 r4 -->",
     prefix: "PUBT",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "267_pub_collected_templates.sql",
@@ -505,12 +505,12 @@ const TARGETS = [
   }
   ,{
     no: "283", key: "pub_collected_terms_v5", label: "個別利用許諾条件書V5（出版・対象著作物明細方式）",
-    body: "templates/pub_collected_terms_v5.html", mark: "<!-- pub_collected_terms_v5 r3 -->",
+    body: "templates/pub_collected_terms_v5.html", mark: "<!-- pub_collected_terms_v5 r4 -->",
     prefix: "PUBT",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "283_pub_contracts_review.sql",
     variables: [],
-    title: "個別利用許諾条件書V5・出版 対象著作物明細方式（pub_collected_terms_v5）r3",
+    title: "個別利用許諾条件書V5・出版 対象著作物明細方式（pub_collected_terms_v5）r4",
     intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
 --   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
 --   戻すときは、ひとつ前の版へ current_version_id を向け直す。
