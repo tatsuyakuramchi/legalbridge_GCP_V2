@@ -70,6 +70,7 @@ import { MatterTeardownService } from "./documents/teardown-service.js";
 import { AGREEMENT_DOMAINS, AgreementService, termInputForCondition } from "./agreements/service.js";
 import { PartyAgreementMapService } from "./agreements/party-map.js";
 import { listPartyTerms, termsDraftFor } from "./agreements/party-terms.js";
+import { createCoauthorDrafts, listWorkCoauthors } from "./documents/coauthor-set.js";
 import { EMPTY_SHARE_IMPACT, shareImpact, workRateConditionIds } from "./royalty/share-impact.js";
 import { MasterMergeService } from "./agreements/master-merge.js";
 import { AGREEMENT_CSV_HEADERS, agreementCsvValues } from "./agreements/csv.js";
@@ -919,12 +920,12 @@ export function createRoutes(database: Transactable) {
     asyncRoute(async (req, res) => {
       const id = z.coerce.number().int().positive().parse(req.params.id);
       const body = z.object({
-        templateKey: z.string().trim().regex(/^pub_license_terms/, "出版の条件書のひな形を選んでください"),
+        templateKey: z.string().trim().regex(/^(pub_license_terms|pub_coauthor_license$)/, "出版の条件書のひな形を選んでください"),
         conditionIds: z.array(z.coerce.number().int().positive()).min(1).max(500)
       }).parse(req.body ?? {});
       const list = await listPartyTerms(database, id);
       if (!list) return res.status(404).json({ error: "取引先が見つかりません" });
-      const plan = termsDraftFor(list, body.conditionIds);
+      const plan = termsDraftFor(list, body.conditionIds, body.templateKey);
       if (plan.conditionIds.length !== new Set(body.conditionIds).size) {
         throw new DomainError("VALIDATION", "この人の出版の条件ではない条件明細が入っています。一覧を読み直してください");
       }
@@ -933,6 +934,33 @@ export function createRoutes(database: Transactable) {
         manualInputs: plan.manualInputs
       }, actor(res));
       res.status(201).json({ id: made.id, payee: plan.payee, works: plan.works, agreementId: plan.agreementId });
+    }));
+
+  /**
+   * 作品の共著者（取り分の人）と、その人宛ての契約書の有無。同じ共著者の組の作品も出す
+   * （作品 › 書類 › 共著者の契約書。documents/coauthor-set.ts）。
+   */
+  router.get("/works/:id/coauthors", asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const list = await listWorkCoauthors(database, id);
+    if (!list) return res.status(404).json({ error: "作品が見つかりません" });
+    const { rows: _rows, ...rest } = list;
+    res.json(rest);
+  }));
+
+  /** 共著者 1 人ずつ、共著用の出版許諾契約書（pub_coauthor_license）の下書きを作る。既にある人は飛ばす。 */
+  router.post("/works/:id/coauthor-drafts",
+    requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const id = z.coerce.number().int().positive().parse(req.params.id);
+      const body = z.object({
+        extraWorkIds: z.array(z.coerce.number().int().positive()).max(60).default([]),
+        partyIds: z.array(z.coerce.number().int().positive()).max(50).default([])
+      }).parse(req.body ?? {});
+      const who = actor(res);
+      res.status(201).json(await createCoauthorDrafts(database,
+        (x) => issues.createDraft({ ...x, matterId: null }, who),
+        { workId: id, extraWorkIds: body.extraWorkIds, partyIds: body.partyIds }));
     }));
 
   /**
@@ -6239,7 +6267,9 @@ export function createRoutes(database: Transactable) {
     partyIds: z.array(z.coerce.number().int().positive()).max(200).optional(),
     signedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     masterTemplateKey: z.string().trim().max(60).nullable().optional(),
-    termsTemplateKey: z.string().trim().max(60).nullable().optional()
+    termsTemplateKey: z.string().trim().max(60).nullable().optional(),
+    // 共著だけの人は共著用の出版許諾契約書 1 通（基本契約を作らない）。既定は true。
+    coauthorSingle: z.boolean().nullable().optional()
   }).refine((x) => (x.keys?.length ?? 0) + (x.partyIds?.length ?? 0) > 0, { message: "相手先を 1 件以上選んでください" });
   router.get("/document-sets/missing", requireRole("admin", "legal"), asyncRoute(async (_req, res) => {
     res.json(await missingContractsFor(actor(res)).list());

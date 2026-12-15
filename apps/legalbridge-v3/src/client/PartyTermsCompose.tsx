@@ -45,9 +45,21 @@ export function groupByWork(rows: PartyTermsCondition[]): Array<{ key: string; t
   return [...out.values()];
 }
 
-/** 既定のひな形（純粋関数）。基本契約が V5 なら V5、作品が多ければ別紙形式（契約なしの一括と同じ決め方）。 */
-export function defaultTermsTemplate(keys: string[], isV5: boolean, works: number): string {
+/** 共著用の出版許諾契約書（別紙なし・基本契約なしの単体）。 */
+export const COAUTHOR_KEY = "pub_coauthor_license";
+
+/** 選んだ条件がどれも共著の作品か（純粋関数）。取り分に入っている条件（share）か、相手先でも取り分のある条件（own＋取り分）。 */
+export const allCoauthored = (chosen: Array<Pick<PartyTermsCondition, "role" | "sharePpm">>): boolean =>
+  chosen.length > 0 && chosen.every((c) => c.role === "share" || c.sharePpm !== null);
+
+/**
+ * 既定のひな形（純粋関数）。基本契約が V5 なら V5、作品が多ければ別紙形式（契約なしの一括と同じ決め方）。
+ * 基本契約が無く、選んだ条件がどれも共著で、作品が目安以内なら、共著用の出版許諾契約書（1 通で済む）。
+ */
+export function defaultTermsTemplate(keys: string[], isV5: boolean, works: number,
+                                     opts: { hasMaster?: boolean; coauthored?: boolean } = {}): string {
   const annex = works > ANNEX_HINT;
+  if (opts.coauthored && opts.hasMaster === false && !annex && keys.includes(COAUTHOR_KEY)) return COAUTHOR_KEY;
   const want = isV5 ? (annex ? "pub_license_terms_v5_annex" : "pub_license_terms_v5") : (annex ? "pub_license_terms_v3_annex" : "pub_license_terms_v3");
   return keys.includes(want) ? want : keys[0] ?? want;
 }
@@ -88,7 +100,7 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument, onChoose, o
   useEffect(() => {
     if (picking) return;
     api.get<{ templates: Array<{ templateKey: string; label: string }> }>("/document-templates")
-      .then((r) => setTemplates(r.templates.filter((t) => /^pub_license_terms/.test(t.templateKey))))
+      .then((r) => setTemplates(r.templates.filter((t) => /^pub_license_terms/.test(t.templateKey) || t.templateKey === COAUTHOR_KEY)))
       .catch(() => setTemplates([]));
   }, [picking]);
   // 載せた条件は選びから外す（二重に載せない）。
@@ -102,7 +114,8 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument, onChoose, o
   const chosen = (list?.conditions ?? []).filter((c) => checked.has(c.id));
   const chosenWorks = new Set(chosen.map((c) => c.workId ?? `c${c.id}`)).size;
   const payee = chosen.some((c) => c.role === "share");
-  const autoKey = defaultTermsTemplate(templates.map((t) => t.templateKey), Boolean(list?.master?.isV5), chosenWorks);
+  const autoKey = defaultTermsTemplate(templates.map((t) => t.templateKey), Boolean(list?.master?.isV5), chosenWorks,
+                                       { hasMaster: Boolean(list?.master), coauthored: allCoauthored(chosen) });
   const key = templateKey || autoKey;
   const all = list?.conditions ?? [];
   const tally = {
@@ -241,7 +254,10 @@ export function PartyTermsCompose({ partyId, onOpen, onOpenDocument, onChoose, o
         <button className="btn primary" disabled={readOnly || busy || !chosen.length || !key} onClick={() => void compose()}>
           {busy ? "作っています…" : chosen.length ? `選んだ ${chosenWorks} 作品（条件 ${chosen.length} 本）で条件書の下書きを作る` : "条件にチェックを付ける"}
         </button>
-        {payee && <span className="faint">共著の条件が入るので、受取人（{list.party.name}）宛ての条件書になります</span>}
+        {payee && <span className="faint">共著の条件が入るので、受取人（{list.party.name}）宛ての{key === COAUTHOR_KEY ? "契約書" : "条件書"}になります</span>}
+        {key === COAUTHOR_KEY && <span className="faint">共著用の出版許諾契約書：基本契約なしの 1 通で済みます（別紙なし。{ANNEX_HINT} 作品まで）</span>}
+        {key === COAUTHOR_KEY && !allCoauthored(chosen) && chosen.length > 0 && <span className="tag warn">共著でない条件が入っています</span>}
+        {key === COAUTHOR_KEY && chosenWorks > ANNEX_HINT && <span className="tag warn">{chosenWorks} 作品。別紙形式の条件書のほうが読みやすい数です</span>}
         {chosen.some((c) => termsState(c) === "issued") && <span className="tag warn">条件書の出ている条件が入っています（同じ条件の条件書が 2 枚になります。直すなら前の条件書の訂正版で）</span>}
       </div>
       )}
