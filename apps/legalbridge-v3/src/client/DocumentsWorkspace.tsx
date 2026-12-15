@@ -257,6 +257,13 @@ function Refs(
 /** 次の文書の既定値として覚えない欄。取引（契約）ごとに決まるもの。 */
 const NO_DEFAULT_FIELDS = new Set(["基本契約名", "基本契約番号"]);
 
+/**
+ * 出版の条件書・契約書のひな形か（純粋関数）。受取人（共著の取り分。_payeePartyId）を手入力に添えるかをこれで決める。
+ * 共著用の出版許諾契約書（pub_coauthor_license）も入れる。外れていると、プレビュー・保存・決定で受取人が落ち、
+ * 甲が条件の相手先（代表）・料率が代表の取り分で出ていた。
+ */
+export const isPubTermsKey = (templateKey: string): boolean => /^pub_(license_terms|collected|coauthor_license)/.test(templateKey);
+
 export function DocumentsWorkspace(
   { start, openDocumentId, openNonce, openAsDraft, openStep, onSelectDocument, onOpen, onBack, flow, onOpenWorkbench, onOpenWorkbenchFor, onSettleFromOrder }: {
     start?: { conditionIds: number[]; eventIds: number[]; matterId?: number | null;
@@ -743,7 +750,7 @@ export function DocumentsWorkspace(
    */
   const [addressee, setAddressee] = useState<{ id: number; name: string } | null>(null);
   /** 出版条件書：選んだ条件の取り分（受取人を選ぶ材料）。 */
-  const isPubTerms = /^pub_(license_terms|collected)/.test(templateKey);
+  const isPubTerms = isPubTermsKey(templateKey);
   /** 表（明細の行）を入力欄より先に出すひな形。二次利用追加条件書は表が本体（作品・料率は表で入れる）。 */
   // 海外翻訳出版のライセンス契約（基本契約・作品追加覚書・請求書）も条件を選ばない（作品・品目は表で入れる）。
   const linesFirst = templateKey === "secondary_use_terms" || isIntlLicenseTemplate(templateKey);

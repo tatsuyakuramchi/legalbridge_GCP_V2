@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeDatabase } from "../core/fake-db.js";
-import { alignMasterNumber, ensureAgreementForTerms } from "./auto.js";
+import { alignMasterNumber, closeRepaperedAgreements, ensureAgreementForTerms } from "./auto.js";
 
 const base = {
   documentId: 10, documentNo: "ARC-ILT-D-2026-0001", templateLabel: "個別利用許諾条件書",
@@ -265,4 +265,37 @@ test("基本契約書の決定：外部の番号・同じ番号・使用中の�
   assert.deepEqual(await run({ id: 3, agreement_no: "ARC-HYB-2026-9000", kind: "master" }, { used: true }), { r: null, updated: false });
   assert.deepEqual(await run({ id: 3, agreement_no: "ARC-HYB-2026-9000", kind: "supplement" }), { r: null, updated: false });
   assert.deepEqual(await run({ id: 3, agreement_no: "ARC-HYB-2026-9000", kind: "master" }, { key: "pub_license_terms_v5" }), { r: null, updated: false });
+});
+
+
+test("まき直しで差し替えた旧い条件書の合意を終了にする：終了日は新しい合意の適用日。1 本目を巻き直しの元に控える", async () => {
+  const db = new FakeDatabase((t) => {
+    if (t.includes("SELECT a.id, a.agreement_no")) return [{ id: 40, agreement_no: "ARC-PUBT-2026-9014" }, { id: 41, agreement_no: "ARC-PUBT-2026-9020" }];
+    if (t.includes("AS on FROM agreements")) return [{ on: "2026-12-15" }];
+    return [];
+  });
+  const r = await closeRepaperedAgreements(db,
+    { documentId: 500, documentNo: "ARC-PUBL-2026-0003", oldDocumentIds: [700, 701], newAgreementId: 90 }, "who");
+  assert.deepEqual(r, [{ id: 40, agreementNo: "ARC-PUBT-2026-9014" }, { id: 41, agreementNo: "ARC-PUBT-2026-9020" }]);
+  const pick = db.find("SELECT a.id, a.agreement_no")!;
+  assert.deepEqual(pick.params, [[700, 701], 90, 500]);
+  // 個別契約・単体契約だけ。同じ相手・ほかに使われていないものだけ。
+  for (const cond of ["IN ('supplement', 'standalone')", "a.order_document_id IS NULL", "a.id <> $2", "a.counterparty_id =",
+                      "FROM conditions c WHERE c.agreement_id = a.id", "k.parent_id = a.id", "d.status IN ('issued', 'draft') AND d.id <> $3"]) {
+    assert.ok(pick.text.includes(cond), cond);
+  }
+  const ends = db.queries.filter((q) => q.text.includes("SET status = 'terminated'"));
+  assert.deepEqual(ends.map((q) => q.params), [[40, "2026-12-15"], [41, "2026-12-15"]]);
+  const evs = db.queries.filter((q) => q.text.includes("INSERT INTO term_events"));
+  assert.deepEqual(evs.map((q) => [q.params[0], q.params[2]]), [[40, 90], [41, 90]], "根拠は新しい合意");
+  assert.deepEqual(db.find("SET replaces_id")!.params, [90, 40]);
+});
+
+test("まき直しの合意の終了：新しい合意が無い・旧い条件書が無い・当たる合意が無いときは何もしない", async () => {
+  const none = new FakeDatabase(() => []);
+  assert.deepEqual(await closeRepaperedAgreements(none, { documentId: 1, documentNo: "X", oldDocumentIds: [], newAgreementId: 9 }, "who"), []);
+  assert.deepEqual(await closeRepaperedAgreements(none, { documentId: 1, documentNo: "X", oldDocumentIds: [7], newAgreementId: null }, "who"), []);
+  assert.equal(none.queries.length, 0);
+  assert.deepEqual(await closeRepaperedAgreements(none, { documentId: 1, documentNo: "X", oldDocumentIds: [7], newAgreementId: 9 }, "who"), []);
+  assert.equal(none.queries.filter((q) => q.text.includes("SET status = 'terminated'") || q.text.includes("term_events")).length, 0);
 });

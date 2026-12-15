@@ -94,3 +94,13 @@ test("作品名で足す：共著の作品は、条件の相手先（代表）�
   // 取り分に入っていない作品は「別の許諾者」のまま。
   assert.deepEqual(addOutcome([conds[3]!], 5, new Set(), holders), { kind: "other_party", names: ["丙"] });
 });
+
+test("出版の条件書・契約書の判定：共著用の出版許諾契約書も入る（受取人がプレビュー・保存・決定で落ちない）", async () => {
+  const { isPubTermsKey } = await import("./DocumentsWorkspace.js");
+  for (const k of ["pub_license_terms_v5", "pub_license_terms_v5_annex", "pub_collected_terms_v5", "pub_collected_license", "pub_coauthor_license"]) {
+    assert.equal(isPubTermsKey(k), true, k);
+  }
+  for (const k of ["license_master_v5", "individual_license_terms_v5", "royalty_statement", "purchase_order"]) {
+    assert.equal(isPubTermsKey(k), false, k);
+  }
+});

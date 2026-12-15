@@ -526,3 +526,60 @@ export async function alignMasterNumber(
   });
   return { agreementId: input.agreementId, from, to, children: kids.rows.length };
 }
+
+
+/**
+ * 共著用の契約書へのまき直し：差し替えた旧い条件書に付いていた合意（個別契約・単体契約）を終了にする。
+ * 新しい契約書を決定し、旧い条件書が差し替え済みになったのと同じ時点で終わらせる（終了日は新しい合意の適用日）。
+ *
+ * 終了にするのは、次をすべて満たす合意だけ（ほかに使われている合意は残す）：
+ *   - 差し替えた文書に付いていた、個別契約か単体契約（基本契約・発注書の器は対象外）。まだ終了していない
+ *   - 新しい合意と同じ相手。新しい合意そのものではない（代表の契約書が前の個別契約を使い続けるとき）
+ *   - 条件明細が載っていない・下に生きている個別契約が無い・ほかの決定済みや下書きの文書が付いていない
+ * 新しい合意には、終了にした 1 本目を巻き直しの元（replaces_id）として控える（契約の画面で旧・新が辿れる）。
+ */
+export async function closeRepaperedAgreements(
+  client: Queryable,
+  input: { documentId: number; documentNo: string; oldDocumentIds: number[]; newAgreementId: number | null },
+  actor: string
+): Promise<Array<{ id: number; agreementNo: string | null }>> {
+  if (!input.oldDocumentIds.length || !input.newAgreementId) return [];
+  const r = await client.query(
+    `SELECT a.id, a.agreement_no
+       FROM agreements a
+      WHERE a.id IN (SELECT d.agreement_id FROM documents d WHERE d.id = ANY($1::bigint[]) AND d.agreement_id IS NOT NULL)
+        AND COALESCE(a.kind, 'master') IN ('supplement', 'standalone') AND a.order_document_id IS NULL
+        AND a.terminated_on IS NULL AND a.status <> 'terminated'
+        AND a.id <> $2
+        AND a.counterparty_id = (SELECT n.counterparty_id FROM agreements n WHERE n.id = $2)
+        AND NOT EXISTS (SELECT 1 FROM conditions c WHERE c.agreement_id = a.id AND c.status NOT IN ('superseded', 'void'))
+        AND NOT EXISTS (SELECT 1 FROM agreements k WHERE k.parent_id = a.id AND k.terminated_on IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.agreement_id = a.id AND d.status IN ('issued', 'draft') AND d.id <> $3)
+      ORDER BY a.id`, [input.oldDocumentIds, input.newAgreementId, input.documentId]);
+  const olds = (r.rows as Array<{ id: unknown; agreement_no: unknown }>).map((x) => ({ id: Number(x.id), agreementNo: str(x.agreement_no) }));
+  if (!olds.length) return [];
+  const on = str(((await client.query(
+    "SELECT COALESCE(effective_on, executed_on, current_date)::text AS on FROM agreements WHERE id = $1",
+    [input.newAgreementId])).rows[0] as { on?: unknown } | undefined)?.on) ?? null;
+  const note = `共著用の出版許諾契約書 ${input.documentNo} へのまき直しで終了`;
+  await noteAgreementChange(client, actor, note);
+  for (const o of olds) {
+    await client.query(
+      `UPDATE agreements SET status = 'terminated', terminated_on = COALESCE($2::date, current_date), updated_at = now()
+        WHERE id = $1 AND terminated_on IS NULL`, [o.id, on]);
+    await client.query(
+      `INSERT INTO term_events (target_type, target_id, kind, on_date, ref_agreement_id, note, created_by)
+       VALUES ('agreement', $1, 'terminated', COALESCE($2::date, current_date), $3, $4, $5)`,
+      [o.id, on, input.newAgreementId, note, actor]);
+  }
+  // 巻き直しの元を控える（1 本だけ持てる。もう別の合意の元になっている旧い合意には付けない）。
+  await client.query(
+    `UPDATE agreements n SET replaces_id = $2, updated_at = now()
+      WHERE n.id = $1 AND n.replaces_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM agreements x WHERE x.replaces_id = $2)`, [input.newAgreementId, olds[0]!.id]);
+  await recordAudit(client, {
+    actor, action: "agreement.repaper_close", targetType: "agreement", targetId: input.newAgreementId,
+    detail: { documentId: input.documentId, documentNo: input.documentNo, on, closed: olds }
+  });
+  return olds;
+}

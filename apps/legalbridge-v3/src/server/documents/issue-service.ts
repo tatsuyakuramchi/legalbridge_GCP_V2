@@ -5,7 +5,7 @@ import { contractTypeMismatch, isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } f
 import { inTransaction, int, str, type Queryable, type Transactable } from "../core/db.js";
 import { applyWriteBack, type WriteBackResult } from "./write-back.js";
 import { isAutoInLieuTerms } from "../conditions/royalty-in-lieu.js";
-import { MULTI_TERMS_TEMPLATE_KEY, alignMasterNumber, ensureAgreementForTerms, ensureWorkAgreements } from "../agreements/auto.js";
+import { MULTI_TERMS_TEMPLATE_KEY, alignMasterNumber, closeRepaperedAgreements, ensureAgreementForTerms, ensureWorkAgreements } from "../agreements/auto.js";
 import { TERMS_IMPORT_KINDS, TERMS_TEMPLATES } from "../conditions/contracts.js";
 import { ensureAgreementForOrder } from "../agreements/order-agreement.js";
 import { inContractRef } from "../royalty/in-contract.js";
@@ -732,6 +732,8 @@ export class DocumentIssueService {
         // 差し替えるのは、その紙の条件明細（改訂の系列で見る）がすべてこの紙に載っているものだけ。
         // 一部の作品だけが重なる紙は残す（別の作品の条件がまだそこにある）。
         const coveredTerms: string[] = [];
+        // まき直しで差し替えた旧い条件書（合意を終了にするかを下で見る）。
+        const repapered: number[] = [];
         if (multiTerms) {
           const covered = await client.query(
             `WITH mine AS (SELECT DISTINCT COALESCE(c.series_id, c.id) AS s FROM conditions c WHERE c.id = ANY($2::bigint[]))
@@ -790,6 +792,7 @@ export class DocumentIssueService {
             await this.supersede(client, Number(old.id), documentId, documentNo,
               `共著用の出版許諾契約書 ${documentNo} に切り替えた（まき直し）`, actor);
             coveredTerms.push(str(old.document_no) ?? `#${old.id}`);
+            repapered.push(Number(old.id));
           }
         }
 
@@ -808,6 +811,11 @@ export class DocumentIssueService {
           payeePartyId: payeeId, parentAgreementId: payeeId ? int(row.agreement_id) : null,
           revision: Boolean(int(row.supersedes_id))
         }, actor);
+        // まき直し：差し替えた旧い条件書の合意を終了にする（ほかに使われていない個別契約・単体契約だけ）。
+        const closedAgreements = repapered.length
+          ? await closeRepaperedAgreements(client, {
+              documentId, documentNo, oldDocumentIds: repapered, newAgreementId: auto?.agreementId ?? null }, actor)
+          : [];
 
         // 基本契約書は、載っている基本契約の番号を紙の番号にそろえる（契約と紙が別の番号で並ばないように）。
         const renumbered = await alignMasterNumber(client, {
@@ -861,6 +869,7 @@ export class DocumentIssueService {
                     ...(intl.created.length ? { intlLicenseConditions: intl.created } : {}),
                     ...(workTerms ? { workAgreements: workTerms } : {}),
                     ...(coveredTerms.length ? { supersededTerms: coveredTerms } : {}),
+                    ...(closedAgreements.length ? { closedAgreements: closedAgreements.map((a) => a.agreementNo ?? `#${a.id}`) } : {}),
                     ...(order ? { orderAgreement: order } : {}),
                     ...(versionId !== Number(row.template_version_id)
                       ? { templateVersionWas: Number(row.template_version_id), templateVersion: versionId } : {}),
