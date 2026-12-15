@@ -172,3 +172,54 @@ test("試算：既存の基本契約が基本契約V5 の文書なら V5 の条�
   assert.deepEqual(outcomes[0].plan, { master: "existing", masterTemplateKey: null, termsTemplateKey: "pub_license_terms_v5_annex",
                                       conditionIds: many.map((r) => r.id) });
 });
+
+/** 共著用のひな形（pub_coauthor_license）が登録済みの DB。作家A の作品X は共著。 */
+const coauthorDeps = (ready = true) => {
+  const base = shareDeps();
+  const database = new FakeDatabase((text, params) => {
+    if (text.includes("FROM document_templates WHERE template_key")) return [{ ok: ready }];
+    if (text.includes("AS has_terms")) return [...ROWS.map((r) => (r.work_id === 100 ? { ...r, coauthored: true } : r)), OWN_E];
+    if (text.includes("AS payee_has_terms")) return SHARE_ROWS;
+    if (text.includes("FROM conditions WHERE id = ANY")) {
+      return (params[0] as number[]).map((id) => ({ id, condition_no: `CL-${id}`, direction: "in", counterparty_id: CONDS[id], agreement_id: null }));
+    }
+    return undefined;
+  });
+  return { ...base, db: database };
+};
+
+test("試算：共著だけの人（基本契約なし・どれも共著）は共著用の契約書 1 通。単独の作品がある人・受取人で単独もある人は従来どおり", async () => {
+  const d = coauthorDeps();
+  const svc = new MissingContractsService(d.db, d);
+  const { outcomes } = await svc.preview({ keys: ["payee:21", "party:14", "party:12"], signedOn: "2026-12-15" });
+  assert.deepEqual(outcomes[0].plan, { master: "none", masterTemplateKey: null, termsTemplateKey: "pub_coauthor_license", conditionIds: [1, 2] });
+  assert.equal(outcomes[1].plan?.master, "create", "単独の作品（作品V）の相手先は基本契約＋条件書");
+  assert.equal(outcomes[2].plan?.master, "existing", "基本契約のある人は従来どおり");
+  const previews = d.calls.filter((c) => c.what === "preview").map((c) => c.args as Record<string, any>);
+  const first = previews[0];
+  assert.deepEqual([first.templateKey, first.agreementId, first.manualInputs], ["pub_coauthor_license", null, { 締結日: "2026-12-15", _payeePartyId: 21 }],
+    "基本契約の試算はしない。受取人宛て・合意なし");
+});
+
+test("試算：作家A（相手先・作品X は共著）も共著用の契約書。チェックを外す・ひな形未登録なら従来どおり", async () => {
+  const d = coauthorDeps();
+  const svc = new MissingContractsService(d.db, d);
+  const one = await svc.preview({ keys: ["party:11"], signedOn: "2026-12-15" });
+  assert.deepEqual(one.outcomes[0].plan?.termsTemplateKey, "pub_coauthor_license");
+  const off = await svc.preview({ keys: ["party:11"], signedOn: "2026-12-15", coauthorSingle: false });
+  assert.deepEqual(off.outcomes[0].plan?.master, "create");
+  const d2 = coauthorDeps(false);
+  const unready = await new MissingContractsService(d2.db, d2).preview({ keys: ["payee:21"], signedOn: "2026-12-15" });
+  assert.deepEqual(unready.outcomes[0].plan?.master, "create");
+});
+
+test("決定：共著用の契約書は基本契約を作らず 1 通。受取人宛て・合意なし", async () => {
+  const d = coauthorDeps();
+  const svc = new MissingContractsService(d.db, d);
+  const r = await svc.run({ keys: ["payee:21"], signedOn: "2026-12-15" }, "tester");
+  assert.deepEqual([r.issued, r.outcomes[0].status], [1, "ok"], JSON.stringify(r.outcomes));
+  assert.equal(d.calls.filter((c) => c.what === "agreement").length, 0, "基本契約は作らない");
+  const drafts = d.calls.filter((c) => c.what === "draft").map((c) => c.args as Record<string, any>);
+  assert.deepEqual(drafts.map((x) => [x.templateKey, x.conditionIds, x.agreementId, x.manualInputs._payeePartyId]),
+    [["pub_coauthor_license", [1, 2], null, 21]]);
+});

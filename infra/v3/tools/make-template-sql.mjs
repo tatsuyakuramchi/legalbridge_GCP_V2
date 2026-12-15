@@ -133,7 +133,7 @@ const TARGETS = [
   },
   {
     no: "212", key: "license_master_v5", label: "著作物利用許諾基本契約書V5",
-    body: "templates/license_master_v5.html", mark: "<!-- license_master_v5 r6 -->",
+    body: "templates/license_master_v5.html", mark: "<!-- license_master_v5 r8 -->",
     prefix: "LIC",
     categoryFrom: "license_master",
     out: "212_v5_license_templates.sql",
@@ -167,7 +167,7 @@ const TARGETS = [
   },
   {
     no: "212", key: "pub_license_terms_v5", label: "個別利用許諾条件書V5（出版・一覧形式）",
-    body: "templates/pub_license_terms_v5.html", mark: "<!-- pub_license_terms_v5 r12 -->",
+    body: "templates/pub_license_terms_v5.html", mark: "<!-- pub_license_terms_v5 r13 -->",
     prefix: "PUBT",
     categoryFrom: "pub_license_terms_v3",
     out: "212_v5_license_templates.sql",
@@ -184,7 +184,7 @@ const TARGETS = [
   },
   {
     no: "212", key: "pub_license_terms_v5_annex", label: "個別利用許諾条件書V5（出版・別紙形式）",
-    body: "templates/pub_license_terms_v5_annex.html", mark: "<!-- pub_license_terms_v5_annex r12 -->",
+    body: "templates/pub_license_terms_v5_annex.html", mark: "<!-- pub_license_terms_v5_annex r13 -->",
     prefix: "PUBT",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "212_v5_license_templates.sql",
@@ -201,7 +201,7 @@ const TARGETS = [
   },
   {
     no: "219", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
     prefix: "SUT",
     // 分類は出版の条件書と同じ（許諾の条件を定める紙）。
     categoryFrom: "pub_license_terms_v3",
@@ -244,7 +244,7 @@ const TARGETS = [
   }
   ,{
     no: "256", key: "service_master", label: "業務委託基本契約書",
-    body: "templates/service_master.html", mark: "<!-- service_master r4 -->",
+    body: "templates/service_master.html", mark: "<!-- service_master r5 -->",
     prefix: "SVC",
     categoryFrom: "license_master",
     out: "256_service_master_r4.sql",
@@ -323,7 +323,7 @@ const TARGETS = [
   ,{
     // 219 と同じ本文。219 は流し済みなので、直した版はこれが運ぶ。
     no: "260", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
     prefix: "SUT",
     categoryFrom: "pub_license_terms_v3",
     out: "260_secondary_use_terms_r2.sql",
@@ -347,7 +347,7 @@ const TARGETS = [
   ,{
     // 219・260 と同じ本文。260 は流し済みなので、直した版はこれが運ぶ。
     no: "261", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
     prefix: "SUT",
     categoryFrom: "pub_license_terms_v3",
     out: "261_secondary_use_terms_r3.sql",
@@ -369,7 +369,7 @@ const TARGETS = [
   ,{
     // 219・260・261 と同じ本文。261 は流し済みなので、直した版はこれが運ぶ。
     no: "262", key: "secondary_use_terms", label: "二次利用追加条件書",
-    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r4 -->",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
     prefix: "SUT",
     categoryFrom: "pub_license_terms_v3",
     out: "262_secondary_use_terms_r4.sql",
@@ -391,7 +391,7 @@ const TARGETS = [
   },
   {
     no: "265", key: "intl_license_master", label: "ライセンス契約書（海外翻訳出版）",
-    body: "templates/intl_license_master.html", mark: "<!-- intl_license_master r1 -->",
+    body: "templates/intl_license_master.html", mark: "<!-- intl_license_master r2 -->",
     // 採番は基本契約と同じ LIC（ARC-LIC-年-連番）。基本契約の番号の揃え（alignMasterNumber）にそのまま乗る。
     prefix: "LIC", categoryFrom: "license_master",
     out: "265_intl_license_templates.sql",
@@ -445,32 +445,160 @@ const TARGETS = [
 --   ・項目はコードが持つ（variables は空）。`
   }
   ,{
-    // 出版・収録作品リスト方式（画集・アンソロジー）。基本契約V5 の下の条件書版。条文は法務部の引継ぎ資料のまま。
-    no: "267", key: "pub_collected_terms_v5", label: "個別利用許諾条件書V5（出版・収録作品リスト方式）",
-    body: "templates/pub_collected_terms_v5.html", mark: "<!-- pub_collected_terms_v5 r2 -->",
+    // 出版・対象著作物明細方式（画集・アンソロジー）。基本契約V5 の下の条件書版。条文は法務部の引継ぎ資料のまま。
+    no: "267", key: "pub_collected_terms_v5", label: "個別利用許諾条件書V5（出版・対象著作物明細方式）",
+    body: "templates/pub_collected_terms_v5.html", mark: "<!-- pub_collected_terms_v5 r4 -->",
     prefix: "PUBT",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "267_pub_collected_templates.sql",
     variables: [],
-    title: "個別利用許諾条件書V5・出版 収録作品リスト方式（pub_collected_terms_v5）の登録",
+    title: "個別利用許諾条件書V5・出版 対象著作物明細方式（pub_collected_terms_v5）の登録",
     intro: `--   画集・アンソロジーなど、1 冊に多数の著作物を収録する出版物の契約（server/documents/pub-collected.ts）。
 --   ・対象出版物（書目）は出版の条件書V5 と同じく条件明細から組む（料率・独占・許諾期間は条件明細の写し）。
---   ・収録する著作物は別紙「収録作品リスト」。決定すると Rev.0 として v3.pub_collected_list_versions（268）に残り、
---     以後は文書の「収録作品リスト」から改訂リスト（Rev.1, 2 …）を作り、受領日を記録する（最新の合意は受領済みの版から）。
+--   ・収録する著作物は別紙「対象著作物明細」。決定すると Rev.0 として v3.pub_collected_list_versions（268）に残り、
+--     以後は文書の「対象著作物明細」から改訂明細（Rev.1, 2 …）を作り、受領日を記録する（最新の合意は受領済みの版から）。
 --   ・項目はコードが持つ（variables は空）。採番は出版の条件書と同じ PUBT。`
   }
   ,{
     // 同じ方式の独立版（基本契約なし。一般条項 30 条を本文に持つ）。
-    no: "267", key: "pub_collected_license", label: "著作物利用許諾契約書（出版・収録作品リスト方式・独立版）",
-    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r2 -->",
+    no: "267", key: "pub_collected_license", label: "著作物利用許諾契約書（出版用・独立版）",
+    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r5 -->",
     prefix: "PUBL",
     categoryFrom: "pub_license_terms_v3_annex",
     out: "267_pub_collected_templates.sql",
     variables: [],
-    title: "著作物利用許諾契約書 出版・収録作品リスト方式・独立版（pub_collected_license）の登録",
-    intro: `--   基本契約を結ばない単発の取引用。要目・契約条項（第1条〜第30条）・別紙「収録作品リスト」からなる。
---   ・差し込み・収録作品リストの扱いは条件書版（pub_collected_terms_v5）と同じ。採番は PUBL（ARC-PUBL-年-連番）。
+    title: "著作物利用許諾契約書 出版・対象著作物明細方式・独立版（pub_collected_license）の登録",
+    intro: `--   基本契約を結ばない単発の取引用。要目・契約条項（第1条〜第30条）・別紙「対象著作物明細」からなる。
+--   ・差し込み・対象著作物明細の扱いは条件書版（pub_collected_terms_v5）と同じ。採番は PUBL（ARC-PUBL-年-連番）。
 --   ・項目はコードが持つ（variables は空）。`
+  }
+  ,{
+    // 出版許諾契約書（共著用・基本契約なしの 1 通）。画集の独立版から別紙と対象著作物明細の条を外し、第4条を「共著」に。叩き台。
+    no: "282", key: "pub_coauthor_license", label: "出版許諾契約書（共著用）",
+    body: "templates/pub_coauthor_license.html", mark: "<!-- pub_coauthor_license r4 -->",
+    prefix: "PUBL",
+    categoryFrom: "pub_license_terms_v3_annex",
+    out: "282_pub_coauthor_license.sql",
+    variables: [],
+    title: "出版許諾契約書 共著用・基本契約なしの 1 通（pub_coauthor_license）の登録",
+    intro: `--   共著の作品しか無い人と、基本契約を結ばずに 1 通で済ませるための契約書（server/documents/coauthor-license.ts）。
+--   ・要目と契約条項（第1条〜第28条。第4条が共著）だけで、別紙は無い。共著者 1 人に 1 通。
+--   ・書目は出版の条件書V5 と同じく条件明細から組み、料率は甲（共著者）の取り分で「2%（全体 10%）」の形で出る。
+--   ・採番は独立版と同じ PUBL（ARC-PUBL-年-連番）。項目はコードが持つ（variables は空）。
+--   ・叩き台。法務部の確認の前に本番で使うときは、止めるとき の SQL で選べないようにしておく。`
+  }
+  ,{
+    no: "283", key: "pub_collected_license", label: "著作物利用許諾契約書（出版用・独立版）",
+    body: "templates/pub_collected_license.html", mark: "<!-- pub_collected_license r5 -->",
+    prefix: "PUBL",
+    categoryFrom: "pub_license_terms_v3_annex",
+    out: "283_pub_contracts_review.sql",
+    variables: [],
+    title: "著作物利用許諾契約書 出版用・独立版（pub_collected_license）r5：出版全般で使える形に（第1条〜第31条）",
+    intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・画集専用（対象著作物明細方式）から出版全般へ。別紙「対象著作物明細」は任意（別紙なしなら要目の一覧で特定）。
+--   ・明細の改訂は 乙が送信 → 甲の承認（10 営業日で承認とみなす）。許諾条件は明細の改訂では変わらない。
+--   ・権利の帰属（第5条）を新設。媒体の限定・独占の内容・出版権（第80条第1項第1号・第2号）・未刊行・算定方式の特則・
+--     終了後の措置（重ねて払わない・権利侵害のときは続けない）・従前の合意の 3 区分と文書の優先関係。`
+  }
+  ,{
+    no: "283", key: "pub_collected_terms_v5", label: "個別利用許諾条件書V5（出版・対象著作物明細方式）",
+    body: "templates/pub_collected_terms_v5.html", mark: "<!-- pub_collected_terms_v5 r4 -->",
+    prefix: "PUBT",
+    categoryFrom: "pub_license_terms_v3_annex",
+    out: "283_pub_contracts_review.sql",
+    variables: [],
+    title: "個別利用許諾条件書V5・出版 対象著作物明細方式（pub_collected_terms_v5）r4",
+    intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・別紙の名前を「対象著作物明細」に。改訂は 乙が送信 → 甲の承認（10 営業日で承認とみなす）。
+--   ・独占の内容、出版権（第1号・第2号、著作者への通知）、著作物ごとの権利処理、書名変更は通知で足りる、を足した。`
+  }
+  ,{
+    no: "283", key: "pub_license_terms_v5", label: "個別利用許諾条件書V5（出版・一覧形式）",
+    body: "templates/pub_license_terms_v5.html", mark: "<!-- pub_license_terms_v5 r13 -->",
+    prefix: "PUBT",
+    categoryFrom: "pub_license_terms_v3",
+    out: "283_pub_contracts_review.sql",
+    variables: [],
+    title: "個別利用許諾条件書V5・出版 一覧形式（pub_license_terms_v5）r13",
+    intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・07 出版に関する定め：独占の内容、出版権（第1号・第2号、著作者への通知、全集等）、書名変更・書誌情報は通知で足りる。`
+  }
+  ,{
+    no: "283", key: "pub_license_terms_v5_annex", label: "個別利用許諾条件書V5（出版・別紙形式）",
+    body: "templates/pub_license_terms_v5_annex.html", mark: "<!-- pub_license_terms_v5_annex r13 -->",
+    prefix: "PUBT",
+    categoryFrom: "pub_license_terms_v3_annex",
+    out: "283_pub_contracts_review.sql",
+    variables: [],
+    title: "個別利用許諾条件書V5・出版 別紙形式（pub_license_terms_v5_annex）r13",
+    intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・07 出版に関する定め：一覧形式 r13 と同じ。`
+  }
+  ,{
+    no: "283", key: "license_master_v5", label: "著作物利用許諾基本契約書V5",
+    body: "templates/license_master_v5.html", mark: "<!-- license_master_v5 r8 -->",
+    prefix: "LIC",
+    categoryFrom: "license_master",
+    out: "283_pub_contracts_review.sql",
+    variables: [],
+    title: "著作物利用許諾基本契約書V5（license_master_v5）r8",
+    intro: `--   出版の契約書の見直し（2026-12。法務レビューの指摘の反映。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・条の番号は変えない。第7条（著作者人格権の尊重：甲が処理する著作者の同意。不行使の定めは置かない）、第8条（公表前の著作物の外部 AI への入力）、
+--     第15条（改変の責任の切り分け）、第17条（侵害対応への協力）、第19条（個人番号）、第20条（承継人の通知・支払の留保）、
+--     第21条（不可抗力の通知・長期化）、第22条（是正できない重大な違反）、第24条・第25条（終了後：重ねて払わない・権利侵害のときは続けない）、
+--     第29条（通知先の変更）。`
+  }
+  ,{
+    no: "284", key: "service_master", label: "業務委託基本契約書",
+    body: "templates/service_master.html", mark: "<!-- service_master r5 -->",
+    prefix: "SVC",
+    categoryFrom: "license_master",
+    out: "284_moral_rights_respect.sql",
+    variables: [],
+    title: "業務委託基本契約書（service_master）r5：著作者人格権の尊重",
+    intro: `--   著作者人格権の定めを「尊重」に揃える（2026-12。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・第7条第1項の「著作者人格権を行使しない」を外し、第4項〜第6項を足した（尊重・氏名表示・名誉声望、
+--     通常必要な修正と実質的な変更の承諾、受注者以外の著作者の同意）。約款第2版（225）も同じ文言。`
+  }
+  ,{
+    no: "284", key: "secondary_use_terms", label: "二次利用追加条件書",
+    body: "templates/secondary_use_terms.html", mark: "<!-- secondary_use_terms r5 -->",
+    prefix: "SUT",
+    categoryFrom: "pub_license_terms_v3",
+    out: "284_moral_rights_respect.sql",
+    variables: [],
+    title: "二次利用追加条件書（secondary_use_terms）r5：著作者人格権の尊重",
+    intro: `--   著作者人格権の定めを「尊重」に揃える（2026-12。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・「人格権への配慮」の行を「著作者人格権の尊重」に。実質的な変更は許諾者の事前の承諾、
+--     監修で承認した改変は承諾を得たものとする（「異議を述べない」をやめた）。`
+  }
+  ,{
+    no: "284", key: "intl_license_master", label: "ライセンス契約書（海外翻訳出版）",
+    body: "templates/intl_license_master.html", mark: "<!-- intl_license_master r2 -->",
+    prefix: "LIC", categoryFrom: "license_master",
+    out: "284_moral_rights_respect.sql",
+    variables: [],
+    title: "ライセンス契約書（海外翻訳出版。intl_license_master）r2：著作者人格権の尊重",
+    intro: `--   著作者人格権の定めを「尊重」に揃える（2026-12。法務部の確認前は配備の一覧に入れない）。
+--   本文が違えば新しい版として入る。決定済みの文書は中身を凍らせてあるので、過去の PDF は変わらない。
+--   戻すときは、ひとつ前の版へ current_version_id を向け直す。
+--   ・第5条第6項（英文・和文）：制作者から不行使の約束を取る定めを、ローカライズ版の利用・修正への同意の取得と
+--     著作者人格権の尊重に改めた。`
   }
 ];
 

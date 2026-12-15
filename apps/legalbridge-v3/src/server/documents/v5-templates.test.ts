@@ -265,7 +265,7 @@ test("作業テーブル：IN の基本契約は V5。旧基本契約の相手�
   assert.deepEqual(orderMainDocs(MAIN_DOCS.pub_in, false), MAIN_DOCS.pub_in);
 });
 
-test("作業テーブル：出版 IN の候補に画集（収録作品リスト方式）の 2 本が出る。既定の先頭は変えない", () => {
+test("作業テーブル：出版 IN の候補に画集（対象著作物明細方式）の 2 本が出る。既定の先頭は変えない", () => {
   const keys = MAIN_DOCS.pub_in.map((m) => m.key);
   assert.ok(keys.includes("pub_collected_terms_v5"));
   assert.ok(keys.includes("pub_collected_license"));

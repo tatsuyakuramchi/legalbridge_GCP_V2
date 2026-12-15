@@ -1,4 +1,4 @@
-<!-- secondary_use_terms r4 -->
+<!-- secondary_use_terms r5 -->
 <!--
   二次利用追加条件書（secondary_use_terms）。商品化・映像化・デジタルゲーム化その他の二次利用と、その再許諾の条件を定める。
   出版等許諾基本契約書（pub_master_*）では第4条第1項の「追加条件書」、著作物利用許諾基本契約書V5（license_master_v5）では
@@ -243,7 +243,7 @@
   {{#if hasLicensorOrdered}}<tr><td class="k">{{orderedCodes}}　{{partyA}}の制作</td><td>{{orderedCodes}} に用いるもの（データ等。以下「成果物」という。）は、{{partyB}}が{{#if isV5}}基本契約第12条に基づき発行する発注書{{else}}発行する発注書{{/if}}により{{partyA}}に制作を委託し、{{partyA}}が制作して{{partyB}}に納入する。仕様・納期・報酬・検収および修正の範囲は、発注書による。成果物の利用の対価（04）は、発注書の報酬とは別に支払う。{{partyB}}は、販売に必要な範囲で、形式の変換、見本・宣伝素材の作成その他の軽微な調整を行うことができる。</td></tr>{{/if}}
   {{#if hasLicenseeMade}}<tr><td class="k">監修の対象{{#if hasLicensorMade}}（{{licenseeCodes}}）{{/if}}</td><td>{{approvalTargets}}</td></tr>
   <tr><td class="k">回答の期限</td><td>{{partyA}}は、提出を受けた日から{{approvalDays}}営業日以内に、承認または修正の求め（理由を付す。）を回答する。{{#if approvalDeemed}}期限までに回答がないときは、{{partyB}}は書面で催告し、催告から{{approvalDeemedDays}}営業日以内に回答がないときは承認があったものとみなす。{{else}}期限までに回答がないときは、{{partyB}}は書面で催告し、{{partyA}}および{{partyB}}は、制作・発売の日程を踏まえて速やかに協議する。回答がないことのみをもって承認があったものとはみなさない。{{/if}}</td></tr>{{/if}}
-  <tr><td class="k">人格権への配慮</td><td>二次利用に伴う改変は、対象著作物の本質的な特徴および{{partyA}}の名誉・声望を害しない範囲で行う（{{#if isV5}}基本契約第7条{{else}}基本契約第5条および第26条{{/if}}）。{{#if hasLicenseeMade}}監修で承認した内容に従った改変について、{{partyA}}は異議を述べない。{{/if}}</td></tr>
+  <tr><td class="k">著作者人格権の尊重</td><td>{{partyB}}は、対象著作物の著作者の著作者人格権を尊重し、著作者の意思と対象著作物の趣旨に配慮する。二次利用に伴う改変は、対象著作物の本質的な特徴および著作者の名誉・声望を害しない範囲で行い、内容を実質的に変更するときは{{partyA}}の事前の承諾を得る（{{#if isV5}}基本契約第7条{{else}}基本契約第5条および第26条{{/if}}）。{{#if hasLicenseeMade}}監修で承認した内容に従った改変は、{{partyA}}の承諾を得たものとする。{{/if}}</td></tr>
 </table>
 
 <h2><span class="no">07</span>権利の帰属・著作権表示<span class="en">OWNERSHIP / CREDIT</span></h2>

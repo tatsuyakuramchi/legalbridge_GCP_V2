@@ -30,6 +30,7 @@ import { useReadOnly } from "./read-only.js";
 import { DetailBack, isWideLayout } from "./DetailBack.js";
 import { WorkBoardStrip, WorkDocuments } from "./WorkBoard.js";
 import { WorkOverview, WorkTimeline } from "./WorkOverview.js";
+import { WorkCoauthorContracts } from "./WorkCoauthorContracts.js";
 
 export type { DocBack } from "./RoyaltyLedger.js";
 
@@ -895,6 +896,10 @@ export function WorksWorkspace(
               {/* 題名・種別・クレジット・製品・CID・原作・パート・つながり。 */}
               <button role="tab" aria-selected={pane === "work"} onClick={() => setPane("work")}>作品情報</button>
             </div>
+          )}
+          {work && pane === "documents" && hasPub && (
+            /* 共著の作品なら、共著者 1 人ずつの契約書（共著用の出版許諾契約書）をここから作る。 */
+            <WorkCoauthorContracts workId={work.id} onOpenDocument={onOpenDocument} />
           )}
           {work && pane === "documents" && (
             <WorkDocuments workId={work.id} onOpenDocument={onOpenDocument} />

@@ -7,7 +7,7 @@ import { SearchSelect, staffOptions } from "./SearchSelect.js";
 import { canonicalField, expandShared } from "../server/documents/field-synonyms.js";
 import { CollectedWorksEditor } from "./CollectedWorks.js";
 
-/** 画集（収録作品リスト方式）のひな形。収録作品の表をこのフォームで入れる。 */
+/** 画集（対象著作物明細方式）のひな形。対象著作物の表をこのフォームで入れる。 */
 const isCollectedKey = (key: string) => key.startsWith("pub_collected_");
 type WorkRows = Array<Record<string, unknown>>;
 
@@ -69,7 +69,7 @@ export function DocumentSet({
   ]);
   const [shared, setShared] = useState<Record<string, string>>({});
   const [own, setOwn] = useState<Record<string, Record<string, string>>>({});
-  // 画集の収録作品（文書ごと）。文字の欄ではないので own と分けて持つ。
+  // 画集の対象著作物（文書ごと）。文字の欄ではないので own と分けて持つ。
   const [works, setWorks] = useState<Record<string, WorkRows>>({});
   const [previews, setPreviews] = useState<Record<string, Preview | { error: string }>>({});
   const [tab, setTab] = useState<string>("master");
@@ -331,7 +331,7 @@ export function DocumentSet({
                 </button>
               )}
               {isCollectedKey(t.templateKey) && (
-                // 画集の収録作品。点数が多いので詰めた表（貼り付け・CSV の取り込みつき）で入れる。1 行以上ないと決定できない。
+                // 画集の対象著作物。点数が多いので詰めた表（貼り付け・CSV の取り込みつき）で入れる。1 行以上ないと決定できない。
                 <CollectedWorksEditor rows={works[t.uid] ?? []}
                   onChange={(rows) => setWorks((w) => ({ ...w, [t.uid]: rows }))} />
               )}

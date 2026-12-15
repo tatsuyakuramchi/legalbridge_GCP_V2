@@ -1,5 +1,5 @@
 /**
- * 画集（収録作品リスト方式）の収録作品の表。作成画面の別紙（cw_works）と、決定後の改訂リスト（CollectedListPanel）で使う。
+ * 画集（対象著作物明細方式）の対象著作物の表。作成画面の別紙（cw_works）と、決定後の改訂明細（CollectedListPanel）で使う。
  * 点数が多いので 1 行 1 作品の詰めた表にし、Excel の範囲の貼り付け・CSV ファイルの取り込みで一度に入れられる。
  * 列は server/documents/pub-collected.ts の行（book_no・title・first_pub・holder・form・note）と一対一。
  */
@@ -12,14 +12,14 @@ const show = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 const COLS: Array<{ name: string; label: string; width: number; list?: string[] }> = [
   { name: "book_no", label: "書目", width: 48 },
-  { name: "title", label: "作品名", width: 220 },
+  { name: "title", label: "著作物名", width: 220 },
   { name: "first_pub", label: "初出（媒体・番号・発行年）", width: 200 },
   { name: "holder", label: "権利者", width: 160 },
-  { name: "form", label: "収録形態", width: 140, list: FORM_OPTIONS },
+  { name: "form", label: "利用範囲", width: 140, list: FORM_OPTIONS },
   { name: "note", label: "備考", width: 140 }
 ];
 
-export function CollectedWorksEditor({ rows, onChange, title = "収録作品（別紙「収録作品リスト」）", hint, readOnly = false }: {
+export function CollectedWorksEditor({ rows, onChange, title = "対象著作物（別紙「対象著作物明細」）", hint, readOnly = false }: {
   rows: WorkRow[];
   onChange: (rows: WorkRow[]) => void;
   title?: string;
@@ -76,11 +76,11 @@ export function CollectedWorksEditor({ rows, onChange, title = "収録作品（�
         )}
       </div>
       <div className="panel-bd stack" style={{ gap: 8 }}>
-        <div className="faint">{hint ?? "1 行が 1 作品。書目は、作品を収録する対象出版物の No.（一覧の 1 行目なら 1）。No. は紙で 1 から振る。"
-          + "Excel の範囲をコピーして「表から貼り付け」に貼るか、CSV を読む（1 行目が見出しならその並び、無ければ 書目・作品名・初出・権利者・収録形態・備考 の順）"}</div>
+        <div className="faint">{hint ?? "画集・アンソロジーでは収録作品のリスト。1 行が 1 作品。書目は、作品を収録する対象出版物の No.（一覧の 1 行目なら 1）。No. は紙で 1 から振る。"
+          + "Excel の範囲をコピーして「表から貼り付け」に貼るか、CSV を読む（1 行目が見出しならその並び、無ければ 書目・著作物名・初出・権利者・利用範囲・備考 の順）"}</div>
         {paste !== null && (
           <div className="stack" style={{ gap: 6 }}>
-            <textarea rows={6} value={paste} placeholder={"書目\t作品名\t初出\t権利者\t収録形態\t備考\n1\t（作品名）\t（媒体・番号・発行年）\t（権利者）\t全体\t"}
+            <textarea rows={6} value={paste} placeholder={"書目\t著作物名\t初出\t権利者\t利用範囲\t備考\n1\t（著作物名）\t（媒体・番号・発行年）\t（権利者）\t全体\t"}
                       onChange={(e) => setPaste(e.target.value)} style={{ fontFamily: "monospace", fontSize: 12 }} />
             <span className="row" style={{ gap: 6 }}>
               <button type="button" className="btn btn-sm primary" disabled={!paste.trim()} onClick={() => take(paste, "append")}>足す</button>

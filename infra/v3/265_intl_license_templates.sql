@@ -20,7 +20,7 @@ BEGIN;
 
 DO $do$
 DECLARE
-  html constant text := $tpl$<!-- intl_license_master r1 -->
+  html constant text := $tpl$<!-- intl_license_master r2 -->
 <!--
   ライセンス契約書（海外翻訳出版。intl_license_master）r1。当社＝ライセンサー、海外の出版社＝ライセンシー（OUT）。
   ARC-LIC-2026-9002（v23）を下敷きに、取引に固有の値を項目に出した汎用版。英文正本と和文参考訳を 1 通に持ち、
@@ -164,7 +164,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <span class="p">3&nbsp;&nbsp;Licensee may exercise the Licensee Rights only within the scope of the license under this Agreement. After the expiry or termination of the license for a Licensed Work, Licensee shall not publish, distribute or otherwise exploit the Localized Edition or its translation in any form, except under Article 11.3 or a new license from Licensor.</span>
 <span class="p">4&nbsp;&nbsp;Licensor shall not use, or permit any third party to use, the {{langEn}}-language translation or Licensee's production data without Licensee's consent, except for reviewing and approving the Localized Edition, keeping records, and introducing the Licensed Work and the Localized Edition (including by showing the cover and short excerpts) during the License Term.</span>
 <span class="p">5&nbsp;&nbsp;If Licensor wishes to use, or to have a third party use, the {{langEn}}-language translation or Licensee's production data after the expiry or termination of the license for a Licensed Work, the Parties shall consult in good faith, and Licensee shall grant a license or assign the relevant rights on the terms agreed, including the consideration.</span>
-<span class="p">6&nbsp;&nbsp;Licensee shall obtain from each translator, designer and other contributor to the Localized Edition the rights necessary to publish the Localized Edition under this Agreement and to grant a license or assignment under Article 5.5, and an undertaking not to exercise moral rights against Licensor or the Rights Holders in respect of the Licensed Work, to the extent permitted by law. Licensee shall provide a list of the contributors on request, and shall indemnify Licensor, the Rights Holders and their licensees against any claim by a contributor concerning the Localized Edition.</span>
+<span class="p">6&nbsp;&nbsp;Licensee shall obtain from each translator, designer and other contributor to the Localized Edition the rights necessary to publish the Localized Edition under this Agreement and to grant a license or assignment under Article 5.5, and the consent of each such contributor to the use and modification of the Localized Edition under this Agreement. Licensee shall respect the moral rights of the authors of the Licensed Work and of each such contributor. Licensee shall provide a list of the contributors on request, and shall indemnify Licensor, the Rights Holders and their licensees against any claim by a contributor concerning the Localized Edition.</span>
 <span class="p">7&nbsp;&nbsp;If Licensee registers copyright in any jurisdiction that has a copyright registration system, the registration shall be limited to the {{langEn}}-language translation and shall identify the Licensed Work as the original work. Licensee shall not register any right that restricts the rights of Licensor or the Rights Holders in the Licensed Work.</span></p>
 
 <div class="chap">Chapter 3 License Fees and Reports</div>
@@ -402,7 +402,7 @@ Licensee: {{#if leeContact}}{{leeContact}}{{else}}[●]{{/if}}</div>
 <span class="p">3&nbsp;&nbsp;ライセンシーは、本契約に基づく許諾の範囲内でのみライセンシー権利を行使することができる。許諾作品の許諾の満了又は終了後、ライセンシーは、第 11 条第 3 項による場合又はライセンサーから新たな許諾を受けた場合を除き、ローカライズ版及びその翻訳文をいかなる形態でも出版、頒布その他利用してはならない。</span>
 <span class="p">4&nbsp;&nbsp;ライセンサーは、ライセンシーの同意なく、{{langJa}}翻訳文又はライセンシーの制作データを自ら使用し、又は第三者に使用させてはならない。ただし、ローカライズ版の確認及び承認、記録の保管、並びに許諾期間中における許諾作品及びローカライズ版の紹介（表紙及び短い抜粋の表示を含む。）のための使用はこの限りでない。</span>
 <span class="p">5&nbsp;&nbsp;ライセンサーが、許諾作品の許諾の満了又は終了後に、{{langJa}}翻訳文又はライセンシーの制作データを自ら使用し、又は第三者に使用させることを希望する場合、両当事者は誠実に協議し、ライセンシーは、対価を含む合意した条件で、当該権利の利用許諾又は譲渡を行う。</span>
-<span class="p">6&nbsp;&nbsp;ライセンシーは、ローカライズ版の各翻訳者、デザイナーその他の制作者から、本契約に基づきローカライズ版を出版するため及び第 5 条第 5 項の利用許諾又は譲渡を行うために必要な権利を取得し、かつ、法令上許される範囲で、許諾作品に関してライセンサー及び権利者に対し著作者人格権を行使しない旨の約束を取得する。ライセンシーは、求めに応じて制作者の一覧を提供し、ローカライズ版に関する制作者からの請求について、ライセンサー、権利者及びそのライセンシーを補償する。</span>
+<span class="p">6&nbsp;&nbsp;ライセンシーは、ローカライズ版の各翻訳者、デザイナーその他の制作者から、本契約に基づきローカライズ版を出版するため及び第 5 条第 5 項の利用許諾又は譲渡を行うために必要な権利を取得し、かつ、本契約に基づくローカライズ版の利用及び修正について当該制作者の同意を取得する。ライセンシーは、許諾作品の著作者及び当該制作者の著作者人格権を尊重する。ライセンシーは、求めに応じて制作者の一覧を提供し、ローカライズ版に関する制作者からの請求について、ライセンサー、権利者及びそのライセンシーを補償する。</span>
 <span class="p">7&nbsp;&nbsp;ライセンシーが著作権の登録制度を有する国又は地域において著作権を登録する場合、その登録は{{langJa}}翻訳文に限るものとし、許諾作品を原著作物として表示する。ライセンシーは、許諾作品に関するライセンサー又は権利者の権利を制限する権利を登録してはならない。</span></p>
 
 <div class="chap">第 3 章　許諾料及び報告</div>
@@ -603,7 +603,7 @@ COMMIT;
 -- 確認
 SELECT t.template_key AS キー, t.label AS 名前, t.number_prefix AS 採番, t.is_active AS 有効,
        v.version_no AS 版, length(v.html_source) AS 本文の長さ,
-       (strpos(v.html_source, '<!-- intl_license_master r1 -->') > 0) AS 目印
+       (strpos(v.html_source, '<!-- intl_license_master r2 -->') > 0) AS 目印
   FROM v3.document_templates t
   LEFT JOIN v3.document_template_versions v ON v.id = t.current_version_id
  WHERE t.template_key = 'intl_license_master';

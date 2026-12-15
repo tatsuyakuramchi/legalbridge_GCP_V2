@@ -3,7 +3,7 @@ import { int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { TERMS_IMPORT_KINDS, TERMS_TEMPLATES } from "../conditions/contracts.js";
-import { PUB_TERMS_ANNEX_KEY, PUB_TERMS_KEY, PUB_TERMS_V5_ANNEX_KEY, PUB_TERMS_V5_KEY, PUB_TITLES_ANNEX_HINT } from "./pub-terms.js";
+import { PUB_COAUTHOR_LICENSE_KEY, PUB_TERMS_ANNEX_KEY, PUB_TERMS_KEY, PUB_TERMS_V5_ANNEX_KEY, PUB_TERMS_V5_KEY, PUB_TITLES_ANNEX_HINT } from "./pub-terms.js";
 import { LICENSE_MASTER_V5_KEY, LICENSE_MASTER_V5_TITLE } from "./license-master-v5.js";
 import { issueDocumentSet, type DocumentSetDeps, type DocumentSetResult } from "./document-set.js";
 
@@ -29,11 +29,17 @@ import { issueDocumentSet, type DocumentSetDeps, type DocumentSetResult } from "
  *     計算書は受取人宛てに出るので、契約書も受取人宛て（manual_inputs._payeePartyId）が要る。
  *     基本契約は受取人のもの（無ければ受取人と作る）、条件書は受取人宛てで受取人の基本契約の下。
  *     条件は代表（相手先）との契約の明細のままにする（document-set.ts）。
+ *   - 共著だけの人：基本契約が無く、条件書の無い条件がどれも共著の作品（取り分を直接払う）で、作品が
+ *     PUB_TITLES_ANNEX_HINT 以内なら、基本契約は作らず、共著用の出版許諾契約書（pub_coauthor_license）
+ *     1 通にする（単体の契約書。合意は付けない）。ひな形が未登録のとき・ひな形を指定したとき・
+ *     coauthorSingle = false のときは従来どおり基本契約＋条件書。
  */
 
 export interface MissingContractCondition {
   id: number; conditionNo: string | null; workId: number | null; workTitle: string | null; usageType: string | null;
   hasTerms: boolean;
+  /** 共著の作品（取り分を直接払う）の条件か。受取人の行は常に共著。 */
+  coauthored?: boolean;
 }
 export interface MissingContractParty {
   /** 選ぶときの鍵。相手先は party:<id>、共著の受取人は payee:<id>。 */
@@ -64,6 +70,13 @@ export interface MissingContractRun {
   masterTemplateKey?: string | null;
   /** 条件書のひな形。空なら基本契約の版（V5／旧）と作品数で 一覧形式／別紙形式。 */
   termsTemplateKey?: string | null;
+  /** 共著だけの人は共著用の出版許諾契約書 1 通にする（基本契約を作らない）。既定は true。 */
+  coauthorSingle?: boolean | null;
+}
+
+/** 行ごとの作る計画。master＝none は基本契約なし（共著用の契約書 1 通）。 */
+export interface MissingContractPlan {
+  master: "existing" | "create" | "none"; masterTemplateKey: string | null; termsTemplateKey: string; conditionIds: number[];
 }
 
 export interface MissingContractOutcome {
@@ -72,7 +85,7 @@ export interface MissingContractOutcome {
   status: "ok" | "missing" | "error" | "nothing";
   /** 試算：空の必須欄。決定：止まった理由。 */
   problems: string[];
-  plan: { master: "existing" | "create"; masterTemplateKey: string | null; termsTemplateKey: string; conditionIds: number[] } | null;
+  plan: MissingContractPlan | null;
   result?: DocumentSetResult | null;
 }
 
@@ -124,7 +137,12 @@ export class MissingContractsService {
                 p.name AS party_name, p.kind AS party_kind,
                 ${emailOf("p.id")} AS email,
                 ${masterOf("p.id")} AS master,
-                ${termsFor("c.counterparty_id")} AS has_terms
+                ${termsFor("c.counterparty_id")} AS has_terms,
+                (COALESCE(to_jsonb(c) ->> 'distribution', 'direct') <> 'representative'
+                 AND EXISTS (SELECT 1 FROM condition_shares cs JOIN conditions x ON x.id = cs.condition_id
+                              WHERE COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id)
+                                AND cs.party_id <> c.counterparty_id
+                                AND NOT COALESCE((to_jsonb(cs) ->> 'via_counterparty')::boolean, false))) AS coauthored
            FROM conditions c
            JOIN parties p ON p.id = c.counterparty_id
            LEFT JOIN works w ON w.id = c.work_id
@@ -142,14 +160,14 @@ export class MissingContractsService {
         if (representative && !party.representatives!.includes(representative)) party.representatives!.push(representative);
         byKey.set(key, party);
       };
-      const conditionOf = (row: Record<string, any>, hasTerms: boolean): MissingContractCondition => ({
+      const conditionOf = (row: Record<string, any>, hasTerms: boolean, coauthored: boolean): MissingContractCondition => ({
         id: Number(row.id), conditionNo: str(row.condition_no), workId: int(row.work_id), workTitle: str(row.work_title),
-        usageType: str(row.usage_type), hasTerms
+        usageType: str(row.usage_type), hasTerms, ...(coauthored ? { coauthored: true } : {})
       });
       const representativeOf = new Map<number, { partyId: number; name: string }>();
       for (const row of r.rows as Array<Record<string, any>>) {
         const partyId = Number(row.counterparty_id);
-        add(`party:${partyId}`, "party", row, partyId, conditionOf(row, row.has_terms === true));
+        add(`party:${partyId}`, "party", row, partyId, conditionOf(row, row.has_terms === true, row.coauthored === true));
         representativeOf.set(Number(row.id), { partyId, name: String(row.party_name ?? "") });
       }
 
@@ -179,7 +197,7 @@ export class MissingContractsService {
           ORDER BY p.name, w.title NULLS LAST, c.id`, [TERMS_TEMPLATES, TERMS_IMPORT_KINDS]);
       for (const row of s.rows as Array<Record<string, any>>) {
         const partyId = Number(row.party_id);
-        add(`payee:${partyId}`, "payee", row, partyId, conditionOf(row, row.payee_has_terms === true),
+        add(`payee:${partyId}`, "payee", row, partyId, conditionOf(row, row.payee_has_terms === true, true),
             representativeOf.get(Number(row.id))?.name);
       }
 
@@ -206,11 +224,26 @@ export class MissingContractsService {
              status: "nothing", problems: ["条件書の無い条件がありません"], plan: null };
   }
 
-  /** 行ごとの作る計画。 */
-  private planFor(party: MissingContractParty, input: MissingContractRun) {
-    const conditionIds = party.conditions.filter((c) => !c.hasTerms).map((c) => c.id);
+  /** 共著用の出版許諾契約書のひな形が登録済みか（未登録なら 282 を流すまで従来どおり）。 */
+  private async coauthorReady(): Promise<boolean> {
+    const r = await this.database.query(
+      "SELECT EXISTS (SELECT 1 FROM document_templates WHERE template_key = $1 AND is_active AND current_version_id IS NOT NULL) AS ok",
+      [PUB_COAUTHOR_LICENSE_KEY]);
+    return (r.rows[0] as any)?.ok === true;
+  }
+
+  /** 行ごとの作る計画。coauthorReady：共著用のひな形が使えるか。 */
+  private planFor(party: MissingContractParty, input: MissingContractRun, coauthorReady = false): MissingContractPlan | null {
+    const missing = party.conditions.filter((c) => !c.hasTerms);
+    const conditionIds = missing.map((c) => c.id);
     if (!conditionIds.length) return null;
-    const works = new Set(party.conditions.filter((c) => !c.hasTerms).map((c) => c.workId ?? `n:${c.id}`)).size;
+    const works = new Set(missing.map((c) => c.workId ?? `n:${c.id}`)).size;
+    // 共著だけの人（基本契約なし・どれも共著・目安の作品数以内）は、共著用の契約書 1 通。
+    if (coauthorReady && input.coauthorSingle !== false && !party.master
+        && !input.masterTemplateKey?.trim() && !input.termsTemplateKey?.trim()
+        && missing.every((c) => c.coauthored === true) && works <= PUB_TITLES_ANNEX_HINT) {
+      return { master: "none", masterTemplateKey: null, termsTemplateKey: PUB_COAUTHOR_LICENSE_KEY, conditionIds };
+    }
     const masterTemplateKey = party.master ? null : (input.masterTemplateKey?.trim() || LICENSE_MASTER_V5_KEY);
     // 条件書の版は基本契約の版に合わせる（V5 の基本契約の下だけ V5 の条件書）。
     const underV5 = party.master ? party.master.isV5 === true : masterTemplateKey === LICENSE_MASTER_V5_KEY;
@@ -230,12 +263,13 @@ export class MissingContractsService {
     try {
       const { parties } = await this.list();
       const signedOn = input.signedOn?.trim() || today();
+      const ready = await this.coauthorReady();
       const outcomes: MissingContractOutcome[] = [];
       for (const key of this.keysOf(input)) {
         const party = parties.find((p) => p.key === key);
         if (!party) { outcomes.push(this.nothing(key)); continue; }
         const head = { key, role: party.role, partyId: party.partyId, partyName: party.partyName };
-        const plan = this.planFor(party, input)!;
+        const plan = this.planFor(party, input, ready)!;
         const problems: string[] = [];
         try {
           if (plan.master === "create") {
@@ -271,6 +305,7 @@ export class MissingContractsService {
     try {
       const { parties } = await this.list();
       const signedOn = input.signedOn?.trim() || today();
+      const ready = await this.coauthorReady();
       const outcomes: MissingContractOutcome[] = [];
       const madeMasters = new Map<number, NonNullable<MissingContractParty["master"]>>();
       let issued = 0;
@@ -279,12 +314,13 @@ export class MissingContractsService {
         if (!listed) { outcomes.push(this.nothing(key)); continue; }
         const party = { ...listed, master: listed.master ?? madeMasters.get(listed.partyId) ?? null };
         const head = { key, role: party.role, partyId: party.partyId, partyName: party.partyName };
-        const plan = this.planFor(party, input)!;
+        const plan = this.planFor(party, input, ready)!;
         try {
           const result = await issueDocumentSet(this.deps, {
             domain: "license", counterpartyId: party.partyId, matterId: null,
             payeePartyId: party.role === "payee" ? party.partyId : null,
-            master: plan.master === "existing"
+            master: plan.master === "none" ? null
+              : plan.master === "existing"
               ? { existingAgreementId: party.master!.id }
               : { templateKey: plan.masterTemplateKey, title: masterTitleOf(plan.masterTemplateKey), manualInputs: { 締結日: signedOn } },
             docs: [{ templateKey: plan.termsTemplateKey, conditionIds: plan.conditionIds, role: "main", manualInputs: { 締結日: signedOn } }]

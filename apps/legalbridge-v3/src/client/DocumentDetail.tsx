@@ -396,7 +396,7 @@ export function DocumentDetail(
                         conditions={doc.conditions} onChanged={onChanged} />
       )}
 
-      {/* 画集（収録作品リスト方式）：別紙の版（改訂リストの作成・受領の記録・別紙だけの PDF）。 */}
+      {/* 画集（対象著作物明細方式）：別紙の版（改訂明細の作成・受領の記録・別紙だけの PDF）。 */}
       {(doc.templateKey === "pub_collected_terms_v5" || doc.templateKey === "pub_collected_license")
         && doc.status !== "draft" && doc.status !== "void" && (
         <CollectedListPanel documentId={doc.id} canEdit={doc.status === "issued" && isAdmin !== false} />

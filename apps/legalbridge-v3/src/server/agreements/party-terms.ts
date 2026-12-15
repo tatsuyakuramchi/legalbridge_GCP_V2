@@ -3,6 +3,7 @@ import { int, str } from "../core/db.js";
 import { translate } from "../core/errors.js";
 import { TERMS_IMPORT_KINDS, TERMS_TEMPLATES } from "../conditions/contracts.js";
 import { LICENSE_MASTER_V5_KEY } from "../documents/license-master-v5.js";
+import { PUB_COAUTHOR_LICENSE_KEY } from "../documents/pub-terms.js";
 
 /**
  * 作者（取引先）から出版の条件を並べ、条件書を作る（取引先⇔基本契約 › 条件から条件書を作る）。
@@ -147,14 +148,18 @@ export async function listPartyTerms(db: Queryable, partyId: number): Promise<Pa
  * 基本契約はその人のもの：受取人宛てなら決定で立つ受取人との合意の親。相手先宛ては、選んだ条件が
  * どれも契約に載っていないときだけ（載っていれば、これまでどおり条件の契約から決める）。
  */
-export function termsDraftFor(list: Pick<PartyTermsList, "party" | "master" | "conditions">, conditionIds: number[]) {
+export function termsDraftFor(list: Pick<PartyTermsList, "party" | "master" | "conditions">, conditionIds: number[],
+                              templateKey?: string | null) {
   const chosen = list.conditions.filter((c) => conditionIds.includes(c.id));
   const payee = chosen.some((c) => c.role === "share");
   const works = new Set(chosen.map((c) => c.workId ?? `c${c.id}`)).size;
+  // 共著用の出版許諾契約書は基本契約の要らない単体の契約書。合意（基本契約）は付けない。
+  const standalone = templateKey === PUB_COAUTHOR_LICENSE_KEY;
   return {
     conditionIds: chosen.map((c) => c.id),
     manualInputs: payee ? { _payeePartyId: list.party.id } : {},
-    agreementId: payee || chosen.every((c) => c.agreementId === null) ? list.master?.id ?? null : null,
+    agreementId: standalone ? null
+      : payee || chosen.every((c) => c.agreementId === null) ? list.master?.id ?? null : null,
     payee,
     works
   };

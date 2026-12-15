@@ -26,6 +26,7 @@ import {
 } from "./license-master-term.js";
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
 import { CW_WORKS_FIELD, collectedPatch, collectedWarnings, isPubCollectedTemplate } from "./pub-collected.js";
+import { coauthorContext, coauthorPatch, coauthorWarnings, isPubCoauthorTemplate } from "./coauthor-license.js";
 import { intlLicenseLineFields, intlLicensePatch, intlLicenseSeeds, intlLicenseWarnings, isIntlLicenseTemplate } from "./intl-license.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticePatch, sublicenseNoticeWarnings } from "./sublicense-notice.js";
 import { feeAmendmentPatch, feeAmendmentWarnings, isFeeAmendmentTemplate } from "./fee-amendment.js";
@@ -123,7 +124,7 @@ export function lineFieldsFor(templateKey: string): string[] {
     return ["v3_conds", "v3_lcs", "v3_sublicensees", "v3_calc_base_rows", "v3_special_extras"];
   }
   // 出版の条件書は「対象著作物の一覧」1つ。作品1点が1行で、紙・電子の条件が畳まれる。
-  // 画集（収録作品リスト方式）は、書目の一覧に加えて別紙の収録作品の表。
+  // 画集（対象著作物明細方式）は、書目の一覧に加えて別紙の対象著作物の表。
   if (isPubCollectedTemplate(templateKey)) return [PUB_TITLES_FIELD, CW_WORKS_FIELD];
   if (isPubTermsTemplate(templateKey)) return [PUB_TITLES_FIELD];
   // 二次利用追加条件書は「許諾する二次利用」の表 1 つ。1 行が 1 つの利用で、決定のときに条件明細になる。
@@ -144,7 +145,7 @@ export function seedLines(templateKey: string, context: Ctx): Record<string, Row
   if (isIntlLicenseTemplate(templateKey)) return intlLicenseSeeds(templateKey, context);
   if (isPubTermsTemplate(templateKey)) {
     const titles = withPubRateDigits(isPubTermsV5(templateKey), () => pubTitleSeeds(context)) as Row[];
-    // 画集：収録作品の表は種が無い（空の表から入れる・貼り付ける）。
+    // 画集：対象著作物の表は種が無い（空の表から入れる・貼り付ける）。
     return isPubCollectedTemplate(templateKey) ? { [PUB_TITLES_FIELD]: titles, [CW_WORKS_FIELD]: [] } : { [PUB_TITLES_FIELD]: titles };
   }
   const out: Record<string, Row[]> = {};
@@ -911,9 +912,14 @@ export function buildTemplateContext(
   if (isLicenseTermsTemplate(templateKey)) {
     return { ...common, ...licenseTermsPatch(context, { ...manual, ...bound }) };
   }
+  // 出版許諾契約書（共著用）：料率は甲（共著者）の取り分で。相手先が自分も共著者なら相手先を受取人として組む。
+  if (isPubCoauthorTemplate(templateKey)) {
+    const pub = pubTermsPatch(coauthorContext(context), { ...manual, ...bound }, { v5: true });
+    return { ...common, ...pub, ...coauthorPatch({ ...manual, ...bound }, pub) };
+  }
   if (isPubTermsTemplate(templateKey)) {
     const pub = pubTermsPatch(context, { ...manual, ...bound }, { v5: isPubTermsV5(templateKey), keepOrder: isPubTermsMulti(templateKey) });
-    // 画集（収録作品リスト方式）：欄（第三者権利・監修・送信時期・特約の箇条）と別紙の Rev.0 を足す。
+    // 画集（対象著作物明細方式）：欄（第三者権利・監修・送信時期・特約の箇条）と別紙の Rev.0 を足す。
     if (isPubCollectedTemplate(templateKey)) return { ...common, ...pub, ...collectedPatch(templateKey, { ...manual, ...bound }, pub) };
     return { ...common, ...pub };
   }
@@ -1838,6 +1844,10 @@ function templateWarningsBase(templateKey: string, context: Ctx, manual: Record<
   if (isIntlLicenseTemplate(templateKey)) return intlLicenseWarnings(templateKey, context, manual);
   if (isSublicenseNoticeTemplate(templateKey)) return sublicenseNoticeWarnings(templateKey, context, manual);
   if (isFeeAmendmentTemplate(templateKey)) return feeAmendmentWarnings(context, manual);
+  if (isPubCoauthorTemplate(templateKey)) {
+    const values = pubTermsPatch(coauthorContext(context), manual, { v5: true });
+    return [...version, ...pubTermsWarnings(context, templateKey), ...coauthorWarnings(context, values)];
+  }
   if (isPubCollectedTemplate(templateKey)) {
     const values = pubTermsPatch(context, manual, { v5: true });
     return [...version, ...pubTermsWarnings(context, templateKey), ...collectedWarnings(templateKey, manual, values)];
