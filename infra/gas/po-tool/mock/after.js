@@ -1,42 +1,16 @@
 // モック：本物の .gs を読み込んだあとに動く。
-//  ・renderOrder_（DocumentApp で組む）を、同じ組み方の HTML のプレビューに差し替える
+//  ・renderOrder_（HTML を PDF にする）を、同じ HTML のプレビューに差し替える
 //  ・初期設定・取引先・進行表（サンプル）を入れる
 //  ・モック専用のタブ（進行表を直す・台帳・法務への知らせ）を足す
 
 function mockEsc_(s) { return String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }).replace(/\n/g, '<br>'); }
 
 renderOrder_ = function (po) {
-  var s = getSettings_(), v = po.vendor, vname = vendorDisplayName_(v), d = po.title.defaults, t = po.totals, e = mockEsc_;
-  var h = '<div class="page"><h1>発注書' + (po.rev > 1 ? '（訂正版・第' + po.rev + '版）' : '') + '</h1>';
-  h += '<p class="r">発注番号：' + e(po.number) + (po.rev > 1 ? '（第' + po.rev + '版）' : '') + '　　発注日：' + jdate_(po.issueDate) + '</p>';
-  h += '<table><tr><th>発注先（受注者）</th><th>発注者</th></tr><tr><td>' + e([vname + (v.kind === '法人' ? '　御中' : '　様'), v.address, (v.contact ? '担当：' + v.contact + '　' : '') + (v.email || ''), v.invoiceNo ? '登録番号 ' + v.invoiceNo : ''].filter(String).join('\n')) +
-    '</td><td>' + e([s.companyName, s.companyAddress, s.companyRep, '担当：' + (s.companyDept ? s.companyDept + '　' : '') + (po.staffEmail || '')].filter(String).join('\n')) + '</td></tr></table>';
-  if (v.kind === '法人' && po.artists.length) h += '<p>制作を担当する作家：' + e(po.artists.join('、')) + '</p>';
-  h += '<p class="b big">件名：' + e(po.subject) + '</p>';
-  if (po.rev > 1) h += '<p class="small">本書は、' + jdate_(po.prevIssueDate) + '付け発注書（発注番号 ' + e(po.number) + ' 第' + (po.rev - 1) + '版）を訂正し、これに代わるものです。訂正の理由：' + e(po.reason) + '</p>';
-  h += '<p class="b">発注の内容（仕様は次ページの仕様書のとおり）</p><table><tr><th>No.</th><th>番号</th><th>品目</th><th>報酬（税抜）</th><th>ラフの期日</th><th>納期</th><th>支払期日</th></tr>';
-  po.lines.forEach(function (l, i) {
-    h += '<tr><td>' + (i + 1) + '</td><td>' + e(l.itemNo || '—') + '</td><td>' + e(l.itemName + (v.kind === '法人' && po.artists.length > 1 ? '（' + l.artist + '）' : '')) + '</td><td class="n">' + yen_(l.amount) + '</td><td>' + (l.rough ? jdate_(l.rough) : '—') + '</td><td>' + jdate_(l.due) + '</td><td>' + jdate_(l.payDue) + '</td></tr>';
-  });
-  h += '</table><table class="money"><tr><th>報酬（税抜）</th><td class="n">' + yen_(t.subtotal) + '</td></tr><tr><th>消費税（' + Math.round(Number(s.taxRate) * 100) + '%）</th><td class="n">' + yen_(t.tax) + '</td></tr><tr><th>合計</th><td class="n">' + yen_(t.total) + '</td></tr>' +
-    (t.withholding ? '<tr><th>源泉徴収税額</th><td class="n">−' + yen_(t.withholding) + '</td></tr><tr><th>差引のお支払額</th><td class="n">' + yen_(t.net) + '</td></tr>' : '') + '</table>';
-  var terms = [['業務の内容', d.workType], ['納品の場所・方法', d.delivery], ['受領', '各品目の成果物を納品した日に受領します（納期に発注者の管理下にあるものは、その日に受領）'], ['検査', d.inspection],
-    ['支払', '各品目の支払期日（明細のとおり。受領の日から 60 日以内）までに、受注者の指定口座へ振込（振込手数料は発注者負担）' + (v.bank ? '\n振込先：' + v.bank : '')], ['権利の帰属', d.rights],
-    ['適用される法令', v.kind === '個人' ? '特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）' : '製造委託等に係る中小受託事業者に対する代金の支払の遅延等の防止に関する法律（取適法）の対象となる場合は同法']];
-  h += '<p class="b">取引の条件</p><table>' + terms.map(function (x) { return '<tr><th class="k">' + e(x[0]) + '</th><td>' + e(x[1]) + '</td></tr>'; }).join('') + '</table>';
-  h += '<table class="sign"><tr><th>受注者</th><th>署名日</th><th>署名</th></tr><tr><td>' + e(vname) + '</td><td></td><td></td></tr></table><p class="small">' + e(s.contractText) + '</p></div>';
-  h += '<div class="page"><h2>仕様書（発注番号 ' + e(po.number) + (po.rev > 1 ? ' 第' + po.rev + '版' : '') + '）</h2>';
-  po.lines.forEach(function (l, i) {
-    h += '<p class="b">' + (i + 1) + '．' + e((l.itemNo ? l.itemNo + '　' : '') + l.itemName + (po.artists.length > 1 || v.kind === '法人' ? '（作家：' + l.artist + '）' : '')) + '</p><table>' +
-      (l.spec.length ? l.spec : [{ label: '仕様', value: '—' }]).map(function (x) { return '<tr><th class="k">' + e(x.label) + '</th><td>' + e(x.value) + '</td></tr>'; }).join('') + '</table>';
-  });
-  var special = [d.specialTerms, po.specialTerms].filter(String).join('\n');
-  if (special) h += '<p class="b">特約</p><p>' + e(special) + '</p>';
-  h += '</div><div class="page"><p class="faint">（ここに約款「業務委託基本契約約款（スポット契約用）第2版」が入ります。本番では設定の約款ドキュメントを写します）</p></div>';
-  var name = po.number + '_発注書_' + vname + (po.rev > 1 ? '_第' + po.rev + '版' : '');
-  MOCK.docs.push({ name: name, html: h });
+  // 本物と同じ HTML（PoHtml.gs）。本番はこれを PDF にする。モックでは HTML のまま見せる
+  var name = po.number + '_発注書_' + vendorDisplayName_(po.vendor) + (po.rev > 1 ? '_第' + po.rev + '版' : '');
+  MOCK.docs.push({ name: name, html: renderOrderHtml_(po) });
   var n = MOCK.docs.length - 1;
-  return { docUrl: '#doc-' + n, docId: 'doc' + n, pdfUrl: '#doc-' + n, pdfId: 'pdf' + n };
+  return { docUrl: '', docId: '', pdfUrl: '#doc-' + n, pdfId: 'pdf' + n };
 };
 
 (function setupMock() {
@@ -44,7 +18,7 @@ renderOrder_ = function (po) {
   apiSetup('');
   saveSettings_({
     users: 'staff@arclight.co.jp', legalEmail: 'legal@arclight.co.jp', companyName: '株式会社アークライト', companyAddress: '東京都千代田区（モック）',
-    companyRep: '代表取締役 （モック）', companyDept: '事業部（モック）'
+    companyRep: '代表取締役 （モック）', companyDept: '事業部（モック）', staffName: '担当 太郎'
   });
   var vend = sheet_(CONFIG.SHEETS.vendors, CONFIG.VENDORS_HEADER);
   MOCK_VENDORS.forEach(function (v) {
@@ -139,7 +113,8 @@ document.addEventListener('DOMContentLoaded', function () {
     ev.preventDefault();
     var d = MOCK.docs[Number(a.getAttribute('href').slice(5))];
     document.getElementById('docvName').textContent = d.name + '（PDF のかわりのプレビュー）';
-    document.getElementById('docvBody').innerHTML = d.html;
+    document.getElementById('docvBody').innerHTML = '<iframe style="width:100%;height:80vh;border:0;background:#fff"></iframe>';
+    document.querySelector('#docvBody iframe').srcdoc = d.html;
     dv.style.display = 'block';
   }, true);
 });

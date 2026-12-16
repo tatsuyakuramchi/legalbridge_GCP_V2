@@ -92,7 +92,7 @@ function notifyLegal_(s, x) {
     '発注書を発行しました（法務への知らせ。返信は不要です）。', '',
     '発注番号：' + x.number + '（第' + x.rev + '版）', '発注先　：' + x.vendor, '件名　　：' + x.subject, '合計　　：' + yen_(x.total), '発行者　：' + x.by,
     x.rev > 1 ? '訂正の理由：' + x.reason : '', x.diffText ? '■ 変わった項目\n' + x.diffText : '', '',
-    'PDF：' + x.pdfUrl, 'Google ドキュメント：' + x.docUrl
+    'PDF：' + x.pdfUrl
   ].filter(function (l) { return l !== ''; }).join('\n');
   MailApp.sendEmail({ to: to, cc: x.by, subject: subj, body: body });
 }

@@ -15,10 +15,13 @@ const sheetjs = path.join(mock, 'node_modules', 'xlsx', 'dist', 'xlsx.full.min.j
 const parts = [
   ...(fs.existsSync(sheetjs) ? [sheetjs] : []),
   path.join(mock, demo ? 'demo-data.js' : 'sample-data.js'), path.join(mock, 'shim.js'),
-  ...['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'Render.gs', 'Issue.gs', 'Code.gs'].map((f) => path.join(root, f)),
+  ...['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'PoHtml.gs', 'Render.gs', 'Issue.gs', 'Code.gs'].map((f) => path.join(root, f)),
   path.join(mock, 'after.js')
 ];
-const scripts = parts.map((p) => `<script>/* ${path.basename(p)} */\n${read(p)}\n</script>`).join('\n');
+// 発注書の CSS・約款（HtmlService.createHtmlOutputFromFile で読む部品）
+const files = { PoStyle: fs.readFileSync(path.join(root, 'PoStyle.html'), 'utf8'), Terms: fs.readFileSync(path.join(root, 'Terms.html'), 'utf8') };
+const filesJs = `<script>var MOCK_FILES = ${JSON.stringify(files).replace(/<\//g, '<\\/')};</script>`;
+const scripts = filesJs + '\n' + parts.map((p) => `<script>/* ${path.basename(p)} */\n${read(p)}\n</script>`).join('\n');
 let html = fs.readFileSync(path.join(root, 'Index.html'), 'utf8')
   .replace('<?!= JSON.stringify(initialTitle) ?>', '""')
   .replace('</head>', () => `<title>（モック）業務委託 発注書 作成ツール</title>\n${scripts}\n</head>`);   // 関数で渡す（$' などを置換の記号にしない）

@@ -54,13 +54,8 @@ function defaultTitleConfig_(code, name, spec) {
     columns: { roles: JSON.parse(JSON.stringify(COMMON_ROLES)), spec: spec, hidden: COMMON_HIDDEN.slice() },
     payRule: { monthOffset: 1, payDay: 20 },               // 締め日（AL〆）の翌月 20 日
     subject: '{タイトル名} イラスト制作（{期}分）',
-    defaults: {
-      workType: 'イラスト制作（請負）',
-      delivery: 'データ納品（発注者の指定する方法）',
-      inspection: '受領の日から 10 日以内に検査を行い、結果を通知します',
-      rights: '成果物の著作権（著作権法第27条・第28条の権利を含む）は、報酬の支払と同時に発注者に移転します（譲渡の対価は報酬に含みます）。受注者は著作者人格権を行使しません',
-      specialTerms: ''
-    },
+    // 発注書の本文・約款は発注台帳アプリと同じ（PoHtml.gs）。タイトルごとに変えられるのは特約だけ
+    defaults: { specialTerms: '' },
     outputFolderId: ''   // 空なら共通の出力フォルダ
   };
 }

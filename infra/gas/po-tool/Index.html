@@ -79,7 +79,7 @@
     <button class="s" onclick="addFormLine()">＋ 行を足す</button>
     <label class="f"><span>特約（本文と違う定めをするときだけ。どの条項をどう変えるかを書く）</span><textarea id="fSpecial"></textarea></label>
     <div id="fRevFields"></div>
-    <button class="p" id="fIssue" onclick="issueForm()">発注書を発行（Google ドキュメントと PDF）</button>
+    <button class="p" id="fIssue" onclick="issueForm()">発注書を発行（PDF）</button>
     <div id="fOut"></div>
   </section>
 
@@ -252,7 +252,7 @@ function issueProgress() {
 
 function renderIssued(res) {
   var done = res.done || [res];
-  var h = done.map(function (d) { return '<div class="box ok">発行しました：<b>' + esc(d.number) + '</b>（第' + d.rev + '版） ' + esc(d.vendorName) + ' 合計 ' + yen(d.total) + '　<a href="' + esc(d.pdfUrl) + '" target="_blank">PDF</a>　<a href="' + esc(d.docUrl) + '" target="_blank">Google ドキュメント</a></div>'; }).join('');
+  var h = done.map(function (d) { return '<div class="box ok">発行しました：<b>' + esc(d.number) + '</b>（第' + d.rev + '版） ' + esc(d.vendorName) + ' 合計 ' + yen(d.total) + '　<a href="' + esc(d.pdfUrl) + '" target="_blank">PDF</a>' + (d.docUrl ? '　<a href="' + esc(d.docUrl) + '" target="_blank">Google ドキュメント</a>' : '') + '</div>'; }).join('');
   (res.skipped || []).forEach(function (s) { h += box('ng', ['発行しませんでした：' + (s.vendorName || s.vendorKey) + '\n' + s.reason]); });
   return h;
 }
@@ -366,7 +366,7 @@ function renderTitleForm(t, isNew) {
   h += '<h3>支払・件名</h3><div class="row"><label class="f"><span>支払期日：締め日（無ければ納期の月末）の何か月後</span><input type="number" id="tPayM" value="' + esc(t.payRule.monthOffset) + '"></label>' +
     '<label class="f"><span>の何日（月末は end）</span><input type="text" id="tPayD" value="' + esc(t.payRule.payDay) + '"></label>' +
     '<label class="f" style="flex:2 1 300px"><span>件名の型（{タイトル名}・{期}・{発注先}）</span><input type="text" id="tSubject" value="' + esc(t.subject) + '"></label></div>';
-  h += '<h3>紙に書く既定の文</h3>' + [['workType', '業務の内容'], ['delivery', '納品の場所・方法'], ['inspection', '検査'], ['rights', '権利の帰属'], ['specialTerms', '既定の特約（空でよい）']].map(function (d) {
+  h += '<h3>発注書に書く既定の文</h3>' + [['specialTerms', '既定の特約（空でよい。発注書の「■ 特約」に出ます。検査・権利の帰属などは約款のとおり）']].map(function (d) {
     return '<label class="f"><span>' + d[1] + '</span><textarea data-def="' + d[0] + '">' + esc(t.defaults[d[0]]) + '</textarea></label>';
   }).join('');
   h += '<label class="f"><span>出力フォルダ（空なら共通。URL か ID）</span><input type="text" id="tFolder" value="' + esc(t.outputFolderId) + '"></label>';
@@ -394,16 +394,18 @@ var SETTING_FIELDS = [
   ['users', '使える人（メール。読点区切り）'], ['admins', '管理者（メール。読点区切り。デプロイした人は常に管理者）'],
   ['numberPrefix', '発注番号の頭（例 ARC-POX → ARC-POX-2026-0001）'], ['legalEmail', '発行の知らせを送る法務の宛先'],
   ['companyName', '当社の名称'], ['companyAddress', '当社の住所'], ['companyRep', '当社の代表者'], ['companyDept', '担当部署'],
-  ['termsDocId', '約款のドキュメント（URL か ID。PDF の末尾に写します）'], ['contractText', '承諾欄の下の文（契約の成立と約款の適用）'],
+  ['staffName', '担当者の名前（発注書の「担当」・通知先に出ます）'], ['staffPhone', '担当者の電話（空でよい）'],
   ['taxRate', '消費税率（0.1）'], ['outputFolderId', '出力フォルダ（URL か ID）'], ['ledgerId', '台帳（URL か ID。初期設定で作られます）']
 ];
 function renderSettings(s) {
-  var h = SETTING_FIELDS.map(function (f) { return '<label class="f"><span>' + esc(f[1]) + '</span>' + (f[0] === 'contractText' ? '<textarea data-set="' + f[0] + '">' + esc(s[f[0]]) + '</textarea>' : '<input type="text" data-set="' + f[0] + '" value="' + esc(s[f[0]]) + '">') + '</label>'; }).join('');
+  var h = SETTING_FIELDS.map(function (f) { return '<label class="f"><span>' + esc(f[1]) + '</span>' + '<input type="text" data-set="' + f[0] + '" value="' + esc(s[f[0]]) + '">' + '</label>'; }).join('');
   h += '<button class="p" onclick="saveSettings()">保存</button>';
+  h += '<div class="card"><b>見本の発注書</b><p class="faint">いまの設定で見本の発注書を 1 通、PDF にして出力フォルダに置きます（台帳には書きません）。最初に使う前と、設定を変えたときに見た目を確かめてください。</p><button class="s" onclick="renderSample()">見本の発注書を作る</button><div id="sSample"></div></div>';
   h += '<div class="card"><b>初期設定</b><p class="faint">出力フォルダ・台帳（台帳・明細・修正履歴・取引先・タイトル設定）を作り、タイトル設定の初期値（NARUTO・OP・BS）を入れます。何度押しても既存のデータは消えません。</p>' +
     '<label class="f"><span>出力フォルダを作る場所（共有ドライブのフォルダの URL。空ならマイドライブ）</span><input type="text" id="sParent"></label><button class="s" onclick="setup()">初期設定を実行</button><div id="sSetupOut"></div></div>';
   $('sForm').innerHTML = h;
 }
+function renderSample() { call('apiRenderSample', [], function (r) { $('sSample').innerHTML = '<div class="box ok">作りました：<a href="' + esc(r.pdfUrl) + '" target="_blank">見本の PDF</a></div>'; }); }
 function saveSettings() { var o = {}; document.querySelectorAll('[data-set]').forEach(function (x) { o[x.dataset.set] = x.value; }); call('apiSaveSettings', [o], function (s) { renderSettings(s); alert('保存しました'); }); }
 function setup() { call('apiSetup', [$('sParent').value.trim()], function (r) { $('sSetupOut').innerHTML = box('ok', ['できました。']) + '<a href="' + esc(r.ledgerUrl) + '" target="_blank">台帳</a>　<a href="' + esc(r.outputFolderUrl) + '" target="_blank">出力フォルダ</a><p class="faint">次に、台帳の「取引先」シートに作家・会社を登録し、「使える人」に担当者のメールを入れてください。</p>'; boot(); }); }
 

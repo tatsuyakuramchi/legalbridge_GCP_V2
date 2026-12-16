@@ -6,14 +6,13 @@
 // ───────────── 設定（スクリプトのプロパティ） ─────────────
 
 var SETTING_KEYS = ['ledgerId', 'outputFolderId', 'tmpFolderId', 'numberPrefix', 'users', 'admins',
-  'companyName', 'companyAddress', 'companyRep', 'companyDept', 'legalEmail', 'termsDocId', 'contractText', 'taxRate'];
+  'companyName', 'companyAddress', 'companyRep', 'companyDept', 'staffName', 'staffPhone', 'legalEmail', 'taxRate'];
 
 function getSettings_() {
   var p = PropertiesService.getScriptProperties().getProperties(), s = {};
   SETTING_KEYS.forEach(function (k) { s[k] = p[k] || ''; });
   if (!s.numberPrefix) s.numberPrefix = CONFIG.NUMBER_PREFIX;
   if (!s.taxRate) s.taxRate = '0.1';
-  if (!s.contractText) s.contractText = '本契約は、受注者が本発注書に署名した時に成立し、別紙「業務委託基本契約約款（スポット契約用）」が適用されます。';
   return s;
 }
 

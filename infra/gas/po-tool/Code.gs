@@ -105,6 +105,7 @@ function apiRecentOrders() {
 // ───────────── 管理者 ─────────────
 
 function apiGetSettings() { return run_(true, function () { return getSettings_(); }); }
+function apiRenderSample() { return run_(true, function () { return renderSample_(); }); }
 function apiSaveSettings(input) { return run_(true, function () { return saveSettings_(input); }); }
 
 function apiGetTitle(code) {

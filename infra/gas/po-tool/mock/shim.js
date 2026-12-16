@@ -74,7 +74,7 @@ var Utilities = {
   }
 };
 var MailApp = { sendEmail: function (m) { MOCK.mails.push(m); } };
-var HtmlService = {};
+var HtmlService = { createHtmlOutputFromFile: function (name) { return { getContent: function () { return MOCK_FILES[name] || ''; } }; } };
 
 // google.script.run を模す（少し待ってから返す。返す値は本物と同じく JSON にできる形に写す）
 var google = { script: { run: (function () {

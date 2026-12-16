@@ -75,7 +75,7 @@ function makeGas() {
 
 function load(gas) {
   const ctx = vm.createContext(gas);
-  for (const f of ['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'Render.gs', 'Issue.gs', 'Code.gs']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
+  for (const f of ['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'PoHtml.gs', 'Render.gs', 'Issue.gs', 'Code.gs']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
   // 文書の組み立ては差し替える（DocumentApp は模さない）
   vm.runInContext(`renderOrder_ = function (po) { _rendered.push(JSON.parse(JSON.stringify(po))); return { docUrl: 'doc:' + po.number + '-' + po.rev, pdfUrl: 'pdf:' + po.number + '-' + po.rev }; };`, ctx);
   return ctx;
@@ -160,6 +160,32 @@ test('進行表を読んで作家ごとに発行し、直した進行表を読�
   assert.equal(hist[0]['前の版のPDF'], 'pdf:ARC-POX-2026-0001-1');
   assert.equal(g._rendered.at(-1).rev, 2);
   assert.match(g._rendered.at(-1).reason, /協議/);
+
+  // 発注書の HTML（発注台帳アプリの発注書 r6 と同じ組み方）
+  const terms = fs.readFileSync(path.join(dir, 'Terms.html'), 'utf8');
+  const html = (po) => ctx.renderOrderHtml_(po, { style: '<style></style>', terms });
+  const first = html(g._rendered[0]);
+  const order = ['■ 発注概要', '■ 支払情報', '■ 受領確認（承諾）', '発注書　別紙（明細）', '■ 業務明細', '■ 通知先', 'class="lb-standard-terms"'].map((t) => first.indexOf(t));
+  assert.ok(order.every((i, k) => i > 0 && (k === 0 || order[k - 1] < i)), '節の並び ' + order);
+  assert.match(first, /<div class="vendor-name">かんくろう　様<\/div>/);
+  assert.match(first, /確定額 小計（税抜）<\/th><td><strong class="total-amount">¥ 120,000<\/strong>/);
+  assert.match(first, /<th>源泉徴収<\/th><td>対象<\/td>/);
+  assert.match(first, /納期：2026年9月24日　／　支払日：2026年10月20日/);
+  assert.match(first, /ラフの期日：2026年9月15日/);
+  assert.match(first, /発注書番号 ARC-POX-2026-0001/);   // 約款の頭
+  assert.doesNotMatch(first, /%%ORDER_NO%%|\{\{/);
+  assert.doesNotMatch(first, /訂正し、これに代わる/);
+  const corp = html(g._rendered[1]);
+  assert.match(corp, /株式会社スタジオエンカウント　御中/);
+  assert.match(corp, /制作を担当する作家：安達洋介/);
+  assert.match(corp, /<th>源泉徴収<\/th><td>対象外<\/td>/);
+  const rev2 = html(g._rendered.at(-1));
+  assert.match(rev2, /書類番号: ARC-POX-2026-0001（第2版）/);
+  assert.match(rev2, /を訂正し、これに代わるものです（訂正の理由は次ページ）。/);
+  assert.match(rev2, /■ 訂正<\/p>[\s\S]*訂正の理由：先方と協議のうえ/);
+  assert.ok(rev2.indexOf('■ 訂正</p>') > rev2.indexOf('class="page-break"'), '訂正の理由は 2 ページ目');
+  // 文字は HTML として逃がす
+  assert.match(html({ ...g._rendered[0], subject: '<b>件名</b>' }), /件名: <strong>&lt;b&gt;件名&lt;\/b&gt;<\/strong>/);
 });
 
 test('入力フォームで作り、フォームで直す・使える人でなければ断る', () => {
