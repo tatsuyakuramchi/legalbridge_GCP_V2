@@ -4310,6 +4310,15 @@ export function createRoutes(database: Transactable) {
       }).parse(req.body ?? {});
       res.json(await new ConditionCheckService(database).merge(input.keepId, input.dropIds, actor(res)));
     }));
+  // 同じ条件に付いた決定済みの条件書・契約書を一本化する（残す文書以外を差し替え済みにする）。
+  router.post("/conditions-check/retire-documents", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const input = z.object({
+        keepId: z.coerce.number().int().positive(),
+        dropIds: z.array(z.coerce.number().int().positive()).min(1).max(20)
+      }).parse(req.body ?? {});
+      res.json(await issues.retireOverlapping(input.keepId, input.dropIds, actor(res)));
+    }));
   // 作品 › 権利とお金の流れ（docs/navigation.md §5）。作者（IN）・作品の系譜・許諾先（OUT）とその対応、直近 12 か月のお金。
   // 実績マップ（ボードゲームの許諾料。docs/royalty-map.md）。作品ごとの 取引モデル × 相手先 × いつの分。
   const royaltyMap = new RoyaltyMapService(database, conditionEvents);

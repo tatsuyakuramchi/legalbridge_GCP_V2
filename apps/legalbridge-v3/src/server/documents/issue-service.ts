@@ -37,6 +37,7 @@ import { requireCollectedWorks } from "./pub-collected.js";
 import { applyRefNoMode, loadCounterpartyNos, refNoModeOf, type RefNoMode } from "./cite-no.js";
 import { ConditionWriteService } from "../conditions/write-service.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, type TaxRounding } from "../core/rounding.js";
+import { RETIRE_REASON, loadOverlapDocs, retireBlockers } from "./overlap.js";
 import { PUB_COAUTHOR_LICENSE_KEY, isPubTermsTemplate, prevTitlesOf, type TitleNumbering } from "./pub-terms.js";
 import { isMergeableTemplate } from "./merge-docs.js";
 
@@ -1323,6 +1324,63 @@ export class DocumentIssueService {
                     templateKey, fromTemplateKey: row.template_key ?? null }
         });
         return { id: newId, baseId: documentId, templateKey };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /**
+   * 同じ条件に付いた決定済みの条件書・契約書を一本化する：keep を残し、drops を差し替え済みにする（overlap.ts）。
+   * 退かせるのは、宛先が同じで、条件明細がすべて keep に載っている文書だけ。実績の繋がりは keep へ移る。
+   * 退かせた文書の合意は、ほかに使われていなければ終了にする（条件明細は keep の合意へ移す）。
+   */
+  async retireOverlapping(keepId: number, dropIds: number[], actor: string)
+    : Promise<{ keep: number; keepNo: string | null; retired: Array<{ id: number; documentNo: string | null }>;
+                closedAgreements: Array<{ id: number; agreementNo: string | null }> }> {
+    const ids = [...new Set(dropIds.filter((x) => x !== keepId))];
+    if (!ids.length) throw new DomainError("VALIDATION", "退かせる文書を選んでください");
+    try {
+      return await inTransaction(this.database, async (client) => {
+        await client.query("SELECT id FROM documents WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE", [[keepId, ...ids]]);
+        const docs = await loadOverlapDocs(client, [keepId, ...ids]);
+        const keep = docs.find((d) => d.id === keepId);
+        if (!keep) throw new DomainError("CONFLICT", "残す文書が、決定済みの条件書・契約書ではありません。一覧を読み直してください");
+        const keepNo = keep.documentNo ?? `#${keepId}`;
+        const retired: Array<{ id: number; documentNo: string | null }> = [];
+        for (const id of ids) {
+          const drop = docs.find((d) => d.id === id);
+          if (!drop) throw new DomainError("CONFLICT", `文書 ${id} は、決定済みの条件書・契約書ではありません。一覧を読み直してください`);
+          const blockers = retireBlockers(keep, drop);
+          if (blockers.length) throw new DomainError("CONFLICT", `${drop.documentNo ?? `#${id}`} は退かせられません：${blockers.join("／")}`);
+          await this.supersede(client, id, keepId, keepNo, RETIRE_REASON(keep.documentNo), actor);
+          retired.push({ id, documentNo: drop.documentNo });
+        }
+        // 退かせた文書から keep を辿れるように、keep に控える（1 通にまとめたときと同じ控え。一覧の「差し替え先」に出る）。
+        await client.query(
+          `UPDATE documents SET manual_inputs = jsonb_set(manual_inputs, '{_supersedesExtra}',
+                  (SELECT COALESCE(jsonb_agg(DISTINCT v), '[]'::jsonb)
+                     FROM (SELECT jsonb_array_elements(CASE WHEN jsonb_typeof(manual_inputs->'_supersedesExtra') = 'array'
+                                                            THEN manual_inputs->'_supersedesExtra' ELSE '[]'::jsonb END) AS v
+                           UNION SELECT to_jsonb(x) FROM unnest($2::bigint[]) x) u))
+            WHERE id = $1`, [keepId, ids]);
+        const head = (await client.query("SELECT agreement_id FROM documents WHERE id = $1", [keepId])).rows[0] as { agreement_id?: unknown } | undefined;
+        const keepAgreement = int(head?.agreement_id);
+        let closedAgreements: Array<{ id: number; agreementNo: string | null }> = [];
+        if (keepAgreement) {
+          // 条件明細を keep の合意へ移す（相手が同じ合意どうしだけ）。移さないと旧い合意が空にならず、終了にできない。
+          await client.query(
+            `UPDATE conditions c SET agreement_id = $1, updated_at = now()
+              WHERE c.id IN (SELECT dc.condition_id FROM document_conditions dc WHERE dc.document_id = $2)
+                AND c.agreement_id <> $1
+                AND c.agreement_id IN (SELECT a.id FROM documents d JOIN agreements a ON a.id = d.agreement_id
+                                        WHERE d.id = ANY($3::bigint[])
+                                          AND COALESCE(a.kind, 'master') IN ('supplement', 'standalone')
+                                          AND a.counterparty_id = (SELECT n.counterparty_id FROM agreements n WHERE n.id = $1))`,
+            [keepAgreement, keepId, ids]);
+          closedAgreements = await closeRepaperedAgreements(client, {
+            documentId: keepId, documentNo: keepNo, oldDocumentIds: ids, newAgreementId: keepAgreement,
+            note: `同じ条件の文書 ${keepNo} に一本化したので終了` }, actor);
+        }
+        return { keep: keepId, keepNo: keep.documentNo, retired, closedAgreements };
       });
     } catch (error) { throw translate(error); }
   }

@@ -162,7 +162,10 @@ const LIST_FROM = `
   -- 後継は1件だけ引く。結合のままだと、万一2件あったとき一覧の行が増える。
   LEFT JOIN LATERAL (
     SELECT n.id, n.document_no FROM documents n
-     WHERE n.supersedes_id = d.id AND n.status <> 'void'
+     WHERE (n.supersedes_id = d.id
+            -- 1 通にまとめた・一本化したときに一緒に退かせた文書（新しい側の控えから辿る）。
+            OR (d.status = 'superseded' AND n.manual_inputs->'_supersedesExtra' @> to_jsonb(d.id)))
+       AND n.status <> 'void'
      ORDER BY n.id DESC LIMIT 1
   ) nx ON true
   -- 送った記録。送信は audit_events に1本で残しているので、そこから最後の1件を引く。

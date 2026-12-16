@@ -17,12 +17,23 @@ interface CheckCondition {
   settlementMode: string | null; timing: "periodic" | "event"; agreementNo: string | null;
   events: number; documents: number;
 }
+/** 同じ宛先・同じ条件に付いた決定済みの条件書・契約書（server/documents/overlap.ts）。 */
+interface OverlapDoc {
+  id: number; documentNo: string | null; label: string | null; issuedAt: string | null; sentAt: string | null;
+  series: number[]; conditions: Array<{ id: number; conditionNo: string | null; name: string; workTitle: string | null }>;
+}
+interface OverlapGroup {
+  key: string; partyName: string | null;
+  shared: Array<{ id: number; conditionNo: string | null; name: string; workTitle: string | null }>;
+  documents: OverlapDoc[];
+}
 interface ConditionCheckData {
+  docOverlaps?: OverlapGroup[];
   duplicates: Array<{ key: string; conditions: CheckCondition[] }>;
   noMode: CheckCondition[]; noBasis: CheckCondition[]; uncovered: CheckCondition[];
   editionsNoOut?: Array<{ id: number; workId: number; workTitle: string; publisherName: string | null; isbn: string | null; publishedOn: string | null }>;
 }
-type Card = "duplicates" | "noMode" | "noBasis" | "uncovered" | "editionsNoOut" | "workDups" | "sources";
+type Card = "duplicates" | "docOverlaps" | "noMode" | "noBasis" | "uncovered" | "editionsNoOut" | "workDups" | "sources";
 
 /** 作品の重複・原作の整理（server/works/structure-check.ts）。 */
 interface WorkCheck {
@@ -37,6 +48,7 @@ interface WorkStructure {
 const WORK_KIND: Record<string, string> = { own: "作品", source_ip: "原作", derivative: "派生作品" };
 const CARDS: Array<{ key: Card; label: string; sub: string }> = [
   { key: "duplicates", label: "重複", sub: "同じ作者 × 作品 × 利用形態に 2 本以上" },
+  { key: "docOverlaps", label: "同じ条件に文書が 2 通以上", sub: "同じ宛先・同じ条件に、決定済みの条件書・契約書が並んでいる" },
   { key: "noMode", label: "決済の型が空", sub: "時限式／イベント式が推測のまま" },
   { key: "noBasis", label: "根拠の文書なし", sub: "契約にも決定済みの文書にも繋がっていない" },
   { key: "uncovered", label: "作者に届かない許諾", sub: "OUT 条件に効く作者の条件が無い" },
@@ -45,7 +57,9 @@ const CARDS: Array<{ key: Card; label: string; sub: string }> = [
   { key: "sources", label: "原作の整理", sub: "原作は作品の原作名に。作品が 1 つの原作は畳む" }
 ];
 
-export function ConditionCheck({ onOpenCondition, onOpenWork }: { onOpenCondition: (id: number) => void; onOpenWork?: (id: number) => void }) {
+export function ConditionCheck({ onOpenCondition, onOpenWork, onOpenDocument }: {
+  onOpenCondition: (id: number) => void; onOpenWork?: (id: number) => void; onOpenDocument?: (id: number) => void;
+}) {
   const readOnly = useReadOnly();
   const [data, setData] = useState<ConditionCheckData | null>(null);
   const [card, setCard] = useState<Card>("duplicates");
@@ -56,6 +70,8 @@ export function ConditionCheck({ onOpenCondition, onOpenWork }: { onOpenConditio
   /** 重複のまとまりごとに、残す条件。 */
   const [keep, setKeep] = useState<Record<string, number>>({});
   const [works, setWorks] = useState<WorkStructure | null>(null);
+  /** 文書の重なりの組ごとに、残す文書。 */
+  const [docKeep, setDocKeep] = useState<Record<string, number>>({});
   const [workKeep, setWorkKeep] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -123,6 +139,27 @@ export function ConditionCheck({ onOpenCondition, onOpenWork }: { onOpenConditio
       setVersion((v) => v + 1);
     } catch (e) { setError((e as ApiError).message); }
   }
+  /** drop の条件がすべて keep に載っているか（載っていない条件があれば退かせない）。 */
+  const covered = (k: OverlapDoc, d: OverlapDoc) => d.series.every((x) => k.series.includes(x));
+  async function retire(g: OverlapGroup) {
+    const kept = g.documents.find((d) => d.id === (docKeep[g.key] ?? g.documents[0].id))!;
+    const drops = g.documents.filter((d) => d.id !== kept.id && covered(kept, d));
+    if (!drops.length) return;
+    const no = (d: OverlapDoc) => d.documentNo ?? `#${d.id}`;
+    const sent = drops.filter((d) => d.sentAt);
+    if (!window.confirm(`${no(kept)} を残し、${drops.map(no).join("・")} を差し替え済みにします。\n`
+        + (sent.length ? `★ ${sent.map(no).join("・")} は相手に送付済みです。相手との間でも ${no(kept)} に切り替わっていることを確かめてください。\n` : "")
+        + "退かせた文書の合意は、ほかに使われていなければ終了にします。よろしいですか？")) return;
+    setError(null); setBusy(true);
+    try {
+      const r = await api.post<{ retired: unknown[]; closedAgreements: Array<{ agreementNo: string | null }> }>(
+        "/conditions-check/retire-documents", { keepId: kept.id, dropIds: drops.map((d) => d.id) });
+      setNotice(`${no(kept)} に一本化しました（${r.retired.length} 通を差し替え済みに`
+        + (r.closedAgreements.length ? `、合意 ${r.closedAgreements.map((a) => a.agreementNo ?? "").filter(Boolean).join("・")} を終了` : "") + "）");
+      setVersion((v) => v + 1);
+    } catch (e) { setError((e as ApiError).message); }
+    finally { setBusy(false); }
+  }
   const head = (c: CheckCondition) => (
     <>
       <td>{open(c)}<div className="faint">{c.name}</div></td>
@@ -174,6 +211,42 @@ export function ConditionCheck({ onOpenCondition, onOpenWork }: { onOpenConditio
           </table></div>
         </div>
       )) : <div className="panel"><div className="panel-bd faint">重複した条件はありません</div></div>)}
+
+      {data && card === "docOverlaps" && ((data.docOverlaps ?? []).length ? (data.docOverlaps ?? []).map((g) => {
+        const keptId = docKeep[g.key] ?? g.documents[0].id;
+        const kept = g.documents.find((d) => d.id === keptId)!;
+        const can = g.documents.filter((d) => d.id !== keptId && covered(kept, d)).length;
+        return (
+          <div key={g.key} className="panel">
+            <div className="panel-hd">
+              <h2>{g.partyName ?? "（宛先なし）"} × {g.shared.map((c) => c.workTitle ?? c.name).join("・")}</h2>
+              <span className="faint">同じ条件に決定済みの文書が {g.documents.length} 通。覚書のように並んで効く文書はそのままで構いません。
+                置き換わっているなら、残す文書を選んで一本化してください</span>
+              {!readOnly && <button className="btn btn-sm" style={{ marginLeft: "auto" }} disabled={busy || !can}
+                                    onClick={() => void retire(g)}>選んだ文書に一本化する</button>}
+            </div>
+            <div className="tablewrap"><table>
+              <thead><tr><th>残す</th><th>文書</th><th>種類</th><th>決定日</th><th>送付</th><th>載っている条件</th><th>一本化</th></tr></thead>
+              <tbody>{g.documents.map((d) => (
+                <tr key={d.id}>
+                  <td><input type="radio" name={`dockeep-${g.key}`} aria-label={`${d.documentNo ?? d.id} を残す`}
+                             checked={keptId === d.id} onChange={() => setDocKeep((k) => ({ ...k, [g.key]: d.id }))} /></td>
+                  <td>{onOpenDocument
+                    ? <button className="linky code" onClick={() => onOpenDocument(d.id)}>{d.documentNo ?? `#${d.id}`}</button>
+                    : <span className="code">{d.documentNo ?? `#${d.id}`}</span>}</td>
+                  <td>{d.label ?? "—"}</td>
+                  <td>{d.issuedAt ? d.issuedAt.slice(0, 10) : "—"}</td>
+                  <td>{d.sentAt ? <span className="tag">送付済み</span> : <span className="faint">未送付</span>}</td>
+                  <td>{d.conditions.map((c) => c.workTitle ?? c.name).join("・")}<span className="faint">（{d.conditions.length} 本）</span></td>
+                  <td>{d.id === keptId ? <span className="tag ok">残す</span>
+                    : covered(kept, d) ? <span className="faint">差し替え済みにする</span>
+                    : <span className="tag warn">残す文書に無い条件があるので残る</span>}</td>
+                </tr>
+              ))}</tbody>
+            </table></div>
+          </div>
+        );
+      }) : <div className="panel"><div className="panel-bd faint">同じ条件に文書が 2 通以上付いているものはありません</div></div>)}
 
       {data && card === "noMode" && (
         <div className="panel">

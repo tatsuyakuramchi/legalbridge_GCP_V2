@@ -4,6 +4,7 @@ import { recordAudit } from "../core/audit.js";
 import { conditionUsageLabel } from "../core/condition-usage.js";
 import { WORK_LINEAGE_UP_SQL, timingOf, type Timing } from "../royalty/ledger-service.js";
 import { ppmToPct } from "../royalty/economics.js";
+import { loadOverlapDocs, overlapGroups, type OverlapGroup } from "../documents/overlap.js";
 import { editionsWithoutOut, publicationOuts, type PublicationMedia } from "../works/editions.js";
 
 /** 出版の再許諾を 紙・電子 の id の配列に（SQL の引数）。 */
@@ -33,6 +34,8 @@ export interface CheckCondition {
 }
 export interface ConditionCheck {
   duplicates: Array<{ key: string; conditions: CheckCondition[] }>;
+  /** 同じ宛先・同じ条件に、決定済みの条件書・契約書が 2 通以上あるもの（documents/overlap.ts）。 */
+  docOverlaps: OverlapGroup[];
   noMode: CheckCondition[];
   noBasis: CheckCondition[];
   uncovered: CheckCondition[];
@@ -234,6 +237,7 @@ export class ConditionCheckService {
       const editionsNoOut = await editionsWithoutOut(q);
       return {
         duplicates: duplicateGroups(live),
+        docOverlaps: overlapGroups(await loadOverlapDocs(q)),
         noMode: noMode.map(toCondition),
         noBasis: noBasis.map(toCondition),
         uncovered: uncovered.map(toCondition),
