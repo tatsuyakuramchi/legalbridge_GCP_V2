@@ -38,6 +38,7 @@ import { applyRefNoMode, loadCounterpartyNos, refNoModeOf, type RefNoMode } from
 import { ConditionWriteService } from "../conditions/write-service.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, type TaxRounding } from "../core/rounding.js";
 import { PUB_COAUTHOR_LICENSE_KEY, isPubTermsTemplate, prevTitlesOf, type TitleNumbering } from "./pub-terms.js";
+import { isMergeableTemplate } from "./merge-docs.js";
 
 /** 手入力に控えた文書の id の並び（正の整数だけ・重複なし・多くて 50）。 */
 export const idList = (v: unknown): number[] =>
@@ -718,6 +719,8 @@ export class DocumentIssueService {
         // ので、下書きを捨てても元は有効なまま残る。人が2手に分けてやることでは
         // ないし、2手に分けると途中で有効な版がゼロになる時間ができる。
         const supersedes = int(row.supersedes_id);
+        // 1 通にまとめたとき（merge-docs.ts）に一緒に退かせた文書。その合意を下で終了にするかを見る。
+        const merged: number[] = [];
         if (supersedes) {
           await this.supersede(client, supersedes, documentId, documentNo,
             str(row.supersede_reason), actor);
@@ -726,6 +729,7 @@ export class DocumentIssueService {
             "SELECT manual_inputs->'_supersedesExtra' AS extra FROM documents WHERE id = $1", [documentId])).rows[0] as any;
           for (const x of (Array.isArray(extra?.extra) ? extra.extra : []).map(Number).filter((n: number) => n > 0 && n !== supersedes)) {
             await this.supersede(client, x, documentId, documentNo, str(row.supersede_reason), actor);
+            if (isMergeableTemplate(template.templateKey)) merged.push(x);
           }
         }
         // 作品ごとに番号を持つ条件書は、載せた作品の条件書（旧い紙）をまとめて差し替える。
@@ -812,9 +816,27 @@ export class DocumentIssueService {
           revision: Boolean(int(row.supersedes_id))
         }, actor);
         // まき直し：差し替えた旧い条件書の合意を終了にする（ほかに使われていない個別契約・単体契約だけ）。
-        const closedAgreements = repapered.length
+        // 1 通にまとめたとき：一緒に退かせた文書の合意も同じ条件で終了にする（まとめた紙は番号を引き継いだ元の合意に載ったまま）。
+        // まとめた紙に載せた条件明細は、退かせた文書の合意からこの紙の合意へ移す（移さないと旧い合意が空にならず、終了にできない）。
+        const keepAgreement = auto?.agreementId ?? int(row.agreement_id);
+        if (merged.length && keepAgreement) {
+          const moved = await client.query(
+            `UPDATE conditions SET agreement_id = $2, updated_at = now()
+              WHERE id = ANY($1::bigint[]) AND agreement_id <> $2
+                AND agreement_id IN (SELECT d.agreement_id FROM documents d WHERE d.id = ANY($3::bigint[]) AND d.agreement_id IS NOT NULL)
+              RETURNING id`, [conditionIds, keepAgreement, merged]);
+          if (moved.rowCount) {
+            await recordAudit(client, {
+              actor, action: "condition.merge_relink", targetType: "agreement", targetId: keepAgreement,
+              detail: { documentId, documentNo, conditionIds: moved.rows.map((x: any) => Number(x.id)) }
+            });
+          }
+        }
+        const closedAgreements = repapered.length || merged.length
           ? await closeRepaperedAgreements(client, {
-              documentId, documentNo, oldDocumentIds: repapered, newAgreementId: auto?.agreementId ?? null }, actor)
+              documentId, documentNo, oldDocumentIds: [...repapered, ...merged],
+              newAgreementId: auto?.agreementId ?? (merged.length ? int(row.agreement_id) : null),
+              ...(repapered.length ? {} : { note: `文書 ${documentNo} に 1 通にまとめたので終了` }) }, actor)
           : [];
 
         // 基本契約書は、載っている基本契約の番号を紙の番号にそろえる（契約と紙が別の番号で並ばないように）。
