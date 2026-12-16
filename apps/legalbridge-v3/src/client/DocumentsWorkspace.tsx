@@ -823,6 +823,21 @@ export function DocumentsWorkspace(
       .catch(() => { if (live) setMatterConditions(null); });
     return () => { live = false; };
   }, [matterId]);
+  /**
+   * 選んである条件が候補の一覧（新しい順に 500 本まで）に入っていなければ、id で引いて足す。
+   * 計算書の作り直しや旧い条件の訂正版では、選んだ条件が 500 本から溢れていることがあり、
+   * 溢れると候補に出ず、相手先も決まらず、選び直すこともできなかった。
+   */
+  const fetchedPicked = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    if (!listLoaded.current) return;
+    const lack = picked.filter((id) => !conditions.some((c) => c.id === id) && !fetchedPicked.current.has(id));
+    if (!lack.length) return;
+    lack.forEach((id) => fetchedPicked.current.add(id));
+    api.get<{ conditions: ConditionSummary[] }>(`/conditions?ids=${lack.join(",")}`)
+      .then((r) => setConditions((prev) => [...prev, ...r.conditions.filter((c) => !prev.some((x) => x.id === c.id))]))
+      .catch(() => undefined);
+  }, [picked, conditions]);
   const scoped = Boolean(matterId) && scopeToMatter && matterConditions !== null;
   const candidateConditions = (scoped ? matterConditions! : conditions)
     .filter((c) => showSuperseded || picked.includes(c.id) || c.status !== "superseded");
