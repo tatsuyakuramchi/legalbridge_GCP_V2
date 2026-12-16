@@ -838,6 +838,8 @@ export function DocumentsWorkspace(
       .then((r) => setConditions((prev) => [...prev, ...r.conditions.filter((c) => !prev.some((x) => x.id === c.id))]))
       .catch(() => undefined);
   }, [picked, conditions]);
+  /** その実績をこの文書に載せられるか（ほかの文書に載っていない。訂正版の元の文書に載っているものは引き継げる）。 */
+  const eventPickable = (e: EventRow) => !e.documentId || (reviseCtx?.ids ?? []).includes(Number(e.documentId));
   const scoped = Boolean(matterId) && scopeToMatter && matterConditions !== null;
   const candidateConditions = (scoped ? matterConditions! : conditions)
     .filter((c) => showSuperseded || picked.includes(c.id) || c.status !== "superseded");
@@ -2113,6 +2115,24 @@ export function DocumentsWorkspace(
                       {pickedEvents.length ? `　${pickedEvents.length} 件を選択中` : ""}
                     </span>
                   </div>
+                  {/* 実績が何十件もあると 1 件ずつ押していられない。選べるもの（ほかの文書に載っていないもの）をまとめて選ぶ・外す。 */}
+                  {(() => {
+                    const can = events.filter((e) => picked.includes(e.conditionId) && eventPickable(e)).map((e) => e.id);
+                    if (can.length < 2) return null;
+                    const rest = can.filter((id) => !pickedEvents.includes(id)).length;
+                    return (
+                      <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap", margin: "4px 0" }}>
+                        <button type="button" className="btn btn-sm" disabled={!rest}
+                                title="選べる実績（ほかの文書に載っていないもの）をすべて選ぶ"
+                                onClick={() => setPickedEvents((prev) => [...new Set([...prev, ...can])])}>
+                          実績をすべて選ぶ（{can.length} 件）
+                        </button>
+                        <button type="button" className="btn btn-sm" disabled={!pickedEvents.length}
+                                onClick={() => setPickedEvents([])}>すべて外す</button>
+                        {rest > 0 && <span className="faint">まだ選んでいない実績が {rest} 件あります</span>}
+                      </div>
+                    );
+                  })()}
                   {eventsError && <div className="alert">{eventsError}</div>}
                   {/* 実績の無い条件は明細に出ない。黙って消すと「選んだのに反映されない」に見える。 */}
                   {withoutEvents.length > 0 && !eventsError && (
@@ -2137,8 +2157,20 @@ export function DocumentsWorkspace(
                       return (
                         <Fragment key={cid}>
                           {picked.length > 1 && (
-                            <div className="faint" style={{ marginTop: 4 }}>
-                              <span className="code">{no}</span> {nm}
+                            <div className="faint row" style={{ marginTop: 4, gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                              <span><span className="code">{no}</span> {nm}</span>
+                              {mine.filter(eventPickable).length > 1 && (
+                                <>
+                                  <button type="button" className="linky"
+                                          onClick={() => setPickedEvents((prev) => [...new Set([...prev, ...mine.filter(eventPickable).map((e) => e.id)])])}>
+                                    この条件の実績をすべて選ぶ
+                                  </button>
+                                  <button type="button" className="linky"
+                                          onClick={() => setPickedEvents((prev) => prev.filter((id) => !mine.some((e) => e.id === id)))}>
+                                    外す
+                                  </button>
+                                </>
+                              )}
                             </div>
                           )}
                           {mine.length === 0 && (
