@@ -964,6 +964,10 @@ export function DocumentsWorkspace(
     isStatement && stmt
       ? { ...inputs, statementMode: "bundle",
           rs_bundle_lines: stmt.lines, rs_bundle_tax: stmt.totals.tax,
+          // 前払いの差し引き後の対価・源泉・振込額も、決定のときと同じ試算の値を映す。渡さないと、前払いの差し引きが
+          // プレビューに出ず、訂正版では元の文書の古い値が残って消費税と合わない紙が映っていた。
+          rs_bundle_net_ex_tax: stmt.totals.netExTax, rs_bundle_withholding: stmt.totals.withholdingTax,
+          rs_bundle_net_transfer: stmt.totals.netTransfer,
           // 前金・後金の説明。決定のときと同じく備考に足して映す。
           rs_stage_notes: stmt.stageNotes ?? "",
           // 受取人（共著の取り分）。宛名・口座がこの人で映る。
@@ -2710,6 +2714,7 @@ export function carryOverInputs(manual: Record<string, unknown>): {
 } {
   // items（発注明細）は引き継がない（A-104）。引き継ぐと手入力の明細として固定され、条件を直しても金額が変わらない。
   const computed = new Set(["statementMode", "rs_bundle_lines", "rs_bundle_tax", "rs_stage_notes", "items",
+                            "rs_bundle_net_ex_tax", "rs_bundle_withholding", "rs_bundle_net_transfer",
                             "_supersedesExtra", "_eventIds", "_ownerStaffId", "_parentPoNo", "_inLieuCovers", "_termsNo", "_refNoMode", "_showRevision"]);
   const values: Record<string, string> = {};
   const arrays: Record<string, Row[]> = {};
