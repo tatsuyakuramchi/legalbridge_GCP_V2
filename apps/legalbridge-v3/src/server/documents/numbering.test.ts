@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { currentSequence, currentYearInTokyo, formatDocumentNumber, normalizePrefix, nextSequence,
-         baseDocumentNumber, revisionOf, revisionNumber, nextRevisionNumber, printedDocumentNumber, showRevisionOf } from "./numbering.js";
+         baseDocumentNumber, revisionOf, revisionNumber, nextRevisionNumber, printedDocumentNumber, showRevisionOf, hideRevisionSuffix } from "./numbering.js";
 import { FakeDatabase } from "../core/fake-db.js";
 
 test("文書番号は ARC-<prefix>-<year>-<0001> 形式（既存の発番形式を変えない）", () => {
@@ -99,4 +99,20 @@ test("紙に出す番号は本体。改訂の印は見せると決めたとき�
   assert.equal(showRevisionOf({ _showRevision: "0" }), false);
   assert.equal(showRevisionOf({ _showRevision: false }), false);
   assert.equal(showRevisionOf({ _showRevision: "1" }), true);
+});
+
+test("紙に出す値からは、引用する文書番号の枝番（-R2）を外す", () => {
+  assert.equal(hideRevisionSuffix("ARC-PUBL-2026-9002-R2"), "ARC-PUBL-2026-9002");
+  assert.equal(hideRevisionSuffix("ARC-M-2025-0001 / ARC-PUBL-2026-9002-R12"), "ARC-M-2025-0001 / ARC-PUBL-2026-9002");
+  assert.equal(hideRevisionSuffix("ARC-PO-2026-0031-A1-R3（2026年12月1日付）"), "ARC-PO-2026-0031-A1（2026年12月1日付）");
+  assert.equal(hideRevisionSuffix("<td>ARC-PUBL-2026-9002-R2</td><td>ARC-PUBT-2026-0019-R2</td>"), "<td>ARC-PUBL-2026-9002</td><td>ARC-PUBT-2026-0019</td>");
+  // 枝番の無い番号・文書番号でない文字・条件明細の番号は触らない。
+  assert.equal(hideRevisionSuffix("ARC-PUBL-2026-9002"), "ARC-PUBL-2026-9002");
+  assert.equal(hideRevisionSuffix("CL-2026-00693-R2"), "CL-2026-00693-R2");
+  assert.equal(hideRevisionSuffix("PS-R2 対応"), "PS-R2 対応");
+  assert.equal(hideRevisionSuffix("ARC-PUBL-2026-9002-R2X"), "ARC-PUBL-2026-9002-R2X");
+  // 配列・オブジェクトの中まで。ほかの型はそのまま。
+  const d = new Date(0);
+  assert.deepEqual(hideRevisionSuffix({ a: ["ARC-ROY-2026-0001-R2", 3, null], b: { c: "ARC-PO-2026-0031-R2" }, d }),
+    { a: ["ARC-ROY-2026-0001", 3, null], b: { c: "ARC-PO-2026-0031" }, d });
 });
