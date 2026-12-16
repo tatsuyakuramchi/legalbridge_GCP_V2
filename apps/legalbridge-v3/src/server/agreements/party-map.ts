@@ -59,6 +59,8 @@ export interface MapAgreement {
   parentKind: AgreementKind | null;
   conditionCount: number;
   documentCount: number;
+  /** 文書はあるが、どれも無効・差し替え済み（生きた文書が 1 通も無い）。表で「終了・無効の契約」として隠せる。 */
+  documentsRetired?: boolean;
   /** 発注書の個別契約（order-agreement.ts）なら、その発注書。図では発注書の行として出す。 */
   orderDocumentId: number | null;
   /** いま有効な文書（決定済み。契約と同じ番号の版を優先）。「見る」で開く。 */
@@ -567,6 +569,8 @@ const MAP_SELECT = `
          pr.resolved_id AS parent_resolved_id, pa.kind AS parent_kind,
          (SELECT count(*) FROM conditions c WHERE c.agreement_id = a.id)::int AS condition_count,
          (SELECT count(*) FROM documents d WHERE d.agreement_id = a.id)::int AS document_count,
+         (EXISTS (SELECT 1 FROM documents d WHERE d.agreement_id = a.id)
+          AND NOT EXISTS (SELECT 1 FROM documents d WHERE d.agreement_id = a.id AND d.status IN ('issued', 'draft'))) AS documents_retired,
          (SELECT (array_agg(json_build_object('id', d.id, 'documentNo', d.document_no, 'imported', d.template_version_id IS NULL,
                                               'storageUrl', d.storage_url)
                             ORDER BY (regexp_replace(COALESCE(d.document_no, ''), '-R[0-9]+$', '') = a.agreement_no) DESC,
@@ -606,6 +610,7 @@ export function mapAgreementRow(row: any): MapAgreement {
     parentKind: row.parent_id ? ((str(row.parent_kind) ?? "master") as AgreementKind) : null,
     conditionCount: Number(row.condition_count ?? 0),
     documentCount: Number(row.document_count ?? 0),
+    documentsRetired: row.documents_retired === true,
     orderDocumentId: int(row.order_document_id),
     currentDocument: docRefOf(row.current_doc)
   };

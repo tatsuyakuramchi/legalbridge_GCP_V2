@@ -76,6 +76,22 @@ export function ContractTable(
     && (show !== "unsettled" || settlementsOf(c).length === 0)
     && (show !== "unpaid" || !paymentsOf(c).some((p) => p.status === "paid"));
   const filtering = catFilter !== "all" || show !== "all";
+  const agreementOf = (nodeId: string) => /^[am]\d+$/.test(nodeId)
+    ? [...map.roots, ...map.roots.flatMap((r) => r.children), ...map.loose].find((x) => x.id === Number(nodeId.slice(1))) ?? null
+    : null;
+  /** 終了（解除）した契約と、文書がどれも無効・差し替え済みの契約を隠す。選んだ状態はブラウザに覚える。 */
+  const [hideEnded, setHideEnded] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("lb.contracts.hideEnded") === "1"; } catch { return false; }
+  });
+  const toggleEnded = () => setHideEnded((v) => {
+    try { window.localStorage.setItem("lb.contracts.hideEnded", v ? "0" : "1"); } catch { /* 覚えられなくても動く */ }
+    return !v;
+  });
+  const isEnded = (nodeId: string) => {
+    const a = agreementOf(nodeId);
+    return Boolean(a && (a.terminatedOn || a.status === "terminated" || a.documentsRetired));
+  };
+  const endedCount = model.contracts.filter((k) => isEnded(k.id)).length + model.masters.filter((m) => isEnded(m.node.id)).length;
 
   // 行を組む：基本契約（種別ごと） → 個別契約 → 条件明細。
   // 行を組む：種別（ライセンス → 業務委託 → ハイブリッド → その他） → その種別の基本契約・基本契約なし → 個別契約 → 条件明細。
@@ -86,7 +102,7 @@ export function ContractTable(
                    contracts: Array<{ id: string; conds: MapCondition[]; hidden: number }> };
     const out: Group[] = [];
     const contractsUnder = (parent: string, pick: (id: string) => boolean = () => true) => model.contracts
-      .filter((k) => (model.parentOf.get(k.id) ?? "") === parent && pick(k.id))
+      .filter((k) => (model.parentOf.get(k.id) ?? "") === parent && pick(k.id) && !(hideEnded && isEnded(k.id)))
       .map((k) => {
         const all = model.conds.filter((c) => model.condHolder(c) === k.id && condVisible(c));
         const folded = all.length > FOLD_OVER && !open.has(k.id);
@@ -106,6 +122,8 @@ export function ContractTable(
       for (const m of model.masters.filter((x) => x.cat === cat)) {
         const contracts = contractsUnder(m.node.id);
         if (filtering && !contracts.length) continue;
+        // 終了した基本契約は、下に生きた個別契約が残っていなければ隠す。
+        if (hideEnded && isEnded(m.node.id) && !contracts.length) continue;
         sec.push({ key: m.node.id, sec: null, noneLabel: null, contracts,
           master: { id: m.node.id, no: m.node.no ?? "", title: m.node.title ?? "", meta: m.node.meta ?? "", cat: m.cat } });
       }
@@ -119,16 +137,13 @@ export function ContractTable(
     if (loose.length) out.push({ key: "loose", sec: "未整理", noneLabel: "どの個別契約にも載っていない条件明細", master: null, contracts: loose });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, catFilter, show, open]);
+  }, [model, catFilter, show, open, hideEnded]);
 
   const links = useMapLinks();
   const act = (label: string, onClick: () => void, title?: string) => readOnly ? null : (
     <button className="ct-act" title={title} onClick={(e) => { e.stopPropagation(); onClick(); }}>{label}</button>
   );
   const nodeNo = (id: string) => model.nodeOf(id)?.no ?? "";
-  const agreementOf = (nodeId: string) => /^[am]\d+$/.test(nodeId)
-    ? [...map.roots, ...map.roots.flatMap((r) => r.children), ...map.loose].find((x) => x.id === Number(nodeId.slice(1))) ?? null
-    : null;
   /** 番号を押したときに開くもの（文書の画面。文書が無ければ契約の画面）。 */
   const docTitle = (nodeId: string) => {
     if (nodeId.startsWith("o")) return "発注書の画面を開く（送る・訂正など）";
@@ -284,6 +299,13 @@ export function ContractTable(
             <button key={k} className="chip" aria-pressed={show === k} onClick={() => setShow(k)}>{l}</button>
           ))}
         </div>
+        {endedCount > 0 && (
+          <label className="row" style={{ gap: 4, alignItems: "center", cursor: "pointer" }}
+                 title="解除・終了した契約と、文書がどれも無効・差し替え済みの契約を表から隠します">
+            <input type="checkbox" checked={hideEnded} onChange={toggleEnded} />
+            終了・無効の契約を隠す<span className="faint">（{endedCount} 件）</span>
+          </label>
+        )}
         {!readOnly && <span className="faint" style={{ marginLeft: "auto" }}>「＋ 追加」「解除」を押すと、探して選ぶ窓が開きます</span>}
       </div>
 
