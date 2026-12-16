@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { duplicateGroups, mergeBlockers } from "./check-service.js";
+import { duplicateGroups, mergeBlockers, shareMerge } from "./check-service.js";
 
 const row = (id: number, over: Record<string, unknown> = {}) => ({
   id, condition_no: `CI-${id}`, name: "ito｜再許諾", counterparty_id: 1, party_name: "作者A", work_id: 1, work_title: "ito",
@@ -21,7 +21,7 @@ test("重複：同じ作者 × 作品 × 構成要素 × 利用形態 × 対象�
   assert.equal(groups[0].conditions[0].timing, "periodic", "型の無い再許諾は時限式と推す");
 });
 
-test("まとめられない条件：文書・支払・計算書・取り分のある条件、料率の違う条件、作者・作品などの違う条件", () => {
+test("まとめられない条件：文書・支払・計算書のある条件、取り分の食い違う条件、料率の違う条件、作者・作品などの違う条件", () => {
   const base = { status: "active", counterparty_id: 1, work_id: 1, work_part_id: null, usage_type: "sublicense", target_party_id: null,
                  rate_ppm: 50000, unit_amount: null, currency: "JPY", documents: 0, payments: 0, statements: 0, shares: 0 };
   assert.deepEqual(mergeBlockers(base, { ...base }), []);
@@ -29,4 +29,15 @@ test("まとめられない条件：文書・支払・計算書・取り分の�
   assert.match(mergeBlockers(base, { ...base, rate_ppm: 80000 }).join(), /料率・単価・通貨が違う/);
   assert.match(mergeBlockers(base, { ...base, target_party_id: 9 }).join(), /対象の許諾先が同じ条件だけ/);
   assert.match(mergeBlockers(base, { ...base, status: "void" }).join(), /生きている条件どうし/);
+  assert.match(mergeBlockers(base, { ...base, shareConflict: true }).join(), /取り分が残す条件と食い違って/);
+});
+
+test("共著の取り分のまとめ方：無ければ何もしない・残す側に無ければ移す・同じなら畳む・食い違えば止める", () => {
+  const a = [{ partyId: 1, sharePpm: 500000, viaCounterparty: false }, { partyId: 2, sharePpm: 500000, viaCounterparty: false }];
+  assert.equal(shareMerge(a, []), "none");
+  assert.equal(shareMerge([], a), "move");
+  assert.equal(shareMerge(a, [a[1]!, a[0]!]), "same", "並び順は見ない");
+  assert.equal(shareMerge(a, [a[0]!, { ...a[1]!, sharePpm: 400000 }]), "conflict");
+  assert.equal(shareMerge(a, [a[0]!]), "conflict", "受取人が欠けている");
+  assert.equal(shareMerge(a, [a[0]!, { ...a[1]!, viaCounterparty: true }]), "conflict", "代表経由かどうかが違う");
 });

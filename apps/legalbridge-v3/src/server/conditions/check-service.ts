@@ -78,8 +78,10 @@ export function duplicateGroups(rows: Array<Record<string, any>>): Array<{ key: 
 
 /**
  * まとめられない理由（純粋関数）。残す条件 keep に寄せる条件 drop の状態から。
- * 決定した文書・支払・計算書・共著の取り分が付いた条件は、寄せると紙と台帳が食い違うので扱わない
+ * 決定した文書・支払・計算書が付いた条件は、寄せると紙と台帳が食い違うので扱わない
  * （条件明細で個別に整理する）。料率・単価・通貨が違えば重複ではない（別の取り決め）。
+ * 共著の取り分は、残す条件と同じ中身か、残す条件に無いとき（寄せる条件のものを移す）だけまとめる。
+ * 受取人や割合が食い違うときは、どちらが正しいかを機械は決めない（shareConflict は呼ぶ側が shareMerge で出す）。
  */
 export function mergeBlockers(keep: Record<string, any>, drop: Record<string, any>): string[] {
   const out: string[] = [];
@@ -91,11 +93,27 @@ export function mergeBlockers(keep: Record<string, any>, drop: Record<string, an
   if (Number(drop.documents ?? 0) > 0) out.push("寄せる条件に決定した文書があります");
   if (Number(drop.payments ?? 0) > 0) out.push("寄せる条件に支払が立っています");
   if (Number(drop.statements ?? 0) > 0) out.push("寄せる条件に計算書があります");
-  if (Number(drop.shares ?? 0) > 0) out.push("寄せる条件に共著の取り分があります");
+  if (drop.shareConflict) out.push("共著の取り分が残す条件と食い違っています（受取人か割合が違う）。条件明細でそろえてからまとめてください");
   if (!["active", "scheduled"].includes(String(keep.status)) || !["active", "scheduled"].includes(String(drop.status))) {
     out.push("生きている条件どうしだけまとめられます");
   }
   return [...new Set(out)];
+}
+
+export interface ShareRow { partyId: number; sharePpm: number; viaCounterparty: boolean }
+
+/**
+ * 共著の取り分のまとめ方（純粋関数）。
+ *   none     … 寄せる条件に取り分が無い（何もしない）
+ *   move     … 残す条件に取り分が無い（寄せる条件の取り分を残す条件へ移す）
+ *   same     … 両方にあり、受取人・割合・代表経由かが同じ（寄せる条件の取り分は消す。二重に持たない）
+ *   conflict … 両方にあり、食い違う（まとめない）
+ */
+export function shareMerge(keep: ShareRow[], drop: ShareRow[]): "none" | "move" | "same" | "conflict" {
+  if (!drop.length) return "none";
+  if (!keep.length) return "move";
+  const sig = (rows: ShareRow[]) => rows.map((r) => `${r.partyId}:${r.sharePpm}:${r.viaCounterparty ? 1 : 0}`).sort().join(",");
+  return sig(keep) === sig(drop) ? "same" : "conflict";
 }
 
 export class ConditionCheckService {
@@ -118,15 +136,28 @@ export class ConditionCheckService {
                   (SELECT count(*)::int FROM payment_allocations al JOIN payments p ON p.id = al.payment_id
                     WHERE al.condition_id = c.id AND p.status <> 'canceled') AS payments,
                   (SELECT count(*)::int FROM statements st WHERE st.condition_id = c.id) AS statements,
-                  (SELECT count(*)::int FROM condition_shares sh WHERE sh.condition_id = c.id) AS shares
+                  (SELECT max(cs.condition_id) FROM condition_shares cs JOIN conditions x ON x.id = cs.condition_id
+                    WHERE COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id)) AS share_condition_id
              FROM conditions c WHERE c.id = ANY($1::bigint[]) FOR UPDATE OF c`, [[keepId, ...ids]])).rows as Array<Record<string, any>>;
         const keep = rows.find((r) => Number(r.id) === keepId);
         if (!keep) throw new DomainError("NOT_FOUND", `条件 ${keepId} が見つかりません`);
+        // 取り分は改訂の系列で 1 か所に持つ（share_condition_id）。そこの行を読む。
+        const holders = [...new Set(rows.map((r) => int(r.share_condition_id)).filter((x): x is number => x !== null))];
+        const shareRows = holders.length ? (await client.query(
+          `SELECT condition_id, party_id, share_ppm, COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false) AS via
+             FROM condition_shares s WHERE condition_id = ANY($1::bigint[])`, [holders])).rows as Array<Record<string, any>> : [];
+        const sharesOf = (r: Record<string, any>): ShareRow[] => shareRows
+          .filter((x) => Number(x.condition_id) === int(r.share_condition_id))
+          .map((x) => ({ partyId: Number(x.party_id), sharePpm: Number(x.share_ppm), viaCounterparty: Boolean(x.via) }));
+        let keepShares = sharesOf(keep);
         let moved = 0;
         for (const id of ids) {
           const drop = rows.find((r) => Number(r.id) === id);
           if (!drop) throw new DomainError("NOT_FOUND", `条件 ${id} が見つかりません`);
-          const blockers = mergeBlockers(keep, drop);
+          // 同じ系列で取り分を共有しているなら、取り分には触らない。
+          const shareHow = int(drop.share_condition_id) !== null && int(drop.share_condition_id) === int(keep.share_condition_id)
+            ? "none" as const : shareMerge(keepShares, sharesOf(drop));
+          const blockers = mergeBlockers(keep, { ...drop, shareConflict: shareHow === "conflict" });
           if (blockers.length) {
             throw new DomainError("CONFLICT", `${drop.condition_no ?? `#${id}`} はまとめられません：${blockers.join("／")}`);
           }
@@ -141,13 +172,33 @@ export class ConditionCheckService {
                 AND NOT EXISTS (SELECT 1 FROM intake_request_links x
                                  WHERE x.request_id = intake_request_links.request_id AND x.target_type = 'condition' AND x.target_id = $2)`,
             [id, keepId]);
+          // 共著の取り分：残す条件に無ければ移す。同じ中身なら寄せる条件の行は消す（無効な条件に取り分を残さない）。
+          const holder = int(drop.share_condition_id);
+          if (shareHow === "move" && holder) {
+            await client.query("UPDATE condition_shares SET condition_id = $2 WHERE condition_id = $1", [holder, keepId]);
+            keepShares = sharesOf(drop);
+          } else if (shareHow === "same" && holder) {
+            await client.query("DELETE FROM condition_shares WHERE condition_id = $1", [holder]);
+          }
+          // 下書きの文書は残す条件へ付け替える（無効になった条件を指した下書きを残さない）。もう載っていれば行を外す。
+          await client.query(
+            `UPDATE document_conditions dc SET condition_id = $2
+              WHERE dc.condition_id = $1
+                AND EXISTS (SELECT 1 FROM documents d WHERE d.id = dc.document_id AND d.status = 'draft')
+                AND NOT EXISTS (SELECT 1 FROM document_conditions x WHERE x.document_id = dc.document_id AND x.condition_id = $2)`,
+            [id, keepId]);
+          await client.query(
+            `DELETE FROM document_conditions dc
+              WHERE dc.condition_id = $1
+                AND EXISTS (SELECT 1 FROM documents d WHERE d.id = dc.document_id AND d.status = 'draft')`, [id]);
           await client.query(
             `UPDATE conditions SET status = 'void', updated_at = now(),
                     notes = concat_ws(E'\n', NULLIF(notes, ''), $2::text)
               WHERE id = $1`, [id, `無効化：${keep.condition_no ?? `#${keepId}`} と重複していたのでまとめた`]);
           await recordAudit(client, {
             actor, action: "condition.merge", targetType: "condition", targetId: keepId,
-            detail: { dropped: id, droppedNo: str(drop.condition_no), movedEvents: ev.rows.map((r: any) => Number(r.id)) }
+            detail: { dropped: id, droppedNo: str(drop.condition_no), movedEvents: ev.rows.map((r: any) => Number(r.id)),
+                      shares: shareHow, droppedShares: sharesOf(drop) }
           });
           await recordAudit(client, {
             actor, action: "condition.void", targetType: "condition", targetId: id,
