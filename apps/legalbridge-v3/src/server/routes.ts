@@ -70,7 +70,7 @@ import { MatterTeardownService } from "./documents/teardown-service.js";
 import { AGREEMENT_DOMAINS, AgreementService, termInputForCondition } from "./agreements/service.js";
 import { PartyAgreementMapService } from "./agreements/party-map.js";
 import { listPartyTerms, termsDraftFor } from "./agreements/party-terms.js";
-import { missingFromGrid, missingPubTerms } from "./parties/doc-todo.js";
+import { REMAKE_REASON, bindToCurrentVersion, missingFromGrid, missingPubTerms, outdatedTemplates } from "./parties/doc-todo.js";
 import { createCoauthorDrafts, listWorkCoauthors } from "./documents/coauthor-set.js";
 import { EMPTY_SHARE_IMPACT, shareImpact, workRateConditionIds } from "./royalty/share-impact.js";
 import { MasterMergeService } from "./agreements/master-merge.js";
@@ -1489,8 +1489,27 @@ export function createRoutes(database: Transactable) {
       listPartyTerms(database, id)
     ]);
     if (!terms) return res.status(404).json({ error: "取引先が見つかりません" });
-    res.json({ party: terms.party, missing: [...missingFromGrid(rows), ...missingPubTerms(terms)] });
+    // まだ送っていない決定済みの文書のうち、古い版のひな形で決定したもの（新しい版で作り直せる）。
+    const unsent = await documents.list({ partyId: id, phase: "decided" });
+    const outdated = await outdatedTemplates(database, unsent.map((d) => Number(d.id)));
+    res.json({ party: terms.party, missing: [...missingFromGrid(rows), ...missingPubTerms(terms)], outdated });
   }));
+
+  /**
+   * 古い版のひな形で決定した文書を、現行の版で作り直す（訂正版の下書きを作って現行の版に付け替える）。
+   * 決定するまで元の版は有効。決定すると元の版は退く。中身は文書の画面で確かめて決定する。
+   */
+  router.post("/documents/:id/remake-current", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const id = z.coerce.number().int().positive().parse(req.params.id);
+      const [target] = await outdatedTemplates(database, [id]);
+      if (!target) throw new DomainError("VALIDATION", "この文書はいまの版のひな形で決定されています（作り直す必要はありません）");
+      if (target.blocked) throw new DomainError("VALIDATION", target.blocked);
+      if (target.reviseDraftId) return res.json({ id: target.reviseDraftId, supersedesId: id, existing: true });
+      const made = await issues.reissue(id, REMAKE_REASON, actor(res));
+      await bindToCurrentVersion(database, made.id);
+      res.status(201).json({ ...made, existing: false });
+    }));
 
   router.get("/matters/:id/grid", asyncRoute(async (req, res) => {
     const grid = new MatterGridService(database);

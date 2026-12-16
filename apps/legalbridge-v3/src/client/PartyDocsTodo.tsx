@@ -9,7 +9,7 @@ import { openOrderLedger } from "./OrderLedgerTag.js";
 import { openWorkPubLedger, openWorkRoyalty } from "./route.js";
 import { defaultTermsTemplate } from "./PartyTermsCompose.js";
 import type { DocumentSummary } from "../server/documents/repository.js";
-import type { TodoItem } from "../server/parties/doc-todo.js";
+import type { OutdatedDoc, TodoItem } from "../server/parties/doc-todo.js";
 
 /**
  * 作業台 › 作る・送る。取引先 1 社の書類を、上から順に片づける。
@@ -17,13 +17,14 @@ import type { TodoItem } from "../server/parties/doc-todo.js";
  *   ① まだ作っていない書類 … 条件・実績はあるのに文書が無いもの。「下書きを作る」で下書きにする
  *        （発注書は発注台帳、料率の計算書は台帳の画面で作るので、そこへ進む口を出す）
  *   ② 下書き（未決定）    … 1 通ずつポップアップで開いて、中身を確かめて決定する
- *   ③ 決定済み・未送付     … チェックして 1 通（メール）・1 封筒（CloudSign）で送る
+ *   ③ 決定済み・未送付     … チェックして 1 通（メール）・1 封筒（CloudSign）で送る。古い版のひな形で決定した
+ *        文書には印を出し、「新しいテンプレートで作り直す」で訂正版の下書き（現行の版）を ② に作る
  *
  * 文書はポップアップで開くので、この画面のまま続けて次へ進める。閉じたら一覧を読み直す。
  * 「無いもの」は GET /parties/:id/doc-todo、下書き・未送付は文書の一覧（/documents?partyId=&phase=）。
  */
 type Channel = { channel: string; mode: "off" | "dry_run" | "live"; configured: boolean };
-interface Todo { party: { id: number; name: string }; missing: TodoItem[] }
+interface Todo { party: { id: number; name: string }; missing: TodoItem[]; outdated?: OutdatedDoc[] }
 
 /** 「下書きを作る」で済むか（そうでなければ、作る画面へ進む口）。 */
 export const makesDraft = (item: Pick<TodoItem, "make">): boolean => item.make.type === "draft" || item.make.type === "pubDraft";
@@ -129,6 +130,26 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose 
     if (openFirst && made.length === 1) onOpenDraft(made[0]);
   }
 
+  /**
+   * 古い版のひな形の文書を、新しい版で作り直す（訂正版の下書きを作る）。決定するまで元の版は有効。
+   * 1 件なら作った下書きをそのまま開く。
+   */
+  async function remake(docs: OutdatedDoc[]) {
+    setError(null); setNotice(null);
+    const made: number[] = [];
+    const failed: string[] = [];
+    for (const o of docs) {
+      setBusy(`remake-${o.documentId}`);
+      try { made.push((await api.post<{ id: number }>(`/documents/${o.documentId}/remake-current`, {})).id); }
+      catch (e) { failed.push(`${unsent.find((d) => d.id === o.documentId)?.documentNo ?? `#${o.documentId}`}：${e instanceof ApiError ? e.message : String(e)}`); }
+    }
+    setBusy(null);
+    if (failed.length) setError(`作り直せなかったものがあります。\n${failed.join("\n")}`);
+    if (made.length) setNotice(`新しいテンプレートの下書き（訂正版）を ${made.length} 通作りました。「下書き」から開いて確かめ、決定すると元の版と入れ替わります（番号は元のまま）`);
+    reload();
+    if (made.length === 1 && docs.length === 1) onOpenDraft(made[0]);
+  }
+
   function go(item: TodoItem) {
     const m = item.make;
     if (m.type === "newOrderLedger") onCompose(item.conditionIds, [], null, "purchase_order");
@@ -140,8 +161,12 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose 
 
   const missing = todo?.missing ?? [];
   const draftable = missing.filter(makesDraft);
+  const outdated = new Map((todo?.outdated ?? []).map((o) => [o.documentId, o]));
+  /** まとめて作り直せるもの（まだ訂正版の下書きが無く、ここで作り直せるもの）。 */
+  const remakeable = (todo?.outdated ?? []).filter((o) => !o.blocked && !o.reviseDraftId);
   // 送る文書は、何も選んでいなければ全部（開いた直後は全部にチェックが入っている）。
-  const chosenIds = picked ?? new Set(unsent.map((d) => d.id));
+  // 訂正版の下書きがある文書は外しておく（作り直している最中の古い版を送らない）。
+  const chosenIds = picked ?? new Set(unsent.filter((d) => !outdated.get(d.id)?.reviseDraftId).map((d) => d.id));
   const chosen = unsent.filter((d) => chosenIds.has(d.id));
   const toggle = (id: number) => { const n = new Set(chosenIds); if (n.has(id)) n.delete(id); else n.add(id); setPicked(n); };
   const docNo = (d: DocumentSummary) => d.documentNo ?? `#${d.id}`;
@@ -214,6 +239,16 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose 
         </div>
         <div className="panel-bd stack" style={{ gap: 4 }}>
           {todo && !unsent.length && <div className="faint">未送付の文書はありません。</div>}
+          {remakeable.length > 0 && (
+            <div className="note warn row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <span>古い版のテンプレートで決定した文書が {remakeable.length} 件あります。送る前に、新しいテンプレートで作り直せます（番号は元のまま）。</span>
+              {remakeable.length > 1 && (
+                <button className="btn btn-sm" disabled={readOnly || busy !== null} onClick={() => void remake(remakeable)}>
+                  {busy?.startsWith("remake-") ? "作り直しています…" : `まとめて作り直す（${remakeable.length} 件）`}
+                </button>
+              )}
+            </div>
+          )}
           {unsent.length > 1 && (
             <div className="row" style={{ gap: 10 }}>
               <button className="linky" onClick={() => setPicked(new Set(unsent.map((d) => d.id)))}>すべて選ぶ</button>
@@ -227,6 +262,21 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose 
               <button className="linky code" onClick={(e) => { e.preventDefault(); onOpenDocument(d.id); }}>{docNo(d)}</button>
               <span>{d.templateLabel ?? ""}</span>
               <span className="faint" style={{ flex: "1 1 200px", minWidth: 0 }}>{d.title ?? ""}</span>
+              {(() => {
+                const o = outdated.get(d.id);
+                if (!o) return null;
+                return <>
+                  <span className="tag warn" title="決定したあとにテンプレートが改訂されています">旧テンプレート（版 {o.versionNo} → いま {o.currentVersionNo}）</span>
+                  {o.reviseDraftId
+                    ? <button className="btn btn-sm" onClick={(e) => { e.preventDefault(); onOpenDraft(o.reviseDraftId!); }}>作り直しの下書きを開く</button>
+                    : o.blocked
+                      ? <span className="faint">{o.blocked}</span>
+                      : <button className="btn btn-sm" disabled={readOnly || busy !== null}
+                                onClick={(e) => { e.preventDefault(); void remake([o]); }}>
+                          {busy === `remake-${o.documentId}` ? "作り直しています…" : "新しいテンプレートで作り直す"}
+                        </button>}
+                </>;
+              })()}
             </label>
           ))}
           {sending && chosen.length > 0 && (

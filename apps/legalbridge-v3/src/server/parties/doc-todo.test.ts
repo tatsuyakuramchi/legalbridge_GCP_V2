@@ -93,3 +93,24 @@ test("出版の条件書：その人宛ての条件書が 1 通も無い条件�
                                     conditions: [c(1), c(2, { role: "own", sharePpm: null })] as never });
   assert.deepEqual(mixed.make, { type: "pubDraft", works: 2, hasMaster: true, isV5: true, coauthored: false });
 });
+
+test("古い版のひな形の文書：版の番号と訂正版の下書きを返し、発注書はここでは作り直せない", async () => {
+  const { outdatedOf, outdatedTemplates } = await import("./doc-todo.js");
+  assert.deepEqual(outdatedOf({ id: "5", template_key: "pub_coauthor_license", version_no: 2, current_no: 4, revise_draft_id: null }),
+    { documentId: 5, templateKey: "pub_coauthor_license", versionNo: 2, currentVersionNo: 4, reviseDraftId: null, blocked: null });
+  assert.equal(outdatedOf({ id: 6, template_key: "purchase_order", version_no: 1, current_no: 2, revise_draft_id: 9 }).blocked, "発注書は発注台帳から出し直します");
+  assert.equal(outdatedOf({ id: 6, template_key: "x", version_no: 1, current_no: 2, revise_draft_id: "9" }).reviseDraftId, 9);
+  // 文書が無ければ問い合わせない。
+  let called = 0;
+  assert.deepEqual(await outdatedTemplates({ query: async () => { called += 1; return { rows: [] }; } }, []), []);
+  assert.equal(called, 0);
+  const seen: unknown[][] = [];
+  const got = await outdatedTemplates({ query: async (sql, params) => {
+    seen.push(params ?? []);
+    assert.match(sql, /d\.status = 'issued'/);
+    assert.match(sql, /t\.current_version_id <> d\.template_version_id/);
+    return { rows: [{ id: 3, template_key: "k", version_no: 1, current_no: 3, revise_draft_id: null }] };
+  } }, [3, 4]);
+  assert.deepEqual(seen, [[[3, 4]]]);
+  assert.equal(got[0].documentId, 3);
+});
