@@ -540,7 +540,9 @@ export async function alignMasterNumber(
  */
 export async function closeRepaperedAgreements(
   client: Queryable,
-  input: { documentId: number; documentNo: string; oldDocumentIds: number[]; newAgreementId: number | null },
+  input: { documentId: number; documentNo: string; oldDocumentIds: number[]; newAgreementId: number | null;
+           /** 終了の理由（既定はまき直し。1 通にまとめたときは呼ぶ側が渡す）。 */
+           note?: string },
   actor: string
 ): Promise<Array<{ id: number; agreementNo: string | null }>> {
   if (!input.oldDocumentIds.length || !input.newAgreementId) return [];
@@ -561,7 +563,7 @@ export async function closeRepaperedAgreements(
   const on = str(((await client.query(
     "SELECT COALESCE(effective_on, executed_on, current_date)::text AS on FROM agreements WHERE id = $1",
     [input.newAgreementId])).rows[0] as { on?: unknown } | undefined)?.on) ?? null;
-  const note = `共著用の出版許諾契約書 ${input.documentNo} へのまき直しで終了`;
+  const note = input.note ?? `共著用の出版許諾契約書 ${input.documentNo} へのまき直しで終了`;
   await noteAgreementChange(client, actor, note);
   for (const o of olds) {
     await client.query(

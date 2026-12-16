@@ -10,6 +10,7 @@ import { openWorkPubLedger, openWorkRoyalty } from "./route.js";
 import { defaultTermsTemplate } from "./PartyTermsCompose.js";
 import type { DocumentSummary } from "../server/documents/repository.js";
 import type { OutdatedDoc, TodoItem } from "../server/parties/doc-todo.js";
+import { COAUTHOR_WORKS_HINT, mergeGroups } from "../server/documents/merge-docs.js";
 
 /**
  * 作業台 › 作る・送る。取引先 1 社の書類を、上から順に片づける。
@@ -19,6 +20,8 @@ import type { OutdatedDoc, TodoItem } from "../server/parties/doc-todo.js";
  *   ② 下書き（未決定）    … 1 通ずつポップアップで開いて、中身を確かめて決定する
  *   ③ 決定済み・未送付     … チェックして 1 通（メール）・1 封筒（CloudSign）で送る。古い版のひな形で決定した
  *        文書には印を出し、「新しいテンプレートで作り直す」で訂正版の下書き（現行の版）を ② に作る
+ *
+ *   まとめる … 同じひな形の出版の条件書・契約書が 2 通以上あれば、1 通にまとめた下書きを作る（②と③のあいだ）
  *
  * 文書はポップアップで開くので、この画面のまま続けて次へ進める。閉じたら一覧を読み直す。
  * 「無いもの」は GET /parties/:id/doc-todo、下書き・未送付は文書の一覧（/documents?partyId=&phase=）。
@@ -150,6 +153,30 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose 
     if (made.length === 1 && docs.length === 1) onOpenDraft(made[0]);
   }
 
+  /** 1 通にまとめる：選んだ文書（ひな形ごと）。外したものは残す。 */
+  const [mergeSkip, setMergeSkip] = useState<Set<number>>(new Set());
+  async function merge(ids: number[], label: string) {
+    const nos = ids.map((id) => [...drafts, ...unsent].find((d) => d.id === id)).map((d) => (d ? docNo(d) : ""));
+    if (!window.confirm(`${label} ${ids.length} 通を 1 通にまとめた下書きを作ります。\n${nos.join("、")}\n\n`
+      + "・決定済みの文書は、まとめた下書きを決定したときに退きます（番号はいちばん古いものを引き継ぎます）\n"
+      + "・下書きは、いま捨てます（中身はまとめた下書きに入ります）")) return;
+    setError(null); setNotice(null); setBusy("merge");
+    try {
+      const r = await api.post<{ id: number; conditions: number; primaryNo: string | null; discarded: number[];
+                                 kept: Array<{ id: number; message: string }>; rowsRebuilt: boolean }>(
+        `/parties/${partyId}/merge-documents`, { documentIds: ids });
+      setNotice([`1 通にまとめた下書きを作りました（条件 ${r.conditions} 本）。確かめて決定してください。`,
+                 r.primaryNo ? `番号は ${r.primaryNo} を引き継ぎます。` : "",
+                 r.rowsRebuilt ? "作品の行に手で入れた著作権表示・備考は引き継げなかったので、下書きで入れ直してください。" : "",
+                 r.kept.length ? `捨てられなかった下書きが ${r.kept.length} 通あります（${r.kept.map((k) => `#${k.id}：${k.message}`).join("／")}）。` : ""]
+        .filter(Boolean).join(""));
+      setMergeSkip(new Set()); setPicked(null);
+      reload();
+      onOpenDraft(r.id);
+    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
+    finally { setBusy(null); }
+  }
+
   function go(item: TodoItem) {
     const m = item.make;
     if (m.type === "newOrderLedger") onCompose(item.conditionIds, [], null, "purchase_order");
@@ -170,6 +197,9 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose 
   const chosen = unsent.filter((d) => chosenIds.has(d.id));
   const toggle = (id: number) => { const n = new Set(chosenIds); if (n.has(id)) n.delete(id); else n.add(id); setPicked(n); };
   const docNo = (d: DocumentSummary) => d.documentNo ?? `#${d.id}`;
+  // 1 通にまとめられる組（同じひな形の出版の条件書・契約書が 2 通以上。訂正版の下書きが開いている文書は外す）。
+  const groups = mergeGroups([...unsent, ...drafts],
+                             (todo?.outdated ?? []).filter((o) => o.reviseDraftId).map((o) => o.documentId));
 
   return (
     <div className="stack" style={{ gap: 12 }}>
@@ -226,6 +256,46 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose 
           ))}
         </div>
       </div>
+
+      {groups.length > 0 && (
+        <div className="panel">
+          <div className="panel-hd">
+            <h2>1 通にまとめる</h2>
+            <span className="faint">同じひな形の文書が 2 通以上あります。送る前に、全部の作品を載せた 1 通にできます</span>
+          </div>
+          <div className="panel-bd stack" style={{ gap: 10 }}>
+            {groups.map((g) => {
+              const ids = g.docs.filter((d) => !mergeSkip.has(d.id)).map((d) => d.id);
+              const works = g.docs.filter((d) => !mergeSkip.has(d.id)).reduce((n, d) => n + d.conditionCount, 0);
+              return (
+                <div key={g.templateKey} className="stack" style={{ gap: 4 }}>
+                  <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <b>{g.templateLabel}</b>
+                    <span className="faint">{g.docs.length} 通</span>
+                    <button className="btn btn-sm primary" style={{ marginLeft: "auto" }} disabled={readOnly || busy !== null || ids.length < 2}
+                            onClick={() => void merge(ids, g.templateLabel)}>
+                      {busy === "merge" ? "まとめています…" : `選んだ ${ids.length} 通を 1 通にまとめる`}
+                    </button>
+                  </div>
+                  {g.docs.map((d) => (
+                    <label key={d.id} className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap", cursor: "pointer" }}>
+                      <input type="checkbox" checked={!mergeSkip.has(d.id)} disabled={busy !== null}
+                             onChange={() => setMergeSkip((p) => { const n = new Set(p); if (n.has(d.id)) n.delete(d.id); else n.add(d.id); return n; })} />
+                      <DocPeek id={d.id} imported={d.imported} storageUrl={d.storageUrl} documentNo={d.documentNo} />
+                      <span className="code">{docNo(d)}</span>
+                      <span className={`tag ${d.status === "draft" ? "" : "warn"}`}>{d.status === "draft" ? "下書き" : "決定済み・未送付"}</span>
+                      <span className="faint" style={{ flex: "1 1 200px", minWidth: 0 }}>{d.title ?? ""}（条件 {d.conditionCount} 本）</span>
+                    </label>
+                  ))}
+                  {g.templateKey === "pub_coauthor_license" && works > COAUTHOR_WORKS_HINT * 2 && (
+                    <div className="faint">作品が多くなります（条件 {works} 本）。共著用の契約書は {COAUTHOR_WORKS_HINT} 作品までが読みやすい目安です。超えるなら別紙形式の条件書をお勧めします。</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="panel">
         <div className="panel-hd">

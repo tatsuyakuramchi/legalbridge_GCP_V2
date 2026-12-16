@@ -70,6 +70,7 @@ import { MatterTeardownService } from "./documents/teardown-service.js";
 import { AGREEMENT_DOMAINS, AgreementService, termInputForCondition } from "./agreements/service.js";
 import { PartyAgreementMapService } from "./agreements/party-map.js";
 import { listPartyTerms, termsDraftFor } from "./agreements/party-terms.js";
+import { MERGE_REASON, planMerge, type MergeSource } from "./documents/merge-docs.js";
 import { REMAKE_REASON, bindToCurrentVersion, missingFromGrid, missingPubTerms, outdatedTemplates } from "./parties/doc-todo.js";
 import { createCoauthorDrafts, listWorkCoauthors } from "./documents/coauthor-set.js";
 import { EMPTY_SHARE_IMPACT, shareImpact, workRateConditionIds } from "./royalty/share-impact.js";
@@ -1494,6 +1495,61 @@ export function createRoutes(database: Transactable) {
     const outdated = await outdatedTemplates(database, unsent.map((d) => Number(d.id)));
     res.json({ party: terms.party, missing: [...missingFromGrid(rows), ...missingPubTerms(terms)], outdated });
   }));
+
+  /**
+   * 同じ人宛て・同じひな形の出版の条件書・契約書を 1 通にまとめる（documents/merge-docs.ts）。
+   * まとめた下書きを作る（決定済みの文書は決定のときに退く。番号はいちばん古い決定済みのもの）。元の下書きは捨てる。
+   * 選べるのは、この取引先宛てで、まだ送っていない文書（下書き・決定済み未送付）だけ。
+   */
+  router.post("/parties/:id/merge-documents", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const partyId = z.coerce.number().int().positive().parse(req.params.id);
+      const body = z.object({ documentIds: z.array(z.coerce.number().int().positive()).min(2).max(50) }).parse(req.body ?? {});
+      const ids = [...new Set(body.documentIds)];
+      const [drafts, decided] = await Promise.all([
+        documents.list({ partyId, phase: "draft", limit: 500 }), documents.list({ partyId, phase: "decided", limit: 500 })
+      ]);
+      const mine = new Map([...drafts, ...decided].map((d) => [Number(d.id), d]));
+      if (ids.some((x) => !mine.has(x))) {
+        throw new DomainError("VALIDATION", "この取引先宛ての、まだ送っていない文書だけをまとめられます。一覧を読み直してください");
+      }
+      const open = (await database.query(
+        "SELECT supersedes_id FROM documents WHERE supersedes_id = ANY($1::bigint[]) AND status = 'draft'", [ids])).rows as Array<{ supersedes_id: unknown }>;
+      if (open.length) throw new DomainError("CONFLICT", "訂正版の下書きが開いている文書が入っています。先にその下書きを決定するか捨ててください");
+      const rows = (await database.query(
+        `SELECT d.id, d.agreement_id, d.matter_id, d.manual_inputs,
+                COALESCE((SELECT array_agg(dc.condition_id ORDER BY dc.condition_id) FROM document_conditions dc WHERE dc.document_id = d.id), '{}') AS condition_ids
+           FROM documents d WHERE d.id = ANY($1::bigint[])`, [ids])).rows as Array<Record<string, any>>;
+      const sources: MergeSource[] = rows.map((r) => {
+        const d = mine.get(Number(r.id))!;
+        return { id: Number(r.id), documentNo: d.documentNo, status: d.status, templateKey: d.templateKey, templateLabel: d.templateLabel,
+                 supersedesId: d.supersedesId, issuedAt: d.issuedAt,
+                 agreementId: r.agreement_id == null ? null : Number(r.agreement_id), matterId: r.matter_id == null ? null : Number(r.matter_id),
+                 conditionIds: (r.condition_ids as unknown[]).map(Number), manualInputs: (r.manual_inputs ?? {}) as Record<string, unknown> };
+      });
+      let plan;
+      try { plan = planMerge(sources); } catch (e) { throw new DomainError("VALIDATION", (e as Error).message); }
+      const who = actor(res);
+      const made = await issues.createDraft({
+        templateKey: plan.templateKey, conditionIds: plan.conditionIds, agreementId: plan.agreementId, matterId: plan.matterId,
+        manualInputs: plan.manualInputs,
+        ...(plan.primaryId ? { supersedesId: plan.primaryId, supersedeReason: MERGE_REASON } : {})
+      }, who);
+      // まとめた元の下書きは捨てる（実績や記録が付いていて捨てられないものは残し、理由を返す）。
+      const discarded: number[] = [];
+      const kept: Array<{ id: number; message: string }> = [];
+      for (const draftId of plan.draftIds) {
+        try { await issues.discardDraft(draftId, `文書 #${made.id} に 1 通にまとめた`, who); discarded.push(draftId); }
+        catch (e) { kept.push({ id: draftId, message: (e as Error).message }); }
+      }
+      const noOf = (x: number) => mine.get(x)?.documentNo ?? `#${x}`;
+      res.status(201).json({
+        id: made.id, conditions: plan.conditionIds.length,
+        primaryNo: plan.primaryId ? noOf(plan.primaryId) : null,
+        supersedes: [...(plan.primaryId ? [plan.primaryId] : []), ...plan.extraIds].map(noOf),
+        discarded, kept, rowsRebuilt: plan.rowsRebuilt
+      });
+    }));
 
   /**
    * 古い版のひな形で決定した文書を、現行の版で作り直す（訂正版の下書きを作って現行の版に付け替える）。
