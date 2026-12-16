@@ -5,9 +5,9 @@
  */
 
 /** 返り値：{ docUrl: ''（作らない）, pdfUrl, pdfId } */
-function renderOrder_(po) {
-  var folder = outputFolder_(po.title);
-  var fileName = po.number + '_発注書_' + vendorDisplayName_(po.vendor) + (po.rev > 1 ? '_第' + po.rev + '版' : '');
+function renderOrder_(po, folder) {
+  folder = folder || outputFolder_(po.title);
+  var fileName = po.number + '_発注書_' + vendorDisplayName_(po.vendor) + (po.rev > 1 ? '_第' + po.rev + '版' : '') + (po.draft ? '_下書き' : '');
   var html = renderOrderHtml_(po);
   var pdfBlob = Utilities.newBlob(html, MimeType.HTML, fileName + '.html').getAs(MimeType.PDF).setName(fileName + '.pdf');
   var pdf = folder.createFile(pdfBlob);

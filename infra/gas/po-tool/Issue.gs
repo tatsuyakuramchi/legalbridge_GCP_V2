@@ -36,20 +36,26 @@ function checkRevision_(diff, reason, consent) {
  * 1 通を発行する（第 1 版か訂正）。ロックの中で呼ぶ。
  * p：{ cfg, vendor, artists, lines, subject, specialTerms, source: {id, fileName, sheetName}|null, existing: 台帳の行|null, reason, consent, diff, by }
  */
+/** 発注書に渡す中身（renderOrder_ の po）。⑤ の下書きでも使う。 */
+function buildPo_(p, number, rev, issueDate) {
+  var s = getSettings_();
+  var totals = Lib.totals(p.lines, { taxRate: Number(s.taxRate), withholding: p.vendor.withholding });
+  var prevIssue = p.existing ? p.existing['最終修正日時'] || p.existing['発注日'] : null;
+  if (prevIssue instanceof Date) prevIssue = Utilities.formatDate(prevIssue, 'Asia/Tokyo', 'yyyy-MM-dd');
+  else if (prevIssue) prevIssue = String(prevIssue).slice(0, 10).replace(/\//g, '-');
+  return {
+    number: number, rev: rev, issueDate: issueDate, title: p.cfg, vendor: p.vendor, artists: p.artists, lines: p.lines, totals: totals,
+    subject: p.subject, specialTerms: p.specialTerms || '', reason: p.reason, prevIssueDate: prevIssue, staffEmail: p.by
+  };
+}
+
 function issueOne_(p) {
   var s = getSettings_();
   var issueDate = todayYmd_();
   var number = p.existing ? String(p.existing['発注番号']) : nextNumber_(issueDate.slice(0, 4));
   var rev = p.existing ? Number(p.existing['版']) + 1 : 1;
-  var totals = Lib.totals(p.lines, { taxRate: Number(s.taxRate), withholding: p.vendor.withholding });
-  var prevIssue = p.existing ? p.existing['最終修正日時'] || p.existing['発注日'] : null;
-  if (prevIssue instanceof Date) prevIssue = Utilities.formatDate(prevIssue, 'Asia/Tokyo', 'yyyy-MM-dd');
-  else if (prevIssue) prevIssue = String(prevIssue).slice(0, 10).replace(/\//g, '-');
-
-  var files = renderOrder_({
-    number: number, rev: rev, issueDate: issueDate, title: p.cfg, vendor: p.vendor, artists: p.artists, lines: p.lines, totals: totals,
-    subject: p.subject, specialTerms: p.specialTerms || '', reason: p.reason, prevIssueDate: prevIssue, staffEmail: p.by
-  });
+  var po = buildPo_(p, number, rev, issueDate), totals = po.totals;
+  var files = renderOrder_(po);
 
   var latest = function (key) { return p.lines.map(function (l) { return l[key] || ''; }).sort().pop() || ''; };
   var row = {
@@ -57,7 +63,7 @@ function issueOne_(p) {
     '発注先': vendorDisplayName_(p.vendor), '発注先の区分': p.vendor.kind, '作家': p.artists.join('、'), '件名': p.subject, '品目数': p.lines.length,
     '報酬（税抜）': totals.subtotal, '消費税': totals.tax, '合計': totals.total, '源泉徴収': totals.withholding,
     '最も遅い納期': latest('due'), '最も遅い支払期日': latest('payDue'), 'GoogleドキュメントURL': files.docUrl, 'PDF URL': files.pdfUrl,
-    '最終修正日時': nowText_(), '最終修正者': p.by
+    '最終修正日時': nowText_(), '最終修正者': p.by, '特約': p.specialTerms || ''
   };
   if (p.source) { row['元の進行表'] = p.source.id; row['元のシート'] = p.source.sheetName; row['進行表の鍵'] = p.source.key; row['読み込み日時'] = nowText_(); }
   var ledger = sheet_(CONFIG.SHEETS.ledger, CONFIG.LEDGER_HEADER);

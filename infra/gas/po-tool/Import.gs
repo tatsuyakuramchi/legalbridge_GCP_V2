@@ -91,8 +91,10 @@ function tmpFolder_() {
  *     orders: [{ vendorKey, vendorName, kind, artists, lines, totals, errors, warnings,
  *                existing: { number, rev, status } | null, diff | null }] }
  */
-function buildPreview_(url, titleCode, sheetName) {
+function buildPreview_(url, titleCode, sheetName, keepValues) {
   var cfg = getTitle_(titleCode);
+  // 管理台帳の「■」の列は紙に出さない（新しい列として知らせない）
+  cfg.columns.hidden = (cfg.columns.hidden || []).concat(manageCols_());
   var src = readSource_(url, cfg, sheetName);
   if (src.needChoice) return { needChoice: true, sheetNames: src.sheetNames, fileName: src.fileName };
 
@@ -112,6 +114,10 @@ function buildPreview_(url, titleCode, sheetName) {
     title: { code: cfg.code, name: cfg.name }, sourceId: src.sourceId, progressKey: Lib.progressKey(cfg.code, period, src.sheetName), fileName: src.fileName, sheetName: src.sheetName, sheetNames: src.sheetNames,
     period: period, problems: read.problems, notices: notices.concat(read.notices), footer: read.footer, excluded: [], unresolved: [], orders: []
   };
+  res.headerRow = read.headerRow;
+  if (keepValues) res._values = src.values;
+  // ③ の前に：このゲームの管理台帳に、同じ月・同じシートから作ったシートがもうあるか
+  res.manageSheet = src.sourceId === manageBookId_(cfg.code) ? '' : findManageSheet_(cfg, period, src.sheetName);
   if (read.problems.length) return res;
 
   read.rows.forEach(function (l) { if (l.excluded) res.excluded.push({ rowNumber: l.rowNumber, itemName: l.itemName, artist: l.artist, reason: l.excluded }); });

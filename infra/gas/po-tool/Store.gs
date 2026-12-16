@@ -6,7 +6,8 @@
 // ───────────── 設定（スクリプトのプロパティ） ─────────────
 
 var SETTING_KEYS = ['ledgerId', 'outputFolderId', 'tmpFolderId', 'numberPrefix', 'users', 'admins',
-  'companyName', 'companyAddress', 'companyRep', 'companyDept', 'staffName', 'staffPhone', 'legalEmail', 'taxRate'];
+  'companyName', 'companyAddress', 'companyRep', 'companyDept', 'staffName', 'staffPhone', 'legalEmail', 'taxRate',
+  'mailTestTo', 'mailBodyFirst', 'mailBodyRevised'];
 
 function getSettings_() {
   var p = PropertiesService.getScriptProperties().getProperties(), s = {};

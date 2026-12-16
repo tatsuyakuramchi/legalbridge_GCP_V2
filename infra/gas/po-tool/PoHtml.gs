@@ -140,5 +140,7 @@ function renderOrderHtml_(po, parts) {
   h.push(String(parts.terms).split('%%ORDER_NO%%').join(e(po.number)));
 
   return '<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"><title>' + e(po.number) + '</title>' + parts.style +
-    '</head><body data-layout="po-v3-2026-10r6">' + h.join('\n') + '</body></html>';
+    '</head><body data-layout="po-v3-2026-10r6">' +
+    (po.draft ? '<div style="border:2px solid #b42318;color:#b42318;padding:4px 8px;margin-bottom:6px;font-weight:700;text-align:center">下書き（まだ送っていません。⑥ で送ると、この内容で発行します。発注日はそのときの日付になります）</div>' : '') +
+    h.join('\n') + '</body></html>';
 }

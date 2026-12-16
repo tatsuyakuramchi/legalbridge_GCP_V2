@@ -1,5 +1,7 @@
-# GAS に送るのは .gs・Index.html・appsscript.json だけ
+# GAS に送るのは .gs・画面と発注書の HTML（Index・PoStyle・Terms）・appsscript.json だけ
 **/**
 !appsscript.json
 !*.gs
 !Index.html
+!PoStyle.html
+!Terms.html

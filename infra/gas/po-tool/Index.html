@@ -37,26 +37,47 @@
   .drop { border: 2px dashed var(--line); border-radius: 8px; padding: 18px; text-align: center; margin: 10px 0; background: var(--bg); cursor: pointer; }
   .drop.over { border-color: var(--accent); background: #ddf4ff; }
   .drop b { color: var(--accent); }
+  .step { display: flex; gap: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 10px 0; align-items: flex-start; }
+  .step .no { flex: 0 0 34px; height: 34px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 16px; }
+  .step .body { flex: 1 1 auto; } .step .body b { font-size: 15px; } .step .body p { margin: 2px 0; }
+  .step .act { flex: 0 0 auto; align-self: center; }
+  .step.todo { border-color: var(--accent); background: #f3f8ff; }
+  .count { display: inline-block; font-weight: 700; padding: 0 8px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); margin-right: 6px; }
+  .count.hot { background: #ddf4ff; border-color: var(--accent); color: var(--accent); }
+  .count.ng { background: #ffebe9; border-color: var(--ng); }
+  .banner { background: #f3f8ff; border-left: 4px solid var(--accent); padding: 8px 12px; margin: 0 0 12px; border-radius: 4px; }
+  .banner b { color: var(--accent); }
 </style>
 </head>
 <body>
 <header>
   <h1>業務委託 発注書 作成ツール <span class="faint" id="who"></span></h1>
   <nav id="tabs">
-    <button data-t="progress" class="on">進行表から発行</button>
+    <button data-t="guide" class="on">手順</button>
+    <button data-t="titles">① 仕様の列（ゲーム）</button>
+    <button data-t="progress">②③ 読み込み・管理台帳</button>
+    <button data-t="send">④⑥ メールで送る</button>
+    <button data-t="manage">⑤⑦ 管理台帳の状況</button>
     <button data-t="form">入力フォームで作成</button>
-    <button data-t="revise">訂正・再発行</button>
-    <button data-t="titles" class="admin">タイトル設定</button>
+    <button data-t="revise">個別の訂正</button>
     <button data-t="settings" class="admin">設定</button>
   </nav>
 </header>
 <main>
   <div id="gate"></div>
 
-  <!-- 進行表から発行 -->
-  <section id="progress" class="on">
-    <p class="faint">タイトルを選び、進行表の Excel を選ぶ（ここに落とす）だけで読み込みます。作家（会社経由なら会社）ごとに発注書の案が出ます。内容を確かめ、発行する発注先を選んで発行します。列は見出しの名前で読むので、列の並びが変わっても読めます。</p>
-    <label class="f" style="max-width:360px"><span>タイトル</span><select id="pTitle"></select></label>
+  <!-- 手順 -->
+  <section id="guide" class="on">
+    <p>発注書は次の順で作って送ります。いまの状況（件数）も出ます。ボタンでその手順の画面に移ります。</p>
+    <div id="gSteps"></div>
+    <p class="faint">メールは、ウェブアプリをデプロイした人のアカウント（<span id="gSender"></span>）から送られます。返信先と CC は、送るボタンを押した人です。</p>
+  </section>
+
+  <!-- 進行表から（②③） -->
+  <section id="progress">
+    <div class="banner"><b>② 読み込む</b>：ゲームを選んで、進行表の Excel を枠に落とします（列は ① で登録した見出しの名前で読みます）。作家（会社経由なら会社）ごとに発注書の案が出ます。<br>
+      <b>③ 管理台帳を作る</b>：内容を確かめ、発行する発注先にチェックして「③ 管理台帳を作って第 1 版を発行」。ゲームの管理台帳（スプレッドシート）にこの月のシートができ、第 1 版の PDF ができます。送るのは ④ です。</div>
+    <label class="f" style="max-width:360px"><span>ゲーム</span><select id="pTitle"></select></label>
     <div class="drop" id="pDrop"><b>進行表の Excel を選ぶ</b>　またはここにドラッグ＆ドロップ<div class="faint" id="pFileName">.xlsx（取り込んだファイルは出力フォルダの「取り込んだ進行表」に残ります）</div><input type="file" id="pFile" accept=".xlsx,.xlsm,.xls" hidden></div>
     <details><summary>ドライブにある進行表の URL から読む</summary>
       <label class="f"><span>進行表の URL（xlsx か Google スプレッドシート）</span><input type="url" id="pUrl" placeholder="https://docs.google.com/spreadsheets/d/…/edit#gid=…"></label>
@@ -66,8 +87,30 @@
     <div id="pOut"></div>
   </section>
 
+  <!-- ④⑥ メールで送る -->
+  <section id="send">
+    <div class="banner"><b>④ 第 1 版を送る</b>：③ で発行した発注書を、取引先シートのメールへ PDF を添えて送ります。<br>
+      <b>⑥ 訂正版を送る</b>：⑤ で「準備完了」になったもの（管理台帳を直した発注・あとから足した発注先）を、送るときに発行して（同じ発注番号で版を上げて）送ります。</div>
+    <div id="sMode"></div>
+    <h3>④ 発行済・未送付</h3><div id="sUnsent"></div>
+    <h3>⑥ 準備完了（訂正版・新規）</h3><div id="sReady"></div>
+    <h3>要対応（管理台帳で直してください）</h3><div id="sAttn"></div>
+    <div id="sOut"></div>
+  </section>
+
+  <!-- ⑤⑦ 管理台帳の状況 -->
+  <section id="manage">
+    <div class="banner"><b>⑤ 変更は管理台帳に入力</b>：報酬・納期・仕様などのセルを直し、黄色の列「■変更の理由」に理由を書きます（報酬を下げる・納期を早める・品目をやめるときは、受注者の同意を得て「■受注者の同意」に「済」）。数分で灰色の列「■準備」に「準備完了」と出ます。急ぐときは下の「今すぐ確かめる」。<br>
+      <b>⑦ 納品・検収が済んだら</b>：その品目の「■納品検収完了日」に日付を入れます。発注の全品目にそろうと「業務完了」になります。</div>
+    <div id="mBooks"></div>
+    <button class="p" onclick="syncNow()">管理台帳の変更を今すぐ確かめる</button> <span class="faint">（ふだんは 5 分ごとに自動で確かめます）</span>
+    <div id="mOut"></div>
+    <h3>⑦ 業務完了</h3><div id="mDone"></div>
+  </section>
+
   <!-- 入力フォーム -->
   <section id="form">
+    <div class="banner">進行表を使わずに 1 通だけ作るときの画面です（管理台帳には載りません）。ふだんは ②③ を使ってください。</div>
     <div id="fRevBanner"></div>
     <div class="row">
       <label class="f"><span>タイトル</span><select id="fTitle" onchange="renderFormLines()"></select></label>
@@ -85,6 +128,7 @@
 
   <!-- 訂正・再発行 -->
   <section id="revise">
+    <div class="banner">ふだんの訂正は ⑤（管理台帳に入力）→ ⑥（送る）です。この画面は、発注番号を指定して 1 通ずつ訂正するときに使います（送るのは ④）。</div>
     <p class="faint">発注番号を入れて「読み込む」。進行表から出した発注は、直した進行表を読み直して前の版と比べ、同じ発注番号で第 2 版、第 3 版…を発行します。前の版のファイルは消えません。</p>
     <div class="row">
       <label class="f" style="flex:0 1 260px"><span>発注番号</span><input type="text" id="rNo" placeholder="ARC-POX-2026-0001"></label>
@@ -97,9 +141,10 @@
 
   <!-- タイトル設定 -->
   <section id="titles">
-    <p class="faint">タイトルごとに、進行表の列の対応（どの見出しがどの欄か）と、仕様書に出す列、支払のきまり、紙に書く既定の文を持ちます。見出しの別名は読点「、」区切り。全角半角・空白・「込／込み」の違いは気にしなくてよいです。</p>
+    <div class="banner"><b>① 仕様の列の登録</b>：ゲームごとに、進行表のどの見出しが報酬・納期・作家名か、発注書の仕様欄にどの列を出すかを登録します。ゲーム名で登録してください。<b>登録済みのゲームを使うなら、この手順は飛ばして ② へ。</b>似たゲームは「複製して足す」が早いです。</div>
+    <p class="faint">ゲーム（タイトル）ごとに、進行表の列の対応（どの見出しがどの欄か）と、仕様書に出す列、支払のきまり、紙に書く既定の文を持ちます。見出しの別名は読点「、」区切り。全角半角・空白・「込／込み」の違いは気にしなくてよいです。</p>
     <div class="row">
-      <label class="f" style="flex:0 1 260px"><span>タイトル</span><select id="tPick" onchange="loadTitle(this.value)"></select></label>
+      <label class="f" style="flex:0 1 260px"><span>ゲーム</span><select id="tPick" onchange="loadTitle(this.value)"></select></label>
       <div style="align-self:end;margin-bottom:10px">
         <button class="s" onclick="loadTitle('')">新しく足す</button>
         <button class="s" onclick="copyTitle()">複製して足す</button>
@@ -136,6 +181,7 @@ function showTab(t) {
   document.querySelectorAll('#tabs button').forEach(function (x) { x.classList.toggle('on', x.dataset.t === t); });
   document.querySelectorAll('main section').forEach(function (x) { x.classList.toggle('on', x.id === t); });
   if (t === 'revise') call('apiRecentOrders', [], renderRecent);
+  if (t === 'guide' || t === 'send' || t === 'manage') call('apiManageStatus', [], renderStatus);
   if (t === 'titles') renderTitlePick();
   if (t === 'settings') call('apiGetSettings', [], renderSettings);
 }
@@ -160,6 +206,71 @@ function boot() {
     $('fVendor').innerHTML = '<option value="">（選ぶ）</option>' + b.vendors.map(function (v) { return '<option value="' + esc(v.key) + '">' + esc(v.name) + '（' + esc(v.kind) + '）</option>'; }).join('');
     resetForm();
     wireOnce();
+    if (document.querySelector('#tabs button.on').dataset.t === 'guide') call('apiManageStatus', [], renderStatus);
+  });
+}
+
+// ───────────── 手順・④⑥・⑤⑦ ─────────────
+
+var ST = null;
+function cnt(n, cls) { return '<span class="count' + (n ? ' ' + (cls || 'hot') : '') + '">' + n + '</span>'; }
+function renderStatus(st) {
+  ST = st;
+  $('gSender').textContent = st.sender || '';
+  var games = st.games.map(function (g) { return g.name; }).join('・') || 'まだありません';
+  var steps = [
+    ['1', '仕様の列をゲームごとに登録', '進行表の見出しと、発注書の仕様欄に出す列をゲーム名で登録します。<b>登録済みのゲームを使うなら飛ばしてください。</b>', '登録済み：' + esc(games), 'titles', !st.games.length],
+    ['2', '設定済みのゲームを選んで、進行表の Excel をアップロード', 'ゲームを選び、Excel を枠に落とします。作家ごとの発注書の案が出るので確かめます。', '', 'progress', false],
+    ['3', 'ゲームの管理台帳を作る（第 1 版を発行）', '案の画面で「③ 管理台帳を作って…」を押すと、ゲームの管理台帳（スプレッドシート）にこの月のシートができ、第 1 版の PDF ができます。',
+      st.books.length ? '管理台帳：' + st.books.map(function (b) { return '<a href="' + esc(b.url) + '" target="_blank">' + esc(b.name) + '</a>'; }).join('・') : 'まだありません', 'progress', false],
+    ['4', '第 1 版をメールで一斉送信', '取引先シートのメールへ、PDF を添えて送ります。', '未送付 ' + cnt(st.unsent.length) + '通', 'send', st.unsent.length > 0],
+    ['5', '変更は管理台帳に入力する → 訂正版を準備', '管理台帳のセルを直し、■変更の理由 を書きます。数分で ■準備 に「準備完了」と出ます。', '準備完了 ' + cnt(st.ready.length) + '　要対応 ' + cnt(st.attention.length, 'ng') + (st.pending ? '　確かめ待ち ' + cnt(st.pending) : ''), 'manage', st.attention.length > 0],
+    ['6', '準備完了の訂正版をメールで一斉送信', '送るときに同じ発注番号で版を上げて発行し、PDF を添えて送ります。', '準備完了 ' + cnt(st.ready.length) + '通', 'send', st.ready.length > 0],
+    ['7', '納品・検収が済んだら管理台帳に入力 → 業務完了', '■納品検収完了日 に日付を入れます。発注の全品目にそろうと業務完了です。', '進行中 ' + cnt(st.issued, '') + '件　業務完了 ' + cnt(st.done.length, '') + '件', 'manage', false]
+  ];
+  $('gSteps').innerHTML = steps.map(function (x) {
+    return '<div class="step' + (x[5] ? ' todo' : '') + '"><div class="no">' + x[0] + '</div><div class="body"><b>' + x[1] + '</b><p>' + x[2] + '</p>' + (x[3] ? '<p class="faint">' + x[3] + '</p>' : '') + '</div>' +
+      '<div class="act"><button class="s" onclick="showTab(\'' + x[4] + '\')">' + (x[0] === '1' ? '① を開く' : x[0] === '2' || x[0] === '3' ? '②③ を開く' : x[0] === '4' || x[0] === '6' ? '④⑥ を開く' : '⑤⑦ を開く') + '</button></div></div>';
+  }).join('');
+
+  $('sMode').innerHTML = st.mailTestTo ? box('warn', ['いまはテストの送り先（' + st.mailTestTo + '）にだけ送ります。送ったことにはなりません（設定で消すと本番）。']) : '';
+  $('sUnsent').innerHTML = st.unsent.length ? '<table><tr><th><input type="checkbox" checked onclick="checkAll(\'u\', this.checked)"></th><th>発注番号</th><th>版</th><th>ゲーム</th><th>発注先</th><th>メール</th><th>件名</th><th>合計</th><th></th></tr>' + st.unsent.map(function (o) {
+    return '<tr><td><input type="checkbox" class="u" value="' + esc(o.number) + '"' + (o.email ? ' checked' : ' disabled') + '></td><td>' + esc(o.number) + '</td><td>' + o.rev + '</td><td>' + esc(o.game || o.title) + '</td><td>' + esc(o.vendor) + '</td><td>' + (o.email ? esc(o.email) : '<span class="ng">未登録</span>') + '</td><td>' + esc(o.subject) + '</td><td class="n">' + yen(o.total) + '</td><td><a href="' + esc(o.pdfUrl) + '" target="_blank">PDF</a></td></tr>';
+  }).join('') + '</table><button class="p" onclick="sendIssued()">④ チェックした発注書をメールで送る</button>' : '<p class="faint">ありません</p>';
+  $('sReady').innerHTML = st.ready.length ? '<table><tr><th><input type="checkbox" checked onclick="checkAll(\'r\', this.checked)"></th><th>ゲーム／シート</th><th>発注先</th><th>発注番号</th><th>出す版</th><th>変わった項目</th><th>理由</th><th></th></tr>' + st.ready.map(function (r) {
+    return '<tr><td><input type="checkbox" class="r" value="' + esc(r.key) + '" checked></td><td>' + esc(r.game) + '<div class="faint">' + esc(r.sheet) + '</div></td><td>' + esc(r.vendor) + '</td><td>' + (esc(r.number) || '新規') + '</td><td>第' + r.nextRev + '版</td><td style="white-space:pre-wrap">' + esc(r.diffText || '（新規）') + '</td><td>' + esc(r.reason) + '</td><td>' + (r.draftUrl ? '<a href="' + esc(r.draftUrl) + '" target="_blank">下書き</a>' : '') + '</td></tr>';
+  }).join('') + '</table><button class="p" onclick="sendPrepared()">⑥ チェックした訂正版を発行してメールで送る</button>' : '<p class="faint">ありません（管理台帳を直すと、数分でここに出ます）</p>';
+  var attn = st.attention.length ? '<table><tr><th>ゲーム／シート</th><th>発注先</th><th>発注番号</th><th>直すこと</th><th></th></tr>' + st.attention.map(function (r) {
+    return '<tr><td>' + esc(r.game) + '<div class="faint">' + esc(r.sheet) + '</div></td><td>' + esc(r.vendor) + '</td><td>' + (esc(r.number) || '新規') + '</td><td class="warn">' + esc(r.state.replace(/^要対応：/, '')) + '</td><td><a href="' + esc(r.bookUrl) + '" target="_blank">管理台帳</a></td></tr>';
+  }).join('') + '</table>' : '<p class="faint">ありません</p>';
+  $('sAttn').innerHTML = attn;
+  $('mBooks').innerHTML = (st.books.length ? '<p>管理台帳：' + st.books.map(function (b) { return '<a href="' + esc(b.url) + '" target="_blank">' + esc(b.name) + '</a>'; }).join('　') + '</p>' : '<p class="faint">管理台帳はまだありません（②③ で作ります）。</p>') +
+    '<p>準備完了 ' + cnt(st.ready.length) + '　要対応 ' + cnt(st.attention.length, 'ng') + (st.pending ? '　確かめ待ち ' + cnt(st.pending) : '') + '</p>' + (st.attention.length ? '<h3>要対応</h3>' + attn : '');
+  $('mDone').innerHTML = st.done.length ? '<table><tr><th>発注番号</th><th>版</th><th>ゲーム</th><th>発注先</th><th>件名</th><th>合計</th><th>業務完了日</th></tr>' + st.done.map(function (o) {
+    return '<tr><td>' + esc(o.number) + '</td><td>' + o.rev + '</td><td>' + esc(o.game || o.title) + '</td><td>' + esc(o.vendor) + '</td><td>' + esc(o.subject) + '</td><td class="n">' + yen(o.total) + '</td><td>' + esc(o.doneAt) + '</td></tr>';
+  }).join('') + '</table>' : '<p class="faint">まだありません</p>';
+}
+function checkAll(cls, on) { document.querySelectorAll('input.' + cls + ':not(:disabled)').forEach(function (c) { c.checked = on; }); }
+function picked(cls) { var a = []; document.querySelectorAll('input.' + cls + ':checked').forEach(function (c) { a.push(c.value); }); return a; }
+function renderSent(res) {
+  var h = (res.done || []).map(function (d) { return '<div class="box ok">' + (d.test ? '（テスト）' : '') + '送りました：<b>' + esc(d.number) + '</b>（第' + d.rev + '版） ' + esc(d.vendorName) + ' → ' + esc(d.to) + '</div>'; }).join('');
+  (res.skipped || []).forEach(function (s) { h += box('ng', ['送りませんでした：' + (s.vendorName || s.number || s.key) + '\n' + s.reason]); });
+  return h;
+}
+function sendIssued() {
+  var a = picked('u'); if (!a.length) { alert('送る発注書にチェックしてください'); return; }
+  if (!confirm(a.length + ' 通の発注書をメールで送ります。よろしいですか？' + (ST && ST.mailTestTo ? '（テストの送り先にだけ送ります）' : ''))) return;
+  call('apiSendIssued', [a], function (r) { renderStatus(r.status); $('sOut').innerHTML = renderSent(r); });
+}
+function sendPrepared() {
+  var a = picked('r'); if (!a.length) { alert('送る訂正版にチェックしてください'); return; }
+  if (!confirm(a.length + ' 通の訂正版（・新規）を発行して、メールで送ります。よろしいですか？' + (ST && ST.mailTestTo ? '（テストの送り先にだけ送ります）' : ''))) return;
+  call('apiSendPrepared', [a], function (r) { renderStatus(r.status); $('sOut').innerHTML = renderSent(r); });
+}
+function syncNow() {
+  call('apiSyncNow', [''], function (r) {
+    renderStatus(r.status);
+    $('mOut').innerHTML = box('ok', ['確かめました：' + r.results.length + ' シート']) + r.results.map(function (x) { return box('warn', x.problems.map(function (p) { return x.game + '／' + x.sheet + '：' + p; })); }).join('');
   });
 }
 
@@ -221,7 +332,9 @@ function renderPreview(pv, el, revisionMode) {
   else if (revisionMode) {
     var o = pv.orders[0];
     if (o.diff && !o.diff.same && !o.errors.length) h += '<button class="p" onclick="revIssue()">第' + (o.existing.rev + 1) + '版を発行（同じ発注番号）</button>';
-  } else h += '<button class="p" onclick="issueProgress()">選んだ発注先の発注書を発行</button>';
+  } else if (pv.manageSheet) {
+    h += box('warn', ['この月の管理台帳（シート「' + pv.manageSheet + '」）はもうあります。変更は管理台帳に直接入力してください（⑤）。⑤⑦ のタブから管理台帳を開けます。']);
+  } else h += '<button class="p" onclick="createManage()">③ 管理台帳を作って、チェックした発注先の第 1 版を発行</button><p class="faint">チェックしなかった・直す行がある発注先も管理台帳に載ります。管理台帳で直すと「準備完了（新規）」になり、⑥ で発行して送れます。</p>';
   h += '<div id="' + (revisionMode ? 'rIssueOut' : 'pIssueOut') + '"></div>';
   el.innerHTML = h;
 }
@@ -248,6 +361,16 @@ function issueProgress() {
   if (!sel.length) { alert('発行する発注先を選んでください'); return; }
   if (!confirm(sel.length + ' 通の発注書を発行します。よろしいですか？')) return;
   call('apiIssueFromProgress', [LAST.url, $('pTitle').value, LAST.pv.sheetName, sel], function (res) { $('pIssueOut').innerHTML = renderIssued(res); });
+}
+
+function createManage() {
+  var sel = [];
+  document.querySelectorAll('#pOut .pick').forEach(function (c) { if (c.checked) sel.push({ vendorKey: c.dataset.vk }); });
+  if (!confirm('管理台帳にこの月のシートを作り、' + sel.length + ' 通の発注書（第 1 版）を発行します。メールはまだ送りません（④ で送ります）。よろしいですか？')) return;
+  call('apiCreateManage', [LAST.url, $('pTitle').value, LAST.pv.sheetName, sel], function (res) {
+    $('pIssueOut').innerHTML = box('ok', ['管理台帳のシート「' + res.sheetName + '」を作りました。']) + '<p><a href="' + esc(res.bookUrl) + '" target="_blank">管理台帳を開く</a></p>' + renderIssued(res) +
+      box('warn', res.sync && res.sync.problems || []) + '<p><button class="p" onclick="showTab(\'send\')">④ メールで送る へ</button></p>';
+  });
 }
 
 function renderIssued(res) {
@@ -395,10 +518,16 @@ var SETTING_FIELDS = [
   ['numberPrefix', '発注番号の頭（例 ARC-POX → ARC-POX-2026-0001）'], ['legalEmail', '発行の知らせを送る法務の宛先'],
   ['companyName', '当社の名称'], ['companyAddress', '当社の住所'], ['companyRep', '当社の代表者'], ['companyDept', '担当部署'],
   ['staffName', '担当者の名前（発注書の「担当」・通知先に出ます）'], ['staffPhone', '担当者の電話（空でよい）'],
-  ['taxRate', '消費税率（0.1）']
+  ['taxRate', '消費税率（0.1）'],
+  ['mailTestTo', 'テストの送り先（入れると、作家・会社へのメールはここにだけ送り、送ったことにしない。本番は空）'],
+  ['mailBodyFirst', '第 1 版のメールの文（空なら既定の文。{発注先} {件名} {発注番号} {当社名} {部署} {担当者} {担当者メール} を差し込みます）'],
+  ['mailBodyRevised', '訂正版のメールの文（空なら既定の文。上に加えて {版} {理由} {変わった項目}）']
 ];
 function renderSettings(s) {
-  var h = SETTING_FIELDS.map(function (f) { return '<label class="f"><span>' + esc(f[1]) + '</span>' + '<input type="text" data-set="' + f[0] + '" value="' + esc(s[f[0]]) + '">' + '</label>'; }).join('');
+  var h = SETTING_FIELDS.map(function (f) {
+    var input = /^mailBody/.test(f[0]) ? '<textarea data-set="' + f[0] + '" rows="6">' + esc(s[f[0]]) + '</textarea>' : '<input type="text" data-set="' + f[0] + '" value="' + esc(s[f[0]]) + '">';
+    return '<label class="f"><span>' + esc(f[1]) + '</span>' + input + '</label>';
+  }).join('');
   h += '<button class="p" onclick="saveSettings()">保存</button>';
   h += '<div class="card"><b>保存先（法務共有に固定）</b><p class="faint">台帳・発注書の PDF・取り込んだ進行表は、だれが使っても ' + esc(B.legalLabel || '法務共有') + ' の「業務委託発注書_出力」に保存します。ここでは変えられません。</p>' +
     (s.ledgerId ? '<a href="https://docs.google.com/spreadsheets/d/' + esc(s.ledgerId) + '/edit" target="_blank">台帳</a>　' : '') +

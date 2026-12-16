@@ -15,7 +15,7 @@ const sheetjs = path.join(mock, 'node_modules', 'xlsx', 'dist', 'xlsx.full.min.j
 const parts = [
   ...(fs.existsSync(sheetjs) ? [sheetjs] : []),
   path.join(mock, demo ? 'demo-data.js' : 'sample-data.js'), path.join(mock, 'shim.js'),
-  ...['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'PoHtml.gs', 'Render.gs', 'Issue.gs', 'Code.gs'].map((f) => path.join(root, f)),
+  ...['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'PoHtml.gs', 'Render.gs', 'Issue.gs', 'Manage.gs', 'Code.gs'].map((f) => path.join(root, f)),
   path.join(mock, 'after.js')
 ];
 // 発注書の CSS・約款（HtmlService.createHtmlOutputFromFile で読む部品）

@@ -80,16 +80,46 @@ function apiIssueRevisionFromProgress(number, url, sheetName, reason, consent) {
     if (!grp) throw new Error('進行表に、この発注先（' + o.vendorName + '）の行がありません。発注をやめるときは法務に取消を頼んでください');
     if (grp.errors.length) throw new Error('直す行があります：\n' + grp.errors.join('\n'));
     var cfg = getTitle_(o.titleCode), vendor = listVendors_().filter(function (v) { return v.key === o.vendorKey; })[0];
-    return withLock_(function () {
+    var res = withLock_(function () {
       var existing = findOrder_(number);
       var diff = Lib.diffLines(linesOf_(number, existing['版']), grp.lines);
       checkRevision_(diff, reason, consent);
       return issueOne_({
-        cfg: cfg, vendor: vendor, artists: grp.artists, lines: grp.lines, subject: String(existing['件名']), specialTerms: '',
+        cfg: cfg, vendor: vendor, artists: grp.artists, lines: grp.lines, subject: String(existing['件名']), specialTerms: String(existing['特約'] || ''),
         source: { id: pv.sourceId, fileName: pv.fileName, sheetName: pv.sheetName, key: pv.progressKey }, existing: existing, reason: reason, consent: consent, diff: diff, by: me
       });
     });
+    // 管理台帳から出した発注なら、管理台帳の ■ の列を書き直す
+    if (pv.sourceId === manageBookId_(o.titleCode)) { try { syncManaged_(pv.sourceId, pv.sheetName); } catch (e) { console.error(e); } }
+    return res;
   });
+}
+
+// ───────────── 手順 ③〜⑦（Manage.gs） ─────────────
+
+/** ③ 取り込んだ進行表から管理台帳のシートを作り、選んだ発注先の第 1 版を発行する。 */
+function apiCreateManage(url, titleCode, sheetName, selections) {
+  return run_(false, function (me) { return createManage_(url, titleCode, sheetName, selections || [], me); });
+}
+
+/** 手順の画面・④⑥・⑤⑦ の一覧。 */
+function apiManageStatus() {
+  return run_(false, function () { return manageStatus_(); });
+}
+
+/** ⑤ 管理台帳の変更を今すぐ確かめる（5 分を待たない）。 */
+function apiSyncNow(code) {
+  return run_(false, function () { return { results: syncAll_(code || ''), status: manageStatus_() }; });
+}
+
+/** ④ 発行済・未送付の発注書をメールで送る。 */
+function apiSendIssued(numbers) {
+  return run_(false, function (me) { var r = sendIssued_(numbers || [], me); r.status = manageStatus_(); return r; });
+}
+
+/** ⑥ 準備完了の訂正版（と新規）を発行してメールで送る。 */
+function apiSendPrepared(keys) {
+  return run_(false, function (me) { var r = sendPrepared_(keys || [], me); r.status = manageStatus_(); return r; });
 }
 
 /** Excel のアップロード：保存して URL を返す（画面はこの URL で「読み込む」）。 */
@@ -109,10 +139,12 @@ function apiRecentOrders() {
 
 function apiGetSettings() { return run_(true, function () { return getSettings_(); }); }
 function apiRenderSample() { return run_(true, function () { return renderSample_(); }); }
-function apiSaveSettings(input) { return run_(true, function () { return saveSettings_(input); }); }
+function apiSaveSettings(input) {
+  return run_(true, function () { var s = saveSettings_(input); shareManageBooks_(null); return s; });
+}
 
 function apiGetTitle(code) {
-  return run_(true, function () {
+  return run_(false, function () {
     if (!code) return defaultTitleConfig_('', '', [{ label: 'イラスト指定', aliases: ['イラスト指定'] }]);
     var t = listTitles_(true).filter(function (c) { return c.code === code; })[0];
     if (!t) throw new Error('タイトル「' + code + '」がありません');
@@ -121,11 +153,11 @@ function apiGetTitle(code) {
   });
 }
 
-function apiSaveTitle(cfg) { return run_(true, function (me) { saveTitle_(cfg, me); return apiBootstrap(); }); }
+function apiSaveTitle(cfg) { return run_(false, function (me) { saveTitle_(cfg, me); return apiBootstrap(); }); }
 
 /** タイトルを複製して足す：設定をまるごと写し、コードと名前だけ変える。 */
 function apiCopyTitle(fromCode, newCode, newName) {
-  return run_(true, function (me) {
+  return run_(false, function (me) {
     var t = listTitles_(true).filter(function (c) { return c.code === fromCode; })[0];
     if (!t) throw new Error('複製元のタイトル「' + fromCode + '」がありません');
     if (listTitles_(true).some(function (c) { return c.code === newCode; })) throw new Error('タイトルコード「' + newCode + '」はもうあります');
@@ -209,3 +241,15 @@ function moveContents_(from, to) {
 }
 
 function include_(name) { return HtmlService.createHtmlOutputFromFile(name).getContent(); }
+
+/**
+ * 権限の許可：clasp push のあと、デプロイした人がスクリプトエディタでこの関数を 1 回実行する。
+ * トリガー（管理台帳の見張り）・メールの送信・ファイルの共有の権限を、まとめて許可するため。
+ */
+function authorize() {
+  ScriptApp.getProjectTriggers();
+  MailApp.getRemainingDailyQuota();
+  DriveApp.getRootFolder();
+  SpreadsheetApp.getActiveSpreadsheet();
+  return 'ok';
+}

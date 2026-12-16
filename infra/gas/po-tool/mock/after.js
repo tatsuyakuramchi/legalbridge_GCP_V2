@@ -10,8 +10,11 @@ renderOrder_ = function (po) {
   var name = po.number + '_発注書_' + vendorDisplayName_(po.vendor) + (po.rev > 1 ? '_第' + po.rev + '版' : '');
   MOCK.docs.push({ name: name, html: renderOrderHtml_(po) });
   var n = MOCK.docs.length - 1;
+  MOCK.files['#doc-' + n] = { name: name + '.pdf', mime: 'application/pdf' };   // メールに添えるときに読む
   return { docUrl: '', docId: '', pdfUrl: '#doc-' + n, pdfId: 'pdf' + n };
 };
+
+MANAGE.QUIET_MS = 0;   // モックでは待たない（直したら少しして準備する）
 
 (function setupMock() {
   MOCK.me = 'owner@arclight.co.jp';
@@ -70,26 +73,74 @@ document.addEventListener('DOMContentLoaded', function () {
     '<section id="mockedit"><p class="faint">（Excel を直してアップロードし直すかわりに）サンプルの進行表のセルをここで直接直せます。直したら、上の帯から Excel をダウンロードし直してアップロードするか、「訂正・再発行」で発注番号を読み込んで「読み直して前の版と比べる」を押してください。列の並びを変える・見出しの名前を変えると、読み込みがどうなるかも試せます。</p><select id="mockPick" style="width:auto"></select> <button class="s" id="mockSwap">作家名と原稿料の列を入れ替える</button><div id="mockGrid"></div></section>' +
     '<section id="mockledger"><div id="mockLedgerOut"></div></section>');
   nav.querySelectorAll('button[data-t^="mock"]').forEach(function (b) { b.onclick = function () { showTab(b.dataset.t); if (b.dataset.t === 'mockedit') drawGrid(); else drawLedger(); }; });
+  document.querySelector('nav button[data-t="mockedit"]').textContent = '（モック）表を直す（管理台帳）';
 
+  // 直せる表：サンプルの進行表と、③ で作った管理台帳のシート
+  function targets() {
+    var t = MOCK_PROGRESS.map(function (p) { return { label: '進行表：' + p.name, sheet: MOCK.books[p.id]._sheets[0], manage: false }; });
+    listManageBooks_().forEach(function (b) {
+      MOCK.books[b.id]._sheets.forEach(function (sh) { t.unshift({ label: '管理台帳：' + b.name + '／' + sh._name, sheet: sh, manage: true }); });
+    });
+    return t;
+  }
   var pick = document.getElementById('mockPick');
-  pick.innerHTML = MOCK_PROGRESS.map(function (p, i) { return '<option value="' + i + '">' + mockEsc_(p.name) + '</option>'; }).join('');
-  pick.onchange = drawGrid;
-  document.getElementById('mockSwap').onclick = function () {
-    var v = MOCK.books[MOCK_PROGRESS[Number(pick.value)].id]._sheets[0]._v, a = v[1].map(Lib.norm).indexOf('作家名'), b = v[1].map(Lib.norm).indexOf('原稿料');
-    v.forEach(function (r) { var x = r[a]; r[a] = r[b]; r[b] = x; });
-    drawGrid();
+  window.mockOpenGrid = function (bookId) {
+    var t = targets(), i = t.findIndex(function (x) { return x.sheet._book && x.sheet._book._id === bookId; });
+    showTab('mockedit'); drawGrid(i < 0 ? 0 : i);
   };
-  function drawGrid() {
-    var sh = MOCK.books[MOCK_PROGRESS[Number(pick.value)].id]._sheets[0], w = sh.getLastColumn();
-    var h = '<table class="grid">';
-    sh._v.forEach(function (r, i) {
-      h += '<tr><th>' + (i + 1) + '</th>';
-      for (var j = 0; j < w; j++) h += '<td contenteditable data-r="' + i + '" data-c="' + j + '">' + mockEsc_(r[j] === undefined ? '' : r[j]) + '</td>';
+  pick.onchange = function () { drawGrid(Number(pick.value)); };
+  // 管理台帳のリンク（本物は Google スプレッドシート）は、モックでは「表を直す」タブで開く
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest && ev.target.closest('a[href*="docs.google.com/spreadsheets/d/"]');
+    if (!a) return;
+    var id = /\/d\/([^/#?]+)/.exec(a.getAttribute('href'))[1];
+    if (!MOCK.books[id]) return;
+    ev.preventDefault(); mockOpenGrid(id);
+  }, true);
+  document.getElementById('mockSwap').onclick = function () {
+    var t = targets()[Number(pick.value)];
+    if (t.manage) { alert('管理台帳では試せません（進行表を選んでください）'); return; }
+    var v = t.sheet._v, a = v[1].map(Lib.norm).indexOf('作家名'), b = v[1].map(Lib.norm).indexOf('原稿料');
+    v.forEach(function (r) { var x = r[a]; r[a] = r[b]; r[b] = x; });
+    drawGrid(Number(pick.value));
+  };
+  function drawGrid(i) {
+    var t = targets();
+    if (i === undefined) i = Number(pick.value) || 0;
+    pick.innerHTML = t.map(function (x, j) { return '<option value="' + j + '">' + mockEsc_(x.label) + '</option>'; }).join('');
+    pick.value = String(i);
+    var cur = t[i], sh = cur.sheet, w = sh.getLastColumn();
+    var h = cur.manage ? '<p class="faint">管理台帳（本物は Google スプレッドシート）。セルを直してほかのセルを押すと、■準備 が「確認中」→ 2 秒後に準備されます（本物は数分）。黄色の列が入力用、灰色の ■ の列はツールが書きます。</p>' : '';
+    var hdr = cur.manage ? (sh._v.findIndex(function (r) { return r.indexOf('■準備') >= 0; })) : -1;
+    var colBg = function (j) { var name = hdr >= 0 ? sh._v[hdr][j] : ''; return MANAGE.INPUT_COLS.indexOf(name) >= 0 ? ' style="background:#fff2cc"' : MANAGE.TOOL_COLS.indexOf(name) >= 0 ? ' style="background:#eee"' : ''; };
+    h += '<table class="grid">';
+    sh._v.forEach(function (r, ri) {
+      h += '<tr><th>' + (ri + 1) + '</th>';
+      if (cur.manage && ri === 0) { h += '<td colspan="' + w + '" style="max-width:none;color:#656d76">' + mockEsc_(r[0]) + '</td></tr>'; return; }
+      for (var j = 0; j < w; j++) { var v = r[j] === undefined ? '' : r[j]; if (v instanceof Date) v = Utilities.formatDate(v, 'Asia/Tokyo', 'yyyy/MM/dd'); h += '<td contenteditable data-r="' + ri + '" data-c="' + j + '"' + colBg(j) + '>' + mockEsc_(v) + '</td>'; }
       h += '</tr>';
     });
     document.getElementById('mockGrid').innerHTML = h + '</table>';
+    // 入力中のセルはそのままに、ほかのセルの値だけ書き直す（ツールが書いた ■ の列を見せる）
+    function refresh() {
+      document.querySelectorAll('#mockGrid td[contenteditable]').forEach(function (td) {
+        if (td === document.activeElement) return;
+        var v = (sh._v[Number(td.dataset.r)] || [])[Number(td.dataset.c)];
+        if (v instanceof Date) v = Utilities.formatDate(v, 'Asia/Tokyo', 'yyyy/MM/dd');
+        td.textContent = v === undefined ? '' : String(v);
+      });
+    }
     document.querySelectorAll('#mockGrid td[contenteditable]').forEach(function (td) {
-      td.onblur = function () { sh._v[Number(td.dataset.r)][Number(td.dataset.c)] = td.innerText.trim(); };
+      td.onblur = function () {
+        var r = Number(td.dataset.r), c = Number(td.dataset.c), v = td.innerText.trim();
+        if (String(sh._v[r][c] === undefined ? '' : sh._v[r][c]) === v) return;
+        sh._v[r][c] = v;
+        if (!cur.manage) return;
+        // 本物の onEdit と 5 分ごとの見張りのかわり：すぐ「確認中」、2 秒後に準備
+        onManageEdit({ range: sh.getRange(r + 1, c + 1) });
+        refresh();
+        setTimeout(function () { manageTick(); refresh(); }, 2000);
+      };
     });
   }
   function drawLedger() {
@@ -98,7 +149,7 @@ document.addEventListener('DOMContentLoaded', function () {
       var sh = ledgerBook_().getSheetByName(name), v = sh ? sh.getDataRange().getValues() : [];
       h += '<h3>台帳のシート「' + name + '」</h3><table class="grid">' + v.map(function (r, i) { return '<tr>' + r.map(function (c) { var t = String(c); if (/^#doc-/.test(t)) return '<td><a href="' + t + '">開く</a></td>'; return (i ? '<td>' : '<th>') + mockEsc_(t.length > 80 ? t.slice(0, 80) + '…' : t) + (i ? '</td>' : '</th>'); }).join('') + '</tr>'; }).join('') + '</table>';
     });
-    h += '<h3>法務への知らせ（送ったメール）</h3>' + (MOCK.mails.length ? MOCK.mails.slice().reverse().map(function (m) { return '<div class="card"><b>' + mockEsc_(m.subject) + '</b><div class="faint">宛先 ' + mockEsc_(m.to) + '　CC ' + mockEsc_(m.cc) + '</div><div style="white-space:pre-wrap;font-size:12px">' + mockEsc_(m.body).replace(/<br>/g, '\n') + '</div></div>'; }).join('') : '<p class="faint">まだありません</p>');
+    h += '<h3>送ったメール（法務への知らせ・作家／会社へ）</h3>' + (MOCK.mails.length ? MOCK.mails.slice().reverse().map(function (m) { return '<div class="card"><b>' + mockEsc_(m.subject) + '</b><div class="faint">宛先 ' + mockEsc_(m.to) + '　CC ' + mockEsc_(m.cc) + (m.attachments ? '　添付 ' + mockEsc_(m.attachments.map(function (a) { return a.name; }).join('、')) : '') + '</div><div style="white-space:pre-wrap;font-size:12px">' + mockEsc_(m.body).replace(/<br>/g, '\n') + '</div></div>'; }).join('') : '<p class="faint">まだありません</p>');
     document.getElementById('mockLedgerOut').innerHTML = h;
   }
 

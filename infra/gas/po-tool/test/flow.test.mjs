@@ -22,7 +22,11 @@ function makeGas() {
       setFrozenRows: () => sh,
       appendRow: (row) => { sh._v.push(row.slice()); return sh; },
       getDataRange: () => ({ getValues: () => sh._v.map((r) => { const w = sh.getLastColumn(); return Array.from({ length: w }, (_, i) => (r[i] === undefined ? '' : r[i])); }) }),
+      getParent: () => sh._book,
       getRange: (r, c, nr = 1, nc = 1) => ({
+        getRow: () => r, getColumn: () => c, getNumRows: () => nr, getNumColumns: () => nc, getSheet: () => sh,
+        setBackground: () => {}, setFontWeight: () => {},
+        setValue: (v) => { while (sh._v.length < r) sh._v.push([]); sh._v[r - 1][c - 1] = v; },
         getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => { const v = (sh._v[r - 1 + i] || [])[c - 1 + j]; return v === undefined ? '' : v; })),
         getValue: () => { const v = (sh._v[r - 1] || [])[c - 1]; return v === undefined ? '' : v; },
         setValues: (vals) => { vals.forEach((row, i) => { const R = r - 1 + i; while (sh._v.length <= R) sh._v.push([]); row.forEach((v, j) => { sh._v[R][c - 1 + j] = v; }); }); return { setFontWeight: () => {} }; }
@@ -35,8 +39,10 @@ function makeGas() {
     Object.assign(b, {
       getId: () => b._id, getUrl: () => 'https://docs.google.com/spreadsheets/d/' + b._id,
       getSheets: () => b._sheets, getSheetByName: (n) => b._sheets.find((s) => s._name === n) || null,
-      insertSheet: (n) => { const s = makeSheet(n); b._sheets.push(s); return s; }
+      insertSheet: (n) => { const s = makeSheet(n); s._book = b; b._sheets.push(s); return s; },
+      deleteSheet: (s) => { b._sheets = b._sheets.filter((x) => x !== s); }
     });
+    b._sheets.forEach((s) => { s._book = b; });
     books[b._id] = b;
     files[b._id] = { name, mime: 'application/vnd.google-apps.spreadsheet' };
     return b;
@@ -49,13 +55,18 @@ function makeGas() {
     SpreadsheetApp: { openById: (id) => { if (!books[id]) throw new Error('no'); return books[id]; }, create: (n) => makeBook(n) },
     MimeType: { GOOGLE_SHEETS: 'application/vnd.google-apps.spreadsheet', PDF: 'application/pdf' },
     DriveApp: {
-      getFileById: (id) => { if (!files[id]) throw new Error('no'); return { getMimeType: () => files[id].mime, getName: () => files[id].name, moveTo: (f) => { g._outside.delete(id); g._moved.push([id, f.getId()]); }, setTrashed: () => { files[id].trashed = true; } }; },
+      getFileById: (id) => { if (!files[id]) throw new Error('no'); return { getMimeType: () => files[id].mime, getName: () => files[id].name, moveTo: (f) => { g._outside.delete(id); g._moved.push([id, f.getId()]); }, setTrashed: () => { files[id].trashed = true; },
+        addEditors: (who) => { files[id].editors = who; }, getBlob: () => ({ name: files[id].name }) }; },
       getFolderById: (id) => ({
         getId: () => id, getUrl: () => 'folder:' + id, getName: () => 'folder ' + id, createFolder: (n) => g.DriveApp.getFolderById('f' + (++seq)),
         getFoldersByName: () => ({ hasNext: () => false }), getFiles: () => ({ hasNext: () => false }), getFolders: () => ({ hasNext: () => false }),
         createFile: (blob) => { const fid = 'up' + String(++seq).padStart(24, '0'); files[fid] = { name: blob.name, mime: blob.mime, bytes: blob.bytes }; return { getId: () => fid, getName: () => blob.name }; }
       }),
       getRootFolder: () => ({ createFolder: () => ({ getId: () => 'out' + (++seq) }) })
+    },
+    ScriptApp: {
+      getProjectTriggers: () => g._triggers.map((t) => ({ getHandlerFunction: () => t.fn, getTriggerSourceId: () => t.src || null })),
+      newTrigger: (fn) => { const t = { fn }; const b = { forSpreadsheet: (id) => { t.src = id; return b; }, onEdit: () => b, timeBased: () => b, everyMinutes: (m) => { t.every = m; return b; }, create: () => { g._triggers.push(t); } }; return b; }
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
     Utilities: {
@@ -70,7 +81,7 @@ function makeGas() {
     // アップロード：Excel の中身のかわりに、値（JSON）を base64 にして渡す。Drive.Files.copy（Google スプレッドシートへの変換）でそれを表にする
     // 法務共有の共有ドライブにあるか：_outside に入れた ID だけ外とみなす
     Drive: { Files: { get: (id) => ({ id, driveId: g._outside.has(id) ? '0Aother' : '0AAI52PM4CuD_Uk9PVA', trashed: false }), copy: (meta, id) => { const sheets = JSON.parse(files[id].bytes); const b = makeBook(meta.name); b._sheets = Object.entries(sheets).map(([n, v]) => { const s = b.insertSheet(n); s._v = v; return s; }); b._sheets = b._sheets.filter((s) => s._v.length); return { id: b._id }; } } },
-    _outside: new Set(), _moved: [], _props: props,
+    _outside: new Set(), _moved: [], _props: props, _triggers: [],
     _me: 'staff@arclight.co.jp', _books: books, _files: files, _mails: mails, _makeBook: makeBook, _rendered: []
   };
   return g;
@@ -78,9 +89,15 @@ function makeGas() {
 
 function load(gas) {
   const ctx = vm.createContext(gas);
-  for (const f of ['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'PoHtml.gs', 'Render.gs', 'Issue.gs', 'Code.gs']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
+  for (const f of ['Lib.gs', 'Config.gs', 'Store.gs', 'Import.gs', 'PoHtml.gs', 'Render.gs', 'Issue.gs', 'Manage.gs', 'Code.gs']) vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), ctx, { filename: f });
   // 文書の組み立ては差し替える（DocumentApp は模さない）
-  vm.runInContext(`renderOrder_ = function (po) { _rendered.push(JSON.parse(JSON.stringify(po))); return { docUrl: 'doc:' + po.number + '-' + po.rev, pdfUrl: 'pdf:' + po.number + '-' + po.rev }; };`, ctx);
+  // PDF のかわりに、ID だけのファイルを置く（メールに添えるときに読む）
+  vm.runInContext(`renderOrder_ = function (po) {
+    _rendered.push(JSON.parse(JSON.stringify(po)));
+    var id = 'pdf' + ('0000000000000000000000' + _rendered.length).slice(-22);
+    _files[id] = { name: po.number + '-' + po.rev + (po.draft ? '-draft' : ''), mime: 'application/pdf' };
+    return { docUrl: '', pdfUrl: 'https://drive.google.com/file/d/' + id + '/view', pdfId: id };
+  };`, ctx);
   return ctx;
 }
 
@@ -160,7 +177,7 @@ test('進行表を読んで作家ごとに発行し、直した進行表を読�
   assert.match(hist[0]['変わった項目'], /取りやめ：NT01-023 テウチ/);
   assert.match(hist[0]['変わった項目'], /報酬：¥60,000 → ¥50,000/);
   assert.match(hist[0]['受注者の同意'], /^得た/);
-  assert.equal(hist[0]['前の版のPDF'], 'pdf:ARC-POX-2026-0001-1');
+  assert.equal(g._files[ctx.idFromUrl_(hist[0]['前の版のPDF'])].name, 'ARC-POX-2026-0001-1');
   assert.equal(g._rendered.at(-1).rev, 2);
   assert.match(g._rendered.at(-1).reason, /協議/);
 
@@ -213,7 +230,7 @@ test('入力フォームで作り、フォームで直す・使える人でな�
 
   g._me = 'someone@arclight.co.jp';
   assert.throws(() => ctx.apiPreview('x', 'OP', ''), /使えません/);
-  assert.throws(() => ctx.apiSaveTitle({}), /管理者/);
+  assert.throws(() => ctx.apiSaveTitle({}), /使えません/);   // ① ゲームの仕様の列は、使える人なら直せる（管理者でなくてもよい）
 });
 
 test('取引先にない作家は発行しない・タイトル設定の列の対応で読み方が変わる', () => {
@@ -301,4 +318,129 @@ test('保存先は法務共有に固定：設定では変えられず、外に�
   t.outputFolderId = 'https://drive.google.com/drive/folders/legalsubfolder00000000000';
   ctx.saveTitle_(t, 'owner@arclight.co.jp');
   assert.equal(J(ctx.listTitles_(true)).find((x) => x.code === t.code).outputFolderId, 'legalsubfolder00000000000');
+});
+
+test('手順 ③〜⑦：管理台帳を作って第 1 版を発行・メールで送り、管理台帳の変更から訂正版を準備して送り、納品検収で業務完了', () => {
+  const g = makeGas(), ctx = load(g);
+  const url = setupWithProgress(g, ctx, [
+    row('NT01-014', 'エビス', 'かんくろう', '¥60,000', '9月15日', '9月24日', '9月30日'),
+    row('NT01-023', 'テウチ', 'かんくろう', '¥60,000', '9月15日', '9月24日', '9月30日'),
+    row('NT01-005', '犬塚キバ', '藤原 ひさし', '¥60,000', '9月18日', '9月30日', '9月30日')
+  ]);
+  ctx.MANAGE.QUIET_MS = 0;
+  const pv = J(ctx.apiPreview(url, 'NARUTO', ''));
+  assert.equal(pv.manageSheet, '');
+
+  // ③ かんくろうだけ発行する（藤原ひさしは選ばない → 管理台帳で「準備完了（新規）」になり ⑥ で出せる）
+  const c = J(ctx.apiCreateManage(url, 'NARUTO', pv.sheetName, [{ vendorKey: 'V001' }]));
+  assert.deepEqual(c.done.map((d) => [d.number, d.rev]), [['ARC-POX-2026-0001', 1]]);
+  const bookId = g._props['manageBook:NARUTO'];
+  const book = g._books[bookId], sh = book.getSheetByName('NARUTO_10月進行用');
+  assert.ok(sh, '管理台帳にシートができる');
+  assert.deepEqual(book._sheets.map((x) => x._name), ['NARUTO_10月進行用'], '空の「シート1」は消す');
+  assert.match(sh._v[0][0], /^管理台帳：NARUTO.*2026年10月分（元のシート：NARUTO_10月進行用 ／/);
+  const H = sh._v[2], C = (name) => H.indexOf(name);
+  assert.ok(C('■発注番号') > 0 && C('■納品検収完了日') > C('■準備'));
+  assert.equal(sh._v[3][C('■発注番号')], 'ARC-POX-2026-0001');
+  assert.equal(sh._v[3][C('■状態')], '発行済・未送付');
+  assert.match(sh._v[5][C('■準備')], /^準備完了（新規）/);
+  assert.equal(g._files[bookId].editors.join(), 'staff@arclight.co.jp', '使える人が管理台帳を編集できる');
+  assert.deepEqual(g._triggers.map((t) => [t.fn, t.src || '', t.every || 0]), [['onManageEdit', bookId, 0], ['manageTick', '', 5]]);
+  // 同じ月の Excel をもう一度読むと、③ はできない
+  assert.equal(J(ctx.apiPreview(url, 'NARUTO', '')).manageSheet, 'NARUTO_10月進行用');
+  assert.throws(() => ctx.apiCreateManage(url, 'NARUTO', pv.sheetName, [{ vendorKey: 'V001' }]), /もうあります/);
+
+  // ④ 未送付を送る：取引先のメールへ PDF を添えて
+  let st = J(ctx.apiManageStatus());
+  assert.deepEqual(st.unsent.map((o) => o.number), ['ARC-POX-2026-0001']);
+  assert.deepEqual(st.ready.map((r) => r.vendor), ['藤原ひさし']);
+  g._mails.length = 0;
+  const s4 = J(ctx.apiSendIssued(['ARC-POX-2026-0001']));
+  assert.deepEqual(s4.skipped, []);
+  assert.equal(g._mails.length, 1);
+  assert.equal(g._mails[0].to, 'x@example.com');
+  assert.equal(g._mails[0].replyTo, 'staff@arclight.co.jp');
+  assert.match(g._mails[0].subject, /^【発注書】NARUTO.*（ARC-POX-2026-0001）$/);
+  assert.match(g._mails[0].body, /かんくろう 様[\s\S]*発注番号 ARC-POX-2026-0001/);
+  assert.equal(g._mails[0].attachments[0].name, 'ARC-POX-2026-0001-1');
+  assert.equal(J(ctx.apiManageStatus()).unsent.length, 0);
+  assert.equal(sh._v[3][C('■状態')], '発行済・送付済');
+  assert.throws(() => { const r = ctx.sendIssued_(['ARC-POX-2026-0001'], 'staff@arclight.co.jp'); if (r.skipped.length) throw new Error(r.skipped[0].reason); }, /もう送って/);
+
+  // ⑤ 管理台帳を直す（エビスの報酬を上げる）→ 確認中 → 理由がないので要対応 → 理由を書くと準備完了・下書き
+  const edit = (r, name, v) => { sh._v[r][typeof name === 'number' ? name : C(name)] = v; ctx.onManageEdit({ range: sh.getRange(r + 1, (typeof name === 'number' ? name : C(name)) + 1) }); };
+  edit(3, 12, '¥70,000');
+  assert.equal(sh._v[3][C('■準備')], '変更あり（確認中）');
+  ctx.manageTick();
+  assert.match(sh._v[3][C('■準備')], /^要対応：■変更の理由/);
+  assert.match(sh._v[3][C('■変わった項目')], /報酬：¥60,000 → ¥70,000/);
+  edit(3, '■変更の理由', '作業量の増加');
+  ctx.manageTick();
+  assert.equal(sh._v[3][C('■準備')], '準備完了（第2版。⑥ で送れます）');
+  assert.equal(sh._v[4][C('■準備')], '準備完了（第2版。⑥ で送れます）', '同じ発注の行はみな同じ');
+  st = J(ctx.apiManageStatus());
+  const ready = st.ready.find((r) => r.number === 'ARC-POX-2026-0001');
+  assert.equal(ready.nextRev, 2);
+  assert.ok(g._rendered.at(-1).draft && g._rendered.at(-1).rev === 2, '下書きの PDF を作る');
+  assert.equal(st.unsent.length, 0);
+
+  // 報酬を下げる変更は受注者の同意が要る
+  edit(4, 12, '¥50,000');
+  ctx.manageTick();
+  assert.match(sh._v[3][C('■準備')], /^要対応：受注者の同意/);
+  edit(4, '■受注者の同意', '済');
+  ctx.manageTick();
+  assert.match(sh._v[3][C('■準備')], /^準備完了/);
+
+  // ⑥ 準備完了を送る：第 2 版を発行してメール。新規（藤原ひさし）は第 1 版を発行してメール
+  g._mails.length = 0;
+  const keys = J(ctx.apiManageStatus()).ready.map((r) => r.key);
+  const s6 = J(ctx.apiSendPrepared(keys));
+  assert.deepEqual(s6.skipped, []);
+  assert.deepEqual(s6.done.map((d) => [d.number, d.rev]).sort(), [['ARC-POX-2026-0001', 2], ['ARC-POX-2026-0002', 1]]);
+  const vendorMails = g._mails.filter((m) => m.attachments);
+  assert.equal(vendorMails.length, 2);
+  const rev2 = vendorMails.find((m) => /訂正（第2版）/.test(m.subject));
+  assert.match(rev2.body, /訂正の理由：作業量の増加/);
+  assert.match(rev2.body, /報酬：¥60,000 → ¥70,000/);
+  assert.equal(sh._v[3][C('■版')], 2);
+  assert.equal(sh._v[3][C('■準備')], '');
+  assert.equal(sh._v[5][C('■発注番号')], 'ARC-POX-2026-0002');
+  assert.equal(J(ctx.apiManageStatus()).ready.length, 0);
+  const hist = ctx.readObjects_(ctx.sheet_('修正履歴', ctx.CONFIG.HISTORY_HEADER));
+  assert.equal(hist[0]['理由'], '作業量の増加');
+  assert.match(hist[0]['受注者の同意'], /^得た/);
+  assert.ok(Object.values(g._files).filter((f) => /-draft$/.test(f.name)).every((f) => f.trashed), '送ったら下書きは消す');
+
+  // ⑦ 納品検収完了日を全品目に入れると業務完了。1 つ消すと発行済に戻る
+  edit(3, '■納品検収完了日', '2026/10/10');
+  ctx.manageTick();
+  assert.equal(ctx.findOrder_('ARC-POX-2026-0001')['状態'], '発行済');
+  edit(4, '■納品検収完了日', '2026/10/12');
+  ctx.manageTick();
+  assert.equal(ctx.findOrder_('ARC-POX-2026-0001')['状態'], '業務完了');
+  assert.equal(ctx.findOrder_('ARC-POX-2026-0001')['業務完了日'], '2026-10-12');
+  assert.equal(sh._v[3][C('■状態')], '業務完了');
+  st = J(ctx.apiManageStatus());
+  assert.deepEqual(st.done.map((o) => o.number), ['ARC-POX-2026-0001']);
+  // 業務完了の発注を直しても訂正しない
+  edit(3, 12, '¥80,000');
+  ctx.manageTick();
+  assert.match(sh._v[3][C('■準備')], /^要対応：業務完了/);
+  edit(3, 12, '¥70,000');
+  edit(4, '■納品検収完了日', '');
+  ctx.manageTick();
+  assert.equal(ctx.findOrder_('ARC-POX-2026-0001')['状態'], '発行済');
+
+  // テストの送り先：そこにだけ送り、送ったことにはしない
+  g._me = 'owner@arclight.co.jp';
+  ctx.apiSaveSettings({ mailTestTo: 'me@arclight.co.jp' });
+  g._me = 'staff@arclight.co.jp';
+  g._mails.length = 0;
+  const L2 = ctx.findOrder_('ARC-POX-2026-0002');
+  ctx.writeObject_(ctx.sheet_('台帳', ctx.CONFIG.LEDGER_HEADER), { '送付した版': '' }, L2._row);
+  ctx.apiSendIssued(['ARC-POX-2026-0002']);
+  assert.equal(g._mails[0].to, 'me@arclight.co.jp');
+  assert.match(g._mails[0].subject, /^【テスト】/);
+  assert.equal(J(ctx.apiManageStatus()).unsent.length, 1);
 });
