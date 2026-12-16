@@ -129,3 +129,26 @@ export function printedDocumentNumber(documentNo: string, showRevision: boolean)
   const base = baseDocumentNumber(documentNo);
   return rev > 1 && showRevision ? `${base}（改訂${rev}）` : base;
 }
+
+/**
+ * 紙に出す値から、文書番号の枝番（-R2）を外す。
+ *
+ * 枝番は社内で版を見分けるための番号で、相手に出す紙には本体の番号だけを出す。文書そのものの番号は
+ * printedDocumentNumber が外しているが、ほかの文書を引用する番号（個別契約番号・契約番号・発注番号・
+ * 関連文書・人が選んだ番号）は出どころが多いので、ひな形に渡す直前にまとめて外す（全ひな形で同じ）。
+ * 文書番号の形（英字の頭 - … - 西暦 4 桁 - 連番［-A 枝番］）に続く -R 数字だけを外す。条件明細の番号（CL-…-R2）は
+ * 文書番号ではないので触らない。配列・素のオブジェクトの中まで見る。それ以外の値（日付・SafeString など）はそのまま。
+ */
+const CITED_REVISION = /(?<![A-Za-z0-9-])((?!CL-)[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*-\d{4}-\d{3,}(?:-A\d+)?)-R\d+(?![A-Za-z0-9])/g;
+export function hideRevisionSuffix<T>(value: T): T {
+  if (typeof value === "string") return (value.includes("-R") ? value.replace(CITED_REVISION, "$1") : value) as T;
+  if (Array.isArray(value)) return value.map((v) => hideRevisionSuffix(v)) as T;
+  if (value && typeof value === "object") {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return value;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = hideRevisionSuffix(v);
+    return out as T;
+  }
+  return value;
+}

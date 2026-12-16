@@ -28,7 +28,7 @@ const INTL_TAX_INCLUDED_TEMPLATES = new Set(["intl_purchase_order", INTL_INSPECT
 import { resolveAllLegacyVariables } from "./legacy-variables.js";
 import { buildCandidates, type Candidate } from "./candidates.js";
 import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix,
-         nextRevisionNumber, printedDocumentNumber, showRevisionOf } from "./numbering.js";
+         hideRevisionSuffix, nextRevisionNumber, printedDocumentNumber, showRevisionOf } from "./numbering.js";
 import { materializeSettlementRows } from "./settlement-conditions.js";
 import { materializeSecondaryUseRows, withSecondaryUseWorks } from "./secondary-use-conditions.js";
 import { materializeIntlLicenseRows, recordIntlLicense, withIntlLicenseData } from "./intl-license-store.js";
@@ -251,7 +251,8 @@ export class DocumentIssueService {
                        ...computed, ...binding.values };
       const owner = (context as { owner?: { name?: string } | null }).owner;
       return {
-        html: renderDocumentHtml(template.htmlSource, values, partials),
+        // 引用する文書番号の枝番（-R2）は社内の番号。紙には出さない（全ひな形）。
+        html: renderDocumentHtml(template.htmlSource, hideRevisionSuffix(values), partials),
         binding,
         owner: owner?.name ? { name: String(owner.name),
                                source: ownerStaffId ? "manual" : input.matterId || !input.requestId ? "matter" : "task" } : null,
@@ -1452,7 +1453,7 @@ export class DocumentIssueService {
     });
     const partials = await this.repository.partials();
     return {
-      html: renderDocumentHtml(template.htmlSource, document.renderedValues, partials),
+      html: renderDocumentHtml(template.htmlSource, hideRevisionSuffix(document.renderedValues), partials),
       documentNo: document.documentNo
     };
   }

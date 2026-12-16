@@ -10,6 +10,7 @@
  *   268 を流していない環境では何もしない（画面は「台帳がありません」と出す）。
  */
 
+import { hideRevisionSuffix } from "./numbering.js";
 import type { Queryable, Transactable } from "../core/db.js";
 import { inTransaction, str } from "../core/db.js";
 import { DomainError } from "../core/errors.js";
@@ -227,7 +228,7 @@ export class PubCollectedLists {
     if (!document.templateVersionId) throw new DomainError("VALIDATION", "テンプレートを持たない文書です");
     const template = await this.documents.templateSource(this.database, { versionId: document.templateVersionId });
     const values = { ...document.renderedValues, ...listValues(state.templateKey, shown, versions), listOnly: true, hideAnnex: false };
-    const html = renderDocumentHtml(template.htmlSource, values, await this.documents.partials());
+    const html = renderDocumentHtml(template.htmlSource, hideRevisionSuffix(values), await this.documents.partials());
     return { html, fileName: `${state.documentNo ?? `document-${documentId}`}_対象著作物明細_Rev${rev}` };
   }
 
