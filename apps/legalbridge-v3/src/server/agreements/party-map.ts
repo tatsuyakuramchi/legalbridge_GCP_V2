@@ -177,7 +177,9 @@ export interface MapCondition {
    * agreementId はこの人宛ての契約書・条件書の合意（無ければ null）。条件明細そのものの持ち主は代表の契約のまま。
    * 文書・支払文書・支払は、この人宛ての分だけを出す。ここからは付け替えない。
    */
-  share?: { ppm: number; ownerName: string | null };
+  share?: { ppm: number; ownerName: string | null;
+            /** 受取人（この取引先。名寄せした先の取引先のこともある）。この人宛ての計算書を作るのに使う。 */
+            partyId?: number | null };
 }
 
 export interface LooseCondition {
@@ -793,7 +795,7 @@ export class PartyAgreementMapService {
       const PAYEE = "(SELECT x.party_id FROM v_party_resolved x WHERE x.resolved_id = $1)";
       const shared = await this.database.query(
         `SELECT co.id, co.condition_no, co.name, co.kind, co.direction, co.status, w.title AS work_title,
-                co.pricing_model, co.rate_ppm, co.flat_amount, co.currency, s.share_ppm, owner.name AS owner_name,
+                co.pricing_model, co.rate_ppm, co.flat_amount, co.currency, s.share_ppm, s.party_id AS payee_id, owner.name AS owner_name,
                 (SELECT a.id FROM documents d
                    JOIN agreements a ON a.id = d.agreement_id
                    JOIN document_conditions dc ON dc.document_id = d.id
@@ -830,7 +832,7 @@ export class PartyAgreementMapService {
           currency: String(c.currency ?? "JPY").trim() || "JPY",
           documents: ((Array.isArray(c.docs) ? c.docs : JSON.parse(String(c.docs ?? "[]"))) as Array<Record<string, any>>)
             .map((d) => ({ id: Number(d.id), documentNo: str(d.documentNo), status: String(d.status ?? "") })),
-          share: { ppm: Number(c.share_ppm ?? 0), ownerName: str(c.owner_name) }
+          share: { ppm: Number(c.share_ppm ?? 0), ownerName: str(c.owner_name), partyId: c.payee_id == null ? null : Number(c.payee_id) }
         });
       }
       const shareIds = map.conditions.filter((c) => c.share).map((c) => c.id);

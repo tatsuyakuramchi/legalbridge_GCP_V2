@@ -482,6 +482,11 @@ export function App() {
       { supersedesIds: a.documentIds, reason: a.documentIds.length > 1
           ? `計算書 ${a.documentNos.join("・")} を 1 通にまとめて作り直し` : `計算書 ${a.documentNos[0] ?? ""} の作り直し` },
       null, null, null, null, a.payeePartyId),
+    // 流れの帯を付けて、文書の画面に直接入る（作業テーブルを通すと受取人を渡せない）。
+    shareStatement: (a) => startCompose([a.conditionId], a.eventIds, null, a.templateKey, null, null, null,
+      { title: "共著の取り分の計算書", steps: ["取引先の契約・文書", "計算書を作る", "送る"], step: 1,
+        back: { label: "取引先の契約・文書", go: () => window.history.back() } },
+      null, null, a.payeePartyId),
     document: (id) => openEntity("document", id)
   };
   /** 画面の中で選んだ行（URL に写す。画面の key には使わないので開き直さない）。 */

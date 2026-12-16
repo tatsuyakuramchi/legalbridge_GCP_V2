@@ -247,6 +247,16 @@ export function ContractTable(
       links.remakeStatement!({ ...r, partyId: map.party.id });
     } catch (e) { onError((e as ApiError).message); }
   }
+  /** 共著の取り分の行から、この人宛ての計算書を作る（まだ計算書に載っていない実績を入れて文書の画面を開く）。 */
+  async function shareStatement(c: MapCondition) {
+    try {
+      const payee = c.share?.partyId ?? map.party.id;
+      const r = await api.get<{ templateKey: string | null; eventIds: number[]; doneCount: number; blocked: string | null }>(
+        `/conditions/${c.id}/share-statement?payeePartyId=${payee}`);
+      if (r.blocked) { onError(r.blocked); return; }
+      links.shareStatement!({ conditionId: c.id, eventIds: r.eventIds, templateKey: r.templateKey, payeePartyId: payee });
+    } catch (e) { onError((e as ApiError).message); }
+  }
   /** この表に出ている、作り直せそうな計算書（決定済みの利用許諾料の計算書）。 */
   const remakeable = model.settlements.filter((x) => x.status === "issued" && /^royalty_statement/.test(x.templateKey));
   const [bundling, setBundling] = useState(false);
@@ -292,6 +302,8 @@ export function ContractTable(
             </div>
           ))}
           {!ro && act("＋ 追加", () => setDialog({ kind: "doc-add", cond: c }), "支払文書（検収書・計算書など）を探してつなぐ")}
+          {ro && !readOnly && links.shareStatement && c.kind === "license"
+            && act("＋ 計算書を作る", () => void shareStatement(c), "この人宛ての計算書を作る（まだ計算書に載っていない実績を入れて、文書の画面を開く）")}
         </td>
         <td>
           {pays.map((p) => (

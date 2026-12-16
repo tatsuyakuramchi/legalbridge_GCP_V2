@@ -50,7 +50,7 @@ import { ConditionBundleService } from "./conditions/bundle-service.js";
 import { MatterGraphService } from "./matters/graph-service.js";
 import { WorkCreditService } from "./works/credits.js";
 import { WorkMatrixService } from "./works/matrix.js";
-import { settlementGroups, settlesEvents } from "./documents/settlement-docs.js";
+import { ROYALTY_STATEMENT_KEYS, settlementGroups, settlesEvents } from "./documents/settlement-docs.js";
 import { settlementEventRows } from "./documents/settlement-conditions.js";
 import { draftInputFromOrder, OrderSettlementService } from "./documents/from-order.js";
 import { WorkRepository } from "./works/repository.js";
@@ -6702,6 +6702,48 @@ export function createRoutes(database: Transactable) {
   router.post("/statement-documents/remake-info", asyncRoute(async (req, res) => {
     const { documentIds } = z.object({ documentIds: z.array(z.coerce.number().int().positive()).min(1).max(21) }).parse(req.body ?? {});
     res.json(await statementRemake([...new Set(documentIds)]));
+  }));
+
+  /**
+   * 共著の取り分の行から、その受取人宛ての計算書を作る材料。
+   * この条件の実績のうち、この受取人の決定済みの計算書（明細）にまだ載っていないものを返す。
+   * 代表の計算書に載った実績でも、この人の計算書が無ければ対象（受取人ごとに 1 枚。royalty/payee-coverage.ts）。
+   */
+  router.get("/conditions/:id/share-statement", asyncRoute(async (req, res) => {
+    const conditionId = z.coerce.number().int().positive().parse(req.params.id);
+    const payeePartyId = z.coerce.number().int().positive().parse(req.query.payeePartyId);
+    const c = (await database.query(
+      `SELECT co.usage_type, co.distribution,
+              (SELECT COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false) FROM condition_shares s
+                 JOIN conditions h ON h.id = s.condition_id
+                WHERE COALESCE(h.series_id, h.id) = COALESCE(co.series_id, co.id) AND s.party_id = $2
+                ORDER BY h.id DESC LIMIT 1) AS via
+         FROM conditions co WHERE co.id = $1`, [conditionId, payeePartyId])).rows[0] as Record<string, any> | undefined;
+    if (!c) throw new DomainError("NOT_FOUND", "条件明細が見つかりません。一覧を読み直してください");
+    const ev = (await database.query(
+      `SELECT ce.id,
+              EXISTS (SELECT 1 FROM statement_lines l JOIN statements s ON s.id = l.statement_id
+                        JOIN documents d ON d.id = s.document_id AND d.status = 'issued'
+                       WHERE l.event_id = ce.id AND s.payee_party_id = $2) AS done,
+              (SELECT d.document_no FROM statement_lines l JOIN statements s ON s.id = l.statement_id
+                 JOIN documents d ON d.id = s.document_id AND d.status = 'draft'
+                WHERE l.event_id = ce.id AND s.payee_party_id = $2 LIMIT 1) AS draft_no
+         FROM condition_events ce WHERE ce.condition_id = $1 AND ce.status = 'active' ORDER BY ce.occurred_on NULLS LAST, ce.id`,
+      [conditionId, payeePartyId])).rows as Array<Record<string, any>>;
+    const open = ev.filter((e) => !e.done);
+    const wanted = /^pub_/.test(String(c.usage_type ?? "")) ? "royalty_statement_pub" : "royalty_statement";
+    const have = new Set((await database.query(
+      `SELECT template_key FROM document_templates WHERE is_active AND template_key = ANY($1::text[])`,
+      [ROYALTY_STATEMENT_KEYS])).rows.map((r) => String((r as Record<string, any>).template_key)));
+    const templateKey = have.has(wanted) ? wanted : [...have][0] ?? null;
+    let blocked: string | null = null;
+    if (c.via === null || c.via === undefined) blocked = "この条件に、この取引先の取り分がありません。画面を読み直してください";
+    else if (c.via === true || c.distribution === "representative") blocked = "この取り分は代表（許諾者）がまとめて受け取って分けるので、この人宛ての計算書は作りません";
+    else if (!templateKey) blocked = "利用許諾料計算書のひな形が有効になっていません（設定 › ひな形）";
+    else if (!ev.length) blocked = "この条件には実績（売上報告など）がまだありません。先に実績を登録してください";
+    else if (!open.length) blocked = "この条件の実績は、どれもこの人宛ての計算書に載っています";
+    res.json({ conditionId, payeePartyId, templateKey, eventIds: open.map((e) => Number(e.id)),
+               doneCount: ev.length - open.length, blocked });
   }));
 
   router.post("/statement-documents/preview",

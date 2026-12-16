@@ -24,6 +24,8 @@ export interface MapLinks {
   /** 計算書を作り直す（訂正版）。結ばれた実績・条件・受取人を入れた状態で文書の画面を開く。 */
   remakeStatement?: (a: { documentIds: number[]; documentNos: string[]; templateKey: string | null;
                            conditionIds: number[]; eventIds: number[]; payeePartyId: number | null; partyId: number }) => void;
+  /** 共著の取り分の行から、その受取人宛ての計算書を作る（条件・まだ計算書の無い実績・受取人を入れて文書の画面を開く）。 */
+  shareStatement?: (a: { conditionId: number; eventIds: number[]; templateKey: string | null; payeePartyId: number }) => void;
   /** 文書の画面を、その文書を選んだ状態で開く（作った訂正版の下書きを見せる）。 */
   document?: (documentId: number) => void;
 }
