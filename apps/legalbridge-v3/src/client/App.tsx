@@ -31,7 +31,8 @@ import type { PayDocTile } from "../server/paydocs/rows.js";
 import { RingiWorkspace } from "./RingiWorkspace.js";
 import { RptWorkspace } from "./RptWorkspace.js";
 import type { DocFlow } from "./FlowBar.js";
-import { formatHash, parseHash, pushRoute, routePath, type Route } from "./route.js";
+import { DEPTH_EVENT, formatHash, parseHash, pushRoute, routeDepth, routePath, type Route } from "./route.js";
+import { DocPopup, DOC_POPUP_CLOSED } from "./DocPopup.js";
 import type { ImportPreset } from "./BulkRegister.js";
 import { ConditionCheck } from "./ConditionCheck.js";
 import { NAV, NAV_VIEWS, activeHub, activeTab, visibleTabs, type NavHub, type NavTarget, type NavView } from "./nav.js";
@@ -405,8 +406,39 @@ export function App() {
   /** 案件から「検収済みをまとめて入れる」へ。案件を入れた状態で開く。 */
   const startSettledImport = (matterId: number) => startWorkbench({ kind: "bulk", mode: "settled", matterId });
 
+  /**
+   * ほかの画面の上にポップアップで開いている文書（DocPopup.tsx）。画面（view）は動かさない。
+   * 画面を切り替えたら閉じる。閉じたら、下の一覧に「読み直せ」を知らせる（中で決定・送付したかもしれない）。
+   */
+  const [docPopup, setDocPopup] =
+    useState<{ id: number; nonce: number; edit: boolean; flow: DocFlow | null } | null>(null);
+  const docPopupGuard = useRef<() => boolean>(() => true);
+  const closeDocPopup = () => {
+    docPopupGuard.current = () => true;
+    setDocPopup(null);
+    window.dispatchEvent(new Event(DOC_POPUP_CLOSED));
+  };
+  useEffect(() => { setDocPopup(null); }, [view]);
+  /** ポップアップの中から別の画面へ進む：閉じてから進む。 */
+  const leavePopup = <A extends unknown[]>(go: (...a: A) => void) => (...a: A) => { closeDocPopup(); go(...a); };
+
+  /** 画面の上の「← 前の画面へ戻る」を出すか（アプリの中で 1 歩でも進んでいるか）。 */
+  const [canGoBack, setCanGoBack] = useState(() => routeDepth() > 0);
+  useEffect(() => {
+    const on = () => setCanGoBack(routeDepth() > 0);
+    window.addEventListener("popstate", on);
+    window.addEventListener(DEPTH_EVENT, on);
+    return () => { window.removeEventListener("popstate", on); window.removeEventListener(DEPTH_EVENT, on); };
+  }, []);
+
   /** 文書の画面へ移って、その文書を開く。流れの途中（取引の「開いて送る」）なら帯を付ける。 */
   const openDocumentAt = (documentId: number, back: DocBack | null = null, flow: DocFlow | null = null, edit = false) => {
+    // ほかの画面から開くときは、その画面の上にポップアップで出す（元の画面は開いたまま。閉じれば続きに戻る）。
+    // 文書の画面の中からと、台帳への戻り先を持つとき（計算書の流れ）は、これまでどおり画面を移る。
+    if (view !== "documents" && !back) {
+      setDocPopup((prev) => ({ id: documentId, nonce: (prev?.nonce ?? 0) + 1, edit, flow }));
+      return;
+    }
     setDocBack(back);
     setDocFlow(flow);
     setCompose(null);
@@ -457,13 +489,13 @@ export function App() {
       // 旧 回の一覧（rounds）は支払文書の「入金と作者への支払」へ移した（docs/navigation.md）。
       if (r?.view === "rounds") {
         setFocus(null); setPayPane("receipts"); setView("paydocs");
-        window.history.replaceState(null, "", "#/paydocs");
+        window.history.replaceState(window.history.state, "", "#/paydocs");
         return;
       }
       // 旧 デイリータスク（daily）は案件台帳にまとめた（docs/v3-matter-task-unification.md §11.3）。
       // 作業を指していれば、その作業の案件を開く。指していなければ軽微な案件で絞った案件台帳。
       if (r?.view === "daily") {
-        window.history.replaceState(null, "", "#/matters");
+        window.history.replaceState(window.history.state, "", "#/matters");
         if (r.id) openTask(r.id);
         else { setFocus(null); setLedgerScale("light"); setView("matters"); }
         return;
@@ -643,6 +675,12 @@ export function App() {
           <div className="note warn" style={{ marginBottom: 12 }}>
             読み取り専用で動いています。登録・変更・送信はできません。
             {me.site?.dataAsOf ? `データは ${me.site.dataAsOf} 時点の写しです。` : ""}
+          </div>
+        )}
+        {/* ほかの画面へ飛んだあとの戻る道。ブラウザの「戻る」と同じ場所へ戻る（一覧の検索・絞り込みは覚えている）。 */}
+        {canGoBack && (
+          <div className="app-back">
+            <button className="btn btn-sm" onClick={() => window.history.back()} title="ひとつ前に開いていた画面へ戻る（ブラウザの「戻る」と同じ）">← 前の画面へ戻る</button>
           </div>
         )}
         {/* メニューの項目が画面を 2 つ以上束ねているときは、その切り替え（docs/navigation.md）。 */}
@@ -883,6 +921,25 @@ export function App() {
                                          initialTab={opsTab} onTabChange={setOpsTab} importPreset={importPreset}
                                          embedded={hubNow ? { title: tabNow?.label ?? hubNow.label, hint: tabNow?.hint ?? hubNow.hint ?? null } : undefined} />}
       </main>
+      {docPopup && (
+        <DocPopup handle={{ close: closeDocPopup, guard: docPopupGuard }}>
+          <DocumentsWorkspace key={`pop${docPopup.id}`}
+            openDocumentId={docPopup.id} openNonce={docPopup.nonce} openAsDraft={docPopup.edit}
+            popup={{ close: closeDocPopup, guard: docPopupGuard }}
+            flow={docPopup.flow ? { ...docPopup.flow, back: { label: docPopup.flow.back.label, go: leavePopup(docPopup.flow.back.go) } } : null}
+            onOpenWorkbench={leavePopup((mode?: "orders" | "judge" | "settled", reviseDocumentId?: number) => {
+              if (mode) startWorkbench({ kind: "bulk", mode, reviseDocumentId: reviseDocumentId ?? null });
+              else { setWorkbench(null); setFocus(null); setView("workbench"); }
+            })}
+            onOpenWorkbenchFor={leavePopup((documentId: number, mode: "revise" | "derive") => startWorkbench({ kind: "document", documentId, mode }))}
+            onSettleFromOrder={leavePopup((documentId: number) => settleFrom({ kind: "order", id: documentId }))}
+            // 文書から別の文書へは、この窓のまま開き直す。ほかの相手（条件・作品・契約…）へは閉じてから進む。
+            onOpen={(kind, id) => {
+              if (kind === "document") { setDocPopup((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1, edit: false, flow: null })); return; }
+              closeDocPopup(); openEntity(kind, id);
+            }} />
+        </DocPopup>
+      )}
     </div>
     </MapLinksContext.Provider>
     </ReadOnlyContext.Provider>

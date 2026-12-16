@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { useDocPopupClosed } from "./DocPopup.js";
+import { useKept } from "./kept.js";
 import { api } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import { DetailBack } from "./DetailBack.js";
@@ -173,8 +175,8 @@ export function MatterLedger({ initialId, initialScale, onSelectId, onOpenWork, 
   // 開いたら要対応から（取引中で札の無い案件は出ない）。案件を指して開いたときは絞らない。
   const [status, setStatus] = useState<StatusTab | null>(initialId ? null : "attention");
   const [scale, setScale] = useState<Scale | null>(initialScale ?? null);
-  const [owner, setOwner] = useState<number | "">("");
-  const [q, setQ] = useState("");
+  const [owner, setOwner] = useKept<number | "">("matters.owner", "");
+  const [q, setQ] = useKept("matters.q", "");
   const [rows, setRows] = useState<Row[] | null>(null);
   const [counts, setCounts] = useState<Counts | null>(null);
   const [stages, setStages] = useState<Record<number, Stage>>({});
@@ -228,6 +230,8 @@ export function MatterLedger({ initialId, initialScale, onSelectId, onOpenWork, 
     return () => { live = false; };
   }, [selected, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 文書のポップアップを閉じたら読み直す（中で決定・送付・無効化したかもしれない）。
+  useDocPopupClosed(() => reload());
   const reload = (msg?: string) => {
     if (msg) setNotice(msg);
     if (selected !== undefined) setStages((cur) => { const n = { ...cur }; delete n[selected]; return n; });

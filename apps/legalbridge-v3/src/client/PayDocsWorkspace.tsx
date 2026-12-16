@@ -1,4 +1,5 @@
 import { OrderSettlement, type SettlementSource } from "./OrderSettlement.js";
+import { useDocPopupClosed } from "./DocPopup.js";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, money } from "./api.js";
 import { useReadOnly } from "./read-only.js";
@@ -295,6 +296,8 @@ function PayDocsTable(
     try { setData(await api.get<PayDocsList>(`/paydocs?${p}`)); setError(null); }
     catch (e) { setError(errText(e)); }
   }, [view, tile, kind, trigger, month, q, partyId, scope?.partyId, scope?.workId, scope?.matterId, scope?.conditionId]);
+  // 文書のポップアップを閉じたら読み直す。
+  useDocPopupClosed(() => void load());
   useEffect(() => { void load(); }, [load]);
 
   const rows = data?.rows ?? [];

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { pushHash } from "./route.js";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import type { ShareImpact, ShareImpactDoc } from "../server/royalty/share-impact.js";
@@ -17,7 +18,7 @@ export const REISSUE_REASON = "共著の取り分の変更";
 
 const label = (d: ShareImpactDoc) =>
   `${d.documentNo ?? `#${d.id}`}${d.addressee ? `（${d.addressee}${d.payee ? "・受取人宛て" : ""}）` : ""}`;
-const openDraft = (id: number) => { window.location.hash = `#/documents/${id}?draft=1`; };
+const openDraft = (id: number) => { pushHash(`#/documents/${id}?draft=1`); };
 
 export function shareImpactCount(impact: ShareImpact | null | undefined) {
   return (impact?.terms.length ?? 0) + (impact?.statements.length ?? 0);

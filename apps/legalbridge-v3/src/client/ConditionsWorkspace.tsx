@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useKept } from "./kept.js";
 import { ConditionEvents } from "./ConditionEvents.js";
 import { DetailBack, isWideLayout } from "./DetailBack.js";
 import type { ImportPreset } from "./BulkRegister.js";
@@ -88,17 +89,17 @@ export function ConditionsWorkspace(
   const [selected, setSelected] = useState<number | undefined>(initialId);
   useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const [detail, setDetail] = useState<DetailResponse | null>(null);
-  const [filter, setFilter] = useState<"all" | "in" | "out">("all");
+  const [filter, setFilter] = useKept<"all" | "in" | "out">("conditions.dir", "all");
   // 削除は無効化 → 削除の2段階。無効化したものを見る道が無いと、消せない。
-  const [includeVoid, setIncludeVoid] = useState(false);
+  const [includeVoid, setIncludeVoid] = useKept("conditions.void", false);
   // 支払済み・完了扱いは既定で隠す。払い終えた条件が並ぶと、動いている条件が探せない。
-  const [hideSettled, setHideSettled] = useState(true);
+  const [hideSettled, setHideSettled] = useKept("conditions.hideSettled", true);
   const [result, setResult] = useState<WriteResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sales, setSales] = useState("");
   const [royalty, setRoyalty] = useState<RoyaltyPreview | null>(null);
   const [creating, setCreating] = useState<"entry" | false>(false);
-  const [keyword, setKeyword] = useState("");
+  const [keyword, setKeyword] = useKept("conditions.keyword", "");
   const [editing, setEditing] = useState(false);
   /** 編集を開いたときに出しておく節（詳細の「版元を選ぶ」から開くときは「許諾の内容」）。 */
   const [editSection, setEditSection] = useState<string | null>(null);

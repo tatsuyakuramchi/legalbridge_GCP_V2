@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useDocPopupClosed } from "./DocPopup.js";
 import { isGameUsage, openWorkRoyalty } from "./route.js";
 import { ReceiptsForPayment } from "./RoyaltyReceipts.js";
 import { api, ApiError, money } from "./api.js";
@@ -118,6 +119,8 @@ export function DealsWorkspace(
     try { setData(await api.get<DealsList>(`/deals?${p}`)); setError(null); }
     catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
   }, [view, partyId, scope?.matterId, scope?.workId, scope?.conditionId, scope?.orderId, scope?.orderIds?.join(","), kind, q]);
+  // 文書のポップアップを閉じたら読み直す。
+  useDocPopupClosed(() => void load());
   useEffect(() => { void load(); }, [load]);
 
   const rowKey = (r: DealRow) => r.scheduleId ? `s${r.scheduleId}` : r.eventId ? `e${r.eventId}` : `c${r.conditionId}`;

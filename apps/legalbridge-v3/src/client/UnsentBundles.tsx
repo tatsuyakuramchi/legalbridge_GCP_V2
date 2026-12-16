@@ -1,4 +1,5 @@
 import { DocPeek } from "./DocPeek.js";
+import { useDocPopupClosed } from "./DocPopup.js";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { SendMany } from "./SendMany.js";
@@ -283,6 +284,8 @@ export function UnsentBundles({ onOpenDocument }: { onOpenDocument?: (id: number
   /** 出す文書の種類。まとめ送り・1 通の送り・社内確認はこの種類だけを載せる。 */
   const [kinds, setKinds] = useState<Kind[]>(ALL_KINDS);
 
+  // 文書のポップアップを閉じたら読み直す（中で決定・送付・無効化したかもしれない）。
+  useDocPopupClosed(() => void load());
   async function load() {
     setBusy(true); setError(null);
     try { setBundles((await api.get<{ bundles: Bundle[] }>("/documents/unsent-bundles")).bundles); }

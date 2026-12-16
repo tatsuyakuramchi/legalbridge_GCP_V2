@@ -1,4 +1,5 @@
 import type { GridLedger } from "../server/matters/grid.js";
+import { pushHash } from "./route.js";
 
 /**
  * 工程表の行に添える、発注台帳での進み具合（server/matters/grid.ts の GridLedger）。
@@ -6,7 +7,7 @@ import type { GridLedger } from "../server/matters/grid.js";
  * 工程表の段（発注書・実績…）だけでは「仕様の確定」と「制作」が見えないので、台帳の札で出す。
  */
 
-export const openOrderLedger = (orderId: number) => { window.location.hash = `#/orders/${orderId}`; };
+export const openOrderLedger = (orderId: number) => { pushHash(`#/orders/${orderId}`); };
 
 const md = (d: string | null) => (d ? d.slice(5) : "");
 const todayTokyo = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tokyo" }).format(new Date());

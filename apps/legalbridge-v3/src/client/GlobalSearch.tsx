@@ -139,7 +139,8 @@ export function GlobalSearch({ onOpen }: { onOpen: (hit: SearchHit) => void }) {
   function choose(hit: SearchHit) {
     saveRecent(hit);
     onOpen(hit);
-    setQuery(""); setHits(null); setOpen(false);
+    // 検索の言葉と結果は残す。検索欄を押せば同じ結果がまた出るので、続けて次の 1 件を開ける（Esc で消える）。
+    setOpen(false);
     input.current?.blur();
   }
 

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useKept } from "./kept.js";
 import { ListCount, ListLimit, ListSearch, useDebounced } from "./ListTools.js";
 import { PARTY_KIND_LABEL, StatusTag } from "./labels.js";
 import { api, ApiError } from "./api.js";
@@ -46,7 +47,7 @@ export function PartiesWorkspace(
     onOpen?: (kind: EntityKind, id: number) => void;
   } = {}
 ) {
-  const [tab, setTab] = useState<"parties" | "staff" | "merge">("parties");
+  const [tab, setTab] = useKept<"parties" | "staff" | "merge">("parties.tab", "parties");
   const [parties, setParties] = useState<Party[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [selected, setSelected] = useState<number | undefined>(initialId);
@@ -56,8 +57,8 @@ export function PartiesWorkspace(
   const [creating, setCreating] = useState(false);
   /** 取引先を直しているか。詳細の中で欄に切り替える。 */
   const [editing, setEditing] = useState(false);
-  const [keyword, setKeyword] = useState("");
-  const [kindFilter, setKindFilter] = useState<"all" | "corporate" | "individual">("all");
+  const [keyword, setKeyword] = useKept("parties.keyword", "");
+  const [kindFilter, setKindFilter] = useKept<"all" | "corporate" | "individual">("parties.kind", "all");
   const [total, setTotal] = useState<number | null>(null);
   const query = useDebounced(keyword);
   const [addingStaff, setAddingStaff] = useState(false);

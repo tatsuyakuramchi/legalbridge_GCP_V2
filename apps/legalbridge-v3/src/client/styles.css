@@ -1505,3 +1505,11 @@ table.timeline td{vertical-align:baseline}
 .deal-step:hover{background:var(--sunken)}
 .deal-step > .tag{min-width:52px;text-align:center;flex:none}
 .deal-step-bd{display:flex;flex-direction:column;gap:1px;min-width:0;overflow-wrap:anywhere}
+
+/* 文書の画面のポップアップ（DocPopup.tsx）。元の画面の上に、ほぼ画面いっぱいで出す。 */
+.lb-modal.doc-popup{width:min(1760px,calc(100vw - 24px));height:calc(100vh - 24px);max-height:calc(100vh - 24px);overflow:hidden}
+.lb-modal.doc-popup[open]{display:flex;flex-direction:column}
+.doc-popup .lb-modal-hd{flex:none}
+.doc-popup-bd{flex:1 1 auto;min-height:0;overflow:auto}
+/* 画面の上の「前の画面へ戻る」（App.tsx）。 */
+.app-back{display:flex;align-items:center;gap:8px;margin-bottom:8px}
