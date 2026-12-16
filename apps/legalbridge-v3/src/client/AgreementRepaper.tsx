@@ -81,6 +81,9 @@ const MASTER_TITLE: Record<string, string> = {
 const STANDALONE_TITLE: Record<string, string> = {
   license: "利用許諾契約書", service: "業務委託契約書", hybrid: "業務委託・利用許諾契約書", sale: "売買契約書", other: "覚書"
 };
+/** ひな形の名称から版の印（V5・v3 など）を外す。契約の件名に版は要らない（「著作物利用許諾基本契約書V5」→「著作物利用許諾基本契約書」）。 */
+export const withoutVersion = (label: string): string =>
+  String(label ?? "").replace(/\s*[VvＶｖ]\s*[0-9０-９]+(?:\.[0-9]+)?(?=$|[\s（(・／/])/g, "").trim();
 /** 件名の候補（先頭が既定）。ひな形の名称が読めていればそれ、無ければ上の名前。 */
 function titleChoices(master: boolean, domain: string, labels: Record<string, string>): string[] {
   const keys = (master ? MASTER_TEMPLATE_KEYS : STANDALONE_TEMPLATE_KEYS)[domain] ?? [];
@@ -130,7 +133,7 @@ export function RepaperDialog({ target, onDone, onClose, onOpenAgreement, onComp
     api.get<{ templates: Array<{ templateKey: string; label: string }> }>("/document-templates")
       .then((r) => {
         if (!alive) return;
-        const next = Object.fromEntries(r.templates.map((t) => [t.templateKey, t.label]));
+        const next = Object.fromEntries(r.templates.map((t) => [t.templateKey, withoutVersion(t.label)]));
         setLabels(next);
         // 仮に入れていた名前（ひな形の名称を読む前の既定）を、ひな形の名称に置き換える。いまの契約の件名・打った件名は触らない。
         setTitle((cur) => (String(target.title ?? "").trim() === "" && (cur.trim() === "" || OLD_AUTO_TITLES.has(cur.trim()))
