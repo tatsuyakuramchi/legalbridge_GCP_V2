@@ -1,0 +1,243 @@
+import { useEffect, useState } from "react";
+import { api, ApiError } from "./api.js";
+import { useReadOnly } from "./read-only.js";
+import { DocPeek } from "./DocPeek.js";
+import { SendMany } from "./SendMany.js";
+import { useDocPopupClosed } from "./DocPopup.js";
+import { useMapLinks } from "./mapLinks.js";
+import { openOrderLedger } from "./OrderLedgerTag.js";
+import { openWorkPubLedger, openWorkRoyalty } from "./route.js";
+import { defaultTermsTemplate } from "./PartyTermsCompose.js";
+import type { DocumentSummary } from "../server/documents/repository.js";
+import type { TodoItem } from "../server/parties/doc-todo.js";
+
+/**
+ * 作業台 › 作る・送る。取引先 1 社の書類を、上から順に片づける。
+ *
+ *   ① まだ作っていない書類 … 条件・実績はあるのに文書が無いもの。「下書きを作る」で下書きにする
+ *        （発注書は発注台帳、料率の計算書は台帳の画面で作るので、そこへ進む口を出す）
+ *   ② 下書き（未決定）    … 1 通ずつポップアップで開いて、中身を確かめて決定する
+ *   ③ 決定済み・未送付     … チェックして 1 通（メール）・1 封筒（CloudSign）で送る
+ *
+ * 文書はポップアップで開くので、この画面のまま続けて次へ進める。閉じたら一覧を読み直す。
+ * 「無いもの」は GET /parties/:id/doc-todo、下書き・未送付は文書の一覧（/documents?partyId=&phase=）。
+ */
+type Channel = { channel: string; mode: "off" | "dry_run" | "live"; configured: boolean };
+interface Todo { party: { id: number; name: string }; missing: TodoItem[] }
+
+/** 「下書きを作る」で済むか（そうでなければ、作る画面へ進む口）。 */
+export const makesDraft = (item: Pick<TodoItem, "make">): boolean => item.make.type === "draft" || item.make.type === "pubDraft";
+/** ボタンの名前（純粋関数）。 */
+export function makeLabel(item: Pick<TodoItem, "make">): string {
+  switch (item.make.type) {
+    case "draft": case "pubDraft": return "下書きを作る";
+    case "newOrderLedger": return "発注台帳を作って開く";
+    case "openOrderLedger": return "発注台帳を開く";
+    case "workRoyalty": return "許諾料の計算書を開く";
+    case "workPubLedger": return "出版の台帳を開く";
+    case "authorLedger": return "作家の台帳を開く";
+  }
+}
+
+export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose }: {
+  partyId: number;
+  /** 文書をポップアップで開く（見る・送る）。 */
+  onOpenDocument: (id: number) => void;
+  /** 下書きを「直す」状態でポップアップに開く。 */
+  onOpenDraft: (id: number) => void;
+  /** 条件から発注台帳を作って開く（発注書）。 */
+  onCompose: (conditionIds: number[], eventIds: number[], matterId: number | null, templateKey: string | null) => void;
+}) {
+  const readOnly = useReadOnly();
+  const links = useMapLinks();
+  const [todo, setTodo] = useState<Todo | null>(null);
+  const [drafts, setDrafts] = useState<DocumentSummary[]>([]);
+  const [unsent, setUnsent] = useState<DocumentSummary[]>([]);
+  const [picked, setPicked] = useState<Set<number> | null>(null);
+  const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  /** 読み込みの失敗（作る・送るの失敗とは別に持つ。読み直しで作る側の結果を消さない）。 */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [isAdmin, setIsAdmin] = useState(true);
+  const [version, setVersion] = useState(0);
+  const reload = () => setVersion((v) => v + 1);
+  useDocPopupClosed(reload);
+
+  useEffect(() => {
+    let live = true;
+    Promise.all([
+      api.get<Todo>(`/parties/${partyId}/doc-todo`),
+      api.get<{ documents: DocumentSummary[] }>(`/documents?partyId=${partyId}&phase=draft`),
+      api.get<{ documents: DocumentSummary[] }>(`/documents?partyId=${partyId}&phase=decided`)
+    ]).then(([t, d, u]) => {
+      if (!live) return;
+      setTodo(t); setDrafts(d.documents);
+      // 当社が出す文書だけ（相手から受け取った文書は送らない）。
+      setUnsent(u.documents.filter((x) => !x.inbound));
+      setLoadError(null);
+    }).catch((e: ApiError) => { if (live) setLoadError(e.message); });
+    return () => { live = false; };
+  }, [partyId, version]);
+  useEffect(() => {
+    api.get<{ channels: Channel[] }>("/integrations").then((r) => setChannels(r.channels)).catch(() => setChannels([]));
+    api.get<{ user?: { role: string } }>("/me").then((r) => setIsAdmin(r.user?.role === "admin" || r.user === undefined)).catch(() => undefined);
+  }, []);
+
+  /** 下書きを作る。検収書は契約の種類（請負・準委任）で分かれるので、分かれたぶんだけ作る。 */
+  async function makeDrafts(item: TodoItem): Promise<number[]> {
+    if (item.make.type === "pubDraft") {
+      const t = await api.get<{ templates: Array<{ templateKey: string }> }>("/document-templates");
+      const keys = t.templates.map((x) => x.templateKey).filter((k) => /^pub_license_terms/.test(k) || k === "pub_coauthor_license");
+      const key = defaultTermsTemplate(keys, item.make.isV5, item.make.works, { hasMaster: item.make.hasMaster, coauthored: item.make.coauthored });
+      const r = await api.post<{ id: number }>(`/agreement-map/parties/${partyId}/terms-draft`, { templateKey: key, conditionIds: item.conditionIds });
+      return [r.id];
+    }
+    if (item.make.type !== "draft") return [];
+    const inputs = (eventIds: number[]) => (eventIds.length ? { _eventIds: eventIds } : {});
+    if (item.kind === "settlement") {
+      const g = await api.post<{ groups: Array<{ templateKey: string; conditionIds: number[]; eventIds: number[] }> }>(
+        "/documents/settlement-groups", { conditionIds: item.conditionIds, eventIds: item.eventIds });
+      const ids: number[] = [];
+      for (const x of g.groups) {
+        const d = await api.post<{ id: number }>("/documents", { templateKey: x.templateKey, conditionIds: x.conditionIds, matterId: null,
+                                                              eventIds: x.eventIds, manualInputs: inputs(x.eventIds) });
+        ids.push(d.id);
+      }
+      return ids;
+    }
+    const d = await api.post<{ id: number }>("/documents", { templateKey: item.make.templateKey, conditionIds: item.conditionIds, matterId: null,
+                                                          eventIds: item.eventIds, manualInputs: inputs(item.eventIds) });
+    return [d.id];
+  }
+
+  async function run(items: TodoItem[], openFirst: boolean) {
+    setError(null); setNotice(null);
+    const made: number[] = [];
+    const failed: string[] = [];
+    for (const item of items) {
+      setBusy(item.key);
+      try { made.push(...await makeDrafts(item)); }
+      catch (e) { failed.push(`${item.label}：${e instanceof ApiError ? e.message : String(e)}`); }
+    }
+    setBusy(null);
+    if (failed.length) setError(`作れなかったものがあります。\n${failed.join("\n")}`);
+    if (made.length) setNotice(`下書きを ${made.length} 通作りました。下の「下書き」から 1 通ずつ開いて、確かめて決定してください`);
+    reload();
+    if (openFirst && made.length === 1) onOpenDraft(made[0]);
+  }
+
+  function go(item: TodoItem) {
+    const m = item.make;
+    if (m.type === "newOrderLedger") onCompose(item.conditionIds, [], null, "purchase_order");
+    else if (m.type === "openOrderLedger") openOrderLedger(m.orderId);
+    else if (m.type === "workRoyalty") openWorkRoyalty(m.workId);
+    else if (m.type === "workPubLedger") openWorkPubLedger(m.workId, { payeePartyId: partyId });
+    else if (m.type === "authorLedger") links.royalty?.({ partyId, workId: m.workId });
+  }
+
+  const missing = todo?.missing ?? [];
+  const draftable = missing.filter(makesDraft);
+  // 送る文書は、何も選んでいなければ全部（開いた直後は全部にチェックが入っている）。
+  const chosenIds = picked ?? new Set(unsent.map((d) => d.id));
+  const chosen = unsent.filter((d) => chosenIds.has(d.id));
+  const toggle = (id: number) => { const n = new Set(chosenIds); if (n.has(id)) n.delete(id); else n.add(id); setPicked(n); };
+  const docNo = (d: DocumentSummary) => d.documentNo ?? `#${d.id}`;
+
+  return (
+    <div className="stack" style={{ gap: 12 }}>
+      {loadError && <div className="alert">{loadError}</div>}
+      {error && <div className="alert" style={{ whiteSpace: "pre-wrap" }}>{error}</div>}
+      {notice && <div className="note ok">{notice}</div>}
+      {!todo && !loadError && <div className="faint">読み込み中…</div>}
+
+      <div className="panel">
+        <div className="panel-hd">
+          <h2>① まだ作っていない書類 <span className="faint num">{missing.length}</span></h2>
+          <span className="faint">条件・実績はあるのに文書が無いもの</span>
+          {draftable.length > 1 && !readOnly && (
+            <button className="btn btn-sm primary" style={{ marginLeft: "auto" }} disabled={busy !== null}
+                    onClick={() => void run(draftable, false)}>下書きをまとめて作る（{draftable.length} 件）</button>
+          )}
+        </div>
+        <div className="panel-bd stack" style={{ gap: 6 }}>
+          {todo && !missing.length && <div className="faint">作っていない書類はありません。</div>}
+          {missing.map((item) => (
+            <div key={item.key} className="row" style={{ gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
+              <b>{item.label}</b>
+              <span className="faint" style={{ flex: "1 1 240px", minWidth: 0 }}>{item.detail}</span>
+              {makesDraft(item)
+                ? <button className="btn btn-sm" disabled={readOnly || busy !== null} onClick={() => void run([item], true)}>
+                    {busy === item.key ? "作っています…" : makeLabel(item)}
+                  </button>
+                : <button className="btn btn-sm" onClick={() => go(item)} title="この書類は台帳の画面で作ります（上の「← 前の画面へ戻る」でここへ戻れます）">
+                    {makeLabel(item)} →
+                  </button>}
+            </div>
+          ))}
+          {missing.some((m) => m.make.type === "pubDraft" && !m.make.hasMaster && !m.make.coauthored) && (
+            <div className="faint">出版の基本契約（出版許諾契約書）がまだありません。条件書の前に「契約・文書」タブで登録するか、下書きを作ってから基本契約を付けてください。</div>
+          )}
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-hd">
+          <h2>② 下書き（未決定） <span className="faint num">{drafts.length}</span></h2>
+          <span className="faint">開いて中身を確かめ、決定する。閉じるとここへ戻ります</span>
+        </div>
+        <div className="panel-bd stack" style={{ gap: 4 }}>
+          {todo && !drafts.length && <div className="faint">下書きはありません。</div>}
+          {drafts.map((d) => (
+            <div key={d.id} className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <span className="code">{docNo(d)}</span>
+              <span>{d.templateLabel ?? ""}</span>
+              <span className="faint" style={{ flex: "1 1 200px", minWidth: 0 }}>{d.title ?? ""}</span>
+              <DocPeek id={d.id} imported={d.imported} storageUrl={d.storageUrl} documentNo={d.documentNo} />
+              <button className="btn btn-sm primary" onClick={() => onOpenDraft(d.id)}>開いて確認・決定</button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-hd">
+          <h2>③ 決定済み・未送付 <span className="faint num">{unsent.length}</span></h2>
+          <span className="faint">チェックした文書を 1 通（メール）・1 封筒（CloudSign）で送る</span>
+          {chosen.length > 0 && !sending && (
+            <button className="btn btn-sm primary" style={{ marginLeft: "auto" }} disabled={readOnly} onClick={() => setSending(true)}>
+              選んだ {chosen.length} 件を 1 通で送る
+            </button>
+          )}
+        </div>
+        <div className="panel-bd stack" style={{ gap: 4 }}>
+          {todo && !unsent.length && <div className="faint">未送付の文書はありません。</div>}
+          {unsent.length > 1 && (
+            <div className="row" style={{ gap: 10 }}>
+              <button className="linky" onClick={() => setPicked(new Set(unsent.map((d) => d.id)))}>すべて選ぶ</button>
+              <button className="linky" onClick={() => setPicked(new Set())}>すべて外す</button>
+            </div>
+          )}
+          {unsent.map((d) => (
+            <label key={d.id} className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap", cursor: "pointer" }}>
+              <input type="checkbox" checked={chosenIds.has(d.id)} disabled={sending} onChange={() => toggle(d.id)} />
+              <DocPeek id={d.id} imported={d.imported} storageUrl={d.storageUrl} documentNo={d.documentNo} />
+              <button className="linky code" onClick={(e) => { e.preventDefault(); onOpenDocument(d.id); }}>{docNo(d)}</button>
+              <span>{d.templateLabel ?? ""}</span>
+              <span className="faint" style={{ flex: "1 1 200px", minWidth: 0 }}>{d.title ?? ""}</span>
+            </label>
+          ))}
+          {sending && chosen.length > 0 && (
+            <SendMany title={`${todo?.party.name ?? "取引先"} へ ${chosen.length} 件を 1 通で送る`}
+              documents={chosen.map((d) => ({ id: d.id, documentNo: d.documentNo, counterparty: d.counterparty, imported: d.imported, storageUrl: d.storageUrl }))}
+              channels={channels} isAdmin={isAdmin} prefillSigners prefillMail
+              onDone={() => { setSending(false); setPicked(null); reload(); }}
+              onClose={() => setSending(false)} />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
