@@ -1503,7 +1503,9 @@ export class DocumentIssueService {
     // royalty/in-contract.ts）。発注書など他のひな形は従来どおり基本契約の番号だけ（legacy-variables）。
     if (isStatementTemplate(input.templateKey) && input.conditionIds.length) {
       const ref = await inContractRef(client, input.conditionIds[0],
-        { masterAgreementId: input.agreementId ?? null, termsNo: refs.termsNo ?? null });
+        { masterAgreementId: input.agreementId ?? null, termsNo: refs.termsNo ?? null,
+          // 共著の取り分の計算書は、受取人宛ての契約書・条件書の番号を出す（代表の契約ではない）。
+          payeePartyId: refs.payeePartyId ?? null });
       (context as unknown as Record<string, unknown>).contractRefText = ref.number || null;
     }
     // 計算書の詳細書類（別紙）：実績が指す許諾先（OUT 条件）と、その発売前の報告（242）。

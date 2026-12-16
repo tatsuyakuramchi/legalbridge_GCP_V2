@@ -922,8 +922,8 @@ export function DocumentsWorkspace(
     }
   }, [spec]);
   const partyId = (() => {
-    // 受取人宛ての条件書は、契約・文書の引き先も受取人。
-    if (isPubTerms && payeePartyId) return payeePartyId;
+    // 受取人宛ての条件書・計算書は、契約・文書の引き先も受取人（基本契約・個別契約番号の候補が代表のものにならない）。
+    if ((isPubTerms || isStatement) && payeePartyId) return payeePartyId;
     const ids = [...new Set(picked
       .map((id) => conditions.find((c) => c.id === id)?.counterparty?.id)
       .filter((v): v is number => typeof v === "number"))];
@@ -931,6 +931,9 @@ export function DocumentsWorkspace(
     if (!picked.length && startPartyId) return startPartyId;
     return ids.length === 1 ? ids[0] : null;
   })();
+  /** 受取人が条件の相手先（代表）そのものか。そのときは代表宛ての計算書と同じに読む。 */
+  const payeeIsCounterparty = Boolean(payeePartyId) && picked.length > 0
+    && picked.every((id) => conditions.find((c) => c.id === id)?.counterparty?.id === payeePartyId);
   // 基本契約の選択肢は、この相手先の契約だけ。他社の契約が並ぶと選び間違える。
   useEffect(() => {
     if (!partyId) { setRefs(null); return; }
@@ -1984,6 +1987,8 @@ export function DocumentsWorkspace(
                         <option value="">
                           {isPubTerms && payeePartyId
                             ? "受取人の基本契約を選ばない（受取人との単体契約として起こす）"
+                            : isStatement && payeePartyId && !payeeIsCounterparty
+                            ? "自動（受取人宛ての契約書・条件書が載っている契約）"
                             : conditionAgreement
                             ? `条件の契約に従う（${conditionAgreement.title}${conditionAgreement.agreementNo ? ` ${conditionAgreement.agreementNo}` : ""}。単体契約なら基本契約なしで出す）`
                             : "条件に契約が付いていない（基本契約なしで出す）"}
@@ -2077,7 +2082,8 @@ export function DocumentsWorkspace(
                     <span>個別契約番号</span>
                     <span className="stack" style={{ gap: 2 }}>
                       <select value={termsNo} onChange={(e) => setTermsNo(e.target.value)}>
-                        <option value="">自動（条件に繋がった決定済みの条件書）</option>
+                        <option value="">{payeePartyId && !payeeIsCounterparty
+                          ? "自動（この受取人宛ての決定済みの契約書・条件書）" : "自動（条件に繋がった決定済みの条件書）"}</option>
                         {termsNo && !(refs?.terms ?? []).some((d) => d.documentNo === termsNo) && (
                           <option value={termsNo}>{termsNo}</option>
                         )}
@@ -2212,7 +2218,9 @@ export function DocumentsWorkspace(
                   </label>
                   {/* 共著の取り分（A-068）。取り分のある条件は受取人ごとに 1 枚。 */}
                   {(stmt?.shares?.length ?? 0) > 0 && (
-                    <PayeePicker shares={stmt!.shares!} value={payeePartyId} onChange={setPayeePartyId} />
+                    <PayeePicker shares={stmt!.shares!} value={payeePartyId}
+                      // 受取人を替えたら、前の人の契約・個別契約番号の選択は外す（別の人の契約を計算書に出さない）。
+                      onChange={(id) => { if (id !== payeePartyId) { setAgreementId(null); setTermsNo(""); } setPayeePartyId(id); }} />
                   )}
                   {stmtError && <div className="alert">{stmtError}</div>}
                   {stmt
