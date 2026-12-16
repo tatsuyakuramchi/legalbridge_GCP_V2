@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
+import { DocOverlapPanels, DuplicateConditionPanels, type CheckCondition, type OverlapGroup } from "./ConditionUnify.js";
 import { DocPeek } from "./DocPeek.js";
 import { SendMany } from "./SendMany.js";
 import { useDocPopupClosed } from "./DocPopup.js";
@@ -27,7 +28,11 @@ import { COAUTHOR_WORKS_HINT, mergeGroups } from "../server/documents/merge-docs
  * 「無いもの」は GET /parties/:id/doc-todo、下書き・未送付は文書の一覧（/documents?partyId=&phase=）。
  */
 type Channel = { channel: string; mode: "off" | "dry_run" | "live"; configured: boolean };
-interface Todo { party: { id: number; name: string }; missing: TodoItem[]; outdated?: OutdatedDoc[] }
+interface Todo {
+  party: { id: number; name: string }; missing: TodoItem[]; outdated?: OutdatedDoc[];
+  /** 重複した条件・同じ条件に付いた決定済みの文書（server/conditions/check-service.ts forParty）。 */
+  unify?: { duplicates: Array<{ key: string; conditions: CheckCondition[] }>; docOverlaps: OverlapGroup[] };
+}
 
 /** 「下書きを作る」で済むか（そうでなければ、作る画面へ進む口）。 */
 export const makesDraft = (item: Pick<TodoItem, "make">): boolean => item.make.type === "draft" || item.make.type === "pubDraft";
@@ -43,7 +48,7 @@ export function makeLabel(item: Pick<TodoItem, "make">): string {
   }
 }
 
-export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose }: {
+export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose, onOpenCondition }: {
   partyId: number;
   /** 文書をポップアップで開く（見る・送る）。 */
   onOpenDocument: (id: number) => void;
@@ -51,6 +56,8 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose 
   onOpenDraft: (id: number) => void;
   /** 条件から発注台帳を作って開く（発注書）。 */
   onCompose: (conditionIds: number[], eventIds: number[], matterId: number | null, templateKey: string | null) => void;
+  /** 条件明細を開く（重複した条件の欄から）。 */
+  onOpenCondition?: (id: number) => void;
 }) {
   const readOnly = useReadOnly();
   const links = useMapLinks();
@@ -358,6 +365,32 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose 
           )}
         </div>
       </div>
+
+      {((todo?.unify?.docOverlaps.length ?? 0) > 0 || (todo?.unify?.duplicates.length ?? 0) > 0) && (
+        <div className="panel">
+          <div className="panel-hd">
+            <h2>④ 整理（重なった文書・重複した条件）</h2>
+            <span className="faint">この取引先の分だけ。全件は 監査 › 条件の点検</span>
+          </div>
+          <div className="panel-bd">
+            {(todo?.unify?.docOverlaps.length ?? 0) > 0 && (
+              <>
+                <h3>同じ条件に決定済みの文書が 2 通以上</h3>
+                <DocOverlapPanels groups={todo!.unify!.docOverlaps} readOnly={readOnly} onOpenDocument={onOpenDocument}
+                                  onDone={reload} onNotice={setNotice} onError={setError} />
+              </>
+            )}
+            {(todo?.unify?.duplicates.length ?? 0) > 0 && (
+              <>
+                <h3>重複した条件</h3>
+                <DuplicateConditionPanels groups={todo!.unify!.duplicates} readOnly={readOnly}
+                                          onOpenCondition={onOpenCondition ?? (() => undefined)}
+                                          onDone={reload} onNotice={setNotice} onError={setError} />
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

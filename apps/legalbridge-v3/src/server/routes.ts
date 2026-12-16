@@ -1493,7 +1493,9 @@ export function createRoutes(database: Transactable) {
     // まだ送っていない決定済みの文書のうち、古い版のひな形で決定したもの（新しい版で作り直せる）。
     const unsent = await documents.list({ partyId: id, phase: "decided" });
     const outdated = await outdatedTemplates(database, unsent.map((d) => Number(d.id)));
-    res.json({ party: terms.party, missing: [...missingFromGrid(rows), ...missingPubTerms(terms)], outdated });
+    // 重複した条件と、同じ条件に付いた決定済みの文書（その場でまとめる・一本化する）。
+    const unify = await new ConditionCheckService(database).forParty(id);
+    res.json({ party: terms.party, missing: [...missingFromGrid(rows), ...missingPubTerms(terms)], outdated, unify });
   }));
 
   /**
