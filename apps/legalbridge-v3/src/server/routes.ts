@@ -1507,7 +1507,9 @@ export function createRoutes(database: Transactable) {
   router.post("/parties/:id/merge-documents", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const partyId = z.coerce.number().int().positive().parse(req.params.id);
-      const body = z.object({ documentIds: z.array(z.coerce.number().int().positive()).min(2).max(50) }).parse(req.body ?? {});
+      const body = z.object({ documentIds: z.array(z.coerce.number().int().positive()).min(2).max(50),
+                              // ひな形の違う文書をまとめるときの、まとめ先のひな形（選んだ文書のひな形のどれか）。
+                              templateKey: z.string().trim().min(1).max(80).nullish() }).parse(req.body ?? {});
       const ids = [...new Set(body.documentIds)];
       const [drafts, decided] = await Promise.all([
         documents.list({ partyId, phase: "draft", limit: 500 }), documents.list({ partyId, phase: "decided", limit: 500 })
@@ -1521,17 +1523,22 @@ export function createRoutes(database: Transactable) {
       if (open.length) throw new DomainError("CONFLICT", "訂正版の下書きが開いている文書が入っています。先にその下書きを決定するか捨ててください");
       const rows = (await database.query(
         `SELECT d.id, d.agreement_id, d.matter_id, d.manual_inputs,
-                COALESCE((SELECT array_agg(dc.condition_id ORDER BY dc.condition_id) FROM document_conditions dc WHERE dc.document_id = d.id), '{}') AS condition_ids
+                COALESCE((SELECT array_agg(dc.condition_id ORDER BY dc.condition_id) FROM document_conditions dc WHERE dc.document_id = d.id), '{}') AS condition_ids,
+                (SELECT CASE WHEN count(DISTINCT c.counterparty_id) = 1 THEN min(c.counterparty_id) END
+                   FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id WHERE dc.document_id = d.id) AS counterparty_id
            FROM documents d WHERE d.id = ANY($1::bigint[])`, [ids])).rows as Array<Record<string, any>>;
       const sources: MergeSource[] = rows.map((r) => {
         const d = mine.get(Number(r.id))!;
         return { id: Number(r.id), documentNo: d.documentNo, status: d.status, templateKey: d.templateKey, templateLabel: d.templateLabel,
                  supersedesId: d.supersedesId, issuedAt: d.issuedAt,
                  agreementId: r.agreement_id == null ? null : Number(r.agreement_id), matterId: r.matter_id == null ? null : Number(r.matter_id),
-                 conditionIds: (r.condition_ids as unknown[]).map(Number), manualInputs: (r.manual_inputs ?? {}) as Record<string, unknown> };
+                 conditionIds: (r.condition_ids as unknown[]).map(Number), manualInputs: (r.manual_inputs ?? {}) as Record<string, unknown>,
+                 // 宛先：受取人の指定が無い文書は、条件明細の相手先（相手先がばらばらなら決めない）。
+                 payeePartyId: Number((r.manual_inputs ?? {})._payeePartyId) > 0 ? Number(r.manual_inputs._payeePartyId)
+                   : r.counterparty_id == null ? null : Number(r.counterparty_id) };
       });
       let plan;
-      try { plan = planMerge(sources); } catch (e) { throw new DomainError("VALIDATION", (e as Error).message); }
+      try { plan = planMerge(sources, body.templateKey ?? null); } catch (e) { throw new DomainError("VALIDATION", (e as Error).message); }
       const who = actor(res);
       const made = await issues.createDraft({
         templateKey: plan.templateKey, conditionIds: plan.conditionIds, agreementId: plan.agreementId, matterId: plan.matterId,
@@ -1548,7 +1555,7 @@ export function createRoutes(database: Transactable) {
       const noOf = (x: number) => mine.get(x)?.documentNo ?? `#${x}`;
       res.status(201).json({
         id: made.id, conditions: plan.conditionIds.length,
-        primaryNo: plan.primaryId ? noOf(plan.primaryId) : null,
+        primaryNo: plan.primaryId ? noOf(plan.primaryId) : null, templateKey: plan.templateKey,
         supersedes: [...(plan.primaryId ? [plan.primaryId] : []), ...plan.extraIds].map(noOf),
         discarded, kept, rowsRebuilt: plan.rowsRebuilt
       });

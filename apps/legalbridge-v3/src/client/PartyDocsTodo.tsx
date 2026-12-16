@@ -11,7 +11,7 @@ import { openWorkPubLedger, openWorkRoyalty } from "./route.js";
 import { defaultTermsTemplate } from "./PartyTermsCompose.js";
 import type { DocumentSummary } from "../server/documents/repository.js";
 import type { OutdatedDoc, TodoItem } from "../server/parties/doc-todo.js";
-import { COAUTHOR_WORKS_HINT, mergeGroups } from "../server/documents/merge-docs.js";
+import { COAUTHOR_WORKS_HINT, crossMergeDocs, mergeGroups } from "../server/documents/merge-docs.js";
 
 /**
  * 作業台 › 作る・送る。取引先 1 社の書類を、上から順に片づける。
@@ -162,22 +162,29 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose,
 
   /** 1 通にまとめる：選んだ文書（ひな形ごと）。外したものは残す。 */
   const [mergeSkip, setMergeSkip] = useState<Set<number>>(new Set());
-  async function merge(ids: number[], label: string) {
+  /** ひな形の違う文書をまとめる：選んだ文書と、まとめ先のひな形。 */
+  const [crossPick, setCrossPick] = useState<Set<number>>(new Set());
+  const [crossTarget, setCrossTarget] = useState<string>("");
+  async function merge(ids: number[], label: string, templateKey?: string) {
     const nos = ids.map((id) => [...drafts, ...unsent].find((d) => d.id === id)).map((d) => (d ? docNo(d) : ""));
     if (!window.confirm(`${label} ${ids.length} 通を 1 通にまとめた下書きを作ります。\n${nos.join("、")}\n\n`
-      + "・決定済みの文書は、まとめた下書きを決定したときに退きます（番号はいちばん古いものを引き継ぎます）\n"
+      + (templateKey
+        ? `・「${label}」の下書きになります。ほかのひな形の文書の中身（条件明細・作品）もこの 1 通に載ります\n`
+          + "・決定済みの文書は、まとめた下書きを決定したときに退きます（番号は、同じひな形の決定済みの文書があればいちばん古いものを引き継ぎ、無ければ新しく取ります）\n"
+          + "・ひな形ごとの手入力（特約・作品の行の著作権表示など）は、まとめ先のひな形の文書のものだけを引き継ぎます\n"
+        : "・決定済みの文書は、まとめた下書きを決定したときに退きます（番号はいちばん古いものを引き継ぎます）\n")
       + "・下書きは、いま捨てます（中身はまとめた下書きに入ります）")) return;
     setError(null); setNotice(null); setBusy("merge");
     try {
       const r = await api.post<{ id: number; conditions: number; primaryNo: string | null; discarded: number[];
                                  kept: Array<{ id: number; message: string }>; rowsRebuilt: boolean }>(
-        `/parties/${partyId}/merge-documents`, { documentIds: ids });
+        `/parties/${partyId}/merge-documents`, { documentIds: ids, ...(templateKey ? { templateKey } : {}) });
       setNotice([`1 通にまとめた下書きを作りました（条件 ${r.conditions} 本）。確かめて決定してください。`,
-                 r.primaryNo ? `番号は ${r.primaryNo} を引き継ぎます。` : "",
+                 r.primaryNo ? `番号は ${r.primaryNo} を引き継ぎます。` : templateKey ? "番号は決定のときに新しく取ります。" : "",
                  r.rowsRebuilt ? "作品の行に手で入れた著作権表示・備考は引き継げなかったので、下書きで入れ直してください。" : "",
                  r.kept.length ? `捨てられなかった下書きが ${r.kept.length} 通あります（${r.kept.map((k) => `#${k.id}：${k.message}`).join("／")}）。` : ""]
         .filter(Boolean).join(""));
-      setMergeSkip(new Set()); setPicked(null);
+      setMergeSkip(new Set()); setCrossPick(new Set()); setCrossTarget(""); setPicked(null);
       reload();
       onOpenDraft(r.id);
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
@@ -207,6 +214,13 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose,
   // 1 通にまとめられる組（同じひな形の出版の条件書・契約書が 2 通以上。訂正版の下書きが開いている文書は外す）。
   const groups = mergeGroups([...unsent, ...drafts],
                              (todo?.outdated ?? []).filter((o) => o.reviseDraftId).map((o) => o.documentId));
+  // ひな形の違う文書どうしをまとめる候補（まとめられるひな形が 2 種類以上あるとき）。
+  const cross = crossMergeDocs([...unsent, ...drafts],
+                               (todo?.outdated ?? []).filter((o) => o.reviseDraftId).map((o) => o.documentId));
+  const crossChosen = cross.filter((d) => crossPick.has(d.id));
+  const crossTargets = [...new Map(crossChosen.map((d) => [d.templateKey!, d.templateLabel ?? d.templateKey!])).entries()];
+  const crossKey = crossTargets.some(([k]) => k === crossTarget) ? crossTarget : "";
+  const crossWorks = crossChosen.reduce((n, d) => n + d.conditionCount, 0);
 
   return (
     <div className="stack" style={{ gap: 12 }}>
@@ -300,6 +314,43 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose,
                 </div>
               );
             })}
+          </div>
+        </div>
+      )}
+
+      {cross.length > 0 && (
+        <div className="panel">
+          <div className="panel-hd">
+            <h2>ひな形の違う文書を 1 通にまとめる</h2>
+            <span className="faint">条件書と共著用の契約書など、ひな形の違う文書を、どちらかのひな形の 1 通にできます（まだ送っていない文書だけ）</span>
+          </div>
+          <div className="panel-bd stack" style={{ gap: 4 }}>
+            {cross.map((d) => (
+              <label key={d.id} className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap", cursor: "pointer" }}>
+                <input type="checkbox" checked={crossPick.has(d.id)} disabled={busy !== null}
+                       onChange={() => setCrossPick((p) => { const n = new Set(p); if (n.has(d.id)) n.delete(d.id); else n.add(d.id); return n; })} />
+                <DocPeek id={d.id} imported={d.imported} storageUrl={d.storageUrl} documentNo={d.documentNo} />
+                <span className="code">{docNo(d)}</span>
+                <span className="tag">{d.templateLabel ?? d.templateKey}</span>
+                <span className={`tag ${d.status === "draft" ? "" : "warn"}`}>{d.status === "draft" ? "下書き" : "決定済み・未送付"}</span>
+                <span className="faint" style={{ flex: "1 1 200px", minWidth: 0 }}>{d.title ?? ""}（条件 {d.conditionCount} 本）</span>
+              </label>
+            ))}
+            <div className="row" style={{ gap: 8, alignItems: "center", flexWrap: "wrap", marginTop: 6 }}>
+              <span>まとめ先のひな形</span>
+              <select value={crossKey} disabled={busy !== null || crossTargets.length === 0} onChange={(e) => setCrossTarget(e.target.value)}>
+                <option value="">{crossTargets.length ? "選んでください" : "先に文書を選んでください"}</option>
+                {crossTargets.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+              </select>
+              <button className="btn btn-sm primary" style={{ marginLeft: "auto" }}
+                      disabled={readOnly || busy !== null || crossChosen.length < 2 || !crossKey}
+                      onClick={() => void merge(crossChosen.map((d) => d.id), crossTargets.find(([k]) => k === crossKey)?.[1] ?? crossKey, crossKey)}>
+                {busy === "merge" ? "まとめています…" : `選んだ ${crossChosen.length} 通を 1 通にまとめる`}
+              </button>
+            </div>
+            {crossKey === "pub_coauthor_license" && crossWorks > COAUTHOR_WORKS_HINT * 2 && (
+              <div className="faint">作品が多くなります（条件 {crossWorks} 本）。共著用の契約書は {COAUTHOR_WORKS_HINT} 作品までが読みやすい目安です。超えるなら別紙形式の条件書をお勧めします。</div>
+            )}
           </div>
         </div>
       )}
