@@ -48,6 +48,17 @@ export function mergeGroups<T extends MergeCandidate>(docs: T[], blockedIds: Ite
   }));
 }
 
+/**
+ * ひな形をまたいでまとめられる文書（まとめられるひな形が 2 種類以上あるときだけ）。
+ * まとめ先のひな形は、選んだ文書のひな形のどれか（画面で選ぶ）。並びは古い順。
+ */
+export function crossMergeDocs<T extends MergeCandidate>(docs: T[], blockedIds: Iterable<number> = []): T[] {
+  const blocked = new Set(blockedIds);
+  const list = docs.filter((d) => isMergeableTemplate(d.templateKey) && !d.supersedesId && !blocked.has(d.id)
+    && (d.status === "draft" || d.status === "issued"));
+  return new Set(list.map((d) => d.templateKey)).size >= 2 ? [...list].sort(oldestFirst) : [];
+}
+
 const oldestFirst = (a: MergeCandidate, b: MergeCandidate): number =>
   Number(b.status === "issued") - Number(a.status === "issued")
   || String(a.issuedAt ?? "").localeCompare(String(b.issuedAt ?? "")) || a.id - b.id;
@@ -57,11 +68,13 @@ export interface MergeSource extends MergeCandidate {
   matterId: number | null;
   conditionIds: number[];
   manualInputs: Record<string, unknown>;
+  /** 宛先（受取人の指定が無い文書は、条件明細の相手先）。呼ぶ側が引けたときだけ渡す。無ければ手入力の受取人で比べる。 */
+  payeePartyId?: number | null;
 }
 export interface MergePlan {
   templateKey: string;
   conditionIds: number[];
-  /** 番号を引き継ぐ元（いちばん古い決定済みの文書）。下書きだけをまとめるときは null。 */
+  /** 番号を引き継ぐ元（まとめ先のひな形の、いちばん古い決定済みの文書）。無ければ null（新しい番号を取る）。 */
   primaryId: number | null;
   /** 決定したときに一緒に退かせる、ほかの決定済みの文書。 */
   extraIds: number[];
@@ -85,32 +98,48 @@ const payeeOf = (m: Record<string, unknown>): number | null => {
  * まとめ方を決める（純粋関数）。まとめられないときは理由を投げる。
  * 手入力は番号を引き継ぐ元（無ければ先頭の下書き）のものを写す。作品の一覧の行（pub_titles）は、
  * どの文書にも手で直した行があるときだけ繋げて引き継ぐ。無い文書が混じれば写さず、条件から組み直す。
+ *
+ * ひな形の違う文書をまとめるときは、まとめ先のひな形（targetKey。選んだ文書のひな形のどれか）を渡す。
+ * 番号と手入力・合意は、まとめ先のひな形の文書から引き継ぐ（番号の頭が違う紙の番号は引き継がない）。
+ * ほかのひな形の決定済みの文書は、決定のときに一緒に退く。作品の行は項目が違うので写さず、条件から組み直す。
  */
-export function planMerge(sources: MergeSource[]): MergePlan {
+export function planMerge(sources: MergeSource[], targetKey?: string | null): MergePlan {
   if (sources.length < 2) throw new Error("まとめる文書を 2 通以上選んでください");
   const keys = [...new Set(sources.map((s) => s.templateKey ?? ""))];
-  if (keys.length !== 1 || !isMergeableTemplate(keys[0])) throw new Error("同じひな形の、出版の条件書・契約書だけをまとめられます");
+  if (keys.some((k) => !isMergeableTemplate(k))) throw new Error("出版の条件書・契約書だけをまとめられます");
+  if (keys.length !== 1 && !targetKey) throw new Error("ひな形の違う文書をまとめるときは、まとめ先のひな形を選んでください");
+  const templateKey = targetKey ?? keys[0];
+  if (!keys.includes(templateKey)) throw new Error("まとめ先のひな形は、選んだ文書のひな形から選んでください");
+  const cross = keys.length !== 1;
   if (sources.some((s) => s.status !== "draft" && s.status !== "issued")) throw new Error("下書きか、決定済みでまだ送っていない文書だけをまとめられます");
   if (sources.some((s) => s.supersedesId)) throw new Error("訂正版の下書きはまとめられません。先に決定するか捨ててください");
-  if (new Set(sources.map((s) => payeeOf(s.manualInputs) ?? 0)).size !== 1) throw new Error("宛先（受取人）の違う文書はまとめられません");
+  const payees = new Set(sources.map((s) => (s.payeePartyId !== undefined ? s.payeePartyId : payeeOf(s.manualInputs)) ?? 0));
+  if (payees.size !== 1) throw new Error("宛先（受取人）の違う文書はまとめられません");
   const ordered = [...sources].sort(oldestFirst);
   const issued = ordered.filter((s) => s.status === "issued");
-  const base = issued[0] ?? ordered[0];
+  // 番号・手入力・合意を引き継ぐのは、まとめ先のひな形の文書だけ。
+  const same = ordered.filter((s) => s.templateKey === templateKey);
+  const primary = same.find((s) => s.status === "issued") ?? null;
+  const base = primary ?? same[0];
+  // 受取人を指定した文書が混じっていれば、まとめた紙にも受取人を入れる（指定の無い文書を元にしても宛先が変わらないように）。
+  const payee = [...payees][0] || null;
+  const namedPayee = payee && sources.some((s) => payeeOf(s.manualInputs)) ? payee : null;
   const carried = Object.fromEntries(Object.entries(base.manualInputs ?? {}).filter(([k]) => !DROP_KEYS.has(k)));
   const rows = ordered.map((s) => (Array.isArray(s.manualInputs?.pub_titles) ? s.manualInputs.pub_titles as unknown[] : null));
   const hasRows = rows.some((r) => r && r.length > 0);
-  const allRows = rows.every((r) => r && r.length > 0);
-  const extraIds = issued.slice(1).map((s) => s.id);
+  const allRows = !cross && rows.every((r) => r && r.length > 0);
+  const extraIds = issued.filter((s) => s.id !== primary?.id).map((s) => s.id);
   return {
-    templateKey: keys[0],
+    templateKey,
     conditionIds: [...new Set(ordered.flatMap((s) => s.conditionIds))],
-    primaryId: issued[0]?.id ?? null,
+    primaryId: primary?.id ?? null,
     extraIds,
     draftIds: ordered.filter((s) => s.status === "draft").map((s) => s.id),
     agreementId: base.agreementId ?? null,
     matterId: base.matterId ?? null,
     manualInputs: {
       ...carried,
+      ...(namedPayee ? { _payeePartyId: namedPayee } : {}),
       ...(allRows ? { pub_titles: rows.flatMap((r) => r!) } : {}),
       ...(extraIds.length ? { _supersedesExtra: extraIds } : {})
     },

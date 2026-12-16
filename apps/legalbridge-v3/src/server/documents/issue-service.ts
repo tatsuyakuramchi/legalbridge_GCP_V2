@@ -39,7 +39,7 @@ import { ConditionWriteService } from "../conditions/write-service.js";
 import { TAX_ROUNDING_INPUT, taxRoundingOf, type TaxRounding } from "../core/rounding.js";
 import { RETIRE_REASON, loadOverlapDocs, retireBlockers } from "./overlap.js";
 import { PUB_COAUTHOR_LICENSE_KEY, isPubTermsTemplate, prevTitlesOf, type TitleNumbering } from "./pub-terms.js";
-import { isMergeableTemplate } from "./merge-docs.js";
+import { MERGE_REASON, isMergeableTemplate } from "./merge-docs.js";
 
 /** 手入力に控えた文書の id の並び（正の整数だけ・重複なし・多くて 50）。 */
 export const idList = (v: unknown): number[] =>
@@ -726,11 +726,15 @@ export class DocumentIssueService {
         if (supersedes) {
           await this.supersede(client, supersedes, documentId, documentNo,
             str(row.supersede_reason), actor);
-          // 複数の計算書を 1 枚にまとめるとき、2枚目以降も同じ理由で退かせる。
+        }
+        // 複数の計算書を 1 枚にまとめるとき、2枚目以降も同じ理由で退かせる。
+        // ひな形の違う条件書・契約書をまとめた紙は、番号を引き継ぐ元が無くても（新しい番号でも）まとめた元を退かせる。
+        if (supersedes || isMergeableTemplate(template.templateKey)) {
           const extra = (await client.query(
             "SELECT manual_inputs->'_supersedesExtra' AS extra FROM documents WHERE id = $1", [documentId])).rows[0] as any;
           for (const x of (Array.isArray(extra?.extra) ? extra.extra : []).map(Number).filter((n: number) => n > 0 && n !== supersedes)) {
-            await this.supersede(client, x, documentId, documentNo, str(row.supersede_reason), actor);
+            await this.supersede(client, x, documentId, documentNo,
+              str(row.supersede_reason) ?? (supersedes ? null : MERGE_REASON), actor);
             if (isMergeableTemplate(template.templateKey)) merged.push(x);
           }
         }
@@ -811,6 +815,24 @@ export class DocumentIssueService {
           ? (await client.query("SELECT counterparty_id FROM conditions WHERE id = ANY($1::bigint[])", [conditionIds])).rows as Array<{ counterparty_id: unknown }>
           : [];
         const payeeId = isCounterpartyOfAll(owners.map((o) => ({ counterpartyId: int(o.counterparty_id) })), rawPayee) ? null : rawPayee;
+        // ひな形の違う文書をまとめて新しい番号を取った紙（番号を引き継ぐ元が無い）：載せた条件明細は、退かせた文書が
+        // 立てた合意（個別契約・単体契約）に載ったまま。そのままだと、新しい合意が旧い単体契約の下に立ち、旧い合意も終了にできない。
+        // 先に旧い合意から外す（個別契約ならその親の基本契約へ、単体契約なら契約なしへ）。新しい合意は下で立ち、条件明細を引き取る。
+        if (merged.length && !supersedes) {
+          const freed = await client.query(
+            `UPDATE conditions c SET agreement_id = a.parent_id, updated_at = now()
+               FROM agreements a
+              WHERE c.id = ANY($1::bigint[]) AND a.id = c.agreement_id
+                AND COALESCE(a.kind, 'master') IN ('supplement', 'standalone') AND a.order_document_id IS NULL
+                AND a.id IN (SELECT d.agreement_id FROM documents d WHERE d.id = ANY($2::bigint[]) AND d.agreement_id IS NOT NULL)
+              RETURNING c.id`, [conditionIds, merged]);
+          if (freed.rowCount) {
+            await recordAudit(client, {
+              actor, action: "condition.merge_relink", targetType: "document", targetId: documentId,
+              detail: { documentId, documentNo, freed: freed.rows.map((x: any) => Number(x.id)) }
+            });
+          }
+        }
         const auto = await ensureAgreementForTerms(client, {
           documentId, documentNo, templateKey: template.templateKey, templateLabel: template.label,
           conditionIds, agreementId: payeeId ? null : int(row.agreement_id), issuedOn,
