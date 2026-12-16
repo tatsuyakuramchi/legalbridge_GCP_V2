@@ -7,7 +7,16 @@ var CONFIG = {
   LEDGER_NAME: '業務委託発注書_発注番号台帳',
   OUTPUT_FOLDER_NAME: '業務委託発注書_出力',
   TMP_FOLDER_NAME: '業務委託発注書_読み込み用（自動で消します）',
-  NUMBER_PREFIX: 'ARC-POX',   // 法務が決めるまでの仮（設定で変えられる）
+  NUMBER_PREFIX: 'ARC-POX',
+
+  /**
+   * 保存先は法務共有に固定（共有ドライブ「G1060_法務部」›「法務共有」）。
+   * 台帳・発注書の PDF・取り込んだ進行表は、だれが使ってもこの中の「業務委託発注書_出力」に置く。
+   * 画面の設定では変えられない。変えるときはここを書き換えて clasp push する。
+   */
+  LEGAL_FOLDER_ID: '1e7_saBqerqhn94cgeoiiO-fqpkdpF6Ej',
+  LEGAL_DRIVE_ID: '0AAI52PM4CuD_Uk9PVA',
+  LEGAL_LABEL: '共有ドライブ「G1060_法務部」›「法務共有」',   // 法務が決めるまでの仮（設定で変えられる）
 
   SHEETS: { ledger: '台帳', lines: '明細', history: '修正履歴', vendors: '取引先', titles: 'タイトル設定' },
 
@@ -56,7 +65,7 @@ function defaultTitleConfig_(code, name, spec) {
     subject: '{タイトル名} イラスト制作（{期}分）',
     // 発注書の本文・約款は発注台帳アプリと同じ（PoHtml.gs）。タイトルごとに変えられるのは特約だけ
     defaults: { specialTerms: '' },
-    outputFolderId: ''   // 空なら共通の出力フォルダ
+    outputFolderId: ''   // 空なら共通の出力フォルダ（法務共有の中のフォルダだけ）
   };
 }
 

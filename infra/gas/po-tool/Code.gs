@@ -22,8 +22,11 @@ function apiBootstrap() {
   var admin = me && isAdmin_(me);
   var allowed = admin || emails_(getSettings_().users).indexOf(me) >= 0;
   var s = getSettings_();
-  var out = { me: me, admin: admin, allowed: allowed, ready: !!s.ledgerId, titles: [], vendors: [] };
+  var out = { me: me, admin: admin, allowed: allowed, ready: false, notLegal: false, legalLabel: CONFIG.LEGAL_LABEL, titles: [], vendors: [] };
   if (!allowed || !s.ledgerId) return out;
+  // 台帳が法務共有の外（前の版でマイドライブに作ったなど）なら、初期設定で移すまで使わせない
+  if (!inLegalDrive_(s.ledgerId) || !inLegalDrive_(s.outputFolderId)) { out.notLegal = true; return out; }
+  out.ready = true;
   out.titles = listTitles_(admin).map(function (t) { return { code: t.code, name: t.name, enabled: t.enabled, spec: t.columns.spec.map(function (x) { return x.label; }) }; });
   out.vendors = listVendors_().map(function (v) { return { key: v.key, name: vendorDisplayName_(v), kind: v.kind }; });
   return out;
@@ -133,23 +136,48 @@ function apiCopyTitle(fromCode, newCode, newName) {
 }
 
 /**
- * 初期設定：出力フォルダ・台帳（台帳・明細・修正履歴・取引先・タイトル設定のシート）を作り、タイトル設定の初期値（NARUTO・OP・BS）を入れる。
- * 何度押しても既存のデータは消さない。
+ * 初期設定：法務共有（CONFIG.LEGAL_FOLDER_ID）の中に出力フォルダ・台帳（台帳・明細・修正履歴・取引先・タイトル設定のシート）を作り、
+ * タイトル設定の初期値（NARUTO・OP・BS）を入れる。何度押しても既存のデータは消さない。
+ * 前の版でマイドライブなどに作った台帳・PDF は、法務共有の出力フォルダに移す（ファイルの ID・URL は変わらない）。
  */
-function apiSetup(parentFolderUrl) {
+function apiSetup() {
   return run_(true, function (me) {
-    var s = getSettings_(), props = PropertiesService.getScriptProperties();
-    if (!s.outputFolderId) {
-      var parent = parentFolderUrl ? DriveApp.getFolderById(idFromUrl_(parentFolderUrl)) : DriveApp.getRootFolder();
-      props.setProperty('outputFolderId', parent.createFolder(CONFIG.OUTPUT_FOLDER_NAME).getId());
+    var props = PropertiesService.getScriptProperties(), s = getSettings_(), moved = [];
+    var legal;
+    try { legal = DriveApp.getFolderById(CONFIG.LEGAL_FOLDER_ID); }
+    catch (e) { throw new Error('法務共有（' + CONFIG.LEGAL_LABEL + '）を開けません。デプロイした人（' + Session.getEffectiveUser().getEmail() + '）を共有ドライブのメンバー（コンテンツ管理者）にしてください'); }
+
+    // 出力フォルダ：法務共有の中に無ければ作る（同じ名前のフォルダがあればそれを使う）
+    var out = null, oldOut = null;
+    if (s.outputFolderId && inLegalDrive_(s.outputFolderId)) out = DriveApp.getFolderById(s.outputFolderId);
+    else {
+      if (s.outputFolderId) { try { oldOut = DriveApp.getFolderById(s.outputFolderId); } catch (e) { /* 消えていれば移すものは無い */ } }
+      var it = legal.getFoldersByName(CONFIG.OUTPUT_FOLDER_NAME);
+      out = it.hasNext() ? it.next() : legal.createFolder(CONFIG.OUTPUT_FOLDER_NAME);
+      props.setProperty('outputFolderId', out.getId());
     }
-    s = getSettings_();
+    LEGAL_CHECKED_[out.getId()] = true;
+
+    // 台帳：無ければ作る。法務共有の外にあれば移す（作り直すと発注番号が 1 に戻るので、移す）
     if (!s.ledgerId) {
       var book = SpreadsheetApp.create(CONFIG.LEDGER_NAME);
-      DriveApp.getFileById(book.getId()).moveTo(DriveApp.getFolderById(s.outputFolderId));
+      DriveApp.getFileById(book.getId()).moveTo(out);
       props.setProperty('ledgerId', book.getId());
       book.getSheets()[0].setName(CONFIG.SHEETS.ledger);
+    } else if (!inLegalDrive_(s.ledgerId)) {
+      try { DriveApp.getFileById(s.ledgerId).moveTo(out); }
+      catch (e) { throw new Error('台帳を法務共有に移せません（' + e.message + '）。台帳を手で「' + CONFIG.OUTPUT_FOLDER_NAME + '」に移してから、もう一度押してください'); }
+      moved.push('台帳');
     }
+    LEGAL_CHECKED_[getSettings_().ledgerId] = true;
+
+    // 前の出力フォルダの中身（PDF・取り込んだ進行表）を移す。読み込み用の一時フォルダは移さない
+    if (oldOut) moved.push.apply(moved, moveContents_(oldOut, out));
+    ['tmpFolderId', 'uploadFolderId'].forEach(function (k) {
+      var id = props.getProperty(k);
+      if (id && !inLegalDrive_(id)) props.deleteProperty(k);
+    });
+
     var ledger = sheet_(CONFIG.SHEETS.ledger, CONFIG.LEDGER_HEADER);
     if (ledger.getLastRow() < 1 || !ledger.getRange(1, 1).getValue()) {
       ledger.getRange(1, 1, 1, CONFIG.LEDGER_HEADER.length).setValues([CONFIG.LEDGER_HEADER]).setFontWeight('bold');
@@ -160,8 +188,24 @@ function apiSetup(parentFolderUrl) {
     sheet_(CONFIG.SHEETS.vendors, CONFIG.VENDORS_HEADER);
     var have = listTitles_(true).map(function (t) { return t.code; });
     DEFAULT_TITLES.forEach(function (t) { if (have.indexOf(t.code) < 0) saveTitle_(t, me); });
-    return { settings: getSettings_(), ledgerUrl: ledgerBook_().getUrl(), outputFolderUrl: DriveApp.getFolderById(getSettings_().outputFolderId).getUrl() };
+    return { settings: getSettings_(), ledgerUrl: ledgerBook_().getUrl(), outputFolderUrl: out.getUrl(), moved: moved,
+      oldFolderUrl: oldOut ? oldOut.getUrl() : '' };
   });
+}
+
+/** from の中のファイルを to に移す（フォルダは同じ名前のフォルダを to の中に作って中身を移す）。返り値：移したものの説明。 */
+function moveContents_(from, to) {
+  var done = [], n = 0, files = from.getFiles();
+  while (files.hasNext()) { files.next().moveTo(to); n++; }
+  if (n) done.push(from.getName() + ' のファイル ' + n + ' 件');
+  var folders = from.getFolders();
+  while (folders.hasNext()) {
+    var f = folders.next(), name = f.getName();
+    if (name === CONFIG.TMP_FOLDER_NAME) continue;
+    var it = to.getFoldersByName(name), dest = it.hasNext() ? it.next() : to.createFolder(name);
+    done.push.apply(done, moveContents_(f, dest));
+  }
+  return done;
 }
 
 function include_(name) { return HtmlService.createHtmlOutputFromFile(name).getContent(); }

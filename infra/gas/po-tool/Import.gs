@@ -67,19 +67,18 @@ function saveUpload_(fileName, base64) {
 }
 
 function uploadFolder_() {
-  var s = getSettings_(), props = PropertiesService.getScriptProperties();
+  var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('uploadFolderId');
-  if (id) { try { return DriveApp.getFolderById(id); } catch (e) { /* 作り直す */ } }
-  var f = DriveApp.getFolderById(s.outputFolderId).createFolder('取り込んだ進行表');
+  if (id && inLegalDrive_(id)) { try { return DriveApp.getFolderById(id); } catch (e) { /* 作り直す */ } }
+  var f = outputFolder_(null).createFolder('取り込んだ進行表');
   props.setProperty('uploadFolderId', f.getId());
   return f;
 }
 
 function tmpFolder_() {
   var s = getSettings_();
-  if (s.tmpFolderId) { try { return DriveApp.getFolderById(s.tmpFolderId); } catch (e) { /* 作り直す */ } }
-  var parent = DriveApp.getFolderById(s.outputFolderId);
-  var f = parent.createFolder(CONFIG.TMP_FOLDER_NAME);
+  if (s.tmpFolderId && inLegalDrive_(s.tmpFolderId)) { try { return DriveApp.getFolderById(s.tmpFolderId); } catch (e) { /* 作り直す */ } }
+  var f = outputFolder_(null).createFolder(CONFIG.TMP_FOLDER_NAME);
   PropertiesService.getScriptProperties().setProperty('tmpFolderId', f.getId());
   return f;
 }

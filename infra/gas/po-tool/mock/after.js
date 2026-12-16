@@ -15,7 +15,7 @@ renderOrder_ = function (po) {
 
 (function setupMock() {
   MOCK.me = 'owner@arclight.co.jp';
-  apiSetup('');
+  apiSetup();
   saveSettings_({
     users: 'staff@arclight.co.jp', legalEmail: 'legal@arclight.co.jp', companyName: '株式会社アークライト', companyAddress: '東京都千代田区（モック）',
     companyRep: '代表取締役 （モック）', companyDept: '事業部（モック）', staffName: '担当 太郎'

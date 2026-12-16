@@ -44,14 +44,15 @@ function makeGas() {
   const props = {};
   const mails = [];
   const g = {
-    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }), getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; } }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperties: () => ({ ...props }), getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; }, deleteProperty: (k) => { delete props[k]; } }) },
     Session: { getActiveUser: () => ({ getEmail: () => g._me }), getEffectiveUser: () => ({ getEmail: () => 'owner@arclight.co.jp' }) },
     SpreadsheetApp: { openById: (id) => { if (!books[id]) throw new Error('no'); return books[id]; }, create: (n) => makeBook(n) },
     MimeType: { GOOGLE_SHEETS: 'application/vnd.google-apps.spreadsheet', PDF: 'application/pdf' },
     DriveApp: {
-      getFileById: (id) => { if (!files[id]) throw new Error('no'); return { getMimeType: () => files[id].mime, getName: () => files[id].name, moveTo: () => {}, setTrashed: () => { files[id].trashed = true; } }; },
+      getFileById: (id) => { if (!files[id]) throw new Error('no'); return { getMimeType: () => files[id].mime, getName: () => files[id].name, moveTo: (f) => { g._outside.delete(id); g._moved.push([id, f.getId()]); }, setTrashed: () => { files[id].trashed = true; } }; },
       getFolderById: (id) => ({
-        getId: () => id, getUrl: () => 'folder:' + id, createFolder: (n) => g.DriveApp.getFolderById('f' + (++seq)),
+        getId: () => id, getUrl: () => 'folder:' + id, getName: () => 'folder ' + id, createFolder: (n) => g.DriveApp.getFolderById('f' + (++seq)),
+        getFoldersByName: () => ({ hasNext: () => false }), getFiles: () => ({ hasNext: () => false }), getFolders: () => ({ hasNext: () => false }),
         createFile: (blob) => { const fid = 'up' + String(++seq).padStart(24, '0'); files[fid] = { name: blob.name, mime: blob.mime, bytes: blob.bytes }; return { getId: () => fid, getName: () => blob.name }; }
       }),
       getRootFolder: () => ({ createFolder: () => ({ getId: () => 'out' + (++seq) }) })
@@ -67,7 +68,9 @@ function makeGas() {
     },
     MailApp: { sendEmail: (m) => mails.push(m) },
     // アップロード：Excel の中身のかわりに、値（JSON）を base64 にして渡す。Drive.Files.copy（Google スプレッドシートへの変換）でそれを表にする
-    Drive: { Files: { copy: (meta, id) => { const sheets = JSON.parse(files[id].bytes); const b = makeBook(meta.name); b._sheets = Object.entries(sheets).map(([n, v]) => { const s = b.insertSheet(n); s._v = v; return s; }); b._sheets = b._sheets.filter((s) => s._v.length); return { id: b._id }; } } },
+    // 法務共有の共有ドライブにあるか：_outside に入れた ID だけ外とみなす
+    Drive: { Files: { get: (id) => ({ id, driveId: g._outside.has(id) ? '0Aother' : '0AAI52PM4CuD_Uk9PVA', trashed: false }), copy: (meta, id) => { const sheets = JSON.parse(files[id].bytes); const b = makeBook(meta.name); b._sheets = Object.entries(sheets).map(([n, v]) => { const s = b.insertSheet(n); s._v = v; return s; }); b._sheets = b._sheets.filter((s) => s._v.length); return { id: b._id }; } } },
+    _outside: new Set(), _moved: [], _props: props,
     _me: 'staff@arclight.co.jp', _books: books, _files: files, _mails: mails, _makeBook: makeBook, _rendered: []
   };
   return g;
@@ -88,7 +91,7 @@ const row = (no, name, artist, fee, rough, due, al, note = '') => [no, name, '�
 
 function setupWithProgress(g, ctx, rows) {
   g._me = 'owner@arclight.co.jp';
-  ctx.apiSetup('');
+  ctx.apiSetup();
   ctx.apiSaveSettings({ users: 'staff@arclight.co.jp', legalEmail: 'legal@arclight.co.jp', companyName: '株式会社アークライト' });
   const vend = ctx.sheet_('取引先', ctx.CONFIG.VENDORS_HEADER);
   [['V001', 'かんくろう', '個人', '', 'する'], ['V002', '藤原ひさし', '個人', '', 'する'], ['C001', '株式会社スタジオエンカウント', '法人', 'スタジオエンカウント', 'しない'], ['V003', '安達洋介', '個人', '', 'する']]
@@ -262,4 +265,40 @@ test('Excel のアップロード：保存して読み込み、直した Excel �
   assert.deepEqual(rv.orders[0].diff.changed.map((c) => c.label), ['納期']);
   const r3 = J(ctx.apiIssueRevisionFromProgress('ARC-POX-2026-0001', up3.url, '', '納期の延長', false));
   assert.equal(r3.rev, 3);
+});
+
+test('保存先は法務共有に固定：設定では変えられず、外にある台帳は初期設定で移す', () => {
+  const g = makeGas(), ctx = load(g);
+  g._me = 'owner@arclight.co.jp';
+  // 前の版でマイドライブに作った台帳と出力フォルダ
+  const old = g._makeBook('業務委託発注書_発注番号台帳');
+  g._props.ledgerId = old._id; g._props.outputFolderId = 'oldout'; g._props.tmpFolderId = 'oldtmp';
+  g._outside.add(old._id); g._outside.add('oldout'); g._outside.add('oldtmp');
+  let b = J(ctx.apiBootstrap());
+  assert.equal(b.ready, false); assert.equal(b.notLegal, true);
+  assert.throws(() => ctx.ledgerBook_(), /法務共有/);
+
+  const r = J(ctx.apiSetup());
+  assert.ok(r.moved.includes('台帳'));
+  assert.equal(r.settings.ledgerId, old._id, '台帳は作り直さず移す（発注番号を続ける）');
+  assert.notEqual(r.settings.outputFolderId, 'oldout');
+  assert.ok(g._moved.some(([id, to]) => id === old._id && to === r.settings.outputFolderId));
+  assert.ok(!('tmpFolderId' in g._props), '法務共有の外の読み込み用フォルダは使わない');
+  b = J(ctx.apiBootstrap());
+  assert.equal(b.ready, true);
+
+  // 設定の「保存」では保存先を変えられない
+  ctx.apiSaveSettings({ ledgerId: 'https://docs.google.com/spreadsheets/d/xxxxxxxxxxxxxxxxxxxxxxxx/edit', outputFolderId: 'elsewhere', companyName: 'A' });
+  const s = J(ctx.getSettings_());
+  assert.equal(s.ledgerId, old._id); assert.equal(s.outputFolderId, r.settings.outputFolderId); assert.equal(s.companyName, 'A');
+
+  // タイトルの出力フォルダも法務共有の中だけ
+  g._outside.add('mydrivefolder000000000000');
+  const t = J(ctx.listTitles_(true)[0]); delete t._row;
+  t.outputFolderId = 'https://drive.google.com/drive/folders/mydrivefolder000000000000';
+  assert.throws(() => ctx.saveTitle_(t, 'owner@arclight.co.jp'), /法務共有/);
+  assert.throws(() => ctx.outputFolder_({ name: 'X', outputFolderId: 'mydrivefolder000000000000' }), /法務共有/);
+  t.outputFolderId = 'https://drive.google.com/drive/folders/legalsubfolder00000000000';
+  ctx.saveTitle_(t, 'owner@arclight.co.jp');
+  assert.equal(J(ctx.listTitles_(true)).find((x) => x.code === t.code).outputFolderId, 'legalsubfolder00000000000');
 });

@@ -16,10 +16,13 @@ function getSettings_() {
   return s;
 }
 
+/** 保存先（法務共有の中）は初期設定だけが決める。画面の「保存」では変えない。 */
+var LOCKED_KEYS = ['ledgerId', 'outputFolderId', 'tmpFolderId'];
+
 function saveSettings_(input) {
   var props = PropertiesService.getScriptProperties();
   SETTING_KEYS.forEach(function (k) {
-    if (input[k] === undefined) return;
+    if (input[k] === undefined || LOCKED_KEYS.indexOf(k) >= 0) return;
     var v = String(input[k]).trim();
     if (/(Id)$/.test(k)) v = idFromUrl_(v);
     props.setProperty(k, v);
@@ -52,11 +55,41 @@ function guard_(adminOnly) {
   return me;
 }
 
+// ───────────── 保存先（法務共有に固定） ─────────────
+
+var LEGAL_CHECKED_ = {};
+
+/** ファイル・フォルダが法務共有の共有ドライブ（CONFIG.LEGAL_DRIVE_ID）にあるか。 */
+function inLegalDrive_(id) {
+  if (!id) return false;
+  if (LEGAL_CHECKED_[id] !== undefined) return LEGAL_CHECKED_[id];
+  var ok = false;
+  try {
+    var f = Drive.Files.get(id, { fields: 'id,driveId,trashed', supportsAllDrives: true });
+    ok = f.driveId === CONFIG.LEGAL_DRIVE_ID && !f.trashed;
+  } catch (e) { ok = false; }
+  LEGAL_CHECKED_[id] = ok;
+  return ok;
+}
+
+function assertLegal_(id, what) {
+  if (!inLegalDrive_(id)) throw new Error(what + 'が法務共有（' + CONFIG.LEGAL_LABEL + '）にありません。管理者が「設定」の「初期設定を実行」を押してください（法務共有に移します）');
+}
+
+/** 発注書の PDF を置くフォルダ。タイトルに出力フォルダがあればそれ（法務共有の中に限る）、無ければ共通。 */
+function outputFolder_(title) {
+  var id = (title && title.outputFolderId) || getSettings_().outputFolderId;
+  if (!id) throw new Error('出力フォルダがまだありません。管理者が「設定」の「初期設定を実行」を押してください');
+  assertLegal_(id, (title && title.outputFolderId) ? 'タイトル「' + title.name + '」の出力フォルダ' : '出力フォルダ');
+  return DriveApp.getFolderById(id);
+}
+
 // ───────────── シート ─────────────
 
 function ledgerBook_() {
   var id = getSettings_().ledgerId;
   if (!id) throw new Error('台帳がまだありません。管理者が「設定」の「初期設定を実行」を押してください');
+  assertLegal_(id, '台帳');
   try { return SpreadsheetApp.openById(id); }
   catch (e) { throw new Error('台帳を開けません。ゴミ箱に移されていないか確かめてください（作り直すと発注番号が 1 に戻るので、自動では作り直しません）'); }
 }
@@ -161,6 +194,10 @@ function validateTitle_(cfg) {
     if (r.required && !(cfg.columns.roles[r.key] || []).length) throw new Error('「' + r.label + '」の見出しを 1 つ以上入れてください');
   });
   (cfg.columns.spec || []).forEach(function (s) { if (!s.label) throw new Error('仕様の列に表示名のないものがあります'); });
+  if (cfg.outputFolderId) {
+    cfg.outputFolderId = idFromUrl_(String(cfg.outputFolderId).trim());
+    if (!inLegalDrive_(cfg.outputFolderId)) throw new Error('タイトルの出力フォルダは法務共有（' + CONFIG.LEGAL_LABEL + '）の中のフォルダにしてください。空なら共通の出力フォルダです');
+  }
   var pd = cfg.payRule && cfg.payRule.payDay;
   if (!(pd === 'end' || (Number(pd) >= 1 && Number(pd) <= 31))) throw new Error('支払日は 1〜31 か「end」（月末）にしてください');
 }

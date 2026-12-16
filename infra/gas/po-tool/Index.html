@@ -152,7 +152,7 @@ function boot() {
     $('who').textContent = b.me || '';
     document.querySelectorAll('.admin').forEach(function (x) { x.style.display = b.admin ? '' : 'none'; });
     if (!b.allowed) { $('gate').innerHTML = box('ng', ['このツールは使えません（' + (b.me || 'ログインしていません') + '）。法務に連絡してください。']); document.querySelectorAll('main section').forEach(function (s) { s.style.display = 'none'; }); return; }
-    if (!b.ready) { $('gate').innerHTML = box('warn', ['まだ初期設定がされていません。' + (b.admin ? '「設定」タブで「初期設定を実行」を押してください。' : '法務に連絡してください。')]); if (b.admin) showTab('settings'); return; }
+    if (!b.ready) { $('gate').innerHTML = box('warn', [(b.notLegal ? '台帳か出力フォルダが法務共有の外にあります（保存先を法務共有に固定しました）。' : 'まだ初期設定がされていません。') + (b.admin ? '「設定」タブで「初期設定を実行」を押してください。' : '法務に連絡してください。')]); if (b.admin) showTab('settings'); return; }
     $('gate').innerHTML = '';
     var opts = b.titles.filter(function (t) { return t.enabled; }).map(function (t) { return '<option value="' + esc(t.code) + '">' + esc(t.name) + '（' + esc(t.code) + '）</option>'; }).join('');
     $('pTitle').innerHTML = opts; $('fTitle').innerHTML = opts;
@@ -369,7 +369,7 @@ function renderTitleForm(t, isNew) {
   h += '<h3>発注書に書く既定の文</h3>' + [['specialTerms', '既定の特約（空でよい。発注書の「■ 特約」に出ます。検査・権利の帰属などは約款のとおり）']].map(function (d) {
     return '<label class="f"><span>' + d[1] + '</span><textarea data-def="' + d[0] + '">' + esc(t.defaults[d[0]]) + '</textarea></label>';
   }).join('');
-  h += '<label class="f"><span>出力フォルダ（空なら共通。URL か ID）</span><input type="text" id="tFolder" value="' + esc(t.outputFolderId) + '"></label>';
+  h += '<label class="f"><span>出力フォルダ（空なら共通。法務共有の中のフォルダだけ。URL か ID）</span><input type="text" id="tFolder" value="' + esc(t.outputFolderId) + '"></label>';
   h += '<button class="p" onclick="saveTitle()">保存</button> <span class="faint">保存したら「進行表から発行」で読み込んで、列が当たっているか確かめてください（読み込むだけでは発行しません）。</span>';
   $('tForm').innerHTML = h;
 }
@@ -395,19 +395,22 @@ var SETTING_FIELDS = [
   ['numberPrefix', '発注番号の頭（例 ARC-POX → ARC-POX-2026-0001）'], ['legalEmail', '発行の知らせを送る法務の宛先'],
   ['companyName', '当社の名称'], ['companyAddress', '当社の住所'], ['companyRep', '当社の代表者'], ['companyDept', '担当部署'],
   ['staffName', '担当者の名前（発注書の「担当」・通知先に出ます）'], ['staffPhone', '担当者の電話（空でよい）'],
-  ['taxRate', '消費税率（0.1）'], ['outputFolderId', '出力フォルダ（URL か ID）'], ['ledgerId', '台帳（URL か ID。初期設定で作られます）']
+  ['taxRate', '消費税率（0.1）']
 ];
 function renderSettings(s) {
   var h = SETTING_FIELDS.map(function (f) { return '<label class="f"><span>' + esc(f[1]) + '</span>' + '<input type="text" data-set="' + f[0] + '" value="' + esc(s[f[0]]) + '">' + '</label>'; }).join('');
   h += '<button class="p" onclick="saveSettings()">保存</button>';
+  h += '<div class="card"><b>保存先（法務共有に固定）</b><p class="faint">台帳・発注書の PDF・取り込んだ進行表は、だれが使っても ' + esc(B.legalLabel || '法務共有') + ' の「業務委託発注書_出力」に保存します。ここでは変えられません。</p>' +
+    (s.ledgerId ? '<a href="https://docs.google.com/spreadsheets/d/' + esc(s.ledgerId) + '/edit" target="_blank">台帳</a>　' : '') +
+    (s.outputFolderId ? '<a href="https://drive.google.com/drive/folders/' + esc(s.outputFolderId) + '" target="_blank">出力フォルダ</a>' : '<span class="faint">まだありません（下の「初期設定を実行」で作ります）</span>') + '</div>';
   h += '<div class="card"><b>見本の発注書</b><p class="faint">いまの設定で見本の発注書を 1 通、PDF にして出力フォルダに置きます（台帳には書きません）。最初に使う前と、設定を変えたときに見た目を確かめてください。</p><button class="s" onclick="renderSample()">見本の発注書を作る</button><div id="sSample"></div></div>';
-  h += '<div class="card"><b>初期設定</b><p class="faint">出力フォルダ・台帳（台帳・明細・修正履歴・取引先・タイトル設定）を作り、タイトル設定の初期値（NARUTO・OP・BS）を入れます。何度押しても既存のデータは消えません。</p>' +
-    '<label class="f"><span>出力フォルダを作る場所（共有ドライブのフォルダの URL。空ならマイドライブ）</span><input type="text" id="sParent"></label><button class="s" onclick="setup()">初期設定を実行</button><div id="sSetupOut"></div></div>';
+  h += '<div class="card"><b>初期設定</b><p class="faint">法務共有の中に出力フォルダ・台帳（台帳・明細・修正履歴・取引先・タイトル設定）を作り、タイトル設定の初期値（NARUTO・OP・BS）を入れます。前にマイドライブに作った台帳・PDF があれば法務共有に移します（URL は変わりません）。何度押しても既存のデータは消えません。</p>' +
+    '<button class="s" onclick="setup()">初期設定を実行</button><div id="sSetupOut"></div></div>';
   $('sForm').innerHTML = h;
 }
 function renderSample() { call('apiRenderSample', [], function (r) { $('sSample').innerHTML = '<div class="box ok">作りました：<a href="' + esc(r.pdfUrl) + '" target="_blank">見本の PDF</a></div>'; }); }
 function saveSettings() { var o = {}; document.querySelectorAll('[data-set]').forEach(function (x) { o[x.dataset.set] = x.value; }); call('apiSaveSettings', [o], function (s) { renderSettings(s); alert('保存しました'); }); }
-function setup() { call('apiSetup', [$('sParent').value.trim()], function (r) { $('sSetupOut').innerHTML = box('ok', ['できました。']) + '<a href="' + esc(r.ledgerUrl) + '" target="_blank">台帳</a>　<a href="' + esc(r.outputFolderUrl) + '" target="_blank">出力フォルダ</a><p class="faint">次に、台帳の「取引先」シートに作家・会社を登録し、「使える人」に担当者のメールを入れてください。</p>'; boot(); }); }
+function setup() { call('apiSetup', [], function (r) { $('sSetupOut').innerHTML = box('ok', ['できました。'].concat(r.moved.length ? ['法務共有に移しました：' + r.moved.join('、')] : []).concat(r.oldFolderUrl ? ['前の出力フォルダは空になったはずです。確かめてから消してください。'] : [])) + '<a href="' + esc(r.ledgerUrl) + '" target="_blank">台帳</a>　<a href="' + esc(r.outputFolderUrl) + '" target="_blank">出力フォルダ</a><p class="faint">次に、台帳の「取引先」シートに作家・会社を登録し、「使える人」に担当者のメールを入れてください。</p>'; boot(); }); }
 
 boot();
 </script>

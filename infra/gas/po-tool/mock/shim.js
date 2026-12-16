@@ -44,13 +44,15 @@ var DriveApp = {
     return {
       getId: function () { return id; }, getUrl: function () { return '#folder'; },
       createFolder: function () { return DriveApp.getFolderById('folder' + (++MOCK.seq)); },
+      getFoldersByName: function () { return { hasNext: function () { return false; } }; },
       createFile: function (blob) { var fid = 'upload' + ('0000000000000000000000' + (++MOCK.seq)).slice(-22); MOCK.files[fid] = { name: blob.name, mime: blob.mime, bytes: blob.bytes }; return { getId: function () { return fid; }, getName: function () { return blob.name; } }; }
     };
   },
   getRootFolder: function () { return { createFolder: function () { return { getId: function () { return 'folder' + (++MOCK.seq); } }; } }; }
 };
 // Drive API（v3）の Files.copy：xlsx を Google スプレッドシートに変換する。モックでは SheetJS で読んで表にする
-var Drive = { Files: { copy: function (meta, id) {
+// Files.get：モックでは全部「法務共有の共有ドライブにある」とする
+var Drive = { Files: { get: function (id) { return { id: id, driveId: CONFIG.LEGAL_DRIVE_ID, trashed: false }; }, copy: function (meta, id) {
   var f = MOCK.files[id];
   if (typeof XLSX === 'undefined') throw new Error('モックに Excel を読む部品（SheetJS）が入っていません');
   var wb = XLSX.read(f.bytes, { type: 'array', cellDates: true });
