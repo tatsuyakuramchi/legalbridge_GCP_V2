@@ -50,6 +50,7 @@ import { ConditionBundleService } from "./conditions/bundle-service.js";
 import { MatterGraphService } from "./matters/graph-service.js";
 import { WorkCreditService } from "./works/credits.js";
 import { WorkMatrixService } from "./works/matrix.js";
+import { remakePayments } from "./royalty/remake-payment.js";
 import { ROYALTY_STATEMENT_KEYS, settlementGroups, settlesEvents } from "./documents/settlement-docs.js";
 import { settlementEventRows } from "./documents/settlement-conditions.js";
 import { draftInputFromOrder, OrderSettlementService } from "./documents/from-order.js";
@@ -6659,13 +6660,20 @@ export function createRoutes(database: Transactable) {
               -- この計算書の実績に割り当てた、支払済みの支払（共著の取り分の計算書なら、その受取人への支払だけ）。
               (SELECT count(DISTINCT p.id)::int
                  FROM condition_events ce JOIN payment_allocations pa ON pa.event_id = ce.id JOIN payments p ON p.id = pa.payment_id
-                WHERE ce.document_id = d.id AND p.status = 'paid'
+                WHERE (ce.document_id = d.id OR ce.id IN (SELECT l.event_id FROM statement_lines l JOIN statements st ON st.id = l.statement_id
+                                                           WHERE st.document_id = d.id AND l.event_id IS NOT NULL))
+                  AND p.status = 'paid'
                   AND (d.manual_inputs->>'_payeePartyId' IS NULL OR d.manual_inputs->>'_payeePartyId' !~ '^[0-9]+$'
                        OR p.party_id = (d.manual_inputs->>'_payeePartyId')::bigint)) AS paid,
+              -- 実績は、文書が指すもの（condition_events.document_id）と、明細の行が指すもの。共著の取り分の計算書は、
+              -- 2 人目以降の文書が実績を指さない（最初の文書が指す）ので、明細の行から拾わないと実績が落ちる。
               COALESCE((SELECT json_agg(ce.id ORDER BY ce.id) FROM condition_events ce
-                         WHERE ce.document_id = d.id AND ce.status = 'active'), '[]') AS events,
+                         WHERE ce.status = 'active'
+                           AND (ce.document_id = d.id OR ce.id IN (SELECT l.event_id FROM statement_lines l JOIN statements st ON st.id = l.statement_id
+                                                                    WHERE st.document_id = d.id AND l.event_id IS NOT NULL))), '[]') AS events,
               COALESCE((SELECT json_agg(x.condition_id) FROM (
                           SELECT dc.condition_id FROM document_conditions dc WHERE dc.document_id = d.id
+                          UNION SELECT st.condition_id FROM statements st WHERE st.document_id = d.id
                           UNION SELECT ce.condition_id FROM condition_events ce WHERE ce.document_id = d.id AND ce.status = 'active') x), '[]') AS conditions
          FROM documents d
          LEFT JOIN document_template_versions tv ON tv.id = d.template_version_id
@@ -6781,7 +6789,14 @@ export function createRoutes(database: Transactable) {
         agreementId: input.agreementId ?? null, manualInputs: input.manualInputs,
         supersedes: supersedesOf(input), reason: input.reason ?? null
       }, actor(res));
-      res.status(201).json({ document: out.document, statements: out.statements, totals: out.totals, lines: out.lines });
+      // 作り直し（訂正版）：元の計算書から立っていた未払の支払を取り消して、新しい版の金額で立て直す（royalty/remake-payment.ts）。
+      const superseded = supersedesOf(input);
+      const paymentRemake = superseded.length
+        ? await remakePayments(database, payments, { oldDocumentIds: superseded, newDocumentId: out.document.id,
+                                                     newDocumentNo: out.document.documentNo ?? null }, actor(res))
+        : null;
+      res.status(201).json({ document: out.document, statements: out.statements, totals: out.totals, lines: out.lines,
+                             ...(paymentRemake ? { paymentRemake } : {}) });
     }));
 
   // 出版の台帳（作品 › 出版の台帳。royalty/pub-ledger.ts・docs/royalty-ledger.md §12）。画面を移らずに 実績 → 計算書 → 支払。
