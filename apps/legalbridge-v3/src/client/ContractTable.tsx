@@ -11,7 +11,7 @@ import { useReadOnly } from "./read-only.js";
 import { useMapLinks } from "./mapLinks.js";
 import type { EntityKind } from "./Relations.js";
 import type { MapCondition, MapPayment, MapSearchItem, MapSearchType, MapSettlement, PartyMap } from "../server/agreements/party-map.js";
-import { CAT_OF_COND, MASTER_SECTIONS, PAY_STATUS, buildContractModel, condTerms, setContractOpener, type Cat } from "./ContractFlow.js";
+import { CAT_OF_COND, MASTER_SECTIONS, PAY_STATUS, buildContractModel, condTerms, setContractOpener, shareNote, type Cat } from "./ContractFlow.js";
 
 /**
  * 契約のマッピング（表）。1 行＝条件明細。基本契約・個別契約の欄は縦に結合し、右に支払文書・支払。
@@ -219,21 +219,25 @@ export function ContractTable(
   const condRow = (c: MapCondition) => {
     const docs = settlementsOf(c), pays = paymentsOf(c);
     const loose = model.condHolder(c) === "loose";
+    // 共著の取り分の行は見るだけ（条件明細は代表の契約に載っている。ここから付け替えない）。
+    const ro = Boolean(c.share);
     return (
       <>
         <td className={`ct-cond ${CAT_OF_COND[c.category]}`}>
           <div className="ct-line">
             <button className="linky code" onClick={() => onOpen?.("condition", c.id)}>{c.conditionNo ?? `#${c.id}`}</button>
             {c.category === "unset" && <span className="tag">種類未設定</span>}
-            {loose && <span className="tag warn">持ち主なし</span>}
+            {c.share && <span className="tag">共著の取り分</span>}
+            {loose && <span className="tag warn">{ro ? "この人宛ての契約書なし" : "持ち主なし"}</span>}
             <span className="ct-acts">
-              {loose
+              {ro ? null : loose
                 ? act("契約に載せる", () => setDialog({ kind: "cond-move", cond: c, holderNo: null }))
                 : act("解除", () => setDialog({ kind: "cond-move", cond: c, holderNo: nodeNo(model.condHolder(c)) }), "この個別契約から外す・ほかの契約へ付け替える")}
             </span>
           </div>
           <div>{c.name || "（無題の条件）"}</div>
           {c.workTitle && !c.name.includes(c.workTitle) && <div className="faint">{c.workTitle}</div>}
+          {c.share && <div className="faint">{shareNote(c)}</div>}
         </td>
         <td className="num">{condTerms(c) || "—"}</td>
         <td>
@@ -242,13 +246,13 @@ export function ContractTable(
               <span className="tag">{/royalty|statement/.test(s.templateKey) ? "計算書" : s.label.replace(/（.*$/, "")}</span>
               <button className="linky code" onClick={() => onOpen?.("document", s.id)}>{s.documentNo ?? "（下書き）"}</button>
               <DocViewButton id={s.id} documentNo={s.documentNo} />
-              {act("無効", () => setVoiding({ id: s.id, documentNo: s.documentNo, label: s.label, status: s.status }), "重複・主旨に合わない文書を無効にする")}
-              {s.linkedConditionIds.includes(c.id)
+              {!ro && act("無効", () => setVoiding({ id: s.id, documentNo: s.documentNo, label: s.label, status: s.status }), "重複・主旨に合わない文書を無効にする")}
+              {ro ? null : s.linkedConditionIds.includes(c.id)
                 ? act("解除", () => setDialog({ kind: "doc-move", cond: c, doc: s }), "この文書から外す・ほかの文書へ付け替える")
                 : <span className="faint" title="実績（納品・売上）でこの文書に結びついています。外すときは実績から">実績で結びつき</span>}
             </div>
           ))}
-          {act("＋ 追加", () => setDialog({ kind: "doc-add", cond: c }), "支払文書（検収書・計算書など）を探してつなぐ")}
+          {!ro && act("＋ 追加", () => setDialog({ kind: "doc-add", cond: c }), "支払文書（検収書・計算書など）を探してつなぐ")}
         </td>
         <td>
           {pays.map((p) => (
@@ -256,10 +260,10 @@ export function ContractTable(
               <span className="code">{p.paymentNo ?? `#${p.id}`}</span>
               <span className="num">{money(allocated(p, c), p.currency)}</span>
               <span className={`tag ${p.status === "paid" ? "ok" : p.status === "approved" ? "" : "warn"}`}>{PAY_STATUS[p.status] ?? p.status}</span>
-              {act("解除", () => setDialog({ kind: "pay-move", cond: c, pay: p, amount: allocated(p, c) }), "この支払の割り当てから外す・ほかの支払へ付け替える")}
+              {!ro && act("解除", () => setDialog({ kind: "pay-move", cond: c, pay: p, amount: allocated(p, c) }), "この支払の割り当てから外す・ほかの支払へ付け替える")}
             </div>
           ))}
-          {act("＋ 追加", () => setDialog({ kind: "pay-add", cond: c }), "支払を探して、この条件に割り当てる")}
+          {!ro && act("＋ 追加", () => setDialog({ kind: "pay-add", cond: c }), "支払を探して、この条件に割り当てる")}
         </td>
       </>
     );

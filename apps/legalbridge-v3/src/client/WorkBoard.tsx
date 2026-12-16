@@ -121,7 +121,7 @@ const FILTERS: Array<[DocFilter, string]> = [["open", "要対応"], ["draft", "�
 /** 種類のまとまり（並べる順）。 */
 export function docGroupOf(templateKey: string | null): { order: number; label: string } {
   const k = templateKey ?? "";
-  if (/terms|master|secondary_use/.test(k)) return { order: 0, label: "契約書・条件書" };
+  if (/terms|master|secondary_use|^pub_coauthor_license$|^pub_collected_license$/.test(k)) return { order: 0, label: "契約書・条件書" };
   if (/^sublicense_/.test(k)) return { order: 1, label: "通知書・承諾書" };
   if (/^royalty_statement/.test(k)) return { order: 2, label: "許諾料の計算書" };
   if (/purchase_order|inspection|acceptance/.test(k)) return { order: 3, label: "発注書・検収書" };
