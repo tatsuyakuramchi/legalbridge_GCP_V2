@@ -264,12 +264,25 @@ export class DeskService {
     try {
       if (root === "party") {
         const r = await this.database.query(
-          `SELECT p.id, p.name, p.party_code, count(c.id)::int AS n
-             FROM conditions c JOIN parties p ON p.id = c.counterparty_id
-            WHERE ${LIVE}
-              AND ($1::text IS NULL OR p.name ILIKE $1 OR p.party_code ILIKE $1)
+          // 並べるのは、条件の相手先と、共著の取り分の受取人（条件の相手先にはならない人）。
+          // 探すときは、条件がまだ無い取引先も、別名（筆名・本名）でも出す（探して出ないと、画面から辿れない）。
+          `WITH used AS (
+             SELECT p.id, c.id AS cid, c.updated_at
+               FROM conditions c JOIN parties p ON p.id = c.counterparty_id
+              WHERE ${LIVE}
+             UNION
+             SELECT s.party_id, c.id, c.updated_at
+               FROM condition_shares s JOIN conditions c ON c.id = s.condition_id
+              WHERE ${LIVE}
+           )
+           SELECT p.id, p.name, p.party_code, count(u.cid)::int AS n
+             FROM parties p LEFT JOIN used u ON u.id = p.id
+            WHERE ($1::text IS NULL AND u.cid IS NOT NULL)
+               OR ($1::text IS NOT NULL AND (u.cid IS NOT NULL OR p.status = 'active')
+                   AND (p.name ILIKE $1 OR p.party_code ILIKE $1
+                        OR EXISTS (SELECT 1 FROM unnest(p.aliases) al WHERE al ILIKE $1)))
             GROUP BY p.id, p.name, p.party_code
-            ORDER BY max(c.updated_at) DESC, p.id DESC
+            ORDER BY max(u.updated_at) DESC NULLS LAST, p.id DESC
             LIMIT $2`, [like, ROOT_LIMIT]);
         return (r.rows as any[]).map((x) => ({
           key: `party:${x.id}`, kind: "party" as const, id: Number(x.id), label: String(x.name ?? ""),
