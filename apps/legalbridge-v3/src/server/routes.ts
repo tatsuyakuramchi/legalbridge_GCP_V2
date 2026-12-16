@@ -70,6 +70,7 @@ import { MatterTeardownService } from "./documents/teardown-service.js";
 import { AGREEMENT_DOMAINS, AgreementService, termInputForCondition } from "./agreements/service.js";
 import { PartyAgreementMapService } from "./agreements/party-map.js";
 import { listPartyTerms, termsDraftFor } from "./agreements/party-terms.js";
+import { missingFromGrid, missingPubTerms } from "./parties/doc-todo.js";
 import { createCoauthorDrafts, listWorkCoauthors } from "./documents/coauthor-set.js";
 import { EMPTY_SHARE_IMPACT, shareImpact, workRateConditionIds } from "./royalty/share-impact.js";
 import { MasterMergeService } from "./agreements/master-merge.js";
@@ -1475,6 +1476,20 @@ export function createRoutes(database: Transactable) {
   // 作業台の「取引先」の切り口：取引先 1 社の条件を案件をまたいで 1 行ずつ（列は案件の工程表と同じ）。
   router.get("/parties/:id/grid", asyncRoute(async (req, res) => {
     res.json({ rows: await new MatterGridService(database).rowsForParty(Number(req.params.id)) });
+  }));
+
+  /**
+   * 取引先 1 社の「まだ作っていない書類」（作業台 › 作る・送る。parties/doc-todo.ts）。
+   * 下書き・未送付は /documents?partyId=&phase= がそのまま答えるので、ここは「無いもの」だけ。
+   */
+  router.get("/parties/:id/doc-todo", asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const [rows, terms] = await Promise.all([
+      new MatterGridService(database).rowsForParty(id),
+      listPartyTerms(database, id)
+    ]);
+    if (!terms) return res.status(404).json({ error: "取引先が見つかりません" });
+    res.json({ party: terms.party, missing: [...missingFromGrid(rows), ...missingPubTerms(terms)] });
   }));
 
   router.get("/matters/:id/grid", asyncRoute(async (req, res) => {

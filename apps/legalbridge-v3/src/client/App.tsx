@@ -710,6 +710,7 @@ export function App() {
             onOpen={openEntity}
             onOpenCondition={openCondition}
             onOpenDocument={openDocumentAt}
+            onOpenDraft={(id) => openDocumentAt(id, null, null, true)}
             onCompose={(conditionIds, eventIds, matterId, templateKey) => startCompose(conditionIds, eventIds, matterId, templateKey)}
             onOpenDeals={(conditionId) => openCondition(conditionId)}
             onShowBoard={() => setShowBoard(true)} />
@@ -720,6 +721,7 @@ export function App() {
             onOpen={openEntity}
             onOpenCondition={openCondition}
             onOpenDocument={openDocumentAt}
+            onOpenDraft={(id) => openDocumentAt(id, null, null, true)}
             onCompose={(conditionIds, eventIds, matterId, templateKey) => startCompose(conditionIds, eventIds, matterId, templateKey)}
             onOpenDeals={(conditionId) => openCondition(conditionId)} />
         )}

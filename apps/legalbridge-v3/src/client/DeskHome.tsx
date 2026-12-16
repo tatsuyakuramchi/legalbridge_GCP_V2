@@ -4,6 +4,7 @@ import { useDebounced } from "./ListTools.js";
 import { WorkLedger } from "./WorkLedger.js";
 import { WorkRounds } from "./RoundsOverview.js";
 import { DeskContracts } from "./DeskContracts.js";
+import { PartyDocsTodo } from "./PartyDocsTodo.js";
 import type { EntityKind } from "./Relations.js";
 
 /**
@@ -39,7 +40,7 @@ const OPEN_KEY = "lb.desk.open";
 const ROOT_KEY = "lb.desk.root";
 const TAB_KEY = "lb.desk.tab";
 /** 取引先の切り口の右の中身：工程表（条件ごと）か、契約・文書（基本契約・個別契約・番号・PDF・クラウドサイン）。 */
-type Tab = "ledger" | "contracts";
+type Tab = "ledger" | "contracts" | "todo";
 const SHOWN = 5;
 const ROOTS: Array<[Root, string]> = [["party", "取引先"], ["matter", "案件"], ["work", "作品"]];
 const KIND_LABEL: Record<TodayItem["kind"], string> = { intake: "依頼", task: "作業", deadline: "期限" };
@@ -68,6 +69,8 @@ export function DeskHome(props: {
   onOpen: (kind: EntityKind, id: number) => void;
   onOpenCondition: (id: number) => void;
   onOpenDocument: (id: number) => void;
+  /** 下書きを「直す」状態で開く（作る・送る の「開いて確認・決定」）。無ければ onOpenDocument。 */
+  onOpenDraft?: (id: number) => void;
   onCompose: (conditionIds: number[], eventIds: number[], matterId: number | null, templateKey: string | null) => void;
   onOpenDeals: (conditionId: number) => void;
   /** 以前のホーム（盤面）を出す。重い集計が走るので、押したときだけ。 */
@@ -96,7 +99,7 @@ export function DeskHome(props: {
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
   const [selected, setSelected] = useState<Selected | null>(null);
   const [version, setVersion] = useState(0);
-  const [tab, setTabState] = useState<Tab>(() => (load(TAB_KEY) === "contracts" ? "contracts" : "ledger"));
+  const [tab, setTabState] = useState<Tab>(() => (load(TAB_KEY) === "contracts" ? "contracts" : load(TAB_KEY) === "todo" ? "todo" : "ledger"));
   const setTab = (t: Tab) => { setTabState(t); save(TAB_KEY, t); };
 
   // 今日やること：自分（IAP のメール → 担当者）のデイリータスクで絞る。分からなければ全員。
@@ -320,9 +323,14 @@ export function DeskHome(props: {
                     <div className="chips" role="tablist" style={{ marginBottom: 10 }}>
                       <button className="chip" role="tab" aria-pressed={tab === "ledger"} onClick={() => setTab("ledger")}>工程表（条件ごと）</button>
                       <button className="chip" role="tab" aria-pressed={tab === "contracts"} onClick={() => setTab("contracts")}>契約・文書（基本契約・個別契約・番号・PDF・クラウドサイン）</button>
+                      <button className="chip" role="tab" aria-pressed={tab === "todo"} onClick={() => setTab("todo")}>作る・送る（未作成・下書き・未送付）</button>
                     </div>
                   )}
-                  {selected?.partyId != null && tab === "contracts" ? (
+                  {selected?.partyId != null && tab === "todo" ? (
+                    <PartyDocsTodo key={`t${selected.partyId}`} partyId={selected.partyId}
+                      onOpenDocument={props.onOpenDocument} onOpenDraft={props.onOpenDraft ?? props.onOpenDocument}
+                      onCompose={props.onCompose} />
+                  ) : selected?.partyId != null && tab === "contracts" ? (
                     <DeskContracts key={`c${selected.partyId}`} partyId={selected.partyId}
                       onOpen={props.onOpen} onOpenDocument={props.onOpenDocument}
                       onChanged={() => { setVersion((v) => v + 1); if (expanded.has(selected.partyId!)) loadKids(selected.partyId!, true); }} />
