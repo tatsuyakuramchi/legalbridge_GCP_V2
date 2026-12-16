@@ -479,7 +479,8 @@ export function App() {
     // 流れの帯を付けないので、作業テーブルの①（要る文書を決める）に条件を渡して開く。
     composeTerms: (conditionIds, templateKey) => startCompose(conditionIds, [], null, templateKey ?? null),
     remakeStatement: (a) => startCompose(a.conditionIds, a.eventIds, null, a.templateKey, null,
-      { supersedesIds: [a.documentId], reason: `計算書 ${a.documentNo ?? `#${a.documentId}`} の作り直し` },
+      { supersedesIds: a.documentIds, reason: a.documentIds.length > 1
+          ? `計算書 ${a.documentNos.join("・")} を 1 通にまとめて作り直し` : `計算書 ${a.documentNos[0] ?? ""} の作り直し` },
       null, null, null, null, a.payeePartyId),
     document: (id) => openEntity("document", id)
   };
