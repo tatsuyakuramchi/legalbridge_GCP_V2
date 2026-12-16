@@ -1,4 +1,6 @@
 import { OrderReorg } from "./OrderReorg.js";
+import { useDocPopupClosed } from "./DocPopup.js";
+import { useKept } from "./kept.js";
 import { ConditionEdit, type EditResult } from "./ConditionEdit.js";
 import type { ConditionDetail } from "../server/core/model.js";
 import { SnippetPicker } from "./SnippetPicker.js";
@@ -84,7 +86,7 @@ export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, on
 
 function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
   const readOnly = useReadOnly();
-  const [filter, setFilter] = useState("open");
+  const [filter, setFilter] = useKept("orders.filter", "open");
   const [q, setQ] = useState("");
   const [rows, setRows] = useState<OrderSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -102,6 +104,8 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
     try { setRows(await api.get<OrderSummary[]>(`/orders?${p}`)); setError(null); }
     catch (e) { setError(message(e)); }
   }, [filter, q]);
+  // 文書のポップアップを閉じたら読み直す。
+  useDocPopupClosed(() => void load());
   useEffect(() => { void load(); }, [load]);
 
   async function create() {
@@ -215,6 +219,8 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
       setOrder(o); setOutlook(l); setError(null);
     } catch (e) { setError(message(e)); }
   }, [id, paperKind]);
+  // 文書のポップアップを閉じたら読み直す。
+  useDocPopupClosed(() => void load());
   useEffect(() => { void load(); }, [load]);
 
   /** 書き込んで読み直す。返り値に注意書きがあれば出す。 */

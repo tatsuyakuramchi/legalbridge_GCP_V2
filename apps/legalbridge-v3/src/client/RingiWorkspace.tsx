@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useKept } from "./kept.js";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import { DetailBack, isWideLayout } from "./DetailBack.js";
@@ -55,7 +56,7 @@ export function RingiWorkspace(
   const readOnly = useReadOnly();
   const [role, setRole] = useState<string | null>(null);
   const [q, setQ] = useState("");
-  const [status, setStatus] = useState<"" | Status>("");
+  const [status, setStatus] = useKept<"" | Status>("ringi.status", "");
   const [items, setItems] = useState<Ringi[] | null>(null);
   const [selected, setSelected] = useState<number | "new" | undefined>(initialId);
   useEffect(() => { onSelectId?.(typeof selected === "number" ? selected : undefined); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps

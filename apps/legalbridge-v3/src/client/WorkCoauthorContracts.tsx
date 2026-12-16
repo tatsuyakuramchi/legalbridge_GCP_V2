@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useDocPopupClosed } from "./DocPopup.js";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import type { CoauthorDraftOutcome, WorkCoauthor } from "../server/documents/coauthor-set.js";
@@ -58,6 +59,8 @@ export function WorkCoauthorContracts({ workId, onOpenDocument }: { workId: numb
   // 作らない人（チェックを外した人）。既定は対象の全員を作る。
   const [skipped, setSkipped] = useState<Set<number>>(new Set());
 
+  // 文書のポップアップを閉じたら読み直す（中で決定・送付・無効化したかもしれない）。
+  useDocPopupClosed(() => void load());
   async function load() {
     try { setList(await api.get<Listed>(`/works/${workId}/coauthors`)); }
     catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }

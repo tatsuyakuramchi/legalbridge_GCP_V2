@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useKept } from "./kept.js";
 import { api, ApiError, money } from "./api.js";
 import { ListCount, ListSearch, useDebounced } from "./ListTools.js";
 import { DirectionTag, StatusTag } from "./labels.js";
@@ -115,7 +116,7 @@ export function AgreementsWorkspace(
 ) {
   const readOnly = useReadOnly();
   const [rows, setRows] = useState<AgreementRow[]>([]);
-  const [keyword, setKeyword] = useState("");
+  const [keyword, setKeyword] = useKept("agreements.keyword", "");
   const search = useDebounced(keyword);
   const [selected, setSelected] = useState<number | undefined>(initialId);
   useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps

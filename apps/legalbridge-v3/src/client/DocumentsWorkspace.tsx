@@ -1,4 +1,5 @@
 import { DocPeek } from "./DocPeek.js";
+import { useKept } from "./kept.js";
 import { FALLBACK_ROLES, RoleBadges } from "./DocumentRoles.js";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ListCount, ListLimit, ListSearch, useDebounced } from "./ListTools.js";
@@ -12,6 +13,7 @@ import { api, ApiError, money } from "./api.js";
 import type { EntityKind } from "./Relations.js";
 import { DocumentDetail, type DocumentRow } from "./DocumentDetail.js";
 import { DetailBack } from "./DetailBack.js";
+import type { DocPopupHandle } from "./DocPopup.js";
 import { FlowBar, type DocFlow, type FlowPhase } from "./FlowBar.js";
 import { DocumentFields, kindFor, type Candidate, type FormField } from "./DocumentFields.js";
 import { LineItemsEditor, type Row } from "./LineItems.js";
@@ -265,7 +267,7 @@ const NO_DEFAULT_FIELDS = new Set(["基本契約名", "基本契約番号"]);
 export const isPubTermsKey = (templateKey: string): boolean => /^pub_(license_terms|collected|coauthor_license)/.test(templateKey);
 
 export function DocumentsWorkspace(
-  { start, openDocumentId, openNonce, openAsDraft, openStep, onSelectDocument, onOpen, onBack, flow, onOpenWorkbench, onOpenWorkbenchFor, onSettleFromOrder }: {
+  { start, openDocumentId, openNonce, openAsDraft, openStep, onSelectDocument, onOpen, onBack, flow, popup, onOpenWorkbench, onOpenWorkbenchFor, onSettleFromOrder }: {
     start?: { conditionIds: number[]; eventIds: number[]; matterId?: number | null;
               /** デイリータスクから来たとき、その元の依頼。作った文書を依頼に繋ぐ。 */
               requestId?: number | null;
@@ -304,6 +306,11 @@ export function DocumentsWorkspace(
      * 一覧は出さない（この 1 枚を作って送る画面にする）。左の「文書」から開いたときは無い。
      */
     flow?: DocFlow | null;
+    /**
+     * ほかの画面の上にポップアップで開いている（DocPopup.tsx）。一覧は出さず、この 1 枚だけの画面にする。
+     * 閉じれば元の画面の続き。保存していない変更の確かめは guard に入れておく。
+     */
+    popup?: DocPopupHandle | null;
     /** 「新しく文書を作る」の行き先。文書を作るのは作業テーブル（一括も作業テーブルの一括モード）。 */
     onOpenWorkbench?: (bulk?: "orders" | "judge" | "settled", reviseDocumentId?: number) => void;
     /** 訂正版・下敷きは作業テーブルの①で決める。文書と入り方を渡す。 */
@@ -316,7 +323,8 @@ export function DocumentsWorkspace(
 ) {
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
-  const [keyword, setKeyword] = useState("");
+  // ポップアップは一覧を出さないので、一覧の検索の言葉は使わない・覚えない。
+  const [keyword, setKeyword] = useKept(popup ? null : "documents.keyword", "");
   const search = useDebounced(keyword);
   const [conditions, setConditions] = useState<ConditionSummary[]>([]);
   /** 支払済み・完了扱いの条件も候補に出すか。既定は出さない。 */
@@ -1135,6 +1143,11 @@ export function DocumentsWorkspace(
     return window.confirm("保存していない変更があります。捨ててよいですか？\n（残すなら「やめる」を押して「下書きを保存」を押してください）");
   }
 
+  // ポップアップの「閉じる」・Esc が、保存していない変更を確かめられるようにする。
+  if (popup) popup.guard.current = confirmDiscard;
+  /** この 1 枚だけの画面か（流れの途中・ポップアップ）。一覧と「新しく作る」の口は出さない。 */
+  const solo = Boolean(flow || popup);
+
   // 下書きを作ってから発行する。採番は発行時にだけ進む。
   async function issue() {
     setError(null); setStored(null); setBusy(true); setPreviewedAt(null);
@@ -1559,7 +1572,7 @@ export function DocumentsWorkspace(
     </div>
   );
   return (
-    <section className={`workspace${selected === null ? "" : " picked"}${flow ? " fullwidth" : ""}`}>
+    <section className={`workspace${selected === null ? "" : " picked"}${solo ? " fullwidth" : ""}`}>
       <header className="workspace-head">
         {flow && <FlowBar flow={flow} phase={flowPhase} onBack={() => { if (confirmDiscard()) flow.back.go(); }} />}
         {onBack && (
@@ -1567,7 +1580,7 @@ export function DocumentsWorkspace(
             <button className="linky" onClick={() => { if (confirmDiscard()) onBack.go(); }}>← {onBack.label} の台帳へ戻る</button>
           </div>
         )}
-        <h1>文書</h1>
+        {!popup && <h1>文書</h1>}
         {reviseCtx && (
           <div className="note warn stack" style={{ gap: 6 }}>
             <div>
@@ -1594,7 +1607,7 @@ export function DocumentsWorkspace(
             <b>デイリータスクの文書</b>　作った文書は依頼 #{requestId} の作業に自動で繋がり、進み具合とメールの下書き（依頼者・担当・件名）に使われます。
           </div>
         )}
-        {!flow && <p>文書は条件の出力物。相手先も件名も条件と合意から解決するので、入力するのはそこから決まらないものだけ。</p>}
+        {!solo && <p>文書は条件の出力物。相手先も件名も条件と合意から解決するので、入力するのはそこから決まらないものだけ。</p>}
       </header>
 
       {/* フォームを開いていないとき（一覧から下書きを決定したとき）の作業中の印。
@@ -1617,7 +1630,7 @@ export function DocumentsWorkspace(
           {issued.writeBack && <WriteBackNote w={issued.writeBack} />}
           <div className="row">
             {/* 流れの途中では、決定した文書がこのすぐ下に開いている。押す意味の無いボタンは出さない。 */}
-            {!flow && (
+            {!solo && (
               <button className="btn primary btn-sm" onClick={() => {
                 // 一覧と詳細は作成中は出ないので、閉じてから開く。
                 setComposing(false); setDraft(null); setBulk(false);
@@ -1632,6 +1645,8 @@ export function DocumentsWorkspace(
             )}
             {flow ? (
               <button className="btn btn-sm" onClick={flow.back.go}>← {flow.back.label}に戻る</button>
+            ) : popup ? (
+              <button className="btn btn-sm" onClick={popup.close}>← 閉じて元の画面へ</button>
             ) : (
               <button className="btn btn-sm" onClick={() => {
                 setComposing(false); setDraft(null); setBulk(false);
@@ -1647,7 +1662,7 @@ export function DocumentsWorkspace(
       )}
 
       <div className="stack">
-        {!flow && !composing && !draft && !bulk && (
+        {!solo && !composing && !draft && !bulk && (
           <div className="row">
             <button className="btn primary" onClick={() => (onOpenWorkbench ? onOpenWorkbench() : (setStep("pick"), setComposing(true)))}
                     title="文書を作る・登録する・繋ぐのは作業テーブルで">
@@ -1672,7 +1687,7 @@ export function DocumentsWorkspace(
             </span>
           </div>
         )}
-        {!flow && !composing && !draft && !bulk && !settled && (
+        {!solo && !composing && !draft && !bulk && !settled && (
           <DocumentImport matterId={start?.matterId ?? undefined}
                           onDone={() => void reload()} onOpenDocument={(id) => setSelected(id)} />
         )}
@@ -1713,6 +1728,7 @@ export function DocumentsWorkspace(
                           if (!confirmDiscard()) return;
                           // 流れの途中なら、やめた先は元の画面（一覧ではない）。
                           if (flow) { flow.back.go(); return; }
+                          if (popup) { popup.close(); return; }
                           setComposing(false); setRendered(null); setSavedAt("");
                         }}>
                   やめる
@@ -2365,7 +2381,7 @@ export function DocumentsWorkspace(
 
         <div className="split">
           {/* 流れの途中では一覧を出さない。作る 1 枚（決定したらその文書）だけの画面にする。 */}
-          {!flow && <div className="panel md-list">
+          {!solo && <div className="panel md-list">
             <div className="panel-hd">
               <h2>文書</h2>
               {listShown ? (
@@ -2561,7 +2577,7 @@ export function DocumentsWorkspace(
           </div>}
 
           <div className="stack md-detail">
-          {!flow && <DetailBack label="文書" count={documents.length} onBack={() => setSelected(null)} />}
+          {!solo && <DetailBack label="文書" count={documents.length} onBack={() => setSelected(null)} />}
           {current && (
             <DocumentDetail
               onPayment={createPayment}

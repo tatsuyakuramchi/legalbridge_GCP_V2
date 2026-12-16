@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useKept } from "./kept.js";
 import { ListCount, ListSearch, useDebounced } from "./ListTools.js";
 import { PaymentAllocation, type AllocationTarget } from "./PaymentAllocation.js";
 import { StatusTag } from "./labels.js";
@@ -42,16 +43,16 @@ const DUE_LABEL: Record<DueCheck["verdict"], { text: string; tone: string }> = {
 };
 
 export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) {
-  const [tab, setTab] = useState<Tab>("balances");
+  const [tab, setTab] = useKept<Tab>("money.tab", "balances");
   const [balances, setBalances] = useState<Balance[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [statements, setStatements] = useState<Statement[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [keyword, setKeyword] = useState("");
-  const [dirFilter, setDirFilter] = useState<"all" | "in" | "out">("all");
-  const [statusFilter, setStatusFilter] = useState<"all" | "unallocated" | "unpaid">("all");
+  const [keyword, setKeyword] = useKept("money.keyword", "");
+  const [dirFilter, setDirFilter] = useKept<"all" | "in" | "out">("money.dir", "all");
+  const [statusFilter, setStatusFilter] = useKept<"all" | "unallocated" | "unpaid">("money.status", "all");
   const [allocating, setAllocating] = useState<AllocationTarget | null>(null);
   /** 支払済みにする支払（実際の支払日を聞く）。 */
   const [paying, setPaying] = useState<{ id: number; paymentNo: string | null; dueOn: string | null; direction: string } | null>(null);

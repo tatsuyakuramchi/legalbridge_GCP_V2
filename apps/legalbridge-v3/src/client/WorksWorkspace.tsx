@@ -1,4 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useDocPopupClosed } from "./DocPopup.js";
+import { useKept } from "./kept.js";
 import { ListSearch, useDebounced } from "./ListTools.js";
 import type { ConditionDetail, ConditionSummary, RightsEnvelope } from "../server/core/model.js";
 import { api, ApiError, money, rate } from "./api.js";
@@ -186,17 +188,22 @@ export function WorksWorkspace(
 ) {
   const readOnly = useReadOnly();
   const [tree, setTree] = useState<Tree>({ works: [], lineage: [] });
-  const [keyword, setKeyword] = useState("");
+  const [keyword, setKeyword] = useKept("works.keyword", "");
   const search = useDebounced(keyword);
-  const [includeArchived, setIncludeArchived] = useState(false);
-  const [includeVoid, setIncludeVoid] = useState(false);
-  const [kindFilter, setKindFilter] = useState<"all" | "source" | "work">("all");
+  const [includeArchived, setIncludeArchived] = useKept("works.archived", false);
+  const [includeVoid, setIncludeVoid] = useKept("works.void", false);
+  const [kindFilter, setKindFilter] = useKept<"all" | "source" | "work">("works.kind", "all");
   const [selected, setSelected] = useState<number | undefined>(initialId);
   useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   // 「利用許諾計算」タブは閉じた（A-074）。報告・計算書は支払文書の「作家の報告と計算書」へ。
   // ほかの画面の「計算書を作る」から来たとき（#/works/<id>?tab=royalty）は「許諾料の計算書」を開く。
   // 作品台帳（発注台帳にならう 1 画面）：上の帯と「この作品の作業」の下にタブ。最初は「概要」。
-  const [pane, setPane] = useState<"overview" | "conditions" | "work" | "royaltyMap" | "pubLedger" | "rights" | "matrix" | "paydocs" | "ledger" | "documents" | "timeline">(() => wantsWorkRoyalty() ? "royaltyMap" : pubLedgerTarget() ? "pubLedger" : "overview");
+  // 開いていたタブは作品ごとに覚える（別の画面へ飛んで戻ったとき、同じタブの続きから）。URL が指すタブが先。
+  type WorkPane = "overview" | "conditions" | "work" | "royaltyMap" | "pubLedger" | "rights" | "matrix" | "paydocs" | "ledger" | "documents" | "timeline";
+  const [keptPane, setKeptPane] = useKept<WorkPane>(initialId ? `works.pane.${initialId}` : null, "overview");
+  const [urlPane, setUrlPane] = useState<WorkPane | null>(() => wantsWorkRoyalty() ? "royaltyMap" : pubLedgerTarget() ? "pubLedger" : null);
+  const pane = urlPane ?? keptPane;
+  const setPane = (next: WorkPane) => { setUrlPane(null); setKeptPane(next); };
   /** 出版の台帳で選んでおく受取人（共著者の計算書がまだの回から来たとき）。 */
   const [pubFocus, setPubFocus] = useState<PubLedgerFocus | null>(() => pubLedgerTarget()?.focus ?? null);
   // 同じ作品のまま「出版の台帳」へ飛んだとき（作品の支払文書・作業から）。作品が変わるときは画面ごと作り直る。
@@ -211,6 +218,8 @@ export function WorksWorkspace(
     return () => window.removeEventListener("popstate", onPop);
   }, [selected]);
   /** 作品・条件を取り直したら増やす（「この作品の作業」を取り直す）。 */
+  // 文書のポップアップを閉じたら読み直す（中で決定・送付・無効化したかもしれない）。
+  useDocPopupClosed(() => setBoardTick((t) => t + 1));
   const [boardTick, setBoardTick] = useState(0);
   /** 支払文書のタブの見せ方：進み順（支払文書の表）か、条件ごと（回号・根拠の契約書・計算書）。 */
   const [payView, setPayView] = useState<"progress" | "conditions">("progress");

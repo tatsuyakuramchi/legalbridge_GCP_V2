@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDocPopupClosed } from "./DocPopup.js";
 import { api, ApiError } from "./api.js";
 import { DocPeek } from "./DocPeek.js";
 import { useReadOnly } from "./read-only.js";
@@ -155,6 +156,8 @@ export function PubLedger({ workId, onOpenCondition, focus = null }: {
   const [focusNote, setFocusNote] = useState<{ text: string; warn: boolean } | null>(null);
   const appliedFocus = useRef<number | null>(null);
 
+  // 文書のポップアップを閉じたら読み直す（中で決定・送付・無効化したかもしれない）。
+  useDocPopupClosed(() => void load());
   const load = () => api.get<Ledger>(`/works/${workId}/pub-ledger`).then((d) => { setData(d); setError(null); })
     .catch((e: ApiError) => setError(e.message));
   useEffect(() => { setData(null); setPicked(new Set()); setLast(new Set()); setDrawer(null); load(); }, [workId]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -3,7 +3,7 @@ import { api, ApiError } from "./api.js";
 import { CloudSignManual } from "./CloudSignManual.js";
 import { RecipientPicker, type Person } from "./RecipientPicker.js";
 import { ProcessRail, stationStateOf, type Station, type StationTag } from "./ProcessRail.js";
-import { replaceRouteParams } from "./route.js";
+import { parseHash, replaceRouteParams } from "./route.js";
 import { OwnerStaffPicker } from "./OwnerStaffPicker.js";
 import type { NoticeTarget } from "../server/documents/notice-fill.js";
 import { MAIL_PURPOSES, type MailPurpose } from "../server/ops/mail-templates.js";
@@ -133,7 +133,8 @@ export function DocumentSend(
   const setOpen = (next: StepKey | null | ((prev: StepKey | null) => StepKey | null)) => {
     setOpenState((prev) => {
       const v = typeof next === "function" ? next(prev) : next;
-      replaceRouteParams({ step: v });
+      // 段を URL に写すのは文書の画面のときだけ（ほかの画面の上のポップアップでは、その画面の URL を汚さない）。
+      if (parseHash(window.location.hash)?.view === "documents") replaceRouteParams({ step: v });
       return v;
     });
   };

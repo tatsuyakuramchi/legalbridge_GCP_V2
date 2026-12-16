@@ -66,8 +66,32 @@ export function pushRoute(route: Route): void {
     // 同じ画面・同じ行。段などの細かい違いは履歴に積まない。
     window.history.replaceState(window.history.state, "", next);
   } else {
-    window.history.pushState(window.history.state, "", next);
+    window.history.pushState(deeper(window.history.state), "", next);
+    announceDepth();
   }
+}
+
+/**
+ * アプリの中で何歩進んだか（履歴の state に持つ）。画面の上の「← 前の画面へ戻る」を出すかどうかに使う。
+ * ブラウザの履歴は「戻れるか」を教えてくれないので、進むたびに自分で数える。0 はアプリに入った場所。
+ */
+export const DEPTH_EVENT = "lb:route-depth";
+export const depthOf = (state: unknown): number => {
+  const n = Number((state as { lbDepth?: unknown } | null)?.lbDepth);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+};
+const deeper = (state: unknown): Record<string, unknown> =>
+  ({ ...(state && typeof state === "object" ? state as Record<string, unknown> : {}), lbDepth: depthOf(state) + 1 });
+const announceDepth = () => window.dispatchEvent(new Event(DEPTH_EVENT));
+/** いまの場所の深さ（0 なら、アプリの中に戻る先は無い）。 */
+export const routeDepth = (): number => (typeof window === "undefined" ? 0 : depthOf(window.history.state));
+
+/** ハッシュを指して場所を動かす（履歴に積み、App に知らせる）。部品から別の画面へ飛ぶとき。 */
+export function pushHash(hash: string): void {
+  if (typeof window === "undefined" || hash === window.location.hash) return;
+  window.history.pushState(deeper(window.history.state), "", hash);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  announceDepth();
 }
 
 /**
@@ -77,8 +101,7 @@ export function pushRoute(route: Route): void {
 export const WORK_ROYALTY_TAB = "royalty";
 export function openWorkRoyalty(workId: number): void {
   if (typeof window === "undefined") return;
-  window.history.pushState(window.history.state, "", formatHash({ view: "works", id: workId, params: { tab: WORK_ROYALTY_TAB } }));
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  pushHash(formatHash({ view: "works", id: workId, params: { tab: WORK_ROYALTY_TAB } }));
 }
 /** いまの URL が作品の「許諾料の計算書」を指しているか（作品の画面が開いた直後に読む）。 */
 export const wantsWorkRoyalty = (): boolean =>
@@ -97,8 +120,7 @@ export function openWorkPubLedger(workId: number, focus?: { conditionId?: number
     params.payee = String(focus.payeePartyId);
     if (focus.conditionId) params.cond = String(focus.conditionId);
   }
-  window.history.pushState(window.history.state, "", formatHash({ view: "works", id: workId, params }));
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  pushHash(formatHash({ view: "works", id: workId, params }));
 }
 /** いまの URL が作品の「出版の台帳」を指していれば、その作品と受取人（無ければ null）。 */
 export function pubLedgerTarget(hash = typeof window === "undefined" ? "" : window.location.hash):
