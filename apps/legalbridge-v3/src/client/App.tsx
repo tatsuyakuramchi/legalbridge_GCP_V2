@@ -275,7 +275,9 @@ export function App() {
                agreementId?: number | null;
                bulk?: boolean; settled?: boolean;
                /** 訂正版。退かせる元の文書と理由。 */
-               supersedesId?: number | null; supersedesExtraIds?: number[]; reason?: string | null } | null>(null);
+               supersedesId?: number | null; supersedesExtraIds?: number[]; reason?: string | null;
+               /** 計算書の受取人（共著の取り分）。作り直すときに元の計算書の受取人を入れておく。 */
+               payeePartyId?: number | null } | null>(null);
   /** 他の画面の「編集」から文書の画面へ来たときの相手。 */
   /**
    * 開く文書。ID だけだと、同じ文書をもう一度開けない。
@@ -329,11 +331,12 @@ export function App() {
     requestId: number | null = null,
     flow: DocFlow | null = null,
     partyId: number | null = null,
-    agreementId: number | null = null
+    agreementId: number | null = null,
+    payeePartyId: number | null = null
   ) => {
     const typed = templateKey === "inspection_certificate" || templateKey === "service_completion_notice";
     if (!typed || revise || !conditionIds.length) {
-      startComposeNow(conditionIds, eventIds, matterId, templateKey, back, revise, requestId, flow, partyId, agreementId);
+      startComposeNow(conditionIds, eventIds, matterId, templateKey, back, revise, requestId, flow, partyId, agreementId, payeePartyId);
       return;
     }
     void (async () => {
@@ -368,7 +371,8 @@ export function App() {
     requestId: number | null = null,
     flow: DocFlow | null = null,
     partyId: number | null = null,
-    agreementId: number | null = null
+    agreementId: number | null = null,
+    payeePartyId: number | null = null
   ) => {
     // 発注書（国内）は発注台帳から作る（2026-12-01 の決定）。新しく作るときは条件から台帳を作って開き、
     // 既存の発注書の訂正は、その発注書から台帳を起こして開く（第 1 版に「これに代わる」旨が入る）。
@@ -388,7 +392,7 @@ export function App() {
     setDocFlow(flow);
     // 作業から離れて作品・条件明細の画面で作った文書も、その作業に繋ぐ（案件の文書は案件へ）。
     setCompose({ conditionIds, eventIds, matterId, requestId: requestId ?? (matterId ? null : taskCtx?.requestId ?? null), templateKey,
-                 partyId, agreementId,
+                 partyId, agreementId, payeePartyId,
                  supersedesId: revise?.supersedesIds[0] ?? null, supersedesExtraIds: revise?.supersedesIds.slice(1) ?? [],
                  reason: revise?.reason ?? null });
     setFocus(null);
@@ -474,6 +478,9 @@ export function App() {
     composeForParty: (partyId, templateKey) => startCompose([], [], null, templateKey, null, null, null, null, partyId, null),
     // 流れの帯を付けないので、作業テーブルの①（要る文書を決める）に条件を渡して開く。
     composeTerms: (conditionIds, templateKey) => startCompose(conditionIds, [], null, templateKey ?? null),
+    remakeStatement: (a) => startCompose(a.conditionIds, a.eventIds, null, a.templateKey, null,
+      { supersedesIds: [a.documentId], reason: `計算書 ${a.documentNo ?? `#${a.documentId}`} の作り直し` },
+      null, null, null, null, a.payeePartyId),
     document: (id) => openEntity("document", id)
   };
   /** 画面の中で選んだ行（URL に写す。画面の key には使わないので開き直さない）。 */

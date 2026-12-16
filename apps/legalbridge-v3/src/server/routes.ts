@@ -6646,6 +6646,46 @@ export function createRoutes(database: Transactable) {
   };
 
   // 試算。保存しない。1枚にまとめたときの内訳と合計を返す。
+  /**
+   * 計算書を作り直す材料：その計算書に結ばれた実績と条件、ひな形、受取人（共著の取り分）。
+   * 画面はこれを持って文書の画面を訂正版として開く（決定すると元の計算書が退き、実績が新しい版に移る）。
+   */
+  router.get("/documents/:id/statement-remake", asyncRoute(async (req, res) => {
+    const id = z.coerce.number().int().positive().parse(req.params.id);
+    const head = (await database.query(
+      `SELECT d.id, d.document_no, d.status, t.template_key,
+              CASE WHEN d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$' THEN (d.manual_inputs->>'_payeePartyId')::bigint END AS payee,
+              (SELECT min(st.payee_party_id) FROM statements st WHERE st.document_id = d.id) AS st_payee,
+              -- この計算書の実績に割り当てた、支払済みの支払（共著の取り分の計算書なら、その受取人への支払だけ）。
+              (SELECT count(DISTINCT p.id)::int
+                 FROM condition_events ce JOIN payment_allocations pa ON pa.event_id = ce.id JOIN payments p ON p.id = pa.payment_id
+                WHERE ce.document_id = d.id AND p.status = 'paid'
+                  AND (d.manual_inputs->>'_payeePartyId' IS NULL OR d.manual_inputs->>'_payeePartyId' !~ '^[0-9]+$'
+                       OR p.party_id = (d.manual_inputs->>'_payeePartyId')::bigint)) AS paid
+         FROM documents d
+         LEFT JOIN document_template_versions tv ON tv.id = d.template_version_id
+         LEFT JOIN document_templates t ON t.id = tv.template_id
+        WHERE d.id = $1`, [id])).rows[0] as Record<string, any> | undefined;
+    if (!head) return res.status(404).json({ error: "文書が見つかりません" });
+    const key = String(head.template_key ?? "");
+    let blocked: string | null = null;
+    if (!/^royalty_statement/.test(key)) blocked = "作り直せるのは、ここで作った利用許諾料の計算書だけです";
+    else if (head.status !== "issued") blocked = "決定済みの計算書だけ作り直せます（下書きは開いて直し、差し替え済み・無効は対象外）";
+    else if (Number(head.paid ?? 0) > 0) blocked = "支払済みの計算書は作り直せません（差額は次の回で調整してください）";
+    const ev = (await database.query(
+      "SELECT id, condition_id FROM condition_events WHERE document_id = $1 AND status = 'active' ORDER BY id", [id])).rows as Array<Record<string, any>>;
+    const dc = (await database.query(
+      "SELECT condition_id FROM document_conditions WHERE document_id = $1 ORDER BY line_no", [id])).rows as Array<Record<string, any>>;
+    const conditionIds = [...new Set([...dc, ...ev].map((x) => Number(x.condition_id)))];
+    if (!blocked && !conditionIds.length) blocked = "この計算書には条件明細が結ばれていません";
+    res.json({
+      documentId: id, documentNo: head.document_no ?? null, templateKey: key || null,
+      conditionIds, eventIds: ev.map((x) => Number(x.id)),
+      payeePartyId: head.payee != null ? Number(head.payee) : head.st_payee != null ? Number(head.st_payee) : null,
+      blocked
+    });
+  }));
+
   router.post("/statement-documents/preview",
     requireRole("admin", "legal"),
     asyncRoute(async (req, res) => {

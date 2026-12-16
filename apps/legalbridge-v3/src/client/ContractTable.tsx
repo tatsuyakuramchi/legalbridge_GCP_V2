@@ -231,6 +231,19 @@ export function ContractTable(
     return same ? lines.map((l) => (l === same ? { ...l, amount: l.amount + amount } : l)) : [...lines, { conditionId, eventId: null, amount }];
   };
 
+  /** 計算書を作り直す：結ばれた実績・条件・受取人を入れた訂正版として、文書の画面を開く。 */
+  async function remakeStatement(doc: MapSettlement) {
+    try {
+      const r = await api.get<{ documentId: number; documentNo: string | null; templateKey: string | null;
+                                conditionIds: number[]; eventIds: number[]; payeePartyId: number | null; blocked: string | null }>(
+        `/documents/${doc.id}/statement-remake`);
+      if (r.blocked) { onError(r.blocked); return; }
+      if (!window.confirm(`計算書 ${r.documentNo ?? `#${doc.id}`} を作り直します。\n`
+          + "結ばれた実績と条件を入れた訂正版の下書きを、文書の画面で開きます。決定すると元の計算書は差し替え済みになります。")) return;
+      links.remakeStatement!({ ...r, partyId: map.party.id });
+    } catch (e) { onError((e as ApiError).message); }
+  }
+
   const condRow = (c: MapCondition) => {
     const docs = settlementsOf(c), pays = paymentsOf(c);
     const loose = model.condHolder(c) === "loose";
@@ -261,6 +274,8 @@ export function ContractTable(
               <span className="tag">{/royalty|statement/.test(s.templateKey) ? "計算書" : s.label.replace(/（.*$/, "")}</span>
               <button className="linky code" onClick={() => onOpen?.("document", s.id)}>{s.documentNo ?? "（下書き）"}</button>
               <DocViewButton id={s.id} documentNo={s.documentNo} />
+              {links.remakeStatement && s.status === "issued" && /^royalty_statement/.test(s.templateKey)
+                && act("作り直す", () => void remakeStatement(s), "この計算書を訂正版として作り直す（実績・条件・受取人はそのまま）。決定すると元の計算書は差し替え済みになります")}
               {!ro && act("無効", () => setVoiding({ id: s.id, documentNo: s.documentNo, label: s.label, status: s.status }), "重複・主旨に合わない文書を無効にする")}
               {ro ? null : s.linkedConditionIds.includes(c.id)
                 ? act("解除", () => setDialog({ kind: "doc-move", cond: c, doc: s }), "この文書から外す・ほかの文書へ付け替える")
