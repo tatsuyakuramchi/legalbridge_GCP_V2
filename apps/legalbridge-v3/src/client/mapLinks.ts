@@ -21,6 +21,9 @@ export interface MapLinks {
   composeForParty?: (partyId: number, templateKey: string) => void;
   /** 巻き直しで引き継いだ条件明細の条件書・発注書を作る（作業テーブルへ）。 */
   composeTerms?: (conditionIds: number[], templateKey?: string | null) => void;
+  /** 計算書を作り直す（訂正版）。結ばれた実績・条件・受取人を入れた状態で文書の画面を開く。 */
+  remakeStatement?: (a: { documentIds: number[]; documentNos: string[]; templateKey: string | null;
+                           conditionIds: number[]; eventIds: number[]; payeePartyId: number | null; partyId: number }) => void;
   /** 文書の画面を、その文書を選んだ状態で開く（作った訂正版の下書きを見せる）。 */
   document?: (documentId: number) => void;
 }

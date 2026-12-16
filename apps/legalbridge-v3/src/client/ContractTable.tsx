@@ -231,6 +231,28 @@ export function ContractTable(
     return same ? lines.map((l) => (l === same ? { ...l, amount: l.amount + amount } : l)) : [...lines, { conditionId, eventId: null, amount }];
   };
 
+  /**
+   * 計算書を作り直す：結ばれた実績・条件・受取人を入れた訂正版として、文書の画面を開く。
+   * 何通か渡せば 1 通にまとめる（決定すると元の計算書はどれも差し替え済みになる）。
+   */
+  async function remakeStatements(ids: number[]) {
+    try {
+      const r = await api.post<{ documentIds: number[]; documentNos: string[]; templateKey: string | null;
+                                 conditionIds: number[]; eventIds: number[]; payeePartyId: number | null; blocked: string | null }>(
+        "/statement-documents/remake-info", { documentIds: ids });
+      if (r.blocked) { onError(r.blocked); return; }
+      if (!window.confirm((r.documentIds.length > 1
+            ? `計算書 ${r.documentNos.join("・")} を 1 通にまとめて作り直します。\n` : `計算書 ${r.documentNos[0]} を作り直します。\n`)
+          + "結ばれた実績と条件を入れた訂正版の下書きを、文書の画面で開きます。決定すると元の計算書は差し替え済みになります。")) return;
+      links.remakeStatement!({ ...r, partyId: map.party.id });
+    } catch (e) { onError((e as ApiError).message); }
+  }
+  /** この表に出ている、作り直せそうな計算書（決定済みの利用許諾料の計算書）。 */
+  const remakeable = model.settlements.filter((x) => x.status === "issued" && /^royalty_statement/.test(x.templateKey));
+  const [bundling, setBundling] = useState(false);
+  const [bundle, setBundle] = useState<Set<number> | null>(null);
+  const bundleIds = bundle ?? new Set(remakeable.map((x) => x.id));
+
   const condRow = (c: MapCondition) => {
     const docs = settlementsOf(c), pays = paymentsOf(c);
     const loose = model.condHolder(c) === "loose";
@@ -261,6 +283,8 @@ export function ContractTable(
               <span className="tag">{/royalty|statement/.test(s.templateKey) ? "計算書" : s.label.replace(/（.*$/, "")}</span>
               <button className="linky code" onClick={() => onOpen?.("document", s.id)}>{s.documentNo ?? "（下書き）"}</button>
               <DocViewButton id={s.id} documentNo={s.documentNo} />
+              {links.remakeStatement && s.status === "issued" && /^royalty_statement/.test(s.templateKey)
+                && act("作り直す", () => void remakeStatements([s.id]), "この計算書を訂正版として作り直す（実績・条件・受取人はそのまま）。決定すると元の計算書は差し替え済みになります")}
               {!ro && act("無効", () => setVoiding({ id: s.id, documentNo: s.documentNo, label: s.label, status: s.status }), "重複・主旨に合わない文書を無効にする")}
               {ro ? null : s.linkedConditionIds.includes(c.id)
                 ? act("解除", () => setDialog({ kind: "doc-move", cond: c, doc: s }), "この文書から外す・ほかの文書へ付け替える")
@@ -308,6 +332,28 @@ export function ContractTable(
         )}
         {!readOnly && <span className="faint" style={{ marginLeft: "auto" }}>「＋ 追加」「解除」を押すと、探して選ぶ窓が開きます</span>}
       </div>
+
+      {links.remakeStatement && !readOnly && remakeable.length > 1 && (
+        <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button className="btn btn-sm" aria-expanded={bundling} onClick={() => setBundling((v) => !v)}>計算書を 1 通にまとめて作り直す…</button>
+          {bundling && (
+            <>
+              {remakeable.map((x) => (
+                <label key={x.id} className="row" style={{ gap: 4, alignItems: "center", cursor: "pointer" }}>
+                  <input type="checkbox" checked={bundleIds.has(x.id)}
+                         onChange={() => { const n = new Set(bundleIds); if (n.has(x.id)) n.delete(x.id); else n.add(x.id); setBundle(n); }} />
+                  <span className="code">{x.documentNo ?? `#${x.id}`}</span>
+                </label>
+              ))}
+              <button className="btn btn-sm primary" disabled={[...bundleIds].filter((id) => remakeable.some((x) => x.id === id)).length < 2}
+                      title="選んだ計算書の実績をぜんぶ載せた訂正版を 1 通作る。受取人・ひな形が同じものだけまとめられます"
+                      onClick={() => void remakeStatements(remakeable.filter((x) => bundleIds.has(x.id)).map((x) => x.id))}>
+                選んだ {[...bundleIds].filter((id) => remakeable.some((x) => x.id === id)).length} 通を 1 通にまとめる
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       <div className="ct-scroll">
         <table className="ct-table">

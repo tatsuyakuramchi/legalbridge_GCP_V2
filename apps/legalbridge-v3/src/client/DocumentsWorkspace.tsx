@@ -289,7 +289,9 @@ export function DocumentsWorkspace(
               /** 案件から「検収済みをまとめて入れる」で来た。 */
               settled?: boolean;
               /** 計算書の訂正版。退かせる元の文書と理由。 */
-              supersedesId?: number | null; supersedesExtraIds?: number[]; reason?: string | null };
+              supersedesId?: number | null; supersedesExtraIds?: number[]; reason?: string | null;
+              /** 計算書の受取人（共著の取り分）。作り直すとき、元の計算書の受取人を選んだ状態で開く。 */
+              payeePartyId?: number | null };
     /** 他の画面から「編集」で来たときの文書。下書きならそのままフォームに載せる。 */
     openDocumentId?: number;
     /** 送る流れで開く段（URL から）。 */
@@ -750,7 +752,7 @@ export function DocumentsWorkspace(
    * 共著の取り分（A-068）。選んだ条件に取り分があるとき、この計算書の受取人。
    * 1 枚の紙は 1 人宛てなので、受取人ごとに 1 枚ずつ出す。
    */
-  const [payeePartyId, setPayeePartyId] = useState<number | null>(null);
+  const [payeePartyId, setPayeePartyId] = useState<number | null>(start?.payeePartyId ?? null);
   /**
    * 出版の条件書：誰宛てに作るか（作者。① の頭で先に決める）。決めると、作品名で足すときの基準がこの人になり、
    * 単独の作品も共著の取り分も足す順に関係なく載る（決めないと最初に足した作品の相手先＝共著なら代表が基準になり、
