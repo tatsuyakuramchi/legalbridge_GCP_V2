@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
+import { DocOverlapPanels, DuplicateConditionPanels, type CheckCondition, type OverlapGroup } from "./ConditionUnify.js";
 
 /**
  * 監査 › 条件の点検（docs/navigation.md §6。server/conditions/check-service.ts）。
@@ -10,19 +11,13 @@ import { useReadOnly } from "./read-only.js";
  * ここでは黙って消さない）。
  */
 
-interface CheckCondition {
-  id: number; conditionNo: string | null; name: string;
-  partyId: number | null; partyName: string | null; workId: number | null; workTitle: string | null;
-  usageType: string | null; usageLabel: string; ratePct: number | null;
-  settlementMode: string | null; timing: "periodic" | "event"; agreementNo: string | null;
-  events: number; documents: number;
-}
 interface ConditionCheckData {
+  docOverlaps?: OverlapGroup[];
   duplicates: Array<{ key: string; conditions: CheckCondition[] }>;
   noMode: CheckCondition[]; noBasis: CheckCondition[]; uncovered: CheckCondition[];
   editionsNoOut?: Array<{ id: number; workId: number; workTitle: string; publisherName: string | null; isbn: string | null; publishedOn: string | null }>;
 }
-type Card = "duplicates" | "noMode" | "noBasis" | "uncovered" | "editionsNoOut" | "workDups" | "sources";
+type Card = "duplicates" | "docOverlaps" | "noMode" | "noBasis" | "uncovered" | "editionsNoOut" | "workDups" | "sources";
 
 /** 作品の重複・原作の整理（server/works/structure-check.ts）。 */
 interface WorkCheck {
@@ -37,6 +32,7 @@ interface WorkStructure {
 const WORK_KIND: Record<string, string> = { own: "作品", source_ip: "原作", derivative: "派生作品" };
 const CARDS: Array<{ key: Card; label: string; sub: string }> = [
   { key: "duplicates", label: "重複", sub: "同じ作者 × 作品 × 利用形態に 2 本以上" },
+  { key: "docOverlaps", label: "同じ条件に文書が 2 通以上", sub: "同じ宛先・同じ条件に、決定済みの条件書・契約書が並んでいる" },
   { key: "noMode", label: "決済の型が空", sub: "時限式／イベント式が推測のまま" },
   { key: "noBasis", label: "根拠の文書なし", sub: "契約にも決定済みの文書にも繋がっていない" },
   { key: "uncovered", label: "作者に届かない許諾", sub: "OUT 条件に効く作者の条件が無い" },
@@ -45,7 +41,9 @@ const CARDS: Array<{ key: Card; label: string; sub: string }> = [
   { key: "sources", label: "原作の整理", sub: "原作は作品の原作名に。作品が 1 つの原作は畳む" }
 ];
 
-export function ConditionCheck({ onOpenCondition, onOpenWork }: { onOpenCondition: (id: number) => void; onOpenWork?: (id: number) => void }) {
+export function ConditionCheck({ onOpenCondition, onOpenWork, onOpenDocument }: {
+  onOpenCondition: (id: number) => void; onOpenWork?: (id: number) => void; onOpenDocument?: (id: number) => void;
+}) {
   const readOnly = useReadOnly();
   const [data, setData] = useState<ConditionCheckData | null>(null);
   const [card, setCard] = useState<Card>("duplicates");
@@ -53,8 +51,6 @@ export function ConditionCheck({ onOpenCondition, onOpenWork }: { onOpenConditio
   const [notice, setNotice] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [pick, setPick] = useState<Record<number, "periodic" | "event">>({});
-  /** 重複のまとまりごとに、残す条件。 */
-  const [keep, setKeep] = useState<Record<string, number>>({});
   const [works, setWorks] = useState<WorkStructure | null>(null);
   const [workKeep, setWorkKeep] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
@@ -110,19 +106,6 @@ export function ConditionCheck({ onOpenCondition, onOpenWork }: { onOpenConditio
       setVersion((v) => v + 1);
     } catch (e) { setError((e as ApiError).message); }
   }
-  async function merge(group: { key: string; conditions: CheckCondition[] }) {
-    // 既定で残すのは、報告・決定した文書の多い方（付け替えが少なくて済む）。
-    const keepId = keep[group.key] ?? [...group.conditions].sort((a, b) => (b.documents + b.events) - (a.documents + a.events))[0].id;
-    const kept = group.conditions.find((c) => c.id === keepId)!;
-    const drops = group.conditions.filter((c) => c.id !== keepId);
-    if (!window.confirm(`${drops.map((c) => c.conditionNo ?? `#${c.id}`).join("・")} の報告を ${kept.conditionNo ?? `#${keepId}`} に移し、無効にします。\n共著の取り分は、残す条件に無ければ移します。両方にあって受取人か割合が違うときは、まとめずに止まります。\nよろしいですか？`)) return;
-    setError(null);
-    try {
-      const r = await api.post<{ movedEvents: number }>("/conditions-check/merge", { keepId, dropIds: drops.map((c) => c.id) });
-      setNotice(`${kept.conditionNo ?? `#${keepId}`} にまとめました（報告 ${r.movedEvents} 件を移しました）`);
-      setVersion((v) => v + 1);
-    } catch (e) { setError((e as ApiError).message); }
-  }
   const head = (c: CheckCondition) => (
     <>
       <td>{open(c)}<div className="faint">{c.name}</div></td>
@@ -151,29 +134,15 @@ export function ConditionCheck({ onOpenCondition, onOpenWork }: { onOpenConditio
         ))}
       </div>
 
-      {data && card === "duplicates" && (data.duplicates.length ? data.duplicates.map((g) => (
-        <div key={g.key} className="panel">
-          <div className="panel-hd">
-            <h2>{g.conditions[0].partyName} × {g.conditions[0].workTitle} × {g.conditions[0].usageLabel}</h2>
-            <span className="faint">生きている条件が {g.conditions.length} 本。入金・報告がどちらに付くか決まりません。残す方を選んでまとめてください（ほかの条件の報告を移して無効にします。決定した文書・支払・計算書のある条件は寄せられません）</span>
-            {!readOnly && <button className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={() => void merge(g)}>選んだ条件にまとめる</button>}
-          </div>
-          <div className="tablewrap"><table>
-            <thead><tr><th>残す</th><th>条件</th><th>作者</th><th>作品</th><th>利用形態・料率</th><th>決済の型</th><th>根拠</th><th className="num">報告</th><th className="num">決定した文書</th></tr></thead>
-            <tbody>{g.conditions.map((c) => (
-              <tr key={c.id}>
-                <td><input type="radio" name={`keep-${g.key}`} aria-label={`${c.conditionNo ?? c.id} を残す`}
-                           checked={(keep[g.key] ?? [...g.conditions].sort((a, b) => (b.documents + b.events) - (a.documents + a.events))[0].id) === c.id}
-                           onChange={() => setKeep((k) => ({ ...k, [g.key]: c.id }))} /></td>
-                {head(c)}
-                <td>{c.settlementMode ? (c.timing === "event" ? "イベント式" : "時限式") : <span className="tag warn">空</span>}</td>
-                <td>{c.agreementNo ? <span className="code">{c.agreementNo}</span> : <span className="tag warn">なし</span>}</td>
-                <td className="num">{c.events}</td><td className="num">{c.documents}</td>
-              </tr>
-            ))}</tbody>
-          </table></div>
-        </div>
-      )) : <div className="panel"><div className="panel-bd faint">重複した条件はありません</div></div>)}
+      {data && card === "duplicates" && (data.duplicates.length
+        ? <DuplicateConditionPanels groups={data.duplicates} readOnly={readOnly} onOpenCondition={onOpenCondition}
+                                    onDone={() => setVersion((v) => v + 1)} onNotice={setNotice} onError={setError} />
+        : <div className="panel"><div className="panel-bd faint">重複した条件はありません</div></div>)}
+
+      {data && card === "docOverlaps" && ((data.docOverlaps ?? []).length
+        ? <DocOverlapPanels groups={data.docOverlaps ?? []} readOnly={readOnly} onOpenDocument={onOpenDocument}
+                            onDone={() => setVersion((v) => v + 1)} onNotice={setNotice} onError={setError} />
+        : <div className="panel"><div className="panel-bd faint">同じ条件に文書が 2 通以上付いているものはありません</div></div>)}
 
       {data && card === "noMode" && (
         <div className="panel">

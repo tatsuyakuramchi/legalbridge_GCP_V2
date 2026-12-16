@@ -4,6 +4,7 @@ import { recordAudit } from "../core/audit.js";
 import { conditionUsageLabel } from "../core/condition-usage.js";
 import { WORK_LINEAGE_UP_SQL, timingOf, type Timing } from "../royalty/ledger-service.js";
 import { ppmToPct } from "../royalty/economics.js";
+import { loadOverlapDocs, overlapGroups, type OverlapGroup } from "../documents/overlap.js";
 import { editionsWithoutOut, publicationOuts, type PublicationMedia } from "../works/editions.js";
 
 /** 出版の再許諾を 紙・電子 の id の配列に（SQL の引数）。 */
@@ -33,6 +34,8 @@ export interface CheckCondition {
 }
 export interface ConditionCheck {
   duplicates: Array<{ key: string; conditions: CheckCondition[] }>;
+  /** 同じ宛先・同じ条件に、決定済みの条件書・契約書が 2 通以上あるもの（documents/overlap.ts）。 */
+  docOverlaps: OverlapGroup[];
   noMode: CheckCondition[];
   noBasis: CheckCondition[];
   uncovered: CheckCondition[];
@@ -210,6 +213,27 @@ export class ConditionCheckService {
     } catch (error) { throw translate(error); }
   }
 
+  /**
+   * ある取引先（統合した取引先を含む）の分だけ：重複した条件と、同じ条件に付いた決定済みの文書。
+   * 作業台の取引先「作る・送る」で、その場でまとめられるようにする。
+   */
+  async forParty(partyId: number): Promise<Pick<ConditionCheck, "duplicates" | "docOverlaps">> {
+    try {
+      const ids = ((await this.database.query(
+        `SELECT r.party_id FROM v_party_resolved r
+          WHERE r.resolved_id = (SELECT x.resolved_id FROM v_party_resolved x WHERE x.party_id = $1)`, [partyId])).rows as Array<{ party_id: unknown }>)
+        .map((x) => Number(x.party_id));
+      const mine = new Set([partyId, ...ids]);
+      const live = (await this.database.query(
+        `${SELECT} WHERE ${LIVE_IN} AND c.counterparty_id = ANY($1::bigint[]) ORDER BY w.title, c.condition_no NULLS LAST, c.id`,
+        [[...mine]])).rows as Array<Record<string, any>>;
+      return {
+        duplicates: duplicateGroups(live),
+        docOverlaps: overlapGroups(await loadOverlapDocs(this.database)).filter((g) => g.partyId !== null && mine.has(g.partyId))
+      };
+    } catch (error) { throw translate(error); }
+  }
+
   async run(): Promise<ConditionCheck> {
     const q = this.database;
     try {
@@ -234,6 +258,7 @@ export class ConditionCheckService {
       const editionsNoOut = await editionsWithoutOut(q);
       return {
         duplicates: duplicateGroups(live),
+        docOverlaps: overlapGroups(await loadOverlapDocs(q)),
         noMode: noMode.map(toCondition),
         noBasis: noBasis.map(toCondition),
         uncovered: uncovered.map(toCondition),

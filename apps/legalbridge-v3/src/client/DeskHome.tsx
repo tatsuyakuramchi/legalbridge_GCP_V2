@@ -329,6 +329,7 @@ export function DeskHome(props: {
                   {selected?.partyId != null && tab === "todo" ? (
                     <PartyDocsTodo key={`t${selected.partyId}`} partyId={selected.partyId}
                       onOpenDocument={props.onOpenDocument} onOpenDraft={props.onOpenDraft ?? props.onOpenDocument}
+                      onOpenCondition={props.onOpenCondition}
                       onCompose={props.onCompose} />
                   ) : selected?.partyId != null && tab === "contracts" ? (
                     <DeskContracts key={`c${selected.partyId}`} partyId={selected.partyId}
