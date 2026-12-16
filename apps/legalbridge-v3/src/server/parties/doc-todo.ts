@@ -134,3 +134,61 @@ export function missingPubTerms(list: Pick<PartyTermsList, "master" | "condition
             coauthored: none.every((c) => c.role === "share" || c.sharePpm !== null) }
   }];
 }
+
+/**
+ * 古い版のひな形で決定した文書（作る・送る の ③。まだ送っていない文書に印を付け、新しい版で作り直す）。
+ *
+ * ひな形を改訂しても、決定済みの文書は決定したときの版のまま（紙は焼き付いている）。送る前なら、
+ * 訂正版（元の版と入れ替わる下書き）を現行の版で作り直せる。決定すると元の版は退く。番号は元のまま。
+ * 発注書は発注台帳から出し直す決まりなので、ここでは作り直せない（blocked に理由）。
+ */
+export interface OutdatedDoc {
+  documentId: number;
+  templateKey: string;
+  /** 決定したときの版と、いまの版。 */
+  versionNo: number;
+  currentVersionNo: number;
+  /** もう開いている訂正版の下書き（あれば作り直さず、それを決定する）。 */
+  reviseDraftId: number | null;
+  /** ここでは作り直せない理由。 */
+  blocked: string | null;
+}
+
+export const REMAKE_REASON = "ひな形の改訂（新しい版で作り直し）";
+
+interface Db { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> }
+
+export function outdatedOf(row: Record<string, unknown>): OutdatedDoc {
+  const key = String(row.template_key ?? "");
+  return {
+    documentId: Number(row.id), templateKey: key,
+    versionNo: Number(row.version_no), currentVersionNo: Number(row.current_no),
+    reviseDraftId: row.revise_draft_id == null ? null : Number(row.revise_draft_id),
+    blocked: key === "purchase_order" ? "発注書は発注台帳から出し直します" : null
+  };
+}
+
+/** 渡した文書のうち、決定済みで、ひな形の版が現行より古いもの。 */
+export async function outdatedTemplates(db: Db, documentIds: number[]): Promise<OutdatedDoc[]> {
+  if (!documentIds.length) return [];
+  const r = await db.query(
+    `SELECT d.id, t.template_key, tv.version_no, cv.version_no AS current_no,
+            (SELECT x.id FROM documents x WHERE x.supersedes_id = d.id AND x.status = 'draft' ORDER BY x.id LIMIT 1) AS revise_draft_id
+       FROM documents d
+       JOIN document_template_versions tv ON tv.id = d.template_version_id
+       JOIN document_templates t ON t.id = tv.template_id
+       JOIN document_template_versions cv ON cv.id = t.current_version_id
+      WHERE d.id = ANY($1::bigint[]) AND d.status = 'issued'
+        AND t.is_active AND t.current_version_id <> d.template_version_id
+      ORDER BY d.id`, [documentIds]);
+  return (r.rows as Array<Record<string, unknown>>).map(outdatedOf);
+}
+
+/** 作った訂正版の下書きを、現行の版に付け替える（決定を待たずに、下書きの時点から新しい版で見られるように）。 */
+export async function bindToCurrentVersion(db: Db, draftId: number): Promise<void> {
+  await db.query(
+    `UPDATE documents d SET template_version_id = t.current_version_id
+       FROM document_template_versions tv JOIN document_templates t ON t.id = tv.template_id
+      WHERE d.id = $1 AND d.status = 'draft' AND tv.id = d.template_version_id
+        AND t.current_version_id IS NOT NULL AND t.current_version_id <> d.template_version_id`, [draftId]);
+}
