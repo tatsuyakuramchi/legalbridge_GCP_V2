@@ -85,6 +85,9 @@ test("ツリーの一段目：検索語が無いときは 1 分覚え、検索�
   await desk.roots("party", "50%_off");
   const q = db.all("JOIN parties p").at(-1)!;
   assert.equal(q.params[0], "%50\\%\\_off%");
+  assert.match(q.text, /condition_shares s JOIN conditions c/, "共著の取り分の受取人も並べる");
+  assert.match(q.text, /unnest\(p\.aliases\)/, "別名（筆名・本名）でも探す");
+  assert.match(q.text, /p\.status = 'active'/, "探すときは条件がまだ無い取引先も出す");
 });
 
 test("ツリーの一段目：案件は終わっていないものだけ、作品は利用許諾の本数を添える", async () => {
