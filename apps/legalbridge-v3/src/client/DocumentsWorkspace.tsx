@@ -14,6 +14,7 @@ import type { EntityKind } from "./Relations.js";
 import { DocumentDetail, type DocumentRow } from "./DocumentDetail.js";
 import { DetailBack } from "./DetailBack.js";
 import type { DocPopupHandle } from "./DocPopup.js";
+import type { RemakePaymentResult as PaymentRemake } from "../server/royalty/remake-payment.js";
 import { FlowBar, type DocFlow, type FlowPhase } from "./FlowBar.js";
 import { DocumentFields, kindFor, type Candidate, type FormField } from "./DocumentFields.js";
 import { LineItemsEditor, type Row } from "./LineItems.js";
@@ -434,7 +435,8 @@ export function DocumentsWorkspace(
   const [sendingPicked, setSendingPicked] = useState(false);
   // 決定した結果。番号だけでなく id も持つ（そのまま開けるように）。
   /** 決定した文書。again は「作成のフォームから決定した」（続けてもう1枚作れる）。 */
-  const [issued, setIssued] = useState<{ id: number; documentNo: string; again?: boolean; writeBack?: WriteBack | null } | null>(null);
+  const [issued, setIssued] = useState<{ id: number; documentNo: string; again?: boolean; writeBack?: WriteBack | null;
+                                         paymentRemake?: PaymentRemake | null } | null>(null);
   /** 下書きを開き直したときに外した無効の条件（番号）。 */
   const [droppedVoid, setDroppedVoid] = useState<string[] | null>(null);
   // 決定したことに気づかず同じ画面を見続けないよう、結果まで運ぶ。
@@ -1180,7 +1182,7 @@ export function DocumentsWorkspace(
     setWorking({ action: "issue", what: draft ? "直して決定しています" : "決定しています",
                  hint: "番号を振り、文書を作って保存しています" });
     try {
-      let done: { id: number; documentNo: string; writeBack?: WriteBack | null };
+      let done: { id: number; documentNo: string; writeBack?: WriteBack | null; paymentRemake?: PaymentRemake | null };
       if (isStatement && (reviseCtx || !draft)) {
         // 計算書は 試算 → 発行 → 確定 を1本にしてある。金額は確定時にもう一度
         // 計算し直すので、画面に出ている試算の値は送らない。
@@ -1191,7 +1193,7 @@ export function DocumentsWorkspace(
           reason = window.prompt("訂正版を出す理由を書いてください");
           if (reason === null) { setBusy(false); return; }
         }
-        const result = await api.post<{ document: { id: number; documentNo: string; writeBack?: WriteBack } }>(
+        const result = await api.post<{ document: { id: number; documentNo: string; writeBack?: WriteBack }; paymentRemake?: PaymentRemake }>(
           "/statement-documents", {
             // 選んだ基本契約も渡す。渡さないとプレビューと決定で「契約番号」が食い違う。
             templateKey, matterId, requestId, agreementId,
@@ -1200,7 +1202,8 @@ export function DocumentsWorkspace(
             // 訂正版：決定の瞬間に元の計算書が退き、実績がこちらへ移る。
             supersedesId: reviseCtx?.ids[0] ?? null, supersedesExtraIds: reviseCtx?.ids.slice(1) ?? [], reason
           });
-        done = { id: result.document.id, documentNo: result.document.documentNo, writeBack: result.document.writeBack ?? null };
+        done = { id: result.document.id, documentNo: result.document.documentNo, writeBack: result.document.writeBack ?? null,
+                 paymentRemake: result.paymentRemake ?? null };
         // 開いていた訂正版の下書きは役目を終えたので無効にする（残すと「訂正版の下書きがあります」と出続ける）。
         if (draft) {
           await api.post(`/documents/${draft.id}/void`, { reason: `訂正版 ${done.documentNo} を出し直したため` }).catch(() => undefined);
@@ -1654,6 +1657,17 @@ export function DocumentsWorkspace(
             <span className="faint">番号が振られ、中身は直せなくなりました。下に決定した文書を開いています（送付・支払・無効化はそこから）</span>
           </div>
           {issued.writeBack && <WriteBackNote w={issued.writeBack} />}
+          {/* 計算書の作り直し：元の計算書から立っていた未払の支払を、新しい版の金額で立て直した結果。 */}
+          {issued.paymentRemake && (
+            <div className={issued.paymentRemake.error ? "note warn" : "faint"} style={{ marginTop: 4 }}>
+              元の計算書の未払の支払 {issued.paymentRemake.canceled.map((p) => `${p.paymentNo ?? "（番号なし）"}（${money(p.amount)}${p.status === "approved" ? "・承認済み" : ""}）`).join("・")} を取り消し、
+              {issued.paymentRemake.created
+                ? <>新しい金額で支払 <span className="code">{issued.paymentRemake.created.paymentNo ?? ""}</span>（{money(issued.paymentRemake.created.amount)}
+                    {issued.paymentRemake.created.dueOn ? `　支払期日 ${issued.paymentRemake.created.dueOn}` : ""}）を立て直しました。
+                    {issued.paymentRemake.canceled.some((p) => p.status === "approved") ? "承認は取り直してください。" : ""}</>
+                : <>立て直しはできませんでした（{issued.paymentRemake.error}）。この計算書の「支払を立てる」から立ててください。</>}
+            </div>
+          )}
           <div className="row">
             {/* 流れの途中では、決定した文書がこのすぐ下に開いている。押す意味の無いボタンは出さない。 */}
             {!solo && (
