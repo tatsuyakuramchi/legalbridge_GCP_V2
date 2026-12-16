@@ -170,6 +170,12 @@ export interface MapCondition {
   agreementId: number | null;
   /** 載っている決定済み・下書きの文書（条件書・発注書など）。 */
   documents: Array<{ id: number; documentNo: string | null; status: string }>;
+  /**
+   * 共著の取り分の行（表示だけ）。条件の相手先は代表（ownerName）で、この取引先は受取人。
+   * agreementId はこの人宛ての契約書・条件書の合意（無ければ null）。条件明細そのものの持ち主は代表の契約のまま。
+   * 文書・支払文書・支払は、この人宛ての分だけを出す。ここからは付け替えない。
+   */
+  share?: { ppm: number; ownerName: string | null };
 }
 
 export interface LooseCondition {
@@ -776,7 +782,55 @@ export class PartyAgreementMapService {
         documents: ((Array.isArray(c.docs) ? c.docs : JSON.parse(String(c.docs ?? "[]"))) as Array<Record<string, any>>)
           .map((d) => ({ id: Number(d.id), documentNo: str(d.documentNo), status: String(d.status ?? "") }))
       }));
+      // 共著の取り分：この取引先が受取人の条件（相手先は代表）。条件明細は代表の契約に載っているので、上の一覧には出ない。
+      // 出さないと、この人宛ての契約書が「条件なし」になり、この人の計算書・支払がどの条件の分かを辿れない。
+      // 代表が分配する条件・許諾者経由の取り分は、この人宛ての紙を作らないので出さない（party-terms.ts と同じ）。
+      const PAYEE = "(SELECT x.party_id FROM v_party_resolved x WHERE x.resolved_id = $1)";
+      const shared = await this.database.query(
+        `SELECT co.id, co.condition_no, co.name, co.kind, co.direction, co.status, w.title AS work_title,
+                co.pricing_model, co.rate_ppm, co.flat_amount, co.currency, s.share_ppm, owner.name AS owner_name,
+                (SELECT a.id FROM documents d
+                   JOIN agreements a ON a.id = d.agreement_id
+                   JOIN document_conditions dc ON dc.document_id = d.id
+                   JOIN conditions x ON x.id = dc.condition_id
+                  WHERE COALESCE(x.series_id, x.id) = COALESCE(co.series_id, co.id)
+                    AND d.status = 'issued' AND a.order_document_id IS NULL
+                    AND a.counterparty_id IN ${PAYEE}
+                  ORDER BY (a.terminated_on IS NULL) DESC, d.issued_at DESC NULLS LAST, d.id DESC LIMIT 1) AS payee_agreement_id,
+                COALESCE((SELECT json_agg(json_build_object('id', d.id, 'documentNo', d.document_no, 'status', d.status) ORDER BY d.id)
+                            FROM document_conditions dc JOIN documents d ON d.id = dc.document_id
+                           WHERE dc.condition_id = co.id AND d.status IN ('issued', 'draft')
+                             AND CASE WHEN d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$'
+                                      THEN (d.manual_inputs->>'_payeePartyId')::bigint END IN ${PAYEE}), '[]') AS docs
+           FROM condition_shares s
+           JOIN conditions h ON h.id = s.condition_id
+           JOIN conditions co ON COALESCE(co.series_id, co.id) = COALESCE(h.series_id, h.id)
+           LEFT JOIN works w ON w.id = co.work_id
+           LEFT JOIN parties owner ON owner.id = co.counterparty_id
+          WHERE s.party_id IN ${PAYEE} AND co.counterparty_id NOT IN ${PAYEE}
+            AND co.status NOT IN ('superseded', 'void')
+            AND COALESCE(to_jsonb(co) ->> 'distribution', 'direct') <> 'representative'
+            AND NOT COALESCE((to_jsonb(s) ->> 'via_counterparty')::boolean, false)
+          ORDER BY co.condition_no NULLS LAST, co.id`, [resolvedId]);
+      const own = new Set(map.conditions.map((c) => c.id));
+      for (const c of shared.rows as any[]) {
+        if (own.has(Number(c.id))) continue;
+        own.add(Number(c.id));
+        map.conditions.push({
+          id: Number(c.id), conditionNo: str(c.condition_no), name: String(c.name ?? ""),
+          kind: String(c.kind ?? ""), direction: c.direction === "out" ? "out" : "in", status: String(c.status ?? ""),
+          workTitle: str(c.work_title), agreementId: int(c.payee_agreement_id),
+          category: conditionCategory(str(c.kind), str(c.name)),
+          pricingModel: String(c.pricing_model ?? "none"), ratePpm: int(c.rate_ppm), flatAmount: int(c.flat_amount),
+          currency: String(c.currency ?? "JPY").trim() || "JPY",
+          documents: ((Array.isArray(c.docs) ? c.docs : JSON.parse(String(c.docs ?? "[]"))) as Array<Record<string, any>>)
+            .map((d) => ({ id: Number(d.id), documentNo: str(d.documentNo), status: String(d.status ?? "") })),
+          share: { ppm: Number(c.share_ppm ?? 0), ownerName: str(c.owner_name) }
+        });
+      }
+      const shareIds = map.conditions.filter((c) => c.share).map((c) => c.id);
       // 支払文書（実績を決済する文書）：条件明細に載っている（document_conditions）か、実績が結びつく（condition_events）もの。
+      // 共著の取り分の行には、この人宛ての計算書だけを出す（代表やほかの共著者の計算書を混ぜない）。
       const ids = map.conditions.map((c) => c.id);
       const settle = ids.length ? await this.database.query(
         `WITH links AS (
@@ -792,8 +846,14 @@ export class PartyAgreementMapService {
            JOIN document_template_versions tv ON tv.id = d.template_version_id
            JOIN document_templates t ON t.id = tv.template_id
           WHERE d.status IN ('issued', 'draft') AND t.template_key ~ $2
+            AND (NOT (l.condition_id = ANY($3::bigint[]))
+                 OR CASE WHEN d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$'
+                         THEN (d.manual_inputs->>'_payeePartyId')::bigint END IN (SELECT x.party_id FROM v_party_resolved x WHERE x.resolved_id = $4)
+                 OR EXISTS (SELECT 1 FROM statements st
+                             WHERE st.document_id = d.id AND st.condition_id = l.condition_id
+                               AND st.payee_party_id IN (SELECT x.party_id FROM v_party_resolved x WHERE x.resolved_id = $4)))
           GROUP BY d.id, d.document_no, d.status, d.issued_at, t.template_key, t.label
-          ORDER BY d.issued_at NULLS LAST, d.id`, [ids, SETTLEMENT_TEMPLATE_PATTERN.source]) : { rows: [] };
+          ORDER BY d.issued_at NULLS LAST, d.id`, [ids, SETTLEMENT_TEMPLATE_PATTERN.source, shareIds, resolvedId]) : { rows: [] };
       map.settlements = (settle.rows as any[]).map((d) => ({
         id: Number(d.id), documentNo: str(d.document_no), label: String(d.label ?? "文書"), templateKey: String(d.template_key),
         category: /royalty|statement/.test(String(d.template_key)) ? "license" : "service",
@@ -811,8 +871,11 @@ export class PartyAgreementMapService {
            JOIN payment_allocations pa ON pa.payment_id = p.id
            LEFT JOIN condition_events ce ON ce.id = pa.event_id
           WHERE pa.condition_id = ANY($1::bigint[]) AND p.status <> 'canceled'
+            -- 共著の取り分の行には、この人への支払だけ。
+            AND (NOT (pa.condition_id = ANY($2::bigint[]))
+                 OR p.party_id IN (SELECT x.party_id FROM v_party_resolved x WHERE x.resolved_id = $3))
           GROUP BY p.id
-          ORDER BY COALESCE(p.paid_on, p.due_on) NULLS LAST, p.id`, [ids]) : { rows: [] };
+          ORDER BY COALESCE(p.paid_on, p.due_on) NULLS LAST, p.id`, [ids, shareIds, resolvedId]) : { rows: [] };
       const settlementIds = new Set(map.settlements.map((d) => d.id));
       map.payments = (pays.rows as any[]).map((p) => ({
         id: Number(p.id), paymentNo: str(p.payment_no), status: String(p.status),

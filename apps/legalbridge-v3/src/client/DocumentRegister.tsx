@@ -14,6 +14,8 @@ import type { MapAgreement, PartyMap } from "../server/agreements/party-map.js";
 const KIND_LABEL: Record<string, string> = {
   master: "基本契約", standalone: "単体契約", supplement: "個別契約", termination: "解除合意", document: "文書だけ"
 };
+/** 支払文書（計算書・検収書など）。契約に立てる文書ではない（条件明細に結びつく）。 */
+const isSettlementDoc = (d: DocumentSummary) => /royalty_statement|inspection|acceptance|completion_notice/.test(d.templateKey ?? "");
 const isOrderDoc = (d: DocumentSummary) => d.templateKey === "purchase_order" || d.templateKey === "intl_purchase_order";
 
 /**
@@ -213,6 +215,7 @@ export function DocumentRegister(
                             登録済み：{a ? `${a.agreementNo ?? `#${a.id}`}（${KIND_LABEL[a.kind] ?? a.kind}）` : `#${d.agreementId}`}
                           </button>
                         )
+                        : isSettlementDoc(d) ? <span className="faint" title="計算書・検収書は契約に登録しません。上の表の条件明細の行（支払文書）に出ます">支払文書</span>
                         : <span className="tag warn">未登録</span>}
                     </td>
                     <td>
@@ -225,6 +228,7 @@ export function DocumentRegister(
                       )}
                       {d.agreementId ? null
                         : !decided ? <span className="faint">下書き（決定してから）</span>
+                        : isSettlementDoc(d) ? null
                         : isOrderDoc(d)
                           ? <button className="btn btn-sm" disabled={readOnly} onClick={() => onAsOrder(d.id)}
                                     title="発注書は契約に立てず、条件明細に紐づけます">発注書として紐づける</button>

@@ -47,6 +47,10 @@ interface Node {
 type Item = { sec: string; label: string; cls: string; count?: number } | { node: Node };
 
 const no = (a: { agreementNo: string | null; id: number }) => a.agreementNo ?? `#${a.id}`;
+/** 共著の取り分の行の添え書き（取り分と、条件の相手先＝代表）。 */
+export const shareNote = (c: MapCondition) => c.share
+  ? `共著の取り分 ${Number((c.share.ppm / 10000).toFixed(3))}%${c.share.ownerName ? `（代表：${c.share.ownerName}）` : ""}` : "";
+
 export const condTerms = (c: MapCondition) =>
   c.ratePpm ? `${Number((c.ratePpm / 10000).toFixed(3))}%` : c.flatAmount !== null ? money(c.flatAmount, c.currency) : "";
 
@@ -413,7 +417,7 @@ export function buildContractModel(map: PartyMap) {
     const isTerms = cat === "lic" && a.kind === "supplement";
     const node: Node = {
       id: `a${a.id}`, cls: cat, tag: { text: isTerms ? "条件書" : KIND_TAG[a.kind] ?? a.kind, cls: cat },
-      no: no(a), title: a.title, meta: `条件 ${a.conditionCount}・文書 ${a.documentCount}`, warn, drag: "contract",
+      no: no(a), title: a.title, meta: `条件 ${a.conditionCount + conds.filter((c) => c.share && c.agreementId === a.id).length}・文書 ${a.documentCount}`, warn, drag: "contract",
       open: undefined
     };
     nodes.set(node.id, node); parentOf.set(node.id, parent); catOf.set(node.id, cat);
@@ -456,9 +460,10 @@ export function buildContractModel(map: PartyMap) {
     const node: Node = {
       id: `c${c.id}`, cls: cat, no: c.conditionNo ?? `#${c.id}`, right: condTerms(c),
       title: c.name || "（無題の条件）",
-      meta: c.workTitle && !c.name.includes(c.workTitle) ? c.workTitle : undefined,
-      badge: condHolder(c) === "loose" ? { text: onMaster ? "基本契約に直付け" : "持ち主なし", cls: "warn" } : null,
-      drag: "condition"
+      meta: c.share ? shareNote(c) : c.workTitle && !c.name.includes(c.workTitle) ? c.workTitle : undefined,
+      badge: c.share ? (condHolder(c) === "loose" ? { text: "この人宛ての契約書なし", cls: "warn" } : { text: "共著の取り分", cls: "" })
+        : condHolder(c) === "loose" ? { text: onMaster ? "基本契約に直付け" : "持ち主なし", cls: "warn" } : null,
+      ...(c.share ? {} : { drag: "condition" as const })
     };
     node.open = undefined;
     nodes.set(node.id, node); condNodes.set(c.id, node); catOf.set(node.id, cat);
@@ -527,6 +532,7 @@ export function buildContractModel(map: PartyMap) {
     return null;
   };
   const canPutCondition = (from: string, to: string): string | null => {
+    if (condById(from)?.share) return "共著の取り分の行は付け替えられません（条件明細は代表の契約に載っています）";
     if (to === "loose") return null;
     const aid = agreementIdOf.get(to);
     if (!aid) return "器のない発注書には載せられません（「検索して紐づける」で）";

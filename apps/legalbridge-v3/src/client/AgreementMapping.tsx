@@ -28,7 +28,8 @@ export function ConditionMapping(
   }
 ) {
   const readOnly = useReadOnly();
-  const conditions = map.conditions ?? [];
+  // 共著の取り分の行（表示だけ）は、ここでは付け替えの相手にしない。
+  const conditions = (map.conditions ?? []).filter((c) => !c.share);
   const masterIds = useMemo(() => new Set(map.roots.filter((r) => r.kind === "master").map((r) => r.id)), [map]);
   const targets = useMemo<Target[]>(() => {
     const out: Target[] = [];
