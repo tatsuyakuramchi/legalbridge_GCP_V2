@@ -115,7 +115,7 @@ export function ConditionCheck({ onOpenCondition, onOpenWork }: { onOpenConditio
     const keepId = keep[group.key] ?? [...group.conditions].sort((a, b) => (b.documents + b.events) - (a.documents + a.events))[0].id;
     const kept = group.conditions.find((c) => c.id === keepId)!;
     const drops = group.conditions.filter((c) => c.id !== keepId);
-    if (!window.confirm(`${drops.map((c) => c.conditionNo ?? `#${c.id}`).join("・")} の報告を ${kept.conditionNo ?? `#${keepId}`} に移し、無効にします。よろしいですか？`)) return;
+    if (!window.confirm(`${drops.map((c) => c.conditionNo ?? `#${c.id}`).join("・")} の報告を ${kept.conditionNo ?? `#${keepId}`} に移し、無効にします。\n共著の取り分は、残す条件に無ければ移します。両方にあって受取人か割合が違うときは、まとめずに止まります。\nよろしいですか？`)) return;
     setError(null);
     try {
       const r = await api.post<{ movedEvents: number }>("/conditions-check/merge", { keepId, dropIds: drops.map((c) => c.id) });
