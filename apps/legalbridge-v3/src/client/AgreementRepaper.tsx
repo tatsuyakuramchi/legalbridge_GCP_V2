@@ -61,23 +61,36 @@ const MASTER_TEMPLATE: Record<string, { key: string; label: string }> = {
   license: { key: "license_master", label: "利用許諾基本契約書" },
   service: { key: "service_master", label: "業務委託基本契約書" }
 };
-/** 新しい基本契約の件名の既定（種別ごとの基本契約書のひな形の文書名）。 */
+/**
+ * 件名の既定は、ひな形の書類の名称（設定 › ひな形 の名前。document_templates.label）。
+ * 種別ごとに、その種別で使う契約書のひな形を並べる（先頭が既定、残りは候補）。
+ */
+const MASTER_TEMPLATE_KEYS: Record<string, string[]> = {
+  license: ["license_master_v5", "license_master", "intl_license_master"],
+  service: ["service_master"],
+  hybrid: ["license_master_v5", "service_master", "license_master"]
+};
+/** 単体契約のまま巻き直すとき（基本契約なしの 1 通のひな形）。 */
+const STANDALONE_TEMPLATE_KEYS: Record<string, string[]> = {
+  license: ["pub_collected_license", "pub_coauthor_license"]
+};
+/** ひな形の無い種別（売買・その他）や、ひな形の名称を読めなかったときの件名。 */
 const MASTER_TITLE: Record<string, string> = {
   license: "利用許諾基本契約書", service: "業務委託基本契約書", hybrid: "業務委託・利用許諾基本契約書", sale: "売買基本契約書", other: "覚書"
 };
-/** 単体契約のまま巻き直すときの件名の既定（契約書の文書名）。 */
 const STANDALONE_TITLE: Record<string, string> = {
   license: "利用許諾契約書", service: "業務委託契約書", hybrid: "業務委託・利用許諾契約書", sale: "売買契約書", other: "覚書"
 };
-/** 件名の候補（押すと入る）。既定のほかに、同じ種別で使う文書名。 */
-const TITLE_CHOICES: Record<string, string[]> = {
-  license: ["利用許諾基本契約書", "著作物利用許諾基本契約書"],
-  service: ["業務委託基本契約書"], hybrid: ["業務委託・利用許諾基本契約書"], sale: ["売買基本契約書"], other: ["覚書"]
-};
-/** 自動で入れた件名か（人が打った件名は、種別を替えても上書きしない）。以前の既定（「書」の無い形）も自動と見る。 */
-const AUTO_TITLES = new Set([...Object.values(MASTER_TITLE), ...Object.values(STANDALONE_TITLE), ...Object.values(TITLE_CHOICES).flat(),
-                             "利用許諾基本契約", "業務委託基本契約", "業務委託・利用許諾基本契約", "売買基本契約"]);
-const isAutoTitle = (t: string) => t.trim() === "" || AUTO_TITLES.has(t.trim());
+/** 件名の候補（先頭が既定）。ひな形の名称が読めていればそれ、無ければ上の名前。 */
+function titleChoices(master: boolean, domain: string, labels: Record<string, string>): string[] {
+  const keys = (master ? MASTER_TEMPLATE_KEYS : STANDALONE_TEMPLATE_KEYS)[domain] ?? [];
+  const names = [...new Set(keys.map((k) => labels[k]).filter((x): x is string => Boolean(x)))];
+  const fallback = (master ? MASTER_TITLE : STANDALONE_TITLE)[domain];
+  return names.length ? names : fallback ? [fallback] : [];
+}
+/** 以前の既定（自動で入れていた件名）。これのままなら、人が打った件名とは見ない。 */
+const OLD_AUTO_TITLES = new Set([...Object.values(MASTER_TITLE), ...Object.values(STANDALONE_TITLE),
+                                 "利用許諾基本契約", "業務委託基本契約", "業務委託・利用許諾基本契約", "売買基本契約"]);
 const DOC_KIND: Record<string, string> = {
   license: "利用許諾契約書", service: "業務委託契約書", hybrid: "業務委託・利用許諾契約書", sale: "売買契約書"
 };
@@ -105,9 +118,27 @@ export function RepaperDialog({ target, onDone, onClose, onOpenAgreement, onComp
   /** 新契約が基本契約になる（基本契約の巻き直し、または単体契約からの切り替え）。種別を選べる。 */
   const resultMaster = toMaster || target.kind === "master";
   const [domain, setDomain] = useState<string>(target.domain ?? "");
-  // 件名。いまの契約に件名が無ければ（番号だけ取った契約など）、種別のひな形の文書名を入れておく。
+  /** ひな形の書類の名称（キー → 名称）。件名の既定と候補に使う。 */
+  const [labels, setLabels] = useState<Record<string, string>>({});
+  /** 自動で入れた件名か（人が打った件名は、種別を替えても上書きしない）。 */
+  const isAutoTitle = (t: string) => t.trim() === "" || OLD_AUTO_TITLES.has(t.trim()) || Object.values(labels).includes(t.trim());
+  // 件名。いまの契約に件名が無ければ（番号だけ取った契約など）、種別のひな形の書類の名称を入れる。
   const [title, setTitle] = useState(() => String(target.title ?? "").trim()
-    || (target.kind === "master" ? MASTER_TITLE : STANDALONE_TITLE)[target.domain ?? ""] || "");
+    || titleChoices(target.kind === "master", target.domain ?? "", {})[0] || "");
+  useEffect(() => {
+    let alive = true;
+    api.get<{ templates: Array<{ templateKey: string; label: string }> }>("/document-templates")
+      .then((r) => {
+        if (!alive) return;
+        const next = Object.fromEntries(r.templates.map((t) => [t.templateKey, t.label]));
+        setLabels(next);
+        // 仮に入れていた名前（ひな形の名称を読む前の既定）を、ひな形の名称に置き換える。いまの契約の件名・打った件名は触らない。
+        setTitle((cur) => (String(target.title ?? "").trim() === "" && (cur.trim() === "" || OLD_AUTO_TITLES.has(cur.trim()))
+          ? titleChoices(target.kind === "master", target.domain ?? "", next)[0] ?? cur : cur));
+      })
+      .catch(() => { /* 読めなくても、既定の名前で進められる */ });
+    return () => { alive = false; };
+  }, []);
   const [no, setNo] = useState("");
   const [unsigned, setUnsigned] = useState(true);
   const [executedOn, setExecutedOn] = useState("");
@@ -147,16 +178,16 @@ export function RepaperDialog({ target, onDone, onClose, onOpenAgreement, onComp
    */
   function chooseDomain(next: string) {
     setDomain(next);
-    const names = resultMaster ? MASTER_TITLE : STANDALONE_TITLE;
-    if (isAutoTitle(title) && names[next]) setTitle(names[next]!);
+    const name = titleChoices(resultMaster, next, labels)[0];
+    if (isAutoTitle(title) && name) setTitle(name);
   }
 
   /** 形を切り替えたら、件名の初期値を合わせる（単体契約の件名は「条件書（◯◯）」などで、基本契約の名前にならない）。 */
   function chooseShape(next: "same" | "master") {
     setShape(next);
-    const masterTitle = MASTER_TITLE[domain] ?? "";
+    const masterTitle = titleChoices(true, domain, labels)[0] ?? "";
     if (next === "master" && (title === target.title || isAutoTitle(title)) && masterTitle) setTitle(masterTitle);
-    if (next === "same" && isAutoTitle(title)) setTitle(String(target.title ?? "").trim() || STANDALONE_TITLE[domain] || "");
+    if (next === "same" && isAutoTitle(title)) setTitle(String(target.title ?? "").trim() || titleChoices(false, domain, labels)[0] || "");
   }
 
   async function go() {
@@ -338,16 +369,16 @@ export function RepaperDialog({ target, onDone, onClose, onOpenAgreement, onComp
             <input value={title} onChange={(e) => setTitle(e.target.value)} />
             {/* 件名が分からないときは、種別のひな形の文書名を入れる（種別を選ぶと自動で入り、打ち替えもできる）。 */}
             {(() => {
-              const names = resultMaster ? (TITLE_CHOICES[domain] ?? []) : [STANDALONE_TITLE[domain]].filter(Boolean) as string[];
+              const names = titleChoices(resultMaster, domain, labels);
               const rest = names.filter((n) => n !== title.trim());
               return rest.length ? (
                 <small className="faint">
-                  候補：{rest.map((n) => (
+                  ひな形の書類の名称：{rest.map((n) => (
                     <button key={n} type="button" className="linky" style={{ marginRight: 8 }}
                             onClick={(e) => { e.preventDefault(); setTitle(n); }}>{n}</button>
                   ))}
                 </small>
-              ) : <small className="faint">種別のひな形の文書名を入れています。打ち替えられます</small>;
+              ) : names.length ? <small className="faint">ひな形の書類の名称を入れています。打ち替えられます</small> : null;
             })()}</label>
           <label className="fld"><span>{toMaster ? "基本契約の番号" : "新契約の番号"}</span>
             <input value={no} onChange={(e) => setNo(e.target.value)} placeholder="空なら自動" />
