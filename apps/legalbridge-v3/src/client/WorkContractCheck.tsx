@@ -57,11 +57,15 @@ const LICENSE_TERMS_KEY = "individual_license_terms_v5";
 export const COAUTHOR_KEY = "pub_coauthor_license";
 /**
  * まき直し先のひな形にまき直せる行（純粋関数）。共著用の契約書へは、共著の人の旧い条件書・契約書の行（サーバの判定）。
- * 出版の条件書のひな形へは、出版の行で、まき直し先と違うひな形の決定済みの紙がある行（相手先だけの人も含む）。
+ * 出版の条件書のひな形へは、出版の行で、まき直し先と違うひな形の紙（決定済み・下書き）がある行（相手先だけの人も含む）。
+ * 下書きしか無い行は、その下書きを捨てて、まき直し先のひな形で作り直す（下書きのひな形を替える）。
  */
-export const canRepaper = (p: Pick<CheckPerson, "repaperConditionIds" | "category" | "docs">, target: string = COAUTHOR_KEY): boolean =>
-  target === COAUTHOR_KEY ? (p.repaperConditionIds ?? []).length > 0
-    : p.category === "pub" && p.docs.some((d) => d.stage !== "draft" && d.templateKey !== target);
+export const canRepaper = (p: Pick<CheckPerson, "repaperConditionIds" | "category" | "docs" | "coauthored">, target: string = COAUTHOR_KEY): boolean =>
+  target === COAUTHOR_KEY
+    ? (p.repaperConditionIds ?? []).length > 0
+      // 共著の人の、違うひな形の下書きだけがある行（下書きのひな形を替える）。
+      || (p.category === "pub" && p.coauthored && p.docs.length > 0 && p.docs.every((d) => d.stage === "draft" && d.templateKey !== COAUTHOR_KEY))
+    : p.category === "pub" && p.docs.some((d) => d.templateKey !== target) && !p.docs.some((d) => d.templateKey === target);
 /** 差し替え（訂正版）をこの画面から出せる契約の紙。発注書は発注台帳から。下書きは開いて直す。 */
 export const canReplace = (d: { stage: ContractStage; templateKey: string | null }): boolean =>
   d.stage !== "draft" && d.stage !== "none" && !/purchase_order$/.test(d.templateKey ?? "");
@@ -193,7 +197,7 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
   /** 選んだ人の旧い条件書・契約書を、人ごとに共著用の契約書 1 通へまき直す下書きを作る。 */
   async function repaper() {
     if (!repapers.length) return;
-    if (!window.confirm(`${repapers.length} 人ぶん、「${targetLabel}」にまき直す下書きを作ります（同じ人の作品は 1 通にまとめます）。\n${repapers.map((p) => `・${p.partyName}（${p.workIds.length} 作品。今の文書：${p.docs.join("・")}${p.drafts.length ? `。開いている下書き ${p.drafts.map((x) => `#${x}`).join("・")} は捨てます` : ""}）`).join("\n")}\n\n今の文書が差し替え済みになるのは、下書きを決定したときです。`)) return;
+    if (!window.confirm(`${repapers.length} 人ぶん、「${targetLabel}」にまき直す下書きを作ります（同じ人の作品は 1 通にまとめます）。\n${repapers.map((p) => `・${p.partyName}（${p.workIds.length} 作品。${p.docs.length ? `今の文書：${p.docs.join("・")}` : "決定済みの文書なし（下書きのひな形を替えます）"}${p.drafts.length ? `。開いている下書き ${p.drafts.map((x) => `#${x}`).join("・")} は捨てます` : ""}）`).join("\n")}\n\n今の文書が差し替え済みになるのは、下書きを決定したときです。`)) return;
     setBusy("まき直しの下書きを作っています"); setError(null); setMade(null); setNotice(null);
     try {
       const r = await api.post<{ outcomes: Array<{ partyId: number; documentId?: number; error?: string }> }>(
@@ -368,7 +372,8 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
         </div>
         <div className="faint">
           まき直し（ひな形を替える）：「まき直し先のひな形」を選ぶと、そのひな形にまき直せる行に「まき直せます」と出ます。選んで「このひな形にまき直す」で、人ごとに 1 通の下書きを作ります。
-          共著用の契約書へは共著の人の行だけ、出版の条件書へは、違うひな形の決定済みの紙がある出版の行が対象です
+          共著用の契約書へは共著の人の行だけ、出版の条件書へは、違うひな形の紙がある出版の行が対象です。
+          違うひな形の下書きしか無い行も選べます（その下書きを捨てて、選んだひな形で作り直します）
           （「差し替え」で作った旧いひな形の下書きが開いていれば、それは捨てます）。
           差し替え（同じひな形のまま中身を直す）：決定済みの紙の「差し替え」で、理由を書いて訂正版の下書きを作ります（計算書は「作り直す」。決定すると支払も立て直します）。
           どちらも、元の紙が差し替え済みになるのは下書きを決定したときです。発注書の訂正は発注台帳から出します。

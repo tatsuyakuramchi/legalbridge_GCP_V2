@@ -67,10 +67,11 @@ test("まき直し（条件書のひな形へ）：違うひな形の決定済�
     cond(3, { terms: [doc(11, "pub_license_terms_v3")] }),
     cond(4, { terms: [doc(12, "pub_coauthor_license"), doc(13, "pub_coauthor_license", "draft")] }),
     cond(5, { terms: [doc(14, "pub_license_terms_v3", "draft")] }),
-    cond(6, { terms: [doc(15, "pub_coauthor_license")] })
+    cond(6, { terms: [doc(15, "pub_coauthor_license")] }),
+    cond(7, { terms: [doc(16, "pub_coauthor_license", "draft")] })
   ];
-  const plan = repaperTermsPlan({ conditions }, [1, 2, 3, 4, 5], "pub_license_terms_v3");
+  const plan = repaperTermsPlan({ conditions }, [1, 2, 3, 4, 5, 7], "pub_license_terms_v3");
   assert.deepEqual(plan.conditionIds, [1, 2]);
   assert.deepEqual(plan.replaced.map((d) => d.id), [10]);
-  assert.deepEqual(plan.blockers.map((d) => d.id), [13], "旧い紙のある条件に開いている下書きは先に捨てる");
+  assert.deepEqual(plan.blockers.map((d) => d.id), [13, 16], "違うひな形の下書きは先に捨てる（下書きだけの条件も）");
 });

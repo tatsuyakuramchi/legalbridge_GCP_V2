@@ -61,12 +61,19 @@ test("まき直し：まき直せる行だけを、人ごとの 1 通（作品�
 test("まき直し先のひな形：条件書のひな形へは、違うひな形の決定済みの紙がある出版の行。同じひな形の紙は数えない", () => {
   const d = (id: number, templateKey: string, stage: "decided" | "draft" = "decided") => ({ id, documentNo: `D-${id}`, stage, templateKey, templateLabel: null });
   const publ = person(2, { stage: "decided", missingConditionIds: [], docs: [d(1, "pub_coauthor_license")] });
-  const pubt = person(3, { role: "own", stage: "decided", missingConditionIds: [], docs: [d(2, "pub_license_terms_v3"), d(3, "pub_license_terms_v3_annex", "draft")] });
+  const pubt = person(3, { role: "own", stage: "decided", missingConditionIds: [], docs: [d(2, "pub_license_terms_v3"), d(3, "pub_license_terms_multi", "draft")] });
   assert.equal(canRepaper(publ), false, "共著用の契約書へは、サーバの判定（もう共著用がある）");
   assert.equal(canRepaper(publ, "pub_license_terms_v3"), true);
   assert.equal(canRepaper(pubt, "pub_license_terms_v3"), false, "同じひな形は差し替えで直す");
   assert.equal(canRepaper(pubt, "pub_license_terms_v3_annex"), true);
+  // 下書きしか無い行：下書きのひな形を替える（その下書きは捨てる側）。
+  const draftOnly = person(9, { stage: "draft", missingConditionIds: [], docs: [d(8, "pub_license_terms_v3", "draft")] });
+  assert.equal(canRepaper(draftOnly), true);
+  assert.equal(canRepaper(draftOnly, "pub_license_terms_v3_annex"), true);
+  assert.equal(canRepaper(draftOnly, "pub_license_terms_v3"), false);
+  assert.deepEqual(repaperPlans([work(5, [draftOnly])], new Set(["5:9:pub"])).map((p) => [p.docs, p.drafts]), [[[], [8]]]);
   assert.equal(canRepaper(person(4, { category: "license", docs: [d(5, "individual_license_terms_v5")] }), "pub_license_terms_v3"), false);
   const plans = repaperPlans([work(1, [publ, pubt])], new Set(["1:2:pub", "1:3:pub"]), "pub_license_terms_v3_annex");
-  assert.deepEqual(plans.map((p) => [p.partyId, p.docs, p.drafts]), [[2, ["D-1"], []], [3, ["D-2"], []]], "まき直し先のひな形の下書きは捨てない");
+  assert.deepEqual(plans.map((p) => [p.partyId, p.docs, p.drafts]), [[2, ["D-1"], []], [3, ["D-2"], [3]]], "違うひな形の下書きは捨てる側");
+  assert.equal(canRepaper({ ...pubt, docs: [d(2, "pub_license_terms_v3"), d(3, "pub_license_terms_v3_annex", "draft")] }, "pub_license_terms_v3_annex"), false, "もうまき直し先のひな形の下書きがある");
 });
