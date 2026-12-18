@@ -3,6 +3,7 @@ import { int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { TERMS_IMPORT_KINDS, TERMS_TEMPLATES } from "../conditions/contracts.js";
 import { PUB_COAUTHOR_LICENSE_KEY, PUB_TITLES_ANNEX_HINT } from "./pub-terms.js";
+import { listPartyTerms, repaperTermsPlan, termsDraftFor } from "../agreements/party-terms.js";
 
 /**
  * 作品の画面から、共著者 1 人ずつの出版許諾契約書（共著用・別紙なし＝pub_coauthor_license）を起こす。
@@ -244,18 +245,42 @@ export async function createRepaperDraft(
   db: Queryable,
   createDraft: (input: { templateKey: string; conditionIds: number[]; agreementId: number | null;
                          manualInputs: Record<string, unknown> }) => Promise<{ id: number }>,
-  input: { partyId: number; workIds: number[] },
+  input: { partyId: number; workIds: number[]; /** まき直し先のひな形。空なら共著用の出版許諾契約書。 */ templateKey?: string | null },
   /** 開いている旧いひな形の下書き（差し替えの訂正版など）を捨ててからまき直すときに渡す。 */
   discardDraft?: (documentId: number) => Promise<unknown>
 ): Promise<{ documentId: number; works: number; replaced: Array<{ id: number; documentNo: string | null }>; discarded: number[]; notes: string[] }> {
+  const target = input.templateKey || PUB_COAUTHOR_LICENSE_KEY;
   try {
     const ready = (await db.query(
       "SELECT EXISTS (SELECT 1 FROM document_templates WHERE template_key = $1 AND is_active AND current_version_id IS NOT NULL) AS ok",
-      [PUB_COAUTHOR_LICENSE_KEY])).rows[0] as any;
+      [target])).rows[0] as any;
     if (ready?.ok !== true) {
-      throw new DomainError("VALIDATION", "共著用の出版許諾契約書のひな形が未登録です（infra/v3/282_pub_coauthor_license.sql）");
+      throw new DomainError("VALIDATION", target === PUB_COAUTHOR_LICENSE_KEY
+        ? "共著用の出版許諾契約書のひな形が未登録です（infra/v3/282_pub_coauthor_license.sql）" : `ひな形 ${target} が未登録です`);
     }
   } catch (error) { throw translate(error); }
+  if (target !== PUB_COAUTHOR_LICENSE_KEY) {
+    // 条件書のひな形へ：その人の出版の条件（相手先・共著の取り分）から、選んだ作品のぶんを 1 通に。
+    const workIds = [...new Set(input.workIds)];
+    let list = await listPartyTerms(db, input.partyId);
+    if (!list) throw new DomainError("NOT_FOUND", "取引先が見つかりません");
+    let plan = repaperTermsPlan(list, workIds, target);
+    const discarded: number[] = [];
+    if (discardDraft && plan.blockers.length) {
+      for (const d of plan.blockers) { await discardDraft(d.id); discarded.push(d.id); }
+      list = (await listPartyTerms(db, input.partyId))!;
+      plan = repaperTermsPlan(list, workIds, target);
+    }
+    if (!plan.replaced.length) {
+      throw new DomainError("VALIDATION", "まき直す文書がありません（もうこのひな形の紙があるか、下書きが開いています）。一覧を読み直してください");
+    }
+    const draft = termsDraftFor(list, plan.conditionIds, target);
+    const made = await createDraft({ templateKey: target, conditionIds: draft.conditionIds, agreementId: draft.agreementId,
+                                     manualInputs: { ...draft.manualInputs, _repapers: plan.replaced.map((d) => d.id) } });
+    const replaced = plan.replaced.map((d) => ({ ...d, status: "issued" as const }));
+    return { documentId: made.id, works: draft.works, replaced: replaced.map((d) => ({ id: d.id, documentNo: d.documentNo })),
+             discarded, notes: notes({ works: draft.works, replaced }) };
+  }
   let rows = await shareRows(db, [...new Set(input.workIds)]);
   const discarded: number[] = [];
   if (discardDraft) {

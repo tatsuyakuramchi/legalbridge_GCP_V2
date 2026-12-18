@@ -771,7 +771,8 @@ export class DocumentIssueService {
         // 共著用の契約書へのまき直し：下書きに控えた旧い文書（_repapers）を差し替える。
         // 退かせるのは、条件書・契約書で、宛先がこの紙と同じ人で、条件明細（改訂の系列で見る）がすべてこの紙に載っているものだけ。
         // 控えは手入力なので、ここで条件を確かめ直す（関係のない文書は退かせない）。
-        const repapers = template.templateKey === PUB_COAUTHOR_LICENSE_KEY
+        // まき直し先は共著用の契約書のほか、出版の条件書のひな形も選べる（作品ごとの契約の確認）。退かせるのは、ひな形の違う旧い紙だけ。
+        const repapers = template.templateKey === PUB_COAUTHOR_LICENSE_KEY || /^pub_license_terms/.test(template.templateKey)
           ? idList((row.manual_inputs as Record<string, unknown> | null)?._repapers) : [];
         if (repapers.length) {
           const covered = await client.query(
@@ -797,10 +798,11 @@ export class DocumentIssueService {
                              (SELECT min(c.counterparty_id) FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
                                WHERE dc.document_id = d.id)) = (SELECT party FROM me)
               ORDER BY d.document_no`,
-            [documentId, conditionIds, repapers, TERMS_TEMPLATES, TERMS_IMPORT_KINDS, PUB_COAUTHOR_LICENSE_KEY]);
+            [documentId, conditionIds, repapers, TERMS_TEMPLATES, TERMS_IMPORT_KINDS, template.templateKey]);
           for (const old of covered.rows as Array<{ id: number; document_no: string | null }>) {
             await this.supersede(client, Number(old.id), documentId, documentNo,
-              `共著用の出版許諾契約書 ${documentNo} に切り替えた（まき直し）`, actor);
+              template.templateKey === PUB_COAUTHOR_LICENSE_KEY
+                ? `共著用の出版許諾契約書 ${documentNo} に切り替えた（まき直し）` : `${documentNo} に切り替えた（まき直し）`, actor);
             coveredTerms.push(str(old.document_no) ?? `#${old.id}`);
             repapered.push(Number(old.id));
           }
@@ -818,14 +820,16 @@ export class DocumentIssueService {
         // ひな形の違う文書をまとめて新しい番号を取った紙（番号を引き継ぐ元が無い）：載せた条件明細は、退かせた文書が
         // 立てた合意（個別契約・単体契約）に載ったまま。そのままだと、新しい合意が旧い単体契約の下に立ち、旧い合意も終了にできない。
         // 先に旧い合意から外す（個別契約ならその親の基本契約へ、単体契約なら契約なしへ）。新しい合意は下で立ち、条件明細を引き取る。
-        if (merged.length && !supersedes) {
+        // ひな形を替えるまき直しも同じ（退かせた旧い条件書の合意に条件明細が載ったままだと、新しい合意がその下に立つ）。
+        const retiredDocs = [...merged, ...repapered];
+        if (retiredDocs.length && !supersedes) {
           const freed = await client.query(
             `UPDATE conditions c SET agreement_id = a.parent_id, updated_at = now()
                FROM agreements a
               WHERE c.id = ANY($1::bigint[]) AND a.id = c.agreement_id
                 AND COALESCE(a.kind, 'master') IN ('supplement', 'standalone') AND a.order_document_id IS NULL
                 AND a.id IN (SELECT d.agreement_id FROM documents d WHERE d.id = ANY($2::bigint[]) AND d.agreement_id IS NOT NULL)
-              RETURNING c.id`, [conditionIds, merged]);
+              RETURNING c.id`, [conditionIds, retiredDocs]);
           if (freed.rowCount) {
             await recordAudit(client, {
               actor, action: "condition.merge_relink", targetType: "document", targetId: documentId,

@@ -5095,12 +5095,15 @@ export function createRoutes(database: Transactable) {
     const body = z.object({ items: z.array(z.object({
       partyId: z.coerce.number().int().positive(),
       workIds: z.array(z.coerce.number().int().positive()).min(1).max(60)
-    })).min(1).max(50), discardDrafts: z.boolean().optional() }).parse(req.body ?? {});
+    })).min(1).max(50), discardDrafts: z.boolean().optional(),
+      // まき直し先のひな形（出版の条件書・共著用の契約書）。空なら共著用の契約書。
+      templateKey: z.string().trim().regex(/^(pub_license_terms|pub_coauthor_license$)/, "出版の条件書のひな形を選んでください").nullable().optional()
+    }).parse(req.body ?? {});
     const who = actor(res);
     const outcomes: Array<{ partyId: number; documentId?: number; works?: number; replaced?: string[]; notes?: string[]; error?: string }> = [];
     for (const item of body.items) {
       try {
-        const r = await createRepaperDraft(database, (x) => issues.createDraft({ ...x, matterId: null }, who), item,
+        const r = await createRepaperDraft(database, (x) => issues.createDraft({ ...x, matterId: null }, who), { ...item, templateKey: body.templateKey ?? null },
           body.discardDrafts ? (id) => issues.void(id, "共著用の契約書にまき直すため、旧いひな形の下書きを捨てた", who) : undefined);
         outcomes.push({ partyId: item.partyId, documentId: r.documentId, works: r.works,
                         replaced: r.replaced.map((d) => d.documentNo ?? `#${d.id}`), notes: r.notes });
