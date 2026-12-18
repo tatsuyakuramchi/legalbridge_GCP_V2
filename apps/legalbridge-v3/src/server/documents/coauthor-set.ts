@@ -124,6 +124,15 @@ async function shareRows(db: Queryable, workIds: number[]): Promise<CoauthorShar
 export const repaperable = (terms: CoauthorDoc[]): boolean =>
   terms.length > 0 && terms.every((d) => d.status === "issued" && d.templateKey !== PUB_COAUTHOR_LICENSE_KEY);
 
+/**
+ * 開いている旧いひな形の下書きを捨てればまき直せる条件の、捨てる下書き（純粋関数）。
+ * 決定済みの旧い文書が 1 通はあり、共著用の契約書は（下書きも含めて）無く、下書きは旧いひな形のものだけ
+ * （差し替えで作った訂正版の下書きなど）。当てはまらなければ空。
+ */
+export const repaperBlockers = (terms: CoauthorDoc[]): CoauthorDoc[] =>
+  terms.some((d) => d.status === "issued") && terms.every((d) => d.templateKey !== PUB_COAUTHOR_LICENSE_KEY)
+    ? terms.filter((d) => d.status === "draft") : [];
+
 /** まき直しの下書きの特記事項に入れる 1 行（純粋関数）。従前の合意を本契約に切り替える（第25条第1項(2)）。 */
 export function repaperClause(documentNos: string[]): string {
   const nos = documentNos.filter(Boolean).join("、");
@@ -235,8 +244,10 @@ export async function createRepaperDraft(
   db: Queryable,
   createDraft: (input: { templateKey: string; conditionIds: number[]; agreementId: number | null;
                          manualInputs: Record<string, unknown> }) => Promise<{ id: number }>,
-  input: { partyId: number; workIds: number[] }
-): Promise<{ documentId: number; works: number; replaced: Array<{ id: number; documentNo: string | null }>; notes: string[] }> {
+  input: { partyId: number; workIds: number[] },
+  /** 開いている旧いひな形の下書き（差し替えの訂正版など）を捨ててからまき直すときに渡す。 */
+  discardDraft?: (documentId: number) => Promise<unknown>
+): Promise<{ documentId: number; works: number; replaced: Array<{ id: number; documentNo: string | null }>; discarded: number[]; notes: string[] }> {
   try {
     const ready = (await db.query(
       "SELECT EXISTS (SELECT 1 FROM document_templates WHERE template_key = $1 AND is_active AND current_version_id IS NOT NULL) AS ok",
@@ -245,7 +256,13 @@ export async function createRepaperDraft(
       throw new DomainError("VALIDATION", "共著用の出版許諾契約書のひな形が未登録です（infra/v3/282_pub_coauthor_license.sql）");
     }
   } catch (error) { throw translate(error); }
-  const rows = await shareRows(db, [...new Set(input.workIds)]);
+  let rows = await shareRows(db, [...new Set(input.workIds)]);
+  const discarded: number[] = [];
+  if (discardDraft) {
+    const drafts = new Set(rows.filter((r) => r.partyId === input.partyId).flatMap((r) => repaperBlockers(r.terms).map((d) => d.id)));
+    for (const id of drafts) { await discardDraft(id); discarded.push(id); }
+    if (discarded.length) rows = await shareRows(db, [...new Set(input.workIds)]);
+  }
   const plan = coauthorDraftFor(rows, input.partyId, { repaper: true });
   if (!plan || !plan.replaced.length) {
     throw new DomainError("VALIDATION", "まき直す文書がありません（共著用の契約書があるか、下書きが開いています）。一覧を読み直してください");
@@ -253,7 +270,7 @@ export async function createRepaperDraft(
   const made = await createDraft({ templateKey: plan.templateKey, conditionIds: plan.conditionIds,
                                    agreementId: plan.agreementId, manualInputs: plan.manualInputs });
   return { documentId: made.id, works: plan.works,
-           replaced: plan.replaced.map((d) => ({ id: d.id, documentNo: d.documentNo })), notes: notes(plan) };
+           replaced: plan.replaced.map((d) => ({ id: d.id, documentNo: d.documentNo })), discarded, notes: notes(plan) };
 }
 
 /** 作った下書きに添える注記（純粋関数）。 */

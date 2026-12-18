@@ -61,12 +61,16 @@ export const canReplace = (d: { stage: ContractStage; templateKey: string | null
 
 /** 選んだ（作品 × 人）のうち、まき直せる行を、人ごとの 1 通にまとめる（純粋関数）。 */
 export function repaperPlans(works: CheckWork[], picked: ReadonlySet<string>) {
-  const byParty = new Map<number, { partyId: number; partyName: string; workIds: number[]; docs: string[] }>();
+  const byParty = new Map<number, { partyId: number; partyName: string; workIds: number[]; docs: string[]; drafts: number[] }>();
   for (const w of works) for (const p of w.people) {
     if (!picked.has(rowKey(w.workId, p)) || !canRepaper(p)) continue;
-    const cur = byParty.get(p.partyId) ?? { partyId: p.partyId, partyName: p.partyName, workIds: [], docs: [] };
+    const cur = byParty.get(p.partyId) ?? { partyId: p.partyId, partyName: p.partyName, workIds: [], docs: [], drafts: [] };
     if (!cur.workIds.includes(w.workId)) cur.workIds.push(w.workId);
-    for (const d of p.docs) { const no = d.documentNo ?? `#${d.id}`; if (!cur.docs.includes(no)) cur.docs.push(no); }
+    // 開いている旧いひな形の下書き（差し替えの訂正版など）は、まき直すときに捨てる。
+    for (const d of p.docs) {
+      if (d.stage === "draft") { if (!cur.drafts.includes(d.id)) cur.drafts.push(d.id); continue; }
+      const no = d.documentNo ?? `#${d.id}`; if (!cur.docs.includes(no)) cur.docs.push(no);
+    }
     byParty.set(p.partyId, cur);
   }
   return [...byParty.values()];
@@ -171,11 +175,11 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
   /** 選んだ人の旧い条件書・契約書を、人ごとに共著用の契約書 1 通へまき直す下書きを作る。 */
   async function repaper() {
     if (!repapers.length) return;
-    if (!window.confirm(`${repapers.length} 人ぶん、共著用の出版許諾契約書にまき直す下書きを作ります（同じ人の作品は 1 通にまとめます）。\n${repapers.map((p) => `・${p.partyName}（${p.workIds.length} 作品。今の文書：${p.docs.join("・")}）`).join("\n")}\n\n今の文書が差し替え済みになるのは、下書きを決定したときです。`)) return;
+    if (!window.confirm(`${repapers.length} 人ぶん、共著用の出版許諾契約書にまき直す下書きを作ります（同じ人の作品は 1 通にまとめます）。\n${repapers.map((p) => `・${p.partyName}（${p.workIds.length} 作品。今の文書：${p.docs.join("・")}${p.drafts.length ? `。開いている下書き ${p.drafts.map((x) => `#${x}`).join("・")} は捨てます` : ""}）`).join("\n")}\n\n今の文書が差し替え済みになるのは、下書きを決定したときです。`)) return;
     setBusy("まき直しの下書きを作っています"); setError(null); setMade(null); setNotice(null);
     try {
       const r = await api.post<{ outcomes: Array<{ partyId: number; documentId?: number; error?: string }> }>(
-        "/works-contract-check/repaper", { items: repapers.map((p) => ({ partyId: p.partyId, workIds: p.workIds })) });
+        "/works-contract-check/repaper", { items: repapers.map((p) => ({ partyId: p.partyId, workIds: p.workIds })), discardDrafts: repapers.some((p) => p.drafts.length > 0) });
       setMade(r.outcomes.map((o) => ({ partyName: repapers.find((p) => p.partyId === o.partyId)?.partyName ?? "", id: o.documentId, error: o.error })));
       await load();
     } catch (e) { fail(e); }
@@ -338,8 +342,9 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
           共著の作品は、計算書も支払も受取人ごとに 1 件ずつです。
         </div>
         <div className="faint">
-          まき直し：共著の人に旧い条件書・契約書が出ている行は「まき直せます」と出ます。選んで「共著用の契約書にまき直す」で、人ごとに 1 通の下書きを作ります。
-          差し替え：決定済みの紙の「差し替え」で、理由を書いて訂正版の下書きを作ります（計算書は「作り直す」。決定すると支払も立て直します）。
+          まき直し（ひな形を共著用の契約書に替える）：共著の人に旧い条件書・契約書が出ている行は「まき直せます」と出ます。選んで「共著用の契約書にまき直す」で、人ごとに 1 通の下書きを作ります
+          （「差し替え」で作った旧いひな形の下書きが開いていれば、それは捨てます）。
+          差し替え（同じひな形のまま中身を直す）：決定済みの紙の「差し替え」で、理由を書いて訂正版の下書きを作ります（計算書は「作り直す」。決定すると支払も立て直します）。
           どちらも、元の紙が差し替え済みになるのは下書きを決定したときです。発注書の訂正は発注台帳から出します。
         </div>
         {error && <div className="alert" style={{ whiteSpace: "pre-wrap" }}>{error}</div>}
@@ -394,7 +399,7 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
                                                     onClick={() => void replaceDoc(d)}>差し替え</button>}
                         </div>
                       ))}
-                      {canRepaper(p) && <div><span className="tag warn">まき直せます</span><span className="faint" style={{ marginLeft: 6 }}>共著用の契約書へ</span></div>}
+                      {canRepaper(p) && <div><span className="tag warn">まき直せます</span><span className="faint" style={{ marginLeft: 6 }}>共著用の契約書へ{p.docs.some((d) => d.stage === "draft") ? "（開いている下書きは捨てます）" : ""}</span></div>}
                     </td>
                     <td>
                       <span className={PAY_TAG[p.pay.stage]}>{p.pay.stage === "statement" ? `${paper} 未作成` : p.pay.stage === "draft" ? `${paper} 下書き` : PAY_LABEL[p.pay.stage]}</span>

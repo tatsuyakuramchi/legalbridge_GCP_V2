@@ -101,8 +101,15 @@ test("まき直せる条件：出版の共著で、決定済みの旧い条件�
   const by = new Map(works.flatMap((w) => w.people).map((p) => [p.partyId, p.repaperConditionIds]));
   assert.deepEqual(by.get(20), [1, 2]);
   assert.deepEqual(by.get(30), [], "もう共著用の契約書がある");
-  assert.deepEqual(by.get(40), [], "下書きが開いている");
+  assert.deepEqual(by.get(40), [], "共著用の契約書の下書きが開いている");
   assert.deepEqual(by.get(50), [], "紙が無い（下書きを作る側）");
   assert.deepEqual(by.get(10), [], "取り分の無い相手先は共著ではない");
   assert.deepEqual(by.get(60), [], "代表が分配する条件");
+});
+
+test("まき直せる条件：差し替えで作った旧いひな形の下書きが開いていても、まき直せる（その下書きは捨てる）", () => {
+  const works = foldCheck([row(1, 20, { docs: [doc(1), doc(2, { status: "draft" })] }), row(2, 30, { docs: [doc(3, { status: "draft" })] })]);
+  const by = new Map(works.flatMap((w) => w.people).map((p) => [p.partyId, p.repaperConditionIds]));
+  assert.deepEqual(by.get(20), [1]);
+  assert.deepEqual(by.get(30), [], "決定済みの旧い文書が無い（ただの下書き）");
 });

@@ -50,6 +50,8 @@ test("まき直し：まき直せる行だけを、人ごとの 1 通（作品�
   const works = [work(1, [old(2, 1), person(5)]), work(2, [old(2, 1), old(6, 3)])];
   const plans = repaperPlans(works, new Set(["1:2:pub", "2:2:pub", "1:5:pub", "2:6:pub"]));
   assert.deepEqual(plans.map((p) => [p.partyId, p.workIds, p.docs]), [[2, [1, 2], ["PUBT-1"]], [6, [2], ["PUBT-3"]]]);
+  const open = old(8, 4); open.docs.push({ ...d(9), documentNo: null, stage: "draft" });
+  assert.deepEqual(repaperPlans([work(3, [open])], new Set(["3:8:pub"])).map((p) => [p.docs, p.drafts]), [[["PUBT-4"], [9]]], "開いている旧い下書きは捨てる側");
   assert.deepEqual(repaperPlans(works, new Set(["1:5:pub"])), []);
   assert.equal(canReplace(d(1)), true);
   assert.equal(canReplace({ ...d(1), stage: "draft" }), false);

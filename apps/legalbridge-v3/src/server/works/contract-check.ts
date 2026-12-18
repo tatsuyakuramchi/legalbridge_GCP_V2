@@ -135,7 +135,8 @@ export interface CheckPerson {
   coauthored: boolean;
   /**
    * 共著用の契約書にまき直せる条件（出版の共著の条件で、決定済みの旧い条件書・契約書だけが載っているもの）。
-   * 下書きが開いている条件・もう共著用の契約書がある条件は入れない（documents/coauthor-set.ts の repaperable と同じ）。
+   * もう共著用の契約書（下書きを含む）がある条件は入れない。旧いひな形の下書き（差し替えの訂正版など）が開いている条件は入れる
+   * （まき直すときに、その下書きを捨てる。documents/coauthor-set.ts の repaperable・repaperBlockers）。
    */
   repaperConditionIds: number[];
   docs: CheckDoc[];
@@ -195,7 +196,8 @@ export function foldCheck(rows: CheckRow[]): CheckWork[] {
         coauthored: p.rows.every((r) => r.role === "share" || r.sharePpm !== null),
         repaperConditionIds: p.rows.filter((r) => (r.category ?? "pub") === "pub" && r.representative !== true
           && (r.role === "share" || r.sharePpm !== null) && r.docs.length > 0
-          && r.docs.every((d) => d.status === "issued" && d.templateKey !== PUB_COAUTHOR_LICENSE_KEY)).map((r) => r.conditionId),
+          && r.docs.some((d) => d.status === "issued")
+          && r.docs.every((d) => d.templateKey !== PUB_COAUTHOR_LICENSE_KEY)).map((r) => r.conditionId),
         docs: [...docs.values()].sort((a, b) => rank(b.stage) - rank(a.stage) || b.id - a.id),
         pay
       };
