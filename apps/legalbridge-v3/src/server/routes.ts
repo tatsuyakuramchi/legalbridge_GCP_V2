@@ -125,6 +125,7 @@ import { TermDefaultService } from "./conditions/term-default.js";
 import { NoticeFillService } from "./documents/notice-fill.js";
 import { StatementMergeService } from "./royalty/statement-merge.js";
 import { MissingContractsService } from "./documents/missing-contracts.js";
+import { workContractCheck } from "./works/contract-check.js";
 import { UnsentBundlesService } from "./documents/unsent-bundles.js";
 import { PER_MAIL as UNSENT_PER_MAIL, UnsentSendPlanner, type UnsentMailPurpose } from "./documents/unsent-send.js";
 import { inContractRef, withInContract } from "./royalty/in-contract.js";
@@ -5081,6 +5082,11 @@ export function createRoutes(database: Transactable) {
 
   // 作品の統合。条件・パート・系譜を先へ付け替え、こちらは終了にして統合先を記録する。
   // 監査 › 条件の点検 › 作品の重複・原作の整理（docs/work-editions.md §8）。
+  // 作品ごとの契約の確認：作品 × 契約書を結ぶ人（相手先・共著者）ごとの、条件書・契約書の進み具合（works/contract-check.ts）。
+  router.get("/works-contract-check", asyncRoute(async (req, res) => {
+    const workId = req.query.workId ? z.coerce.number().int().positive().parse(req.query.workId) : null;
+    res.json(await workContractCheck(database, { workId }));
+  }));
   router.get("/works-check", asyncRoute(async (_req, res) => {
     res.json(await new WorkStructureCheckService(database).run());
   }));

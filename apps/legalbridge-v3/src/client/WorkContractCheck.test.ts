@@ -1,0 +1,27 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { draftPlans, filterCheck } from "./WorkContractCheck.js";
+import type { CheckPerson, CheckWork } from "../server/works/contract-check.js";
+
+const person = (partyId: number, over: Partial<CheckPerson> = {}): CheckPerson => ({
+  partyId, partyName: `人${partyId}`, role: "share", representatives: ["代表"], sharePpm: 300000, stage: "none",
+  conditions: [{ id: partyId * 10, conditionNo: null, usageType: "pub_print", role: "share", sharePpm: 300000, stage: "none" }],
+  missingConditionIds: [partyId * 10], coauthored: true, docs: [], ...over });
+const work = (workId: number, people: CheckPerson[]): CheckWork => ({
+  workId, workTitle: `作品${workId}`, stage: "none", coauthored: people.length >= 2, representative: false, people });
+
+test("絞り込み：人の段階で見る。当てはまる人だけを並べ、誰もいない作品は出さない", () => {
+  const works = [work(1, [person(1, { stage: "signed", missingConditionIds: [] }), person(2)]), work(2, [person(3, { stage: "signed", missingConditionIds: [] })])];
+  assert.deepEqual(filterCheck(works, "open", "", false).map((w) => [w.workId, w.people.map((p) => p.partyId)]), [[1, [2]]]);
+  assert.equal(filterCheck(works, "all", "", false).length, 2);
+  assert.equal(filterCheck(works, "all", "", true).length, 1, "共著の作品だけ");
+  assert.deepEqual(filterCheck(works, "all", "人 3", false).map((w) => w.workId), [2]);
+});
+
+test("下書き：同じ人の作品は 1 通にまとめる。相手先の単独の条件が混じれば共著だけではない", () => {
+  const own = person(2, { role: "own", coauthored: false, conditions: [{ id: 99, conditionNo: null, usageType: "pub_print", role: "own", sharePpm: null, stage: "none" }], missingConditionIds: [99] });
+  const works = [work(1, [person(2), person(5)]), work(2, [own])];
+  const plans = draftPlans(works, new Set(["1:2", "2:2", "1:5"]));
+  assert.deepEqual(plans.map((p) => [p.partyId, p.conditionIds, p.works, p.coauthored]), [[2, [20, 99], 2, false], [5, [50], 1, true]]);
+  assert.deepEqual(draftPlans(works, new Set(["1:5"])).map((p) => p.partyId), [5]);
+});

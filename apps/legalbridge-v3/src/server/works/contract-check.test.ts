@@ -1,0 +1,51 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { countStages, docStage, foldCheck, type CheckDocRaw, type CheckRow } from "./contract-check.js";
+
+const doc = (id: number, over: Partial<CheckDocRaw> = {}): CheckDocRaw => ({
+  id, documentNo: `ARC-PUBT-${id}`, status: "issued", templateKey: "pub_license_terms_v3", templateLabel: "条件書",
+  sentAt: null, receivedAt: null, past: false, inbound: false, ...over });
+const row = (conditionId: number, partyId: number, over: Partial<CheckRow> = {}): CheckRow => ({
+  conditionId, conditionNo: `CL-${conditionId}`, usageType: "pub_print", workId: 1, workTitle: "作品A",
+  counterpartyId: 10, counterpartyName: "代表", partyId, partyName: partyId === 10 ? "代表" : `共著${partyId}`,
+  role: partyId === 10 ? "own" : "share", sharePpm: 500000, docs: [], ...over });
+
+test("紙の段階：下書き → 決定済み → 送付済み → 締結済み（受領・過去分・取り込んだ紙）", () => {
+  assert.equal(docStage(doc(1, { status: "draft" })), "draft");
+  assert.equal(docStage(doc(1)), "decided");
+  assert.equal(docStage(doc(1, { sentAt: "2026-12-01" })), "sent");
+  assert.equal(docStage(doc(1, { sentAt: "2026-12-01", receivedAt: "2026-12-05" })), "signed");
+  assert.equal(docStage(doc(1, { past: true })), "signed");
+  assert.equal(docStage(doc(1, { inbound: true })), "signed");
+});
+
+test("共著：代表は締結済みでも、共著者の紙が無ければ作品は未作成。人ごとに無い条件を出す", () => {
+  const signed = doc(1, { sentAt: "x", receivedAt: "y" });
+  const works = foldCheck([
+    row(1, 10, { docs: [signed] }), row(2, 10, { usageType: "pub_digital", docs: [signed] }),
+    row(1, 20), row(2, 20, { usageType: "pub_digital" }),
+    row(1, 30, { docs: [doc(2, { status: "draft" })] }), row(2, 30, { usageType: "pub_digital" })
+  ]);
+  assert.equal(works.length, 1);
+  const w = works[0]!;
+  assert.equal(w.stage, "none");
+  assert.equal(w.coauthored, true);
+  assert.equal(w.representative, false);
+  assert.deepEqual(w.people.map((p) => [p.partyId, p.role, p.stage]), [[10, "own", "signed"], [20, "share", "none"], [30, "share", "none"]]);
+  assert.deepEqual(w.people[1]!.missingConditionIds, [1, 2]);
+  assert.deepEqual(w.people[2]!.missingConditionIds, [2], "紙は紙・電子の条件ごとに見る（下書きに載っていない電子は未作成）");
+  assert.deepEqual(w.people[1]!.representatives, ["代表"]);
+  assert.equal(w.people[0]!.docs.length, 1, "同じ紙は 1 回だけ");
+});
+
+test("条件の段階は、いちばん進んだ紙（旧い下書きが残っていても締結済みの紙があれば締結済み）。並びは遅れている作品が先", () => {
+  const works = foldCheck([
+    row(1, 10, { sharePpm: null, docs: [doc(1, { status: "draft" }), doc(2, { receivedAt: "y" })] }),
+    row(5, 10, { workId: 2, workTitle: "作品B", sharePpm: null, docs: [doc(3, { sentAt: "x" })] }),
+    row(6, 10, { workId: 3, workTitle: "作品C", sharePpm: null })
+  ]);
+  assert.deepEqual(works.map((w) => [w.workTitle, w.stage]), [["作品C", "none"], ["作品B", "sent"], ["作品A", "signed"]]);
+  assert.equal(works[2]!.coauthored, false);
+  assert.equal(works[2]!.people[0]!.coauthored, false);
+  assert.deepEqual(countStages(works), { none: 1, draft: 0, decided: 0, sent: 1, signed: 1 });
+});

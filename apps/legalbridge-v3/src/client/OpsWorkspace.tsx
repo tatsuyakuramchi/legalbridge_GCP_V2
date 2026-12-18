@@ -5,6 +5,7 @@ import { CsvBar } from "./CsvBar.js";
 import { api, ApiError, money } from "./api.js";
 import { BulkRegister, type ImportPreset } from "./BulkRegister.js";
 import { MissingContracts } from "./MissingContracts.js";
+import { WorkContractCheck } from "./WorkContractCheck.js";
 import { UnsentBundles } from "./UnsentBundles.js";
 import { Leftovers } from "./Leftovers.js";
 import { IndividualPayDay } from "./IndividualPayDay.js";
@@ -70,14 +71,16 @@ const SOURCE_LABEL: Record<string, string> = {
   matter: "案件", agreement: "契約満了", payment: "支払", schedule: "予定", task: "タスク"
 };
 
-export type OpsTab = "quality" | "deadlines" | "fixes" | "leftovers" | "exports" | "imports" | "contracts" | "sending" | "snippets" | "statement-models" | "templates"
+export type OpsTab = "quality" | "deadlines" | "fixes" | "leftovers" | "exports" | "imports" | "contracts" | "work-contracts" | "sending" | "snippets" | "statement-models" | "templates"
   | "audit-report" | "audit" | "integrations" | "settings";
 
 /** 専用のフォームで編集する設定。下の一覧には生の JSON を出さない。 */
 const FORM_KEYS = new Set(["company_profile", "delivery_alert", "mail_templates", "dispatch_allowlist"]);
 
-export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset }: {
+export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, onOpenDocument, onOpenDraft }: {
   initialTab?: OpsTab; onTabChange?: (tab: OpsTab) => void;
+  /** 文書をこの画面の上に開く（作品ごとの契約の確認から）。 */
+  onOpenDocument?: (id: number) => void; onOpenDraft?: (id: number) => void;
   /**
    * メニューの項目（一括処理・監査・設定）から開いたとき。運用のタブは束ねた項目の切り替えが代わりに出るので
    * 出さず、見出しは項目の名前にする（docs/navigation.md）。
@@ -136,6 +139,7 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset }
         <button aria-selected={tab === "exports"} onClick={() => setTab("exports")}>出力</button>
         <button aria-selected={tab === "imports"} onClick={() => setTab("imports")}>取込</button>
         <button aria-selected={tab === "contracts"} onClick={() => setTab("contracts")}>契約なし</button>
+        <button aria-selected={tab === "work-contracts"} onClick={() => setTab("work-contracts")}>作品ごとの契約</button>
         <button aria-selected={tab === "sending"} onClick={() => setTab("sending")}>送付</button>
         <button aria-selected={tab === "snippets"} onClick={() => setTab("snippets")}>定型文</button>
         <button aria-selected={tab === "statement-models"} onClick={() => setTab("statement-models")}>計算書の表示</button>
@@ -264,6 +268,7 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset }
         <div className="note">電子書籍売上の取込と年次締めは「支払処理作業 › 支払文書 › 売上の取込」にあります。</div>
         <BulkRegister preset={importPreset} /></>)}
       {tab === "contracts" && <MissingContracts />}
+      {tab === "work-contracts" && <WorkContractCheck onOpenDocument={onOpenDocument} onOpenDraft={onOpenDraft} />}
       {tab === "sending" && <UnsentBundles />}
 
       {tab === "snippets" && <TextSnippets />}
