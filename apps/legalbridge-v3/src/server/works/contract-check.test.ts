@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { countStages, docStage, foldCheck, type CheckDocRaw, type CheckRow } from "./contract-check.js";
+import { countStages, docStage, eventStage, foldCheck, payOf, type CheckDocRaw, type CheckRow } from "./contract-check.js";
 
 const doc = (id: number, over: Partial<CheckDocRaw> = {}): CheckDocRaw => ({
   id, documentNo: `ARC-PUBT-${id}`, status: "issued", templateKey: "pub_license_terms_v3", templateLabel: "条件書",
@@ -48,4 +48,30 @@ test("条件の段階は、いちばん進んだ紙（旧い下書きが残っ�
   assert.equal(works[2]!.coauthored, false);
   assert.equal(works[2]!.people[0]!.coauthored, false);
   assert.deepEqual(countStages(works), { none: 1, draft: 0, decided: 0, sent: 1, signed: 1 });
+});
+
+test("支払まで：実績ごとに 計算書なし → 下書き → 支払なし → 予定 → 支払済み。人の段階はいちばん遅れている実績", () => {
+  const st = (id: number, status: "issued" | "draft") => ({ id, documentNo: `ROY-${id}`, status });
+  const ev = (id: number, statement: ReturnType<typeof st> | null, pay: string | null) =>
+    ({ id, occurredOn: null, period: null, statement, payment: pay ? { id: id + 100, paymentNo: `P-${id}`, status: pay } : null });
+  assert.equal(eventStage(ev(1, null, null)), "statement");
+  assert.equal(eventStage(ev(1, st(1, "draft"), null)), "draft");
+  assert.equal(eventStage(ev(1, st(1, "issued"), null)), "unpaid");
+  assert.equal(eventStage(ev(1, st(1, "issued"), "planned")), "planned");
+  assert.equal(eventStage(ev(1, st(1, "issued"), "paid")), "paid");
+
+  const pay = payOf([
+    { conditionId: 1, shared: true, sharePpm: 300000, events: [ev(1, st(9, "issued"), "paid"), ev(2, st(8, "issued"), null), ev(3, null, null)] },
+    { conditionId: 2, shared: true, sharePpm: 300000, events: [ev(4, null, null)] }
+  ], 20);
+  assert.equal(pay.stage, "statement");
+  assert.equal(pay.events, 4);
+  assert.deepEqual(pay.unstated, [{ conditionId: 1, eventIds: [3], payeePartyId: 20 }, { conditionId: 2, eventIds: [4], payeePartyId: 20 }]);
+  assert.deepEqual(pay.unpaid.map((d) => d.id), [8]);
+  assert.deepEqual(pay.payments.map((p) => p.status), ["paid"]);
+  // 取り分の無い条件は受取人を渡さない。実績が無ければ noEvents。
+  assert.deepEqual(payOf([{ conditionId: 3, shared: false, sharePpm: null, events: [ev(5, null, null)] }], 10).unstated, [{ conditionId: 3, eventIds: [5] }]);
+  assert.equal(payOf([{ conditionId: 3, shared: false, sharePpm: null, events: [] }], 10).stage, "noEvents");
+  // 取り分を直接払う条件で、取り分に入っていない相手先には計算書・支払は無い。
+  assert.equal(payOf([{ conditionId: 3, shared: true, sharePpm: null, events: [ev(6, null, null)] }], 10).stage, "noEvents");
 });

@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { draftPlans, filterCheck } from "./WorkContractCheck.js";
+import { draftPlans, filterCheck, hasTodo } from "./WorkContractCheck.js";
 import type { CheckPerson, CheckWork } from "../server/works/contract-check.js";
 
 const person = (partyId: number, over: Partial<CheckPerson> = {}): CheckPerson => ({
   partyId, partyName: `人${partyId}`, role: "share", representatives: ["代表"], sharePpm: 300000, stage: "none",
   conditions: [{ id: partyId * 10, conditionNo: null, usageType: "pub_print", role: "share", sharePpm: 300000, stage: "none" }],
-  missingConditionIds: [partyId * 10], coauthored: true, docs: [], ...over });
+  missingConditionIds: [partyId * 10], coauthored: true, docs: [],
+  pay: { stage: "noEvents", events: 0, unstated: [], drafts: [], unpaid: [], statements: [], payments: [] }, ...over });
 const work = (workId: number, people: CheckPerson[]): CheckWork => ({
   workId, workTitle: `作品${workId}`, stage: "none", coauthored: people.length >= 2, representative: false, people });
 
@@ -24,4 +25,17 @@ test("下書き：同じ人の作品は 1 通にまとめる。相手先の単�
   const plans = draftPlans(works, new Set(["1:2", "2:2", "1:5"]));
   assert.deepEqual(plans.map((p) => [p.partyId, p.conditionIds, p.works, p.coauthored]), [[2, [20, 99], 2, false], [5, [50], 1, true]]);
   assert.deepEqual(draftPlans(works, new Set(["1:5"])).map((p) => p.partyId), [5]);
+});
+
+test("やることがある：契約が締結まで行っていないか、計算書・支払の立っていない実績がある", () => {
+  const signed = person(1, { stage: "signed", missingConditionIds: [] });
+  const pay = (stage: CheckPerson["pay"]["stage"]) => ({ ...signed, pay: { ...signed.pay, stage, events: 1 } });
+  assert.equal(hasTodo(signed), false);
+  assert.equal(hasTodo(pay("statement")), true);
+  assert.equal(hasTodo(pay("unpaid")), true);
+  assert.equal(hasTodo(pay("planned")), false);
+  assert.equal(hasTodo(person(2)), true);
+  const works = [work(1, [pay("unpaid"), pay("paid")])];
+  assert.deepEqual(filterCheck(works, "todo", "", false).map((w) => w.people.length), [1]);
+  assert.deepEqual(filterCheck(works, "all", "", false, "paid").map((w) => w.people.length), [1]);
 });

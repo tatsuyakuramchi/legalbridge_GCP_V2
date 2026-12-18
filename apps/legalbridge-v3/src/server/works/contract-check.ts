@@ -46,6 +46,44 @@ export function docStage(d: Pick<CheckDocRaw, "status" | "sentAt" | "receivedAt"
   return d.sentAt ? "sent" : "decided";
 }
 
+/**
+ * 支払までの段階（その人 × その作品の実績）。実績が無ければ noEvents（まだ払うものが無い）。
+ *   statement … 計算書に載っていない実績がある／draft … 計算書が下書き／unpaid … 計算書は決定したが支払が立っていない
+ *   planned … 支払予定（未払）／paid … 支払済み
+ * いちばん遅れている実績の段階。
+ */
+export type PayStage = "noEvents" | "statement" | "draft" | "unpaid" | "planned" | "paid";
+export const PAY_STAGES: readonly PayStage[] = ["statement", "draft", "unpaid", "planned", "paid"];
+export const PAY_LABEL: Record<PayStage, string> = {
+  noEvents: "実績なし", statement: "計算書 未作成", draft: "計算書 下書き", unpaid: "支払 未作成", planned: "支払予定", paid: "支払済み"
+};
+/** 実績 1 件の、その人の分（SQL から）。 */
+export interface CheckEventRaw {
+  id: number; occurredOn: string | null; period: string | null;
+  /** その人宛ての計算書（決定済みを先に。無ければ下書き）。 */
+  statement: { id: number; documentNo: string | null; status: "issued" | "draft" } | null;
+  /** その人への支払（取消以外）。 */
+  payment: { id: number; paymentNo: string | null; status: string } | null;
+}
+export function eventStage(e: Pick<CheckEventRaw, "statement" | "payment">): PayStage {
+  if (e.payment) return e.payment.status === "paid" ? "paid" : "planned";
+  if (!e.statement) return "statement";
+  return e.statement.status === "draft" ? "draft" : "unpaid";
+}
+export interface CheckPay {
+  stage: PayStage;
+  events: number;
+  /** 計算書に載っていない実績（条件ごと）。計算書の下書きを作る材料。payeePartyId は取り分のある条件だけ。 */
+  unstated: Array<{ conditionId: number; eventIds: number[]; payeePartyId?: number }>;
+  /** 下書きの計算書。 */
+  drafts: Array<{ id: number; documentNo: string | null }>;
+  /** 決定済みで、支払がまだ立っていない計算書。 */
+  unpaid: Array<{ id: number; documentNo: string | null }>;
+  /** 決定済みの計算書（すべて）。 */
+  statements: Array<{ id: number; documentNo: string | null }>;
+  payments: Array<{ id: number; paymentNo: string | null; status: string }>;
+}
+
 /** 条件 1 本 × 人 1 人（SQL の 1 行）。 */
 export interface CheckRow {
   conditionId: number; conditionNo: string | null; usageType: string | null;
@@ -57,6 +95,10 @@ export interface CheckRow {
   sharePpm: number | null;
   /** 代表が分配する条件で、取り分の人が 2 人以上いる（共著者宛ての紙は作らない）。 */
   representative?: boolean;
+  /** 取り分を直接払う条件（計算書は受取人ごとに 1 枚。受取人を渡して作る）。 */
+  shared?: boolean;
+  /** この条件の実績（系列）と、その人の計算書・支払。 */
+  events?: CheckEventRaw[];
   docs: CheckDocRaw[];
 }
 
@@ -76,6 +118,8 @@ export interface CheckPerson {
   /** その作品の条件が、この人にとってどれも共著（取り分に入っている・相手先でも取り分がある）か。ひな形の既定に使う。 */
   coauthored: boolean;
   docs: CheckDoc[];
+  /** 実績 → 計算書 → 支払 の進み具合。 */
+  pay: CheckPay;
 }
 export interface CheckWork {
   workId: number; workTitle: string;
@@ -114,6 +158,7 @@ export function foldCheck(rows: CheckRow[]): CheckWork[] {
         docs.set(d.id, { id: d.id, documentNo: d.documentNo, stage: docStage(d), templateKey: d.templateKey, templateLabel: d.templateLabel });
       }
       const own = p.rows.some((r) => r.role === "own");
+      const pay = payOf(p.rows, partyId);
       return {
         partyId, partyName: p.name, role: own ? "own" as const : "share" as const,
         representatives: own ? [] : [...new Set(p.rows.map((r) => r.counterpartyName))],
@@ -122,7 +167,8 @@ export function foldCheck(rows: CheckRow[]): CheckWork[] {
         conditions,
         missingConditionIds: conditions.filter((c) => c.stage === "none").map((c) => c.id),
         coauthored: p.rows.every((r) => r.role === "share" || r.sharePpm !== null),
-        docs: [...docs.values()].sort((a, b) => rank(b.stage) - rank(a.stage) || b.id - a.id)
+        docs: [...docs.values()].sort((a, b) => rank(b.stage) - rank(a.stage) || b.id - a.id),
+        pay
       };
     }).sort((a, b) => Number(b.role === "own") - Number(a.role === "own") || a.partyName.localeCompare(b.partyName, "ja"));
     return { workId, workTitle: w.title, stage: worst(people.map((p) => p.stage)), coauthored: people.length >= 2,
@@ -131,10 +177,84 @@ export function foldCheck(rows: CheckRow[]): CheckWork[] {
   return out.sort((a, b) => rank(a.stage) - rank(b.stage) || a.workTitle.localeCompare(b.workTitle, "ja") || a.workId - b.workId);
 }
 
+/** その人 × その作品の、実績から支払まで（純粋関数）。 */
+export function payOf(rows: Array<Pick<CheckRow, "conditionId" | "events" | "shared" | "sharePpm">>, partyId: number): CheckPay {
+  const uniq = <T extends { id: number }>(list: T[]): T[] => [...new Map(list.map((x) => [x.id, x])).values()];
+  // 取り分を直接払う条件で、この人に取り分が無い（相手先が取り分に入っていない）なら、この人の計算書・支払は無い。
+  const mine = rows.filter((r) => !(r.shared && r.sharePpm === null));
+  const events = mine.flatMap((r) => r.events ?? []);
+  const stages = events.map(eventStage);
+  const stage = PAY_STAGES.find((s) => stages.includes(s)) ?? "noEvents";
+  return {
+    stage, events: events.length,
+    unstated: mine.map((r) => ({ conditionId: r.conditionId, eventIds: (r.events ?? []).filter((e) => !e.statement && !e.payment).map((e) => e.id),
+                                 ...(r.shared ? { payeePartyId: partyId } : {}) })).filter((x) => x.eventIds.length > 0),
+    drafts: uniq(events.filter((e) => e.statement?.status === "draft").map((e) => ({ id: e.statement!.id, documentNo: e.statement!.documentNo }))),
+    unpaid: uniq(events.filter((e) => e.statement?.status === "issued" && !e.payment).map((e) => ({ id: e.statement!.id, documentNo: e.statement!.documentNo }))),
+    statements: uniq(events.filter((e) => e.statement?.status === "issued").map((e) => ({ id: e.statement!.id, documentNo: e.statement!.documentNo }))),
+    payments: uniq(events.filter((e) => e.payment).map((e) => e.payment!))
+  };
+}
+
 export function countStages(works: CheckWork[]): Record<ContractStage, number> {
   const counts: Record<ContractStage, number> = { none: 0, draft: 0, decided: 0, sent: 0, signed: 0 };
   for (const w of works) counts[w.stage] += 1;
   return counts;
+}
+
+/**
+ * 行（条件 × 人）に、実績とその人の計算書・支払を付ける。
+ * 計算書は明細（statement_lines）で実績に繋がる（共著は受取人ごとに 1 枚。royalty/payee-coverage.ts）。
+ * 取り分のある条件は受取人がその人のもの、無い条件は受取人なし（相手先宛て）。下書きは手入力の実績（_eventIds）と受取人で見る。
+ * 支払は、実績への割当（payment_allocations）で、払う相手がその人のもの（取消は除く）。
+ */
+async function attachEvents(db: Queryable, rows: CheckRow[]): Promise<void> {
+  const conditionIds = [...new Set(rows.map((r) => r.conditionId))];
+  if (!conditionIds.length) return;
+  const ev = (await db.query(
+    `SELECT c0.id AS condition_id, e.id, e.occurred_on::text AS occurred_on, e.period
+       FROM conditions c0
+       JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(c0.series_id, c0.id)
+       JOIN condition_events e ON e.condition_id = x.id AND e.status = 'active'
+      WHERE c0.id = ANY($1::bigint[])
+      ORDER BY e.occurred_on NULLS LAST, e.id`, [conditionIds])).rows as Array<Record<string, any>>;
+  if (!ev.length) return;
+  const eventIds = [...new Set(ev.map((e) => Number(e.id)))];
+  const lines = (await db.query(
+    `SELECT l.event_id, ${RES("s.payee_party_id")} AS payee, d.id, d.document_no, d.status
+       FROM statement_lines l
+       JOIN statements s ON s.id = l.statement_id
+       JOIN documents d ON d.id = s.document_id AND d.status = 'issued'
+      WHERE l.event_id = ANY($1::bigint[])
+     UNION ALL
+     SELECT x.event_id::bigint, ${RES(`CASE WHEN d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$' THEN (d.manual_inputs->>'_payeePartyId')::bigint END`)},
+            d.id, d.document_no, d.status
+       FROM documents d
+       JOIN document_template_versions tv ON tv.id = d.template_version_id
+       JOIN document_templates t ON t.id = tv.template_id AND t.template_key = ANY($2::text[])
+       CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(d.manual_inputs->'_eventIds') = 'array'
+                                                         THEN d.manual_inputs->'_eventIds' ELSE '[]'::jsonb END) AS x(event_id)
+      WHERE d.status = 'draft' AND x.event_id ~ '^[0-9]+$' AND x.event_id::bigint = ANY($1::bigint[])`,
+    [eventIds, ["royalty_statement", "royalty_statement_pub"]])).rows as Array<Record<string, any>>;
+  const pays = (await db.query(
+    `SELECT a.event_id, ${RES("p.party_id")} AS party, p.id, p.payment_no, p.status
+       FROM payment_allocations a JOIN payments p ON p.id = a.payment_id
+      WHERE a.event_id = ANY($1::bigint[]) AND p.status <> 'canceled'
+      ORDER BY p.id DESC`, [eventIds])).rows as Array<Record<string, any>>;
+  for (const r of rows) {
+    r.events = ev.filter((e) => Number(e.condition_id) === r.conditionId).map((e): CheckEventRaw => {
+      const id = Number(e.id);
+      const mine = lines.filter((l) => Number(l.event_id) === id
+        && (r.shared ? int(l.payee) === r.partyId : l.payee === null || int(l.payee) === r.partyId));
+      const st = mine.find((l) => l.status === "issued") ?? mine[0] ?? null;
+      const pay = pays.find((p) => Number(p.event_id) === id && int(p.party) === r.partyId) ?? null;
+      return {
+        id, occurredOn: str(e.occurred_on), period: str(e.period),
+        statement: st ? { id: Number(st.id), documentNo: str(st.document_no), status: st.status === "draft" ? "draft" : "issued" } : null,
+        payment: pay ? { id: Number(pay.id), paymentNo: str(pay.payment_no), status: String(pay.status) } : null
+      };
+    });
+  }
 }
 
 /** 名寄せの代表 id。 */
@@ -169,6 +289,8 @@ export async function workContractCheck(db: Queryable, opts: { workId?: number |
               ${RES("m.party_id")} AS party_id, p.name AS party_name, m.role, m.share_ppm,
               (COALESCE(to_jsonb(c) ->> 'distribution', 'direct') = 'representative'
                 AND (SELECT count(*) FROM condition_shares s WHERE s.condition_id = c.share_condition_id) >= 2) AS representative,
+              (COALESCE(to_jsonb(c) ->> 'distribution', 'direct') <> 'representative'
+                AND EXISTS (SELECT 1 FROM condition_shares s WHERE s.condition_id = c.share_condition_id)) AS shared,
               (SELECT COALESCE(jsonb_agg(jsonb_build_object(
                          'id', d.id, 'documentNo', d.document_no, 'status', d.status,
                          'templateKey', t.template_key, 'templateLabel', COALESCE(t.label, d.manual_inputs->>'documentKind'),
@@ -197,13 +319,14 @@ export async function workContractCheck(db: Queryable, opts: { workId?: number |
       workId: Number(x.work_id), workTitle: String(x.work_title ?? ""),
       counterpartyId: Number(x.counterparty_id), counterpartyName: String(x.counterparty_name ?? ""),
       partyId: Number(x.party_id), partyName: String(x.party_name ?? ""),
-      role: x.role === "share" ? "share" : "own", sharePpm: int(x.share_ppm), representative: x.representative === true,
+      role: x.role === "share" ? "share" : "own", sharePpm: int(x.share_ppm), representative: x.representative === true, shared: x.shared === true,
       docs: (Array.isArray(x.docs) ? x.docs : []).map((d: Record<string, unknown>): CheckDocRaw => ({
         id: Number(d.id), documentNo: str(d.documentNo), status: String(d.status ?? ""),
         templateKey: str(d.templateKey), templateLabel: str(d.templateLabel),
         sentAt: str(d.sentAt), receivedAt: str(d.receivedAt), past: d.past === true, inbound: d.inbound === true
       }))
     }));
+    await attachEvents(db, rows);
     const works = foldCheck(rows);
     const partyIds = [...new Set(rows.map((x) => x.partyId))];
     const masters: Record<number, CheckMaster> = {};
