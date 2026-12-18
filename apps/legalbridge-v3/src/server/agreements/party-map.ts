@@ -840,11 +840,18 @@ export class PartyAgreementMapService {
       // 共著の取り分の行には、この人宛ての計算書だけを出す（代表やほかの共著者の計算書を混ぜない）。
       const ids = map.conditions.map((c) => c.id);
       const settle = ids.length ? await this.database.query(
-        `WITH links AS (
-           SELECT dc.document_id, dc.condition_id, true AS direct FROM document_conditions dc WHERE dc.condition_id = ANY($1::bigint[])
+        // 条件明細は改訂の系列で見る：改訂（-R2）すると条件明細の id が替わるが、計算書・実績は旧い版の id に結ばれたまま。
+        // id で突き合わせると、改訂した条件の行から計算書・支払が消える（共著の取り分の行で起きた）。
+        `WITH cur AS (SELECT c.id, COALESCE(c.series_id, c.id) AS s FROM conditions c WHERE c.id = ANY($1::bigint[])),
+              links AS (
+           SELECT dc.document_id, cur.id AS condition_id, true AS direct
+             FROM document_conditions dc JOIN conditions x ON x.id = dc.condition_id
+             JOIN cur ON cur.s = COALESCE(x.series_id, x.id)
            UNION
-           SELECT ce.document_id, ce.condition_id, false FROM condition_events ce
-            WHERE ce.document_id IS NOT NULL AND ce.condition_id = ANY($1::bigint[]))
+           SELECT ce.document_id, cur.id, false
+             FROM condition_events ce JOIN conditions x ON x.id = ce.condition_id
+             JOIN cur ON cur.s = COALESCE(x.series_id, x.id)
+            WHERE ce.document_id IS NOT NULL)
          SELECT d.id, d.document_no, d.status, d.issued_at, t.template_key, t.label,
                 array_agg(DISTINCT l.condition_id ORDER BY l.condition_id) AS condition_ids,
                 COALESCE(array_agg(DISTINCT l.condition_id ORDER BY l.condition_id) FILTER (WHERE l.direct), '{}') AS linked_ids
@@ -857,7 +864,9 @@ export class PartyAgreementMapService {
                  OR CASE WHEN d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$'
                          THEN (d.manual_inputs->>'_payeePartyId')::bigint END IN (SELECT x.party_id FROM v_party_resolved x WHERE x.resolved_id = $4)
                  OR EXISTS (SELECT 1 FROM statements st
-                             WHERE st.document_id = d.id AND st.condition_id = l.condition_id
+                             JOIN conditions sx ON sx.id = st.condition_id
+                            WHERE st.document_id = d.id
+                              AND COALESCE(sx.series_id, sx.id) = (SELECT cur.s FROM cur WHERE cur.id = l.condition_id)
                                AND st.payee_party_id IN (SELECT x.party_id FROM v_party_resolved x WHERE x.resolved_id = $4)))
           GROUP BY d.id, d.document_no, d.status, d.issued_at, t.template_key, t.label
           ORDER BY d.issued_at NULLS LAST, d.id`, [ids, SETTLEMENT_TEMPLATE_PATTERN.source, shareIds, resolvedId]) : { rows: [] };
@@ -869,17 +878,24 @@ export class PartyAgreementMapService {
         linkedConditionIds: (d.linked_ids as unknown[] ?? []).map(Number)
       }));
       const pays = ids.length ? await this.database.query(
-        `SELECT p.id, p.payment_no, p.status, p.amount, p.currency, p.due_on, p.paid_on,
-                array_agg(DISTINCT pa.condition_id ORDER BY pa.condition_id) AS condition_ids,
+        // 支払の割当ても改訂の系列で見る（割当ては旧い版の条件明細に結ばれたまま）。
+        `WITH cur AS (SELECT c.id, COALESCE(c.series_id, c.id) AS s FROM conditions c WHERE c.id = ANY($1::bigint[]))
+         SELECT p.id, p.payment_no, p.status, p.amount, p.currency, p.due_on, p.paid_on,
+                array_agg(DISTINCT cur.id ORDER BY cur.id) AS condition_ids,
                 array_remove(array_agg(DISTINCT ce.document_id), NULL) AS document_ids,
-                (SELECT json_agg(json_build_object('conditionId', x.condition_id, 'eventId', x.event_id, 'amount', x.amount) ORDER BY x.id)
+                (SELECT json_agg(json_build_object(
+                          'conditionId', COALESCE((SELECT k.id FROM cur k JOIN conditions z ON z.id = x.condition_id
+                                                    WHERE k.s = COALESCE(z.series_id, z.id) ORDER BY k.id DESC LIMIT 1), x.condition_id),
+                          'eventId', x.event_id, 'amount', x.amount) ORDER BY x.id)
                    FROM payment_allocations x WHERE x.payment_id = p.id) AS allocs
            FROM payments p
            JOIN payment_allocations pa ON pa.payment_id = p.id
+           JOIN conditions pc ON pc.id = pa.condition_id
+           JOIN cur ON cur.s = COALESCE(pc.series_id, pc.id)
            LEFT JOIN condition_events ce ON ce.id = pa.event_id
-          WHERE pa.condition_id = ANY($1::bigint[]) AND p.status <> 'canceled'
+          WHERE p.status <> 'canceled'
             -- 共著の取り分の行には、この人への支払だけ。
-            AND (NOT (pa.condition_id = ANY($2::bigint[]))
+            AND (NOT (cur.id = ANY($2::bigint[]))
                  OR p.party_id IN (SELECT x.party_id FROM v_party_resolved x WHERE x.resolved_id = $3))
           GROUP BY p.id
           ORDER BY COALESCE(p.paid_on, p.due_on) NULLS LAST, p.id`, [ids, shareIds, resolvedId]) : { rows: [] };
