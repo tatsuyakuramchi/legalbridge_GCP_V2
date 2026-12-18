@@ -16,6 +16,11 @@ import { CATEGORY_LABEL, PAY_LABEL, STAGE_LABEL, type CheckCategory, type CheckP
  * 続けて、その人 × その作品の実績が 計算書 → 支払 まで進んだかも並べる。計算書に載っていない実績があれば、
  * この画面のまま計算書の下書きを作り、紙を確かめて「決めて支払を立てる」（出版の台帳と同じ手順。/pub-ledger/statements）。
  * 決定済みで支払の無い計算書は「支払を立てる」（POST /documents/:id/payment）。
+ *
+ * まき直し：共著の人に旧い条件書・契約書が出ている行を選び、人ごとに共著用の出版許諾契約書 1 通へまき直す下書きを作る
+ * （POST /works-contract-check/repaper。旧い文書が退くのは決定したとき）。
+ * 差し替え：決定済みの契約の紙・検収書は、理由を書いて訂正版の下書きを作る（POST /documents/:id/reissue）。
+ * 計算書は、結ばれた実績・条件・受取人を入れた訂正版を文書の画面で開く（/statement-documents/remake-info。決定で支払も立て直る）。
  */
 type Filter = "todo" | "open" | ContractStage | "all";
 export type PayFilter = "all" | PayStage;
@@ -48,6 +53,24 @@ export const rowKey = (workId: number, p: Pick<CheckPerson, "partyId" | "categor
 /** ここで下書きをまとめて作れる行（発注書は発注台帳で作る）。 */
 const canDraft = (p: Pick<CheckPerson, "category" | "missingConditionIds">): boolean => p.category !== "order" && p.missingConditionIds.length > 0;
 const LICENSE_TERMS_KEY = "individual_license_terms_v5";
+/** 共著用の契約書にまき直せる行。 */
+const canRepaper = (p: Pick<CheckPerson, "repaperConditionIds">): boolean => (p.repaperConditionIds ?? []).length > 0;
+/** 差し替え（訂正版）をこの画面から出せる契約の紙。発注書は発注台帳から。下書きは開いて直す。 */
+export const canReplace = (d: { stage: ContractStage; templateKey: string | null }): boolean =>
+  d.stage !== "draft" && d.stage !== "none" && !/purchase_order$/.test(d.templateKey ?? "");
+
+/** 選んだ（作品 × 人）のうち、まき直せる行を、人ごとの 1 通にまとめる（純粋関数）。 */
+export function repaperPlans(works: CheckWork[], picked: ReadonlySet<string>) {
+  const byParty = new Map<number, { partyId: number; partyName: string; workIds: number[]; docs: string[] }>();
+  for (const w of works) for (const p of w.people) {
+    if (!picked.has(rowKey(w.workId, p)) || !canRepaper(p)) continue;
+    const cur = byParty.get(p.partyId) ?? { partyId: p.partyId, partyName: p.partyName, workIds: [], docs: [] };
+    if (!cur.workIds.includes(w.workId)) cur.workIds.push(w.workId);
+    for (const d of p.docs) { const no = d.documentNo ?? `#${d.id}`; if (!cur.docs.includes(no)) cur.docs.push(no); }
+    byParty.set(p.partyId, cur);
+  }
+  return [...byParty.values()];
+}
 
 export function filterCheck(works: CheckWork[], filter: Filter, text: string, coauthoredOnly: boolean, pay: PayFilter = "all",
                             category: CheckCategory | "all" = "all"): CheckWork[] {
@@ -76,7 +99,10 @@ export function draftPlans(works: CheckWork[], picked: ReadonlySet<string>) {
   return [...byParty.values()].map((x) => ({ ...x, coauthored: allCoauthored(x.rows) }));
 }
 
-export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose }: {
+export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRemakeStatement }: {
+  /** 計算書の訂正版を、実績・条件・受取人を入れて文書の画面で開く。 */
+  onRemakeStatement?: (a: { documentIds: number[]; documentNos: string[]; templateKey: string | null;
+                            conditionIds: number[]; eventIds: number[]; payeePartyId: number | null; partyId: number }) => void;
   onOpenDocument?: (id: number) => void; onOpenDraft?: (id: number) => void;
   /** 条件から発注台帳を作って開く（業務委託の発注書）。 */
   onCompose?: (conditionIds: number[], eventIds: number[], matterId: number | null, templateKey: string | null) => void;
@@ -107,6 +133,8 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose }: {
   const shown = useMemo(() => filterCheck(data?.works ?? [], filter, text, coOnly, payFilter, category), [data, filter, text, coOnly, payFilter, category]);
   const makeable = shown.flatMap((w) => w.people.filter(canDraft).map((p) => rowKey(w.workId, p)));
   const plans = draftPlans(data?.works ?? [], picked);
+  const repaperable = shown.flatMap((w) => w.people.filter(canRepaper).map((p) => rowKey(w.workId, p)));
+  const repapers = repaperPlans(data?.works ?? [], picked);
   const toggle = (k: string) => setPicked((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const people = (data?.works ?? []).flatMap((w) => w.people);
   const count = (s: ContractStage) => people.filter((p) => p.stage === s).length;
@@ -140,6 +168,46 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose }: {
   }
 
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : String(e));
+  /** 選んだ人の旧い条件書・契約書を、人ごとに共著用の契約書 1 通へまき直す下書きを作る。 */
+  async function repaper() {
+    if (!repapers.length) return;
+    if (!window.confirm(`${repapers.length} 人ぶん、共著用の出版許諾契約書にまき直す下書きを作ります（同じ人の作品は 1 通にまとめます）。\n${repapers.map((p) => `・${p.partyName}（${p.workIds.length} 作品。今の文書：${p.docs.join("・")}）`).join("\n")}\n\n今の文書が差し替え済みになるのは、下書きを決定したときです。`)) return;
+    setBusy("まき直しの下書きを作っています"); setError(null); setMade(null); setNotice(null);
+    try {
+      const r = await api.post<{ outcomes: Array<{ partyId: number; documentId?: number; error?: string }> }>(
+        "/works-contract-check/repaper", { items: repapers.map((p) => ({ partyId: p.partyId, workIds: p.workIds })) });
+      setMade(r.outcomes.map((o) => ({ partyName: repapers.find((p) => p.partyId === o.partyId)?.partyName ?? "", id: o.documentId, error: o.error })));
+      await load();
+    } catch (e) { fail(e); }
+    finally { setBusy(null); }
+  }
+  /** 決定済みの紙を差し替える（訂正版の下書きを作って開く。元の紙が退くのは決定したとき）。 */
+  async function replaceDoc(d: { id: number; documentNo: string | null }) {
+    const no = d.documentNo ?? `#${d.id}`;
+    const reason = window.prompt(`${no} を差し替えます（訂正版の下書きを作ります。${no} が差し替え済みになるのは、下書きを決定したときです）。\n差し替える理由を書いてください。`, "");
+    if (reason === null) return;
+    if (!reason.trim()) { setError("差し替える理由を書いてください"); return; }
+    setBusy("差し替えの下書きを作っています"); setError(null); setNotice(null);
+    try {
+      const r = await api.post<{ id: number }>(`/documents/${d.id}/reissue`, { reason: reason.trim() });
+      setNotice(`${no} の差し替え（訂正版）の下書きを作りました。中身を直して決定してください。`);
+      await load();
+      (onOpenDraft ?? onOpenDocument)?.(r.id);
+    } catch (e) { fail(e); }
+    finally { setBusy(null); }
+  }
+  /** 計算書を作り直す（訂正版）。結ばれた実績・条件・受取人を入れて文書の画面へ。決定すると支払も立て直る。 */
+  async function remakeStatement(p: CheckPerson, d: { id: number; documentNo: string | null }) {
+    setError(null); setNotice(null);
+    try {
+      const r = await api.post<{ documentIds: number[]; documentNos: string[]; templateKey: string | null;
+                                 conditionIds: number[]; eventIds: number[]; payeePartyId: number | null; blocked: string | null }>(
+        "/statement-documents/remake-info", { documentIds: [d.id] });
+      if (r.blocked) { setError(r.blocked); return; }
+      if (!window.confirm(`計算書 ${r.documentNos[0] ?? ""} を作り直します。\n結ばれた実績と条件を入れた訂正版の下書きを、文書の画面で開きます。決定すると元の計算書は差し替え済みになり、支払も立て直します。`)) return;
+      onRemakeStatement!({ ...r, partyId: p.partyId });
+    } catch (e) { fail(e); }
+  }
   /** 計算書に載っていない実績で、その人宛ての計算書の下書きを作って紙を出す。 */
   async function draftStatement(w: CheckWork, p: CheckPerson) {
     setBusy("下書きを作っています"); setError(null); setNotice(null);
@@ -243,9 +311,14 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose }: {
           </label>
           <button className="btn btn-sm ghost" disabled={!!busy || !makeable.length}
                   onClick={() => setPicked(new Set(makeable))}>未作成をすべて選ぶ（{makeable.length}）</button>
+          {repaperable.length > 0 && <button className="btn btn-sm ghost" disabled={!!busy}
+                  onClick={() => setPicked(new Set(repaperable))}>まき直せる行をすべて選ぶ（{repaperable.length}）</button>}
           {picked.size > 0 && <button className="btn btn-sm ghost" disabled={!!busy} onClick={() => setPicked(new Set())}>外す</button>}
           <button className="btn btn-sm primary" style={{ marginLeft: "auto" }} disabled={readOnly || !!busy || !plans.length} onClick={() => void make()}>
             選んだ {plans.length} 人宛ての下書きを作る
+          </button>
+          <button className="btn btn-sm" disabled={readOnly || !!busy || !repapers.length} onClick={() => void repaper()}>
+            選んだ {repapers.length} 人を共著用の契約書にまき直す
           </button>
           <button className="btn btn-sm ghost" disabled={!!busy} onClick={() => void load()}>読み直す</button>
           {busy && <span className="faint">{busy}…</span>}
@@ -263,6 +336,11 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose }: {
           計算書・支払は、その人 × その作品の実績（売上報告など）のうち、いちばん遅れているものの段階です。
           計算書に載っていない実績があれば「計算書を作る」で下書きを作り、紙を確かめて「決めて支払を立てる」まで、この画面のまま進めます。
           共著の作品は、計算書も支払も受取人ごとに 1 件ずつです。
+        </div>
+        <div className="faint">
+          まき直し：共著の人に旧い条件書・契約書が出ている行は「まき直せます」と出ます。選んで「共著用の契約書にまき直す」で、人ごとに 1 通の下書きを作ります。
+          差し替え：決定済みの紙の「差し替え」で、理由を書いて訂正版の下書きを作ります（計算書は「作り直す」。決定すると支払も立て直します）。
+          どちらも、元の紙が差し替え済みになるのは下書きを決定したときです。発注書の訂正は発注台帳から出します。
         </div>
         {error && <div className="alert" style={{ whiteSpace: "pre-wrap" }}>{error}</div>}
         {notice && <div className="note ok">{notice}</div>}
@@ -287,7 +365,7 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose }: {
                 const master = data?.masters[p.partyId];
                 return (
                   <tr key={k}>
-                    <td>{canMake && <input type="checkbox" aria-label={`${w.workTitle} ${p.partyName}`} checked={picked.has(k)} disabled={!!busy} onChange={() => toggle(k)} />}</td>
+                    <td>{(canMake || canRepaper(p)) && <input type="checkbox" aria-label={`${w.workTitle} ${p.partyName}`} checked={picked.has(k)} disabled={!!busy} onChange={() => toggle(k)} />}</td>
                     {i === 0 && <td rowSpan={w.people.length} style={{ verticalAlign: "top", minWidth: 180 }}>
                       <b>{w.workTitle}</b>{w.coauthored && <span className="tag" style={{ marginLeft: 6 }}>共著</span>}
                       {w.representative && <div className="faint">代表が分配（共著者の分は代表の契約書に入ります）</div>}
@@ -311,14 +389,24 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose }: {
                         <div key={d.id}>
                           <button className="linky code" onClick={() => (d.stage === "draft" ? onOpenDraft ?? onOpenDocument : onOpenDocument)?.(d.id)}>{d.documentNo ?? `下書き #${d.id}`}</button>
                           <span className="faint" style={{ marginLeft: 6 }}>{d.templateLabel ?? ""}・{STAGE_LABEL[d.stage]}</span>
+                          {canReplace(d) && <button className="linky" style={{ marginLeft: 8 }} disabled={readOnly || !!busy}
+                                                    title="訂正版の下書きを作ります。この文書が差し替え済みになるのは、下書きを決定したときです"
+                                                    onClick={() => void replaceDoc(d)}>差し替え</button>}
                         </div>
                       ))}
+                      {canRepaper(p) && <div><span className="tag warn">まき直せます</span><span className="faint" style={{ marginLeft: 6 }}>共著用の契約書へ</span></div>}
                     </td>
                     <td>
                       <span className={PAY_TAG[p.pay.stage]}>{p.pay.stage === "statement" ? `${paper} 未作成` : p.pay.stage === "draft" ? `${paper} 下書き` : PAY_LABEL[p.pay.stage]}</span>
                       {p.pay.events > 0 && <span className="faint" style={{ marginLeft: 6 }}>実績 {p.pay.events} 件</span>}
                       {p.pay.statements.map((d) => (
-                        <div key={`s${d.id}`}><button className="linky code" onClick={() => onOpenDocument?.(d.id)}>{d.documentNo ?? `#${d.id}`}</button></div>
+                        <div key={`s${d.id}`}><button className="linky code" onClick={() => onOpenDocument?.(d.id)}>{d.documentNo ?? `#${d.id}`}</button>
+                          {p.category === "order"
+                            ? <button className="linky" style={{ marginLeft: 8 }} disabled={readOnly || !!busy} onClick={() => void replaceDoc(d)}>差し替え</button>
+                            : onRemakeStatement && <button className="linky" style={{ marginLeft: 8 }} disabled={readOnly || !!busy}
+                                title="実績・条件・受取人はそのままで訂正版を作ります。決定すると元の計算書は差し替え済みになり、支払も立て直します"
+                                onClick={() => void remakeStatement(p, d)}>作り直す</button>}
+                        </div>
                       ))}
                       {p.pay.drafts.map((d) => (
                         <div key={`d${d.id}`}><button className="linky code" onClick={() => (onOpenDraft ?? onOpenDocument)?.(d.id)}>{paper}の下書き #{d.id}</button></div>

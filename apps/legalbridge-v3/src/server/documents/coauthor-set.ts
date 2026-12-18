@@ -226,6 +226,36 @@ export async function listWorkCoauthors(db: Queryable, workId: number): Promise<
   } catch (error) { throw translate(error); }
 }
 
+/**
+ * 選んだ作品（何作品でも）の、共著者 1 人宛ての共著用の契約書へのまき直しの下書きを作る（作品ごとの契約の確認から）。
+ * 作品 1 点の画面（createCoauthorDrafts）と同じ形：その人宛ての紙が無い条件と、旧い条件書・契約書だけが載っている条件を
+ * 1 通に載せ、旧い文書を控える（決定したときに、条件明細がすべて載っている旧い文書が差し替え済みになる）。
+ */
+export async function createRepaperDraft(
+  db: Queryable,
+  createDraft: (input: { templateKey: string; conditionIds: number[]; agreementId: number | null;
+                         manualInputs: Record<string, unknown> }) => Promise<{ id: number }>,
+  input: { partyId: number; workIds: number[] }
+): Promise<{ documentId: number; works: number; replaced: Array<{ id: number; documentNo: string | null }>; notes: string[] }> {
+  try {
+    const ready = (await db.query(
+      "SELECT EXISTS (SELECT 1 FROM document_templates WHERE template_key = $1 AND is_active AND current_version_id IS NOT NULL) AS ok",
+      [PUB_COAUTHOR_LICENSE_KEY])).rows[0] as any;
+    if (ready?.ok !== true) {
+      throw new DomainError("VALIDATION", "共著用の出版許諾契約書のひな形が未登録です（infra/v3/282_pub_coauthor_license.sql）");
+    }
+  } catch (error) { throw translate(error); }
+  const rows = await shareRows(db, [...new Set(input.workIds)]);
+  const plan = coauthorDraftFor(rows, input.partyId, { repaper: true });
+  if (!plan || !plan.replaced.length) {
+    throw new DomainError("VALIDATION", "まき直す文書がありません（共著用の契約書があるか、下書きが開いています）。一覧を読み直してください");
+  }
+  const made = await createDraft({ templateKey: plan.templateKey, conditionIds: plan.conditionIds,
+                                   agreementId: plan.agreementId, manualInputs: plan.manualInputs });
+  return { documentId: made.id, works: plan.works,
+           replaced: plan.replaced.map((d) => ({ id: d.id, documentNo: d.documentNo })), notes: notes(plan) };
+}
+
 /** 作った下書きに添える注記（純粋関数）。 */
 function notes(plan: { works: number; replaced: CoauthorDoc[] }): string[] {
   return [
