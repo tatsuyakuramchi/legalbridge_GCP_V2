@@ -89,6 +89,9 @@ test("すべて 1 通にまとめる：共著の取り分もそれ以外も載�
   assert.deepEqual(plan.replaced.map((d) => d.id), [10, 11]);
   assert.deepEqual(plan.blockers.map((d) => d.id), [13]);
   assert.deepEqual([plan.conditions, plan.works, plan.shared, plan.coauthored, plan.already], [4, 3, 1, false, false]);
+  // 条件を選んだときは、選んだ条件だけ（選ばなかった条件の紙は退かせない）。
+  const some = bundleTermsPlan({ conditions }, "pub_license_terms_v3", [2, 4]);
+  assert.deepEqual([some.conditionIds, some.replaced.map((d) => d.id), some.blockers.length], [[2, 4], [10], 0]);
   // もう 1 通に全部載っていれば、することが無い。
   const one = [cond(1, { terms: [doc(20, "pub_license_terms_v3")] }), cond(2, { terms: [doc(20, "pub_license_terms_v3")] })];
   assert.equal(bundleTermsPlan({ conditions: one }, "pub_license_terms_v3").already, true);
