@@ -54,20 +54,28 @@ export const rowKey = (workId: number, p: Pick<CheckPerson, "partyId" | "categor
 const canDraft = (p: Pick<CheckPerson, "category" | "missingConditionIds">): boolean => p.category !== "order" && p.missingConditionIds.length > 0;
 const LICENSE_TERMS_KEY = "individual_license_terms_v5";
 /** 共著用の契約書にまき直せる行。 */
-const canRepaper = (p: Pick<CheckPerson, "repaperConditionIds">): boolean => (p.repaperConditionIds ?? []).length > 0;
+export const COAUTHOR_KEY = "pub_coauthor_license";
+/**
+ * まき直し先のひな形にまき直せる行（純粋関数）。共著用の契約書へは、共著の人の旧い条件書・契約書の行（サーバの判定）。
+ * 出版の条件書のひな形へは、出版の行で、まき直し先と違うひな形の決定済みの紙がある行（相手先だけの人も含む）。
+ */
+export const canRepaper = (p: Pick<CheckPerson, "repaperConditionIds" | "category" | "docs">, target: string = COAUTHOR_KEY): boolean =>
+  target === COAUTHOR_KEY ? (p.repaperConditionIds ?? []).length > 0
+    : p.category === "pub" && p.docs.some((d) => d.stage !== "draft" && d.templateKey !== target);
 /** 差し替え（訂正版）をこの画面から出せる契約の紙。発注書は発注台帳から。下書きは開いて直す。 */
 export const canReplace = (d: { stage: ContractStage; templateKey: string | null }): boolean =>
   d.stage !== "draft" && d.stage !== "none" && !/purchase_order$/.test(d.templateKey ?? "");
 
 /** 選んだ（作品 × 人）のうち、まき直せる行を、人ごとの 1 通にまとめる（純粋関数）。 */
-export function repaperPlans(works: CheckWork[], picked: ReadonlySet<string>) {
+export function repaperPlans(works: CheckWork[], picked: ReadonlySet<string>, target: string = COAUTHOR_KEY) {
   const byParty = new Map<number, { partyId: number; partyName: string; workIds: number[]; docs: string[]; drafts: number[] }>();
   for (const w of works) for (const p of w.people) {
-    if (!picked.has(rowKey(w.workId, p)) || !canRepaper(p)) continue;
+    if (!picked.has(rowKey(w.workId, p)) || !canRepaper(p, target)) continue;
     const cur = byParty.get(p.partyId) ?? { partyId: p.partyId, partyName: p.partyName, workIds: [], docs: [], drafts: [] };
     if (!cur.workIds.includes(w.workId)) cur.workIds.push(w.workId);
     // 開いている旧いひな形の下書き（差し替えの訂正版など）は、まき直すときに捨てる。
     for (const d of p.docs) {
+      if (d.templateKey === target) continue;
       if (d.stage === "draft") { if (!cur.drafts.includes(d.id)) cur.drafts.push(d.id); continue; }
       const no = d.documentNo ?? `#${d.id}`; if (!cur.docs.includes(no)) cur.docs.push(no);
     }
@@ -124,6 +132,15 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** まき直し先のひな形（出版の条件書・共著用の契約書）。 */
+  const [targets, setTargets] = useState<Array<{ templateKey: string; label: string }>>([]);
+  const [target, setTarget] = useState(COAUTHOR_KEY);
+  useEffect(() => {
+    api.get<{ templates: Array<{ templateKey: string; label: string }> }>("/document-templates")
+      .then((t) => setTargets(t.templates.filter((x) => /^pub_license_terms/.test(x.templateKey) || x.templateKey === COAUTHOR_KEY)
+        .sort((a, b) => Number(b.templateKey === COAUTHOR_KEY) - Number(a.templateKey === COAUTHOR_KEY))))
+      .catch(() => undefined);
+  }, []);
   const [made, setMade] = useState<Array<{ partyName: string; id?: number; error?: string }> | null>(null);
 
   async function load() {
@@ -137,8 +154,9 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
   const shown = useMemo(() => filterCheck(data?.works ?? [], filter, text, coOnly, payFilter, category), [data, filter, text, coOnly, payFilter, category]);
   const makeable = shown.flatMap((w) => w.people.filter(canDraft).map((p) => rowKey(w.workId, p)));
   const plans = draftPlans(data?.works ?? [], picked);
-  const repaperable = shown.flatMap((w) => w.people.filter(canRepaper).map((p) => rowKey(w.workId, p)));
-  const repapers = repaperPlans(data?.works ?? [], picked);
+  const repaperable = shown.flatMap((w) => w.people.filter((p) => canRepaper(p, target)).map((p) => rowKey(w.workId, p)));
+  const repapers = repaperPlans(data?.works ?? [], picked, target);
+  const targetLabel = targets.find((t) => t.templateKey === target)?.label ?? "共著用の出版許諾契約書";
   const toggle = (k: string) => setPicked((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const people = (data?.works ?? []).flatMap((w) => w.people);
   const count = (s: ContractStage) => people.filter((p) => p.stage === s).length;
@@ -175,11 +193,11 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
   /** 選んだ人の旧い条件書・契約書を、人ごとに共著用の契約書 1 通へまき直す下書きを作る。 */
   async function repaper() {
     if (!repapers.length) return;
-    if (!window.confirm(`${repapers.length} 人ぶん、共著用の出版許諾契約書にまき直す下書きを作ります（同じ人の作品は 1 通にまとめます）。\n${repapers.map((p) => `・${p.partyName}（${p.workIds.length} 作品。今の文書：${p.docs.join("・")}${p.drafts.length ? `。開いている下書き ${p.drafts.map((x) => `#${x}`).join("・")} は捨てます` : ""}）`).join("\n")}\n\n今の文書が差し替え済みになるのは、下書きを決定したときです。`)) return;
+    if (!window.confirm(`${repapers.length} 人ぶん、「${targetLabel}」にまき直す下書きを作ります（同じ人の作品は 1 通にまとめます）。\n${repapers.map((p) => `・${p.partyName}（${p.workIds.length} 作品。今の文書：${p.docs.join("・")}${p.drafts.length ? `。開いている下書き ${p.drafts.map((x) => `#${x}`).join("・")} は捨てます` : ""}）`).join("\n")}\n\n今の文書が差し替え済みになるのは、下書きを決定したときです。`)) return;
     setBusy("まき直しの下書きを作っています"); setError(null); setMade(null); setNotice(null);
     try {
       const r = await api.post<{ outcomes: Array<{ partyId: number; documentId?: number; error?: string }> }>(
-        "/works-contract-check/repaper", { items: repapers.map((p) => ({ partyId: p.partyId, workIds: p.workIds })), discardDrafts: repapers.some((p) => p.drafts.length > 0) });
+        "/works-contract-check/repaper", { items: repapers.map((p) => ({ partyId: p.partyId, workIds: p.workIds })), discardDrafts: repapers.some((p) => p.drafts.length > 0), templateKey: target });
       setMade(r.outcomes.map((o) => ({ partyName: repapers.find((p) => p.partyId === o.partyId)?.partyName ?? "", id: o.documentId, error: o.error })));
       await load();
     } catch (e) { fail(e); }
@@ -315,17 +333,24 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
           </label>
           <button className="btn btn-sm ghost" disabled={!!busy || !makeable.length}
                   onClick={() => setPicked(new Set(makeable))}>未作成をすべて選ぶ（{makeable.length}）</button>
-          {repaperable.length > 0 && <button className="btn btn-sm ghost" disabled={!!busy}
-                  onClick={() => setPicked(new Set(repaperable))}>まき直せる行をすべて選ぶ（{repaperable.length}）</button>}
           {picked.size > 0 && <button className="btn btn-sm ghost" disabled={!!busy} onClick={() => setPicked(new Set())}>外す</button>}
           <button className="btn btn-sm primary" style={{ marginLeft: "auto" }} disabled={readOnly || !!busy || !plans.length} onClick={() => void make()}>
             選んだ {plans.length} 人宛ての下書きを作る
           </button>
-          <button className="btn btn-sm" disabled={readOnly || !!busy || !repapers.length} onClick={() => void repaper()}>
-            選んだ {repapers.length} 人を共著用の契約書にまき直す
-          </button>
           <button className="btn btn-sm ghost" disabled={!!busy} onClick={() => void load()}>読み直す</button>
           {busy && <span className="faint">{busy}…</span>}
+        </div>
+        <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+          <label className="row" style={{ gap: 6, alignItems: "center" }}>まき直し先のひな形
+            <select aria-label="まき直し先のひな形" value={target} disabled={!!busy} onChange={(e) => { setTarget(e.target.value); setPicked(new Set()); }}>
+              {!targets.some((t) => t.templateKey === COAUTHOR_KEY) && <option value={COAUTHOR_KEY}>出版許諾契約書（共著用）</option>}
+              {targets.map((t) => <option key={t.templateKey} value={t.templateKey}>{t.label}</option>)}
+            </select></label>
+          {repaperable.length > 0 && <button className="btn btn-sm ghost" disabled={!!busy}
+                  onClick={() => setPicked(new Set(repaperable))}>まき直せる行をすべて選ぶ（{repaperable.length}）</button>}
+          <button className="btn btn-sm" disabled={readOnly || !!busy || !repapers.length} onClick={() => void repaper()}>
+            選んだ {repapers.length} 人をこのひな形にまき直す
+          </button>
         </div>
         <div className="faint">
           数は「作品 × 人 × 種類（出版・利用許諾・業務委託）」。当社が払う側の条件が対象です。
@@ -342,7 +367,8 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
           共著の作品は、計算書も支払も受取人ごとに 1 件ずつです。
         </div>
         <div className="faint">
-          まき直し（ひな形を共著用の契約書に替える）：共著の人に旧い条件書・契約書が出ている行は「まき直せます」と出ます。選んで「共著用の契約書にまき直す」で、人ごとに 1 通の下書きを作ります
+          まき直し（ひな形を替える）：「まき直し先のひな形」を選ぶと、そのひな形にまき直せる行に「まき直せます」と出ます。選んで「このひな形にまき直す」で、人ごとに 1 通の下書きを作ります。
+          共著用の契約書へは共著の人の行だけ、出版の条件書へは、違うひな形の決定済みの紙がある出版の行が対象です
           （「差し替え」で作った旧いひな形の下書きが開いていれば、それは捨てます）。
           差し替え（同じひな形のまま中身を直す）：決定済みの紙の「差し替え」で、理由を書いて訂正版の下書きを作ります（計算書は「作り直す」。決定すると支払も立て直します）。
           どちらも、元の紙が差し替え済みになるのは下書きを決定したときです。発注書の訂正は発注台帳から出します。
@@ -370,7 +396,7 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
                 const master = data?.masters[p.partyId];
                 return (
                   <tr key={k}>
-                    <td>{(canMake || canRepaper(p)) && <input type="checkbox" aria-label={`${w.workTitle} ${p.partyName}`} checked={picked.has(k)} disabled={!!busy} onChange={() => toggle(k)} />}</td>
+                    <td>{(canMake || canRepaper(p, target)) && <input type="checkbox" aria-label={`${w.workTitle} ${p.partyName}`} checked={picked.has(k)} disabled={!!busy} onChange={() => toggle(k)} />}</td>
                     {i === 0 && <td rowSpan={w.people.length} style={{ verticalAlign: "top", minWidth: 180 }}>
                       <b>{w.workTitle}</b>{w.coauthored && <span className="tag" style={{ marginLeft: 6 }}>共著</span>}
                       {w.representative && <div className="faint">代表が分配（共著者の分は代表の契約書に入ります）</div>}
@@ -399,7 +425,7 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose, onRe
                                                     onClick={() => void replaceDoc(d)}>差し替え</button>}
                         </div>
                       ))}
-                      {canRepaper(p) && <div><span className="tag warn">まき直せます</span><span className="faint" style={{ marginLeft: 6 }}>共著用の契約書へ{p.docs.some((d) => d.stage === "draft") ? "（開いている下書きは捨てます）" : ""}</span></div>}
+                      {canRepaper(p, target) && <div><span className="tag warn">まき直せます</span><span className="faint" style={{ marginLeft: 6 }}>{targetLabel} へ{p.docs.some((d) => d.stage === "draft" && d.templateKey !== target) ? "（開いている下書きは捨てます）" : ""}</span></div>}
                     </td>
                     <td>
                       <span className={PAY_TAG[p.pay.stage]}>{p.pay.stage === "statement" ? `${paper} 未作成` : p.pay.stage === "draft" ? `${paper} 下書き` : PAY_LABEL[p.pay.stage]}</span>

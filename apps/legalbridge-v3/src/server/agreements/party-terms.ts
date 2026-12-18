@@ -164,3 +164,25 @@ export function termsDraftFor(list: Pick<PartyTermsList, "party" | "master" | "c
     works
   };
 }
+
+/**
+ * 選んだ作品の条件書・契約書を、別の条件書のひな形にまき直す形（純粋関数。作品ごとの契約の確認から）。
+ * 載せる条件：選んだ作品のその人の条件のうち、決定済みの紙がまき直し先と違うひな形のもの（replaced が退く）と、紙の無い条件。
+ * もうまき直し先のひな形の紙（決定済み・下書き）がある条件は載せない。
+ * 旧い紙のある条件に開いている下書き（差し替えの訂正版など）は blockers に出す（先に捨てる）。
+ */
+export function repaperTermsPlan(list: Pick<PartyTermsList, "conditions">, workIds: number[], templateKey: string) {
+  const mine = list.conditions.filter((c) => c.workId !== null && workIds.includes(c.workId));
+  const old = (c: PartyTermsCondition) => c.terms.filter((d) => d.status === "issued" && d.templateKey !== templateKey);
+  const blockers = new Map<number, PartyTermsDoc>();
+  const replaced = new Map<number, PartyTermsDoc>();
+  const conditionIds: number[] = [];
+  for (const c of mine) {
+    if (c.terms.some((d) => d.templateKey === templateKey)) continue;
+    const drafts = c.terms.filter((d) => d.status === "draft");
+    if (drafts.length) { if (old(c).length) for (const d of drafts) blockers.set(d.id, d); continue; }
+    conditionIds.push(c.id);
+    for (const d of old(c)) replaced.set(d.id, d);
+  }
+  return { conditionIds, replaced: [...replaced.values()].sort((a, b) => a.id - b.id), blockers: [...blockers.values()] };
+}

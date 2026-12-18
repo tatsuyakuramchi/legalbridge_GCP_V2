@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeDatabase } from "../core/fake-db.js";
-import { listPartyTerms, termsDraftFor, type PartyTermsCondition } from "./party-terms.js";
+import { listPartyTerms, repaperTermsPlan, termsDraftFor, type PartyTermsCondition } from "./party-terms.js";
 
 const cond = (id: number, over: Partial<PartyTermsCondition>): PartyTermsCondition => ({
   id, conditionNo: `CL-${id}`, name: "x", workId: id, workTitle: `作品${id}`, usageType: "pub_print", status: "active",
@@ -57,4 +57,20 @@ test("一覧：単独の条件と共著の取り分の条件を、条件書の�
   assert.match(q.text, /_payeePartyId/, "条件書は宛名（受取人。無ければ相手先）で数える");
   assert.match(q.text, /NOT COALESCE\(\(to_jsonb\(s\) ->> 'via_counterparty'\)::boolean, false\)/, "許諾者経由の取り分の人は出さない（許諾者の条件書に入る）");
   assert.equal(await listPartyTerms(new FakeDatabase(() => []), 1), null, "取引先が無ければ null");
+});
+
+test("まき直し（条件書のひな形へ）：違うひな形の決定済みの紙を退かせ、紙の無い条件も載せる。同じひな形の紙・下書きのある条件は載せない", () => {
+  const doc = (id: number, templateKey: string, status: "issued" | "draft" = "issued") => ({ id, documentNo: `D-${id}`, status, templateKey });
+  const conditions = [
+    cond(1, { terms: [doc(10, "pub_coauthor_license")] }),
+    cond(2, { terms: [] }),
+    cond(3, { terms: [doc(11, "pub_license_terms_v3")] }),
+    cond(4, { terms: [doc(12, "pub_coauthor_license"), doc(13, "pub_coauthor_license", "draft")] }),
+    cond(5, { terms: [doc(14, "pub_license_terms_v3", "draft")] }),
+    cond(6, { terms: [doc(15, "pub_coauthor_license")] })
+  ];
+  const plan = repaperTermsPlan({ conditions }, [1, 2, 3, 4, 5], "pub_license_terms_v3");
+  assert.deepEqual(plan.conditionIds, [1, 2]);
+  assert.deepEqual(plan.replaced.map((d) => d.id), [10]);
+  assert.deepEqual(plan.blockers.map((d) => d.id), [13], "旧い紙のある条件に開いている下書きは先に捨てる");
 });
