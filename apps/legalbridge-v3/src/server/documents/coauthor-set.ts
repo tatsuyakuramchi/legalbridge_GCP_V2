@@ -258,45 +258,43 @@ export async function createRepaperDraft(
         ? "共著用の出版許諾契約書のひな形が未登録です（infra/v3/282_pub_coauthor_license.sql）" : `ひな形 ${target} が未登録です`);
     }
   } catch (error) { throw translate(error); }
-  if (target !== PUB_COAUTHOR_LICENSE_KEY) {
-    // 条件書のひな形へ：その人の出版の条件（相手先・共著の取り分）から、選んだ作品のぶんを 1 通に。
-    const workIds = [...new Set(input.workIds)];
-    let list = await listPartyTerms(db, input.partyId);
+  // その人の出版の条件（相手先・共著の取り分。listPartyTerms）から、選んだ作品のぶんを 1 通に。
+  // 共著用の契約書へは、その人に取り分のある条件だけ。作品 1 点の画面（coauthorsOf）と違い、取り分の行が 1 人だけの条件
+  // （残りが許諾者経由の人など）や、名寄せで統合した取引先宛ての旧い紙も拾う（作品ごとの契約の確認と同じ見方）。
+  const coauthor = target === PUB_COAUTHOR_LICENSE_KEY;
+  const workIds = [...new Set(input.workIds)];
+  const scoped = async () => {
+    const list = await listPartyTerms(db, input.partyId);
     if (!list) throw new DomainError("NOT_FOUND", "取引先が見つかりません");
-    let plan = repaperTermsPlan(list, workIds, target);
-    const discarded: number[] = [];
-    if (discardDraft && plan.blockers.length) {
-      for (const d of plan.blockers) { await discardDraft(d.id); discarded.push(d.id); }
-      list = (await listPartyTerms(db, input.partyId))!;
-      plan = repaperTermsPlan(list, workIds, target);
-    }
-    if (!plan.conditionIds.length || (!plan.replaced.length && !discarded.length)) {
-      throw new DomainError("VALIDATION", "まき直す文書がありません（もうこのひな形の紙があるか、下書きが開いています）。一覧を読み直してください");
-    }
-    const draft = termsDraftFor(list, plan.conditionIds, target);
-    const made = await createDraft({ templateKey: target, conditionIds: draft.conditionIds, agreementId: draft.agreementId,
-                                     manualInputs: { ...draft.manualInputs,
-                                                     ...(plan.replaced.length ? { _repapers: plan.replaced.map((d) => d.id) } : {}) } });
-    const replaced = plan.replaced.map((d) => ({ ...d, status: "issued" as const }));
-    return { documentId: made.id, works: draft.works, replaced: replaced.map((d) => ({ id: d.id, documentNo: d.documentNo })),
-             discarded, notes: notes({ works: draft.works, replaced }) };
-  }
-  let rows = await shareRows(db, [...new Set(input.workIds)]);
+    return coauthor ? { ...list, conditions: list.conditions.filter((c) => c.role === "share" || c.sharePpm !== null) } : list;
+  };
+  let list = await scoped();
+  let plan = repaperTermsPlan(list, workIds, target);
   const discarded: number[] = [];
-  if (discardDraft) {
-    const drafts = new Set(rows.filter((r) => r.partyId === input.partyId).flatMap((r) => repaperBlockers(r.terms).map((d) => d.id)));
-    for (const id of drafts) { await discardDraft(id); discarded.push(id); }
-    if (discarded.length) rows = await shareRows(db, [...new Set(input.workIds)]);
+  if (discardDraft && plan.blockers.length) {
+    for (const d of plan.blockers) { await discardDraft(d.id); discarded.push(d.id); }
+    list = await scoped();
+    plan = repaperTermsPlan(list, workIds, target);
   }
-  const plan = coauthorDraftFor(rows, input.partyId, { repaper: true });
   // 旧い下書きを捨てたときは、退かせる決定済みの紙が無くてもよい（下書きのひな形を替えただけ）。
-  if (!plan || (!plan.replaced.length && !discarded.length)) {
-    throw new DomainError("VALIDATION", "まき直す文書がありません（共著用の契約書があるか、下書きが開いています）。一覧を読み直してください");
+  if (!plan.conditionIds.length || (!plan.replaced.length && !discarded.length)) {
+    throw new DomainError("VALIDATION", plan.blockers.length
+      ? `下書き ${plan.blockers.map((d) => `#${d.id}`).join("・")} が開いています。一覧を読み直してから、もう一度まき直してください`
+      : "まき直す文書がありません（もうこのひな形の紙があります）。一覧を読み直してください");
   }
-  const made = await createDraft({ templateKey: plan.templateKey, conditionIds: plan.conditionIds,
-                                   agreementId: plan.agreementId, manualInputs: plan.manualInputs });
-  return { documentId: made.id, works: plan.works,
-           replaced: plan.replaced.map((d) => ({ id: d.id, documentNo: d.documentNo })), discarded, notes: notes(plan) };
+  const draft = termsDraftFor(list, plan.conditionIds, target);
+  const made = await createDraft({
+    templateKey: target, conditionIds: draft.conditionIds, agreementId: draft.agreementId,
+    manualInputs: {
+      ...draft.manualInputs,
+      ...(plan.replaced.length ? { _repapers: plan.replaced.map((d) => d.id) } : {}),
+      // 共著用の契約書：従前の合意を本契約に切り替える 1 行（第25条第1項(2)）。
+      ...(coauthor && plan.replaced.length ? { [SPECIAL_FIELD]: repaperClause(plan.replaced.map((d) => d.documentNo ?? "")) } : {})
+    }
+  });
+  const replaced = plan.replaced.map((d) => ({ ...d, status: "issued" as const }));
+  return { documentId: made.id, works: draft.works, replaced: replaced.map((d) => ({ id: d.id, documentNo: d.documentNo })),
+           discarded, notes: notes({ works: draft.works, replaced }) };
 }
 
 /** 作った下書きに添える注記（純粋関数）。 */
