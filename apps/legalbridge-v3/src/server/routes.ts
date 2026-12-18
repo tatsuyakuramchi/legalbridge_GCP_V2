@@ -6805,7 +6805,10 @@ export function createRoutes(database: Transactable) {
               (SELECT d.document_no FROM statement_lines l JOIN statements s ON s.id = l.statement_id
                  JOIN documents d ON d.id = s.document_id AND d.status = 'draft'
                 WHERE l.event_id = ce.id AND s.payee_party_id = $2 LIMIT 1) AS draft_no
-         FROM condition_events ce WHERE ce.condition_id = $1 AND ce.status = 'active' ORDER BY ce.occurred_on NULLS LAST, ce.id`,
+         FROM condition_events ce JOIN conditions ec ON ec.id = ce.condition_id
+        -- 改訂の系列で拾う。条件を改訂しても、実績は改訂前の版に付いたまま残る。
+        WHERE COALESCE(ec.series_id, ec.id) = (SELECT COALESCE(series_id, id) FROM conditions WHERE id = $1)
+          AND ce.status = 'active' ORDER BY ce.occurred_on NULLS LAST, ce.id`,
       [conditionId, payeePartyId])).rows as Array<Record<string, any>>;
     const open = ev.filter((e) => !e.done);
     const wanted = /^pub_/.test(String(c.usage_type ?? "")) ? "royalty_statement_pub" : "royalty_statement";
