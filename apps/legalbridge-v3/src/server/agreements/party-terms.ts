@@ -193,8 +193,11 @@ export function repaperTermsPlan(list: Pick<PartyTermsList, "conditions">, workI
  * 共著の取り分の条件も、その人が相手先の条件も一緒に載せる。今ある決定済みの紙（ひな形を問わない）は replaced
  * （まとめた紙を決定したときに退く）。開いている下書きは blockers（先に捨てる。捨てるまでその条件は載せない）。
  * already：もう 1 通（まとめ先のひな形）に全部載っていて、することが無い。
+ * 退くのは、条件明細がすべてまとめた紙に載った文書だけ（決定のときに確かめる）。一部の条件だけを選んだ文書は残る。
  */
-export function bundleTermsPlan(list: Pick<PartyTermsList, "conditions">, templateKey: string) {
+export function bundleTermsPlan(all: Pick<PartyTermsList, "conditions">, templateKey: string, only?: number[] | null) {
+  // 条件を選んだときは、選んだ条件だけを載せる（選ばなかった条件の紙は残る。例：共著用の契約書を残す）。
+  const list = { conditions: only ? all.conditions.filter((c) => only.includes(c.id)) : all.conditions };
   const blockers = new Map<number, PartyTermsDoc>();
   const replaced = new Map<number, PartyTermsDoc>();
   const conditionIds: number[] = [];

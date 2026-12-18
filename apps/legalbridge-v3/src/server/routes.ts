@@ -1517,17 +1517,23 @@ export function createRoutes(database: Transactable) {
     res.json({
       master: list.master, total: list.conditions.length,
       conditions: plan.conditions, works: plan.works, shared: plan.shared, coauthored: plan.coauthored, already: plan.already,
-      replaced: plan.replaced.map((d) => d.documentNo ?? `#${d.id}`), drafts: plan.blockers.map((d) => d.id)
+      replaced: plan.replaced.map((d) => d.documentNo ?? `#${d.id}`), drafts: plan.blockers.map((d) => d.id),
+      // 条件を選んでまとめるための一覧（その人の出版の条件すべて。共著用の契約書に載せられるかは shared で見る）。
+      rows: list.conditions.map((c) => ({
+        id: c.id, conditionNo: c.conditionNo, workId: c.workId, workTitle: c.workTitle, usageType: c.usageType,
+        role: c.role, sharePpm: c.sharePpm, counterpartyName: c.counterpartyName, terms: c.terms
+      }))
     });
   }));
   router.post("/parties/:id/terms-bundle", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const partyId = z.coerce.number().int().positive().parse(req.params.id);
     const body = z.object({
-      templateKey: z.string().trim().regex(/^(pub_license_terms|pub_coauthor_license$)/, "出版の条件書のひな形を選んでください")
+      templateKey: z.string().trim().regex(/^(pub_license_terms|pub_coauthor_license$)/, "出版の条件書のひな形を選んでください"),
+      conditionIds: z.array(z.coerce.number().int().positive()).max(500).optional()
     }).parse(req.body ?? {});
     const who = actor(res);
     const r = await createRepaperDraft(database, (x) => issues.createDraft({ ...x, matterId: null }, who),
-      { partyId, workIds: [], templateKey: body.templateKey, all: true },
+      { partyId, workIds: [], templateKey: body.templateKey, all: true, conditionIds: body.conditionIds ?? null },
       (id) => issues.void(id, "出版の条件をすべて 1 通にまとめるため、開いていた下書きを捨てた", who));
     res.status(201).json({ id: r.documentId, works: r.works, replaced: r.replaced.map((d) => d.documentNo ?? `#${d.id}`), discarded: r.discarded });
   }));

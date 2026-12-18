@@ -245,7 +245,8 @@ export async function createRepaperDraft(
   createDraft: (input: { templateKey: string; conditionIds: number[]; agreementId: number | null;
                          manualInputs: Record<string, unknown> }) => Promise<{ id: number }>,
   input: { partyId: number; workIds: number[]; /** まき直し先のひな形。空なら共著用の出版許諾契約書。 */ templateKey?: string | null;
-           /** その人の出版の条件をすべて 1 通にまとめる（作品は選ばない。今ある紙は、同じひな形のものも退かせる）。 */ all?: boolean },
+           /** その人の出版の条件をすべて 1 通にまとめる（作品は選ばない。今ある紙は、同じひな形のものも退かせる）。 */ all?: boolean;
+           /** all のとき、載せる条件を選ぶ（空ならすべて）。 */ conditionIds?: number[] | null },
   /** 開いている旧いひな形の下書き（差し替えの訂正版など）を捨ててからまき直すときに渡す。 */
   discardDraft?: (documentId: number) => Promise<unknown>
 ): Promise<{ documentId: number; works: number; replaced: Array<{ id: number; documentNo: string | null }>; discarded: number[]; notes: string[] }> {
@@ -270,7 +271,7 @@ export async function createRepaperDraft(
     return coauthor ? { ...list, conditions: list.conditions.filter((c) => c.role === "share" || c.sharePpm !== null) } : list;
   };
   const planOf = (l: Awaited<ReturnType<typeof scoped>>) =>
-    input.all ? bundleTermsPlan(l, target) : { ...repaperTermsPlan(l, workIds, target), already: false };
+    input.all ? bundleTermsPlan(l, target, input.conditionIds?.length ? input.conditionIds : null) : { ...repaperTermsPlan(l, workIds, target), already: false };
   let list = await scoped();
   let plan = planOf(list);
   const discarded: number[] = [];
