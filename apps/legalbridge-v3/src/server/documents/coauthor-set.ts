@@ -127,12 +127,11 @@ export const repaperable = (terms: CoauthorDoc[]): boolean =>
 
 /**
  * 開いている旧いひな形の下書きを捨てればまき直せる条件の、捨てる下書き（純粋関数）。
- * 決定済みの旧い文書が 1 通はあり、共著用の契約書は（下書きも含めて）無く、下書きは旧いひな形のものだけ
- * （差し替えで作った訂正版の下書きなど）。当てはまらなければ空。
+ * 共著用の契約書は（下書きも含めて）無く、下書きは旧いひな形のものだけ（差し替えで作った訂正版の下書き・
+ * 違うひな形で作った下書き）。決定済みの紙が無く下書きだけの条件も入る（下書きのひな形を替える）。当てはまらなければ空。
  */
 export const repaperBlockers = (terms: CoauthorDoc[]): CoauthorDoc[] =>
-  terms.some((d) => d.status === "issued") && terms.every((d) => d.templateKey !== PUB_COAUTHOR_LICENSE_KEY)
-    ? terms.filter((d) => d.status === "draft") : [];
+  terms.every((d) => d.templateKey !== PUB_COAUTHOR_LICENSE_KEY) ? terms.filter((d) => d.status === "draft") : [];
 
 /** まき直しの下書きの特記事項に入れる 1 行（純粋関数）。従前の合意を本契約に切り替える（第25条第1項(2)）。 */
 export function repaperClause(documentNos: string[]): string {
@@ -271,12 +270,13 @@ export async function createRepaperDraft(
       list = (await listPartyTerms(db, input.partyId))!;
       plan = repaperTermsPlan(list, workIds, target);
     }
-    if (!plan.replaced.length) {
+    if (!plan.conditionIds.length || (!plan.replaced.length && !discarded.length)) {
       throw new DomainError("VALIDATION", "まき直す文書がありません（もうこのひな形の紙があるか、下書きが開いています）。一覧を読み直してください");
     }
     const draft = termsDraftFor(list, plan.conditionIds, target);
     const made = await createDraft({ templateKey: target, conditionIds: draft.conditionIds, agreementId: draft.agreementId,
-                                     manualInputs: { ...draft.manualInputs, _repapers: plan.replaced.map((d) => d.id) } });
+                                     manualInputs: { ...draft.manualInputs,
+                                                     ...(plan.replaced.length ? { _repapers: plan.replaced.map((d) => d.id) } : {}) } });
     const replaced = plan.replaced.map((d) => ({ ...d, status: "issued" as const }));
     return { documentId: made.id, works: draft.works, replaced: replaced.map((d) => ({ id: d.id, documentNo: d.documentNo })),
              discarded, notes: notes({ works: draft.works, replaced }) };
@@ -289,7 +289,8 @@ export async function createRepaperDraft(
     if (discarded.length) rows = await shareRows(db, [...new Set(input.workIds)]);
   }
   const plan = coauthorDraftFor(rows, input.partyId, { repaper: true });
-  if (!plan || !plan.replaced.length) {
+  // 旧い下書きを捨てたときは、退かせる決定済みの紙が無くてもよい（下書きのひな形を替えただけ）。
+  if (!plan || (!plan.replaced.length && !discarded.length)) {
     throw new DomainError("VALIDATION", "まき直す文書がありません（共著用の契約書があるか、下書きが開いています）。一覧を読み直してください");
   }
   const made = await createDraft({ templateKey: plan.templateKey, conditionIds: plan.conditionIds,
