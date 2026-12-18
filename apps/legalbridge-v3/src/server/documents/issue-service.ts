@@ -771,7 +771,8 @@ export class DocumentIssueService {
         // 共著用の契約書へのまき直し：下書きに控えた旧い文書（_repapers）を差し替える。
         // 退かせるのは、条件書・契約書で、宛先がこの紙と同じ人で、条件明細（改訂の系列で見る）がすべてこの紙に載っているものだけ。
         // 控えは手入力なので、ここで条件を確かめ直す（関係のない文書は退かせない）。
-        // まき直し先は共著用の契約書のほか、出版の条件書のひな形も選べる（作品ごとの契約の確認）。退かせるのは、ひな形の違う旧い紙だけ。
+        // まき直し先は共著用の契約書のほか、出版の条件書のひな形も選べる（作品ごとの契約の確認）。
+        // 「すべて 1 通にまとめる」（取引先 › 作る・送る）では、同じひな形の旧い紙も控えに入る。
         const repapers = template.templateKey === PUB_COAUTHOR_LICENSE_KEY || /^pub_license_terms/.test(template.templateKey)
           ? idList((row.manual_inputs as Record<string, unknown> | null)?._repapers) : [];
         if (repapers.length) {
@@ -786,7 +787,6 @@ export class DocumentIssueService {
                LEFT JOIN document_template_versions tv ON tv.id = d.template_version_id
                LEFT JOIN document_templates t ON t.id = tv.template_id
               WHERE d.status = 'issued' AND d.id <> $1 AND d.id = ANY($3::bigint[])
-                AND COALESCE(t.template_key, '') <> $6
                 AND (t.template_key = ANY($4::text[]) OR d.manual_inputs->>'documentKind' = ANY($5::text[]))
                 AND EXISTS (SELECT 1 FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
                              WHERE dc.document_id = d.id AND COALESCE(c.series_id, c.id) IN (SELECT s FROM mine))
@@ -798,7 +798,7 @@ export class DocumentIssueService {
                              (SELECT min(c.counterparty_id) FROM document_conditions dc JOIN conditions c ON c.id = dc.condition_id
                                WHERE dc.document_id = d.id)) = (SELECT party FROM me)
               ORDER BY d.document_no`,
-            [documentId, conditionIds, repapers, TERMS_TEMPLATES, TERMS_IMPORT_KINDS, template.templateKey]);
+            [documentId, conditionIds, repapers, TERMS_TEMPLATES, TERMS_IMPORT_KINDS]);
           for (const old of covered.rows as Array<{ id: number; document_no: string | null }>) {
             await this.supersede(client, Number(old.id), documentId, documentNo,
               template.templateKey === PUB_COAUTHOR_LICENSE_KEY

@@ -9,6 +9,7 @@ import { useMapLinks } from "./mapLinks.js";
 import { openOrderLedger } from "./OrderLedgerTag.js";
 import { openWorkPubLedger, openWorkRoyalty } from "./route.js";
 import { defaultTermsTemplate } from "./PartyTermsCompose.js";
+import { TermsBundlePanel } from "./TermsBundlePanel.js";
 import type { DocumentSummary } from "../server/documents/repository.js";
 import type { OutdatedDoc, TodoItem } from "../server/parties/doc-todo.js";
 import { COAUTHOR_WORKS_HINT, crossMergeDocs, mergeGroups } from "../server/documents/merge-docs.js";
@@ -277,6 +278,10 @@ export function PartyDocsTodo({ partyId, onOpenDocument, onOpenDraft, onCompose,
           ))}
         </div>
       </div>
+
+      <TermsBundlePanel partyId={partyId} version={version} disabled={readOnly || busy !== null}
+                        onError={(m) => setError(m)}
+                        onMade={(id, note) => { setError(null); setNotice(note); setPicked(null); reload(); onOpenDraft(id); }} />
 
       {groups.length > 0 && (
         <div className="panel">

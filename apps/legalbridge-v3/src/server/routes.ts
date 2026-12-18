@@ -70,7 +70,8 @@ import { rawRows } from "./documents/settled-batch.js";
 import { MatterTeardownService } from "./documents/teardown-service.js";
 import { AGREEMENT_DOMAINS, AgreementService, termInputForCondition } from "./agreements/service.js";
 import { PartyAgreementMapService } from "./agreements/party-map.js";
-import { listPartyTerms, termsDraftFor } from "./agreements/party-terms.js";
+import { bundleTermsPlan, listPartyTerms, termsDraftFor } from "./agreements/party-terms.js";
+import { PUB_COAUTHOR_LICENSE_KEY } from "./documents/pub-terms.js";
 import { MERGE_REASON, planMerge, type MergeSource } from "./documents/merge-docs.js";
 import { REMAKE_REASON, bindToCurrentVersion, missingFromGrid, missingPubTerms, outdatedTemplates } from "./parties/doc-todo.js";
 import { createRepaperDraft, createCoauthorDrafts, listWorkCoauthors } from "./documents/coauthor-set.js";
@@ -1505,6 +1506,31 @@ export function createRoutes(database: Transactable) {
    * まとめた下書きを作る（決定済みの文書は決定のときに退く。番号はいちばん古い決定済みのもの）。元の下書きは捨てる。
    * 選べるのは、この取引先宛てで、まだ送っていない文書（下書き・決定済み未送付）だけ。
    */
+  router.get("/parties/:id/terms-bundle", asyncRoute(async (req, res) => {
+    const partyId = z.coerce.number().int().positive().parse(req.params.id);
+    const key = z.string().trim().regex(/^(pub_license_terms|pub_coauthor_license$)/).optional().parse(req.query.templateKey || undefined);
+    const list = await listPartyTerms(database, partyId);
+    if (!list) return res.status(404).json({ error: "取引先が見つかりません" });
+    const scoped = key === PUB_COAUTHOR_LICENSE_KEY
+      ? { ...list, conditions: list.conditions.filter((c) => c.role === "share" || c.sharePpm !== null) } : list;
+    const plan = bundleTermsPlan(scoped, key ?? "");
+    res.json({
+      master: list.master, total: list.conditions.length,
+      conditions: plan.conditions, works: plan.works, shared: plan.shared, coauthored: plan.coauthored, already: plan.already,
+      replaced: plan.replaced.map((d) => d.documentNo ?? `#${d.id}`), drafts: plan.blockers.map((d) => d.id)
+    });
+  }));
+  router.post("/parties/:id/terms-bundle", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const partyId = z.coerce.number().int().positive().parse(req.params.id);
+    const body = z.object({
+      templateKey: z.string().trim().regex(/^(pub_license_terms|pub_coauthor_license$)/, "出版の条件書のひな形を選んでください")
+    }).parse(req.body ?? {});
+    const who = actor(res);
+    const r = await createRepaperDraft(database, (x) => issues.createDraft({ ...x, matterId: null }, who),
+      { partyId, workIds: [], templateKey: body.templateKey, all: true },
+      (id) => issues.void(id, "出版の条件をすべて 1 通にまとめるため、開いていた下書きを捨てた", who));
+    res.status(201).json({ id: r.documentId, works: r.works, replaced: r.replaced.map((d) => d.documentNo ?? `#${d.id}`), discarded: r.discarded });
+  }));
   router.post("/parties/:id/merge-documents", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const partyId = z.coerce.number().int().positive().parse(req.params.id);

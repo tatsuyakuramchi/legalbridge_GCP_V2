@@ -187,3 +187,31 @@ export function repaperTermsPlan(list: Pick<PartyTermsList, "conditions">, workI
   }
   return { conditionIds, replaced: [...replaced.values()].sort((a, b) => a.id - b.id), blockers: [...blockers.values()] };
 }
+
+/**
+ * その人の出版の条件をすべて 1 通にまとめる形（純粋関数。取引先 › 作る・送る の「すべて 1 通にまとめる」）。
+ * 共著の取り分の条件も、その人が相手先の条件も一緒に載せる。今ある決定済みの紙（ひな形を問わない）は replaced
+ * （まとめた紙を決定したときに退く）。開いている下書きは blockers（先に捨てる。捨てるまでその条件は載せない）。
+ * already：もう 1 通（まとめ先のひな形）に全部載っていて、することが無い。
+ */
+export function bundleTermsPlan(list: Pick<PartyTermsList, "conditions">, templateKey: string) {
+  const blockers = new Map<number, PartyTermsDoc>();
+  const replaced = new Map<number, PartyTermsDoc>();
+  const conditionIds: number[] = [];
+  for (const c of list.conditions) {
+    const drafts = c.terms.filter((d) => d.status === "draft");
+    for (const d of drafts) blockers.set(d.id, d);
+    for (const d of c.terms) if (d.status === "issued") replaced.set(d.id, d);
+    if (!drafts.length) conditionIds.push(c.id);
+  }
+  const olds = [...replaced.values()].sort((a, b) => a.id - b.id);
+  const already = blockers.size === 0 && olds.length === 1 && olds[0]!.templateKey === templateKey
+    && list.conditions.every((c) => c.terms.some((d) => d.id === olds[0]!.id));
+  return {
+    conditionIds, replaced: olds, blockers: [...blockers.values()].sort((a, b) => a.id - b.id), already,
+    conditions: list.conditions.length,
+    works: new Set(list.conditions.map((c) => c.workId ?? `c${c.id}`)).size,
+    shared: list.conditions.filter((c) => c.role === "share").length,
+    coauthored: list.conditions.length > 0 && list.conditions.every((c) => c.role === "share" || c.sharePpm !== null)
+  };
+}
