@@ -934,6 +934,8 @@ export function App() {
         {view === "condition-check" && <ConditionCheck onOpenCondition={openCondition} onOpenWork={(id) => openEntity("work", id)} onOpenDocument={(id) => openDocumentAt(id)} />}
         {view === "ops" && <OpsWorkspace key={`${opsTab ?? "quality"}:${importPreset?.kind ?? ""}:${importPreset?.mode ?? ""}`}
                                          initialTab={opsTab} onTabChange={setOpsTab} importPreset={importPreset}
+                                         onOpenDocument={(id) => openDocumentAt(id)} onOpenDraft={(id) => openDocumentAt(id, null, null, true)}
+                                         onCompose={(conditionIds, eventIds, matterId, templateKey) => startCompose(conditionIds, eventIds, matterId, templateKey)}
                                          embedded={hubNow ? { title: tabNow?.label ?? hubNow.label, hint: tabNow?.hint ?? hubNow.hint ?? null } : undefined} />}
       </main>
       {docPopup && (

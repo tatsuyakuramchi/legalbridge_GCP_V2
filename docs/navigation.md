@@ -15,7 +15,7 @@
 | 台帳 | 作品台帳 | works |
 | | 発注台帳 | orders ／ workbench（sub=orders。発注書を CSV で） |
 | | 取引先・契約 | desk（取引先ごと）／ parties ／ agreements ／ agreement-map ／ conditions ／ ringi |
-| 作る・払う | 文書 | workbench（文書を作る）／ documents ／ ops/contracts（まとめて作る）／ ops/sending ／ ops/templates |
+| 作る・払う | 文書 | workbench（文書を作る）／ documents ／ ops/contracts（まとめて作る）／ ops/work-contracts（作品ごとの契約・計算書・支払）／ ops/sending ／ ops/templates |
 | | お金 | closing（今月の締め）／ paydocs ／ deals（入金）／ money（支払・残高）／ workbench（sub=settled）／ ops/exports |
 | 管理 | 点検・監視 | ops/deadlines ／ flows ／ ops/quality ／ condition-check ／ drift ／ rpt ／ ops/audit-report ／ ops/audit |
 | | 設定・手入れ | ops/imports ／ ops/fixes ／ ops/leftovers ／ ops/snippets ／ ops/statement-models ／ ops/integrations ／ ops/settings（admin だけ） |

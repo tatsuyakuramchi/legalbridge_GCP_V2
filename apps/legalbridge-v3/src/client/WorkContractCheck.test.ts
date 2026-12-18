@@ -1,0 +1,45 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { draftPlans, filterCheck, hasTodo } from "./WorkContractCheck.js";
+import type { CheckPerson, CheckWork } from "../server/works/contract-check.js";
+
+const person = (partyId: number, over: Partial<CheckPerson> = {}): CheckPerson => ({
+  partyId, partyName: `人${partyId}`, category: "pub", covered: [], role: "share", representatives: ["代表"], sharePpm: 300000, stage: "none",
+  conditions: [{ id: partyId * 10, conditionNo: null, usageType: "pub_print", role: "share", sharePpm: 300000, stage: "none" }],
+  missingConditionIds: [partyId * 10], coauthored: true, docs: [],
+  pay: { stage: "noEvents", events: 0, unstated: [], drafts: [], unpaid: [], statements: [], payments: [] }, ...over });
+const work = (workId: number, people: CheckPerson[]): CheckWork => ({
+  workId, workTitle: `作品${workId}`, stage: "none", coauthored: people.length >= 2, representative: false, people });
+
+test("絞り込み：人の段階で見る。当てはまる人だけを並べ、誰もいない作品は出さない", () => {
+  const works = [work(1, [person(1, { stage: "signed", missingConditionIds: [] }), person(2)]), work(2, [person(3, { stage: "signed", missingConditionIds: [] })])];
+  assert.deepEqual(filterCheck(works, "open", "", false).map((w) => [w.workId, w.people.map((p) => p.partyId)]), [[1, [2]]]);
+  assert.equal(filterCheck(works, "all", "", false).length, 2);
+  assert.equal(filterCheck(works, "all", "", true).length, 1, "共著の作品だけ");
+  assert.deepEqual(filterCheck(works, "all", "人 3", false).map((w) => w.workId), [2]);
+});
+
+test("下書き：同じ人の作品は 1 通にまとめる。相手先の単独の条件が混じれば共著だけではない", () => {
+  const own = person(2, { role: "own", coauthored: false, conditions: [{ id: 99, conditionNo: null, usageType: "pub_print", role: "own", sharePpm: null, stage: "none" }], missingConditionIds: [99] });
+  const works = [work(1, [person(2), person(5)]), work(2, [own])];
+  const plans = draftPlans(works, new Set(["1:2:pub", "2:2:pub", "1:5:pub"]));
+  assert.deepEqual(plans.map((p) => [p.partyId, p.conditionIds, p.works, p.coauthored]), [[2, [20, 99], 2, false], [5, [50], 1, true]]);
+  assert.deepEqual(draftPlans(works, new Set(["1:5:pub"])).map((p) => p.partyId), [5]);
+  // 業務委託（発注書）はここでは作らない。種類が違えば別の 1 通。
+  const mixed = [work(3, [person(7, { category: "order" }), person(7, { category: "license" }), person(7)])];
+  assert.deepEqual(draftPlans(mixed, new Set(["3:7:order", "3:7:license", "3:7:pub"])).map((p) => p.category), ["license", "pub"]);
+  assert.deepEqual(filterCheck(mixed, "all", "", false, "all", "order").map((w) => w.people.length), [1]);
+});
+
+test("やることがある：契約が締結まで行っていないか、計算書・支払の立っていない実績がある", () => {
+  const signed = person(1, { stage: "signed", missingConditionIds: [] });
+  const pay = (stage: CheckPerson["pay"]["stage"]) => ({ ...signed, pay: { ...signed.pay, stage, events: 1 } });
+  assert.equal(hasTodo(signed), false);
+  assert.equal(hasTodo(pay("statement")), true);
+  assert.equal(hasTodo(pay("unpaid")), true);
+  assert.equal(hasTodo(pay("planned")), false);
+  assert.equal(hasTodo(person(2)), true);
+  const works = [work(1, [pay("unpaid"), pay("paid")])];
+  assert.deepEqual(filterCheck(works, "todo", "", false).map((w) => w.people.length), [1]);
+  assert.deepEqual(filterCheck(works, "all", "", false, "paid").map((w) => w.people.length), [1]);
+});
