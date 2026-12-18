@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
+import { openWorkRoyalty } from "./route.js";
 import { allCoauthored, defaultTermsTemplate } from "./PartyTermsCompose.js";
-import { PAY_LABEL, STAGE_LABEL, type CheckPerson, type CheckWork, type ContractStage, type PayStage, type WorkContractCheck as Check } from "../server/works/contract-check.js";
+import { CATEGORY_LABEL, PAY_LABEL, STAGE_LABEL, type CheckCategory, type CheckPerson, type CheckWork, type ContractStage, type PayStage, type WorkContractCheck as Check } from "../server/works/contract-check.js";
 
 /**
  * 作品ごとの契約の確認（文書 › 作品ごとの契約。server/works/contract-check.ts）。
  *
- * 出版の作品 × 契約書を結ぶ人（相手先と、共著の取り分の人）を 1 行ずつ並べ、その人宛ての条件書・契約書が
+ * 作品 × 契約書を結ぶ人 × 種類（出版・利用許諾・業務委託）を 1 行ずつ並べ、その人宛ての契約の紙（条件書・契約書・発注書）が
  * どこまで進んだか（未作成 → 下書き → 決定済み・未送付 → 送付済み・締結待ち → 締結済み）を出す。
  * 未作成の人を選んで、その人宛ての下書きをまとめて作る（同じ人の作品は 1 通にまとめる）。
  * 下書きは POST /agreement-map/parties/:id/terms-draft（取引先ごとの「作る・送る」と同じ）。中身は文書の画面で確かめて決定する。
@@ -42,9 +43,16 @@ const pct = (ppm: number | null) => (ppm === null ? "" : `${Math.round(ppm / 100
 const norm = (s: string) => s.replace(/\s+/g, "").toLowerCase();
 
 /** 絞り込み（純粋関数）。人の段階で見る：作品のうち、当てはまる人が 1 人でもいれば作品を出し、その人だけ並べる。 */
-export function filterCheck(works: CheckWork[], filter: Filter, text: string, coauthoredOnly: boolean, pay: PayFilter = "all"): CheckWork[] {
+/** 行の鍵（作品 × 人 × 種類）。 */
+export const rowKey = (workId: number, p: Pick<CheckPerson, "partyId" | "category">): string => `${workId}:${p.partyId}:${p.category}`;
+/** ここで下書きをまとめて作れる行（発注書は発注台帳で作る）。 */
+const canDraft = (p: Pick<CheckPerson, "category" | "missingConditionIds">): boolean => p.category !== "order" && p.missingConditionIds.length > 0;
+const LICENSE_TERMS_KEY = "individual_license_terms_v5";
+
+export function filterCheck(works: CheckWork[], filter: Filter, text: string, coauthoredOnly: boolean, pay: PayFilter = "all",
+                            category: CheckCategory | "all" = "all"): CheckWork[] {
   const q = norm(text);
-  const hit = (p: CheckPerson) => (pay === "all" || p.pay.stage === pay)
+  const hit = (p: CheckPerson) => (pay === "all" || p.pay.stage === pay) && (category === "all" || p.category === category)
     && (filter === "all" || (filter === "todo" ? hasTodo(p) : filter === "open" ? p.stage !== "signed" : p.stage === filter));
   return works
     .filter((w) => !coauthoredOnly || w.coauthored)
@@ -53,26 +61,31 @@ export function filterCheck(works: CheckWork[], filter: Filter, text: string, co
     .filter((w) => w.people.length > 0);
 }
 
-/** 選んだ（作品 × 人）を、人ごとの下書き 1 通にまとめる（純粋関数）。 */
+/** 選んだ（作品 × 人 × 種類）を、人 × 種類ごとの下書き 1 通にまとめる（純粋関数）。業務委託（発注書）は入れない。 */
 export function draftPlans(works: CheckWork[], picked: ReadonlySet<string>) {
-  const byParty = new Map<number, { partyId: number; partyName: string; conditionIds: number[]; works: number; rows: Array<{ role: "own" | "share"; sharePpm: number | null }> }>();
+  const byParty = new Map<string, { partyId: number; partyName: string; category: CheckCategory; conditionIds: number[]; works: number;
+                                    rows: Array<{ role: "own" | "share"; sharePpm: number | null }> }>();
   for (const w of works) for (const p of w.people) {
-    if (!picked.has(`${w.workId}:${p.partyId}`) || !p.missingConditionIds.length) continue;
-    const cur = byParty.get(p.partyId) ?? { partyId: p.partyId, partyName: p.partyName, conditionIds: [], works: 0, rows: [] };
+    if (!picked.has(rowKey(w.workId, p)) || !canDraft(p)) continue;
+    const key = `${p.partyId}:${p.category}`;
+    const cur = byParty.get(key) ?? { partyId: p.partyId, partyName: p.partyName, category: p.category, conditionIds: [], works: 0, rows: [] };
     cur.conditionIds.push(...p.missingConditionIds); cur.works += 1;
     cur.rows.push(...p.conditions.filter((c) => p.missingConditionIds.includes(c.id)).map((c) => ({ role: c.role, sharePpm: c.sharePpm })));
-    byParty.set(p.partyId, cur);
+    byParty.set(key, cur);
   }
   return [...byParty.values()].map((x) => ({ ...x, coauthored: allCoauthored(x.rows) }));
 }
 
-export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
+export function WorkContractCheck({ onOpenDocument, onOpenDraft, onCompose }: {
   onOpenDocument?: (id: number) => void; onOpenDraft?: (id: number) => void;
+  /** 条件から発注台帳を作って開く（業務委託の発注書）。 */
+  onCompose?: (conditionIds: number[], eventIds: number[], matterId: number | null, templateKey: string | null) => void;
 }) {
   const readOnly = useReadOnly();
   const [data, setData] = useState<Check | null>(null);
   const [filter, setFilter] = useState<Filter>("todo");
   const [payFilter, setPayFilter] = useState<PayFilter>("all");
+  const [category, setCategory] = useState<CheckCategory | "all">("all");
   const [payOn, setPayOn] = useState("");
   const [drawer, setDrawer] = useState<StatementDraft | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -91,8 +104,8 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
   }
   useEffect(() => { void load(); }, []);
 
-  const shown = useMemo(() => filterCheck(data?.works ?? [], filter, text, coOnly, payFilter), [data, filter, text, coOnly, payFilter]);
-  const makeable = shown.flatMap((w) => w.people.filter((p) => p.missingConditionIds.length > 0).map((p) => `${w.workId}:${p.partyId}`));
+  const shown = useMemo(() => filterCheck(data?.works ?? [], filter, text, coOnly, payFilter, category), [data, filter, text, coOnly, payFilter, category]);
+  const makeable = shown.flatMap((w) => w.people.filter(canDraft).map((p) => rowKey(w.workId, p)));
   const plans = draftPlans(data?.works ?? [], picked);
   const toggle = (k: string) => setPicked((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const people = (data?.works ?? []).flatMap((w) => w.people);
@@ -100,7 +113,7 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
 
   async function make() {
     if (!plans.length || !data) return;
-    if (!window.confirm(`${plans.length} 人宛ての下書きを作ります（同じ人の作品は 1 通にまとめます）。\n${plans.map((p) => `・${p.partyName}（${p.works} 作品）`).join("\n")}\n\n下書きは番号を取りません。中身を確かめてから決定してください。`)) return;
+    if (!window.confirm(`${plans.length} 通の下書きを作ります（同じ人の作品は 1 通にまとめます）。\n${plans.map((p) => `・${p.partyName}（${CATEGORY_LABEL[p.category]}・${p.works} 作品）`).join("\n")}\n\n下書きは番号を取りません。中身を確かめてから決定してください。`)) return;
     setBusy("下書きを作っています"); setError(null); setMade(null);
     const out: Array<{ partyName: string; id?: number; error?: string }> = [];
     try {
@@ -108,9 +121,15 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
       const keys = t.templates.map((x) => x.templateKey).filter((k) => /^pub_license_terms/.test(k) || k === "pub_coauthor_license");
       for (const p of plans) {
         const master = data.masters[p.partyId] ?? null;
-        const key = defaultTermsTemplate(keys, master?.isV5 ?? false, p.works, { hasMaster: Boolean(master), coauthored: p.coauthored });
+        const conditionIds = [...new Set(p.conditionIds)];
         try {
-          const r = await api.post<{ id: number }>(`/agreement-map/parties/${p.partyId}/terms-draft`, { templateKey: key, conditionIds: [...new Set(p.conditionIds)] });
+          // 出版は出版の条件書・共著用の契約書。ほかの利用許諾は個別利用許諾条件書（共著の取り分の人は受取人宛て）。
+          const r = p.category === "pub"
+            ? await api.post<{ id: number }>(`/agreement-map/parties/${p.partyId}/terms-draft`, {
+                templateKey: defaultTermsTemplate(keys, master?.isV5 ?? false, p.works, { hasMaster: Boolean(master), coauthored: p.coauthored }), conditionIds })
+            : await api.post<{ id: number }>("/documents", {
+                templateKey: LICENSE_TERMS_KEY, conditionIds, matterId: null,
+                manualInputs: p.rows.some((x) => x.role === "share") ? { _payeePartyId: p.partyId } : {} });
           out.push({ partyName: p.partyName, id: r.id });
         } catch (e) { out.push({ partyName: p.partyName, error: e instanceof ApiError ? e.message : String(e) }); }
       }
@@ -123,8 +142,25 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : String(e));
   /** 計算書に載っていない実績で、その人宛ての計算書の下書きを作って紙を出す。 */
   async function draftStatement(w: CheckWork, p: CheckPerson) {
-    setBusy("計算書の下書きを作っています"); setError(null); setNotice(null);
+    setBusy("下書きを作っています"); setError(null); setNotice(null);
     try {
+      if (p.category === "order") {
+        // 業務委託：検収書・役務提供完了通知書の下書き（契約の種類で分かれれば、分かれたぶんだけ）。開いて確かめて決定する。
+        const conditionIds = p.pay.unstated.map((x) => x.conditionId);
+        const eventIds = p.pay.unstated.flatMap((x) => x.eventIds);
+        const g = await api.post<{ groups: Array<{ templateKey: string; conditionIds: number[]; eventIds: number[] }> }>(
+          "/documents/settlement-groups", { conditionIds, eventIds });
+        const ids: number[] = [];
+        for (const x of g.groups) {
+          const d = await api.post<{ id: number }>("/documents", { templateKey: x.templateKey, conditionIds: x.conditionIds, matterId: null,
+                                                                eventIds: x.eventIds, manualInputs: x.eventIds.length ? { _eventIds: x.eventIds } : {} });
+          ids.push(d.id);
+        }
+        setNotice(`${p.partyName} 宛ての検収書の下書きを ${ids.length} 通作りました。開いて確かめ、決定してください（決定したら「読み直す」で支払へ進めます）。`);
+        await load();
+        if (ids[0]) (onOpenDraft ?? onOpenDocument)?.(ids[0]);
+        return;
+      }
       const r = await api.post<{ documentId: number; totals: StatementDraft["totals"] }>(
         "/pub-ledger/statements", { entries: p.pay.unstated, payOn: payOn || null });
       setDrawer({ documentId: r.documentId, workTitle: w.workTitle, partyName: p.partyName, totals: r.totals ?? null, fresh: true });
@@ -171,14 +207,22 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
   return (
     <div className="panel">
       <div className="panel-hd">
-        <h2>作品ごとの契約・計算書・支払の確認（出版）</h2>
-        <span className="faint">作品ごとに、契約書を結ぶ人（相手先と共著者）1 人ずつの進み具合。未作成の人は、ここから下書きを作れます</span>
+        <h2>作品ごとの契約・計算書・支払の確認</h2>
+        <span className="faint">作品ごとに、契約書を結ぶ人（相手先と共著者）1 人ずつの、契約書 → 計算書・検収書 → 支払 の進み具合。無いものはここから作れます</span>
       </div>
       <div className="panel-bd stack">
         <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
           {FILTERS.map(([f, label]) => (
             <button key={f} type="button" className="chip" aria-pressed={filter === f} onClick={() => setFilter(f)}>
               {label}{f === "todo" ? ` ${people.filter(hasTodo).length}` : f === "open" ? ` ${people.filter((p) => p.stage !== "signed").length}` : f === "all" ? "" : ` ${count(f)}`}
+            </button>
+          ))}
+        </div>
+        <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <span className="faint">種類</span>
+          {(["all", "pub", "license", "order"] as const).map((c) => (
+            <button key={c} type="button" className="chip" aria-pressed={category === c} onClick={() => setCategory(c)}>
+              {c === "all" ? "すべて" : `${CATEGORY_LABEL[c]} ${people.filter((p) => p.category === c).length}`}
             </button>
           ))}
         </div>
@@ -207,7 +251,10 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
           {busy && <span className="faint">{busy}…</span>}
         </div>
         <div className="faint">
-          数は「作品 × 人」。共著の作品は、相手先（代表）のほかに、取り分を直接払う共著者 1 人ずつにその人宛ての契約書が要ります
+          数は「作品 × 人 × 種類（出版・利用許諾・業務委託）」。当社が払う側の条件が対象です。
+          業務委託は、発注書（または単体契約・発注番号の控え）→ 検収書 → 支払。発注書は発注台帳で作ります。
+          出版以外の利用許諾（ボードゲームなど）の計算書は、作品の「許諾料の計算書」で作ります（基準価格・使い方を入れて計算するため）。
+          共著の作品は、相手先（代表）のほかに、取り分を直接払う共著者 1 人ずつにその人宛ての契約書が要ります
           （代表が分配する条件・許諾者経由の取り分の人は、代表の紙に入るので出しません）。
           締結済み＝受領の記録がある紙（CloudSign の締結を含む）・取り込んだ締結済みの紙・過去分として送付済みにした紙。
           ひな形は、基本契約が無く共著だけの人は共著用の出版許諾契約書、ほかは基本契約の版に合わせた条件書です。
@@ -234,8 +281,9 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
             <thead><tr><th style={{ width: 28 }}></th><th>作品</th><th>契約書を結ぶ人</th><th>契約書</th><th>その人宛ての文書</th><th>計算書・支払</th><th>次にすること</th></tr></thead>
             <tbody>
               {shown.map((w) => w.people.map((p, i) => {
-                const k = `${w.workId}:${p.partyId}`;
-                const canMake = p.missingConditionIds.length > 0;
+                const k = rowKey(w.workId, p);
+                const canMake = canDraft(p);
+                const paper = p.category === "order" ? "検収書" : "計算書";
                 const master = data?.masters[p.partyId];
                 return (
                   <tr key={k}>
@@ -246,18 +294,19 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
                     </td>}
                     <td>
                       {p.partyName}
+                      <span className="tag" style={{ marginLeft: 6 }}>{CATEGORY_LABEL[p.category]}</span>
                       <span className="faint" style={{ marginLeft: 6 }}>
-                        {p.role === "own" ? (w.coauthored ? "相手先（代表）" : "相手先") : `共著者${p.representatives.length ? `（代表：${p.representatives.join("、")}）` : ""}`}
+                        {p.role === "own" ? (w.coauthored && p.sharePpm !== null ? "相手先（代表）" : "相手先") : `共著者${p.representatives.length ? `（代表：${p.representatives.join("、")}）` : ""}`}
                         {p.sharePpm !== null ? ` 取り分 ${pct(p.sharePpm)}` : ""}
                       </span>
-                      {!master && !p.coauthored && p.stage === "none" && <span className="tag warn" style={{ marginLeft: 6 }}>基本契約なし</span>}
+                      {p.category === "pub" && !master && !p.coauthored && p.stage === "none" && <span className="tag warn" style={{ marginLeft: 6 }}>基本契約なし</span>}
                     </td>
                     <td>
                       <span className={TAG[p.stage]}>{p.stage === "none" && p.docs.length > 0 ? "一部未作成" : STAGE_LABEL[p.stage]}</span>
                       {p.docs.length > 0 && p.missingConditionIds.length > 0 && <span className="faint" style={{ marginLeft: 6 }}>文書に載っていない条件 {p.missingConditionIds.length} 本</span>}
                     </td>
                     <td>
-                      {p.docs.length === 0 && <span className="faint">なし</span>}
+                      {p.docs.length === 0 && <span className="faint">{p.covered.length ? p.covered.join("、") : "なし"}</span>}
                       {p.docs.map((d) => (
                         <div key={d.id}>
                           <button className="linky code" onClick={() => (d.stage === "draft" ? onOpenDraft ?? onOpenDocument : onOpenDocument)?.(d.id)}>{d.documentNo ?? `下書き #${d.id}`}</button>
@@ -266,26 +315,37 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
                       ))}
                     </td>
                     <td>
-                      <span className={PAY_TAG[p.pay.stage]}>{PAY_LABEL[p.pay.stage]}</span>
+                      <span className={PAY_TAG[p.pay.stage]}>{p.pay.stage === "statement" ? `${paper} 未作成` : p.pay.stage === "draft" ? `${paper} 下書き` : PAY_LABEL[p.pay.stage]}</span>
                       {p.pay.events > 0 && <span className="faint" style={{ marginLeft: 6 }}>実績 {p.pay.events} 件</span>}
                       {p.pay.statements.map((d) => (
                         <div key={`s${d.id}`}><button className="linky code" onClick={() => onOpenDocument?.(d.id)}>{d.documentNo ?? `#${d.id}`}</button></div>
                       ))}
                       {p.pay.drafts.map((d) => (
-                        <div key={`d${d.id}`}><button className="linky code" onClick={() => (onOpenDraft ?? onOpenDocument)?.(d.id)}>計算書の下書き #{d.id}</button></div>
+                        <div key={`d${d.id}`}><button className="linky code" onClick={() => (onOpenDraft ?? onOpenDocument)?.(d.id)}>{paper}の下書き #{d.id}</button></div>
                       ))}
                       {p.pay.payments.map((y) => (
                         <div key={`p${y.id}`} className="faint"><span className="code">{y.paymentNo ?? `支払 #${y.id}`}</span> {y.status === "paid" ? "支払済み" : y.status === "approved" ? "承認済み（未払）" : "予定"}</div>
                       ))}
                     </td>
                     <td>
-                      <div className="faint">{p.docs.length > 0 && canMake ? "載っていない条件の下書きを作る（今ある下書きに足すなら、その下書きを開いて条件を足す）" : NEXT[p.stage]}</div>
-                      {p.pay.unstated.length > 0 && (
-                        <button className="btn btn-sm" style={{ marginTop: 4 }} disabled={readOnly || !!busy} onClick={() => void draftStatement(w, p)}>
-                          計算書を作る（実績 {p.pay.unstated.reduce((n, x) => n + x.eventIds.length, 0)} 件）
+                      <div className="faint">{p.docs.length > 0 && canMake ? "載っていない条件の下書きを作る（今ある下書きに足すなら、その下書きを開いて条件を足す）"
+                        : p.category === "order" && p.stage === "none" ? "" : NEXT[p.stage]}</div>
+                      {p.category === "order" && p.missingConditionIds.length > 0 && (
+                        <button className="btn btn-sm" style={{ marginTop: 4 }} disabled={readOnly || !!busy || !onCompose}
+                                onClick={() => onCompose?.(p.missingConditionIds, [], null, "purchase_order")}>発注書を作る（発注台帳へ）</button>
+                      )}
+                      {p.pay.unstated.length > 0 && p.category === "license" && (
+                        // 出版以外の利用許諾（ボードゲームなど）は、基準価格・使い方を入れて計算するので、作品の計算書の画面で作る。
+                        <button className="btn btn-sm" style={{ marginTop: 4 }} disabled={!!busy} onClick={() => openWorkRoyalty(w.workId)}>
+                          計算書を作る（作品の「許諾料の計算書」へ・実績 {p.pay.unstated.reduce((n, x) => n + x.eventIds.length, 0)} 件）
                         </button>
                       )}
-                      {p.pay.drafts.length > 0 && <div className="faint" style={{ marginTop: 4 }}>計算書の下書きを開いて確かめ、決定する</div>}
+                      {p.pay.unstated.length > 0 && p.category !== "license" && (
+                        <button className="btn btn-sm" style={{ marginTop: 4 }} disabled={readOnly || !!busy} onClick={() => void draftStatement(w, p)}>
+                          {paper}を作る（実績 {p.pay.unstated.reduce((n, x) => n + x.eventIds.length, 0)} 件）
+                        </button>
+                      )}
+                      {p.pay.drafts.length > 0 && <div className="faint" style={{ marginTop: 4 }}>{paper}の下書きを開いて確かめ、決定する</div>}
                       {p.pay.unpaid.length > 0 && (
                         <button className="btn btn-sm" style={{ marginTop: 4 }} disabled={readOnly || !!busy} onClick={() => void makePayments(p)}>
                           支払を立てる（{p.pay.unpaid.length} 通）
@@ -299,7 +359,7 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
             </tbody>
           </table>
         )}
-        {(data?.works ?? []).some((w) => w.people.some((p) => p.stage === "none" && !p.coauthored && !data!.masters[p.partyId])) && (
+        {(data?.works ?? []).some((w) => w.people.some((p) => p.category === "pub" && p.stage === "none" && !p.coauthored && !data!.masters[p.partyId])) && (
           <div className="faint">「基本契約なし」の人は、条件書の前に基本契約が要ります。文書 › まとめて作る なら、基本契約と条件書を一度に起こせます。</div>
         )}
         {drawer && (
@@ -323,7 +383,8 @@ export function WorkContractCheck({ onOpenDocument, onOpenDraft }: {
               {error && <div className="alert">{error}</div>}
             </div>
             <div className="pl-drawer-ft">
-              <button className="btn primary" disabled={readOnly || !!busy} onClick={() => void decideStatement()}>決めて支払を立てる</button>
+              <button className="btn primary" disabled={readOnly || !!busy || !((drawer.totals?.totalIncTax ?? 0) > 0)} onClick={() => void decideStatement()}>決めて支払を立てる</button>
+              {!((drawer.totals?.totalIncTax ?? 0) > 0) && <span className="alert">金額が 0 です。実績の数量・金額を確かめてください（このままでは決められません）</span>}
               <button className="btn" disabled={!!busy} onClick={() => void closeDrawer()}>やめる（下書きを捨てる）</button>
               <span className="faint">決めると計算書番号が付き、支払（予定）が立ちます</span>
             </div>

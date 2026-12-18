@@ -75,3 +75,16 @@ test("支払まで：実績ごとに 計算書なし → 下書き → 支払な
   // 取り分を直接払う条件で、取り分に入っていない相手先には計算書・支払は無い。
   assert.equal(payOf([{ conditionId: 3, shared: true, sharePpm: null, events: [ev(6, null, null)] }], 10).stage, "noEvents");
 });
+
+test("作品全域：同じ人でも種類（出版・利用許諾・業務委託）ごとに 1 行。紙が無くても契約の根拠があれば締結済み扱い", () => {
+  const works = foldCheck([
+    row(1, 10, { category: "pub", sharePpm: null }),
+    row(2, 10, { category: "order", usageType: null, sharePpm: null, covered: "発注番号の控え PO-1" }),
+    row(3, 10, { category: "license", usageType: "in_house", sharePpm: null, docs: [doc(9, { status: "draft" })] })
+  ]);
+  const people = works[0]!.people;
+  assert.deepEqual(people.map((p) => [p.category, p.stage]), [["license", "draft"], ["order", "signed"], ["pub", "none"]]);
+  assert.deepEqual(people[1]!.covered, ["発注番号の控え PO-1"]);
+  assert.deepEqual(people[1]!.missingConditionIds, []);
+  assert.equal(works[0]!.coauthored, false, "同じ人の種類違いは共著ではない");
+});

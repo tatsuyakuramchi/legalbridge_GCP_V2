@@ -81,7 +81,7 @@ export const NAV: NavSection[] = [
       { label: "文書の一覧", to: { view: "documents" } },
       { label: "まとめて作る", to: ops("contracts"), hint: "契約の無い相手先の契約書を何通もまとめて起こす" },
       // 作品 × 契約書を結ぶ人（相手先・共著者）ごとに、条件書・契約書が締結まで進んだかを見る（client/WorkContractCheck.tsx）。
-      { label: "作品ごとの契約", to: ops("work-contracts"), hint: "作品ごとに、相手先と共著者 1 人ずつの契約書が締結できているかを確かめ、無ければ下書きを作る" },
+      { label: "作品ごとの契約", to: ops("work-contracts"), hint: "作品ごとに、相手先と共著者 1 人ずつの 契約書 → 計算書・検収書 → 支払 を確かめ、無ければ作る" },
       { label: "まとめて送る", to: ops("sending"), hint: "文書を何通もまとめて送る" },
       // 出せる文書のひな形の一覧とサンプル PDF（client/TemplateCatalog.tsx）。
       { label: "ひな形", to: ops("templates"), hint: "このシステムから出せる文書のひな形の一覧と、ひな形ごとのサンプル PDF" }

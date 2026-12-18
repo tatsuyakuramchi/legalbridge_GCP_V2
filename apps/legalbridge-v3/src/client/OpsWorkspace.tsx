@@ -77,10 +77,11 @@ export type OpsTab = "quality" | "deadlines" | "fixes" | "leftovers" | "exports"
 /** 専用のフォームで編集する設定。下の一覧には生の JSON を出さない。 */
 const FORM_KEYS = new Set(["company_profile", "delivery_alert", "mail_templates", "dispatch_allowlist"]);
 
-export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, onOpenDocument, onOpenDraft }: {
+export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, onOpenDocument, onOpenDraft, onCompose }: {
   initialTab?: OpsTab; onTabChange?: (tab: OpsTab) => void;
   /** 文書をこの画面の上に開く（作品ごとの契約の確認から）。 */
   onOpenDocument?: (id: number) => void; onOpenDraft?: (id: number) => void;
+  onCompose?: (conditionIds: number[], eventIds: number[], matterId: number | null, templateKey: string | null) => void;
   /**
    * メニューの項目（一括処理・監査・設定）から開いたとき。運用のタブは束ねた項目の切り替えが代わりに出るので
    * 出さず、見出しは項目の名前にする（docs/navigation.md）。
@@ -268,7 +269,7 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
         <div className="note">電子書籍売上の取込と年次締めは「支払処理作業 › 支払文書 › 売上の取込」にあります。</div>
         <BulkRegister preset={importPreset} /></>)}
       {tab === "contracts" && <MissingContracts />}
-      {tab === "work-contracts" && <WorkContractCheck onOpenDocument={onOpenDocument} onOpenDraft={onOpenDraft} />}
+      {tab === "work-contracts" && <WorkContractCheck onOpenDocument={onOpenDocument} onOpenDraft={onOpenDraft} onCompose={onCompose} />}
       {tab === "sending" && <UnsentBundles />}
 
       {tab === "snippets" && <TextSnippets />}

@@ -4,7 +4,7 @@ import { draftPlans, filterCheck, hasTodo } from "./WorkContractCheck.js";
 import type { CheckPerson, CheckWork } from "../server/works/contract-check.js";
 
 const person = (partyId: number, over: Partial<CheckPerson> = {}): CheckPerson => ({
-  partyId, partyName: `人${partyId}`, role: "share", representatives: ["代表"], sharePpm: 300000, stage: "none",
+  partyId, partyName: `人${partyId}`, category: "pub", covered: [], role: "share", representatives: ["代表"], sharePpm: 300000, stage: "none",
   conditions: [{ id: partyId * 10, conditionNo: null, usageType: "pub_print", role: "share", sharePpm: 300000, stage: "none" }],
   missingConditionIds: [partyId * 10], coauthored: true, docs: [],
   pay: { stage: "noEvents", events: 0, unstated: [], drafts: [], unpaid: [], statements: [], payments: [] }, ...over });
@@ -22,9 +22,13 @@ test("絞り込み：人の段階で見る。当てはまる人だけを並べ�
 test("下書き：同じ人の作品は 1 通にまとめる。相手先の単独の条件が混じれば共著だけではない", () => {
   const own = person(2, { role: "own", coauthored: false, conditions: [{ id: 99, conditionNo: null, usageType: "pub_print", role: "own", sharePpm: null, stage: "none" }], missingConditionIds: [99] });
   const works = [work(1, [person(2), person(5)]), work(2, [own])];
-  const plans = draftPlans(works, new Set(["1:2", "2:2", "1:5"]));
+  const plans = draftPlans(works, new Set(["1:2:pub", "2:2:pub", "1:5:pub"]));
   assert.deepEqual(plans.map((p) => [p.partyId, p.conditionIds, p.works, p.coauthored]), [[2, [20, 99], 2, false], [5, [50], 1, true]]);
-  assert.deepEqual(draftPlans(works, new Set(["1:5"])).map((p) => p.partyId), [5]);
+  assert.deepEqual(draftPlans(works, new Set(["1:5:pub"])).map((p) => p.partyId), [5]);
+  // 業務委託（発注書）はここでは作らない。種類が違えば別の 1 通。
+  const mixed = [work(3, [person(7, { category: "order" }), person(7, { category: "license" }), person(7)])];
+  assert.deepEqual(draftPlans(mixed, new Set(["3:7:order", "3:7:license", "3:7:pub"])).map((p) => p.category), ["license", "pub"]);
+  assert.deepEqual(filterCheck(mixed, "all", "", false, "all", "order").map((w) => w.people.length), [1]);
 });
 
 test("やることがある：契約が締結まで行っていないか、計算書・支払の立っていない実績がある", () => {
