@@ -3,7 +3,7 @@ import { int, str } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { TERMS_IMPORT_KINDS, TERMS_TEMPLATES } from "../conditions/contracts.js";
 import { PUB_COAUTHOR_LICENSE_KEY, PUB_TITLES_ANNEX_HINT } from "./pub-terms.js";
-import { listPartyTerms, repaperTermsPlan, termsDraftFor } from "../agreements/party-terms.js";
+import { bundleTermsPlan, listPartyTerms, repaperTermsPlan, termsDraftFor } from "../agreements/party-terms.js";
 
 /**
  * 作品の画面から、共著者 1 人ずつの出版許諾契約書（共著用・別紙なし＝pub_coauthor_license）を起こす。
@@ -244,7 +244,8 @@ export async function createRepaperDraft(
   db: Queryable,
   createDraft: (input: { templateKey: string; conditionIds: number[]; agreementId: number | null;
                          manualInputs: Record<string, unknown> }) => Promise<{ id: number }>,
-  input: { partyId: number; workIds: number[]; /** まき直し先のひな形。空なら共著用の出版許諾契約書。 */ templateKey?: string | null },
+  input: { partyId: number; workIds: number[]; /** まき直し先のひな形。空なら共著用の出版許諾契約書。 */ templateKey?: string | null;
+           /** その人の出版の条件をすべて 1 通にまとめる（作品は選ばない。今ある紙は、同じひな形のものも退かせる）。 */ all?: boolean },
   /** 開いている旧いひな形の下書き（差し替えの訂正版など）を捨ててからまき直すときに渡す。 */
   discardDraft?: (documentId: number) => Promise<unknown>
 ): Promise<{ documentId: number; works: number; replaced: Array<{ id: number; documentNo: string | null }>; discarded: number[]; notes: string[] }> {
@@ -268,14 +269,17 @@ export async function createRepaperDraft(
     if (!list) throw new DomainError("NOT_FOUND", "取引先が見つかりません");
     return coauthor ? { ...list, conditions: list.conditions.filter((c) => c.role === "share" || c.sharePpm !== null) } : list;
   };
+  const planOf = (l: Awaited<ReturnType<typeof scoped>>) =>
+    input.all ? bundleTermsPlan(l, target) : { ...repaperTermsPlan(l, workIds, target), already: false };
   let list = await scoped();
-  let plan = repaperTermsPlan(list, workIds, target);
+  let plan = planOf(list);
   const discarded: number[] = [];
   if (discardDraft && plan.blockers.length) {
     for (const d of plan.blockers) { await discardDraft(d.id); discarded.push(d.id); }
     list = await scoped();
-    plan = repaperTermsPlan(list, workIds, target);
+    plan = planOf(list);
   }
+  if (plan.already) throw new DomainError("VALIDATION", "もう 1 通にまとまっています（まとめる文書がありません）");
   // 旧い下書きを捨てたときは、退かせる決定済みの紙が無くてもよい（下書きのひな形を替えただけ）。
   if (!plan.conditionIds.length || (!plan.replaced.length && !discarded.length)) {
     throw new DomainError("VALIDATION", plan.blockers.length

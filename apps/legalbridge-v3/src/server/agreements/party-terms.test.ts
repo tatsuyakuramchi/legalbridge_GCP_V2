@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeDatabase } from "../core/fake-db.js";
-import { listPartyTerms, repaperTermsPlan, termsDraftFor, type PartyTermsCondition } from "./party-terms.js";
+import { bundleTermsPlan, listPartyTerms, repaperTermsPlan, termsDraftFor, type PartyTermsCondition } from "./party-terms.js";
 
 const cond = (id: number, over: Partial<PartyTermsCondition>): PartyTermsCondition => ({
   id, conditionNo: `CL-${id}`, name: "x", workId: id, workTitle: `作品${id}`, usageType: "pub_print", status: "active",
@@ -74,4 +74,23 @@ test("まき直し（条件書のひな形へ）：違うひな形の決定済�
   assert.deepEqual(plan.conditionIds, [1, 2]);
   assert.deepEqual(plan.replaced.map((d) => d.id), [10]);
   assert.deepEqual(plan.blockers.map((d) => d.id), [13, 16], "違うひな形の下書きは先に捨てる（下書きだけの条件も）");
+});
+
+test("すべて 1 通にまとめる：共著の取り分もそれ以外も載せ、今ある決定済みの紙はひな形を問わず退かせる。下書きは先に捨てる", () => {
+  const doc = (id: number, templateKey: string, status: "issued" | "draft" = "issued") => ({ id, documentNo: `D-${id}`, status, templateKey });
+  const conditions = [
+    cond(1, { terms: [doc(10, "pub_license_terms_v3"), doc(13, "pub_license_terms_v3", "draft")] }),
+    cond(2, { workId: 1, terms: [doc(10, "pub_license_terms_v3")] }),
+    cond(3, { role: "share", sharePpm: 400000, terms: [doc(11, "pub_coauthor_license")] }),
+    cond(4, { terms: [] })
+  ];
+  const plan = bundleTermsPlan({ conditions }, "pub_license_terms_v3");
+  assert.deepEqual(plan.conditionIds, [2, 3, 4], "下書きの開いている条件は、捨ててから載せる");
+  assert.deepEqual(plan.replaced.map((d) => d.id), [10, 11]);
+  assert.deepEqual(plan.blockers.map((d) => d.id), [13]);
+  assert.deepEqual([plan.conditions, plan.works, plan.shared, plan.coauthored, plan.already], [4, 3, 1, false, false]);
+  // もう 1 通に全部載っていれば、することが無い。
+  const one = [cond(1, { terms: [doc(20, "pub_license_terms_v3")] }), cond(2, { terms: [doc(20, "pub_license_terms_v3")] })];
+  assert.equal(bundleTermsPlan({ conditions: one }, "pub_license_terms_v3").already, true);
+  assert.equal(bundleTermsPlan({ conditions: one }, "pub_license_terms_v3_annex").already, false, "ひな形を替えるならまとめ直せる");
 });
