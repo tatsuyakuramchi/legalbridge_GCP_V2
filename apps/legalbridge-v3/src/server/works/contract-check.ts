@@ -3,6 +3,7 @@ import { int, str } from "../core/db.js";
 import { translate } from "../core/errors.js";
 import { TERMS_IMPORT_KINDS, TERMS_TEMPLATES } from "../conditions/contracts.js";
 import { LICENSE_MASTER_V5_KEY } from "../documents/license-master-v5.js";
+import { PUB_COAUTHOR_LICENSE_KEY } from "../documents/pub-terms.js";
 
 /**
  * 作品ごとに、契約書（条件書・契約書）がそろっているかを見る（運用 › 契約の確認）。
@@ -132,6 +133,11 @@ export interface CheckPerson {
   missingConditionIds: number[];
   /** その作品の条件が、この人にとってどれも共著（取り分に入っている・相手先でも取り分がある）か。ひな形の既定に使う。 */
   coauthored: boolean;
+  /**
+   * 共著用の契約書にまき直せる条件（出版の共著の条件で、決定済みの旧い条件書・契約書だけが載っているもの）。
+   * 下書きが開いている条件・もう共著用の契約書がある条件は入れない（documents/coauthor-set.ts の repaperable と同じ）。
+   */
+  repaperConditionIds: number[];
   docs: CheckDoc[];
   /** 実績 → 計算書 → 支払 の進み具合。 */
   pay: CheckPay;
@@ -187,6 +193,9 @@ export function foldCheck(rows: CheckRow[]): CheckWork[] {
         conditions,
         missingConditionIds: conditions.filter((c) => c.stage === "none").map((c) => c.id),
         coauthored: p.rows.every((r) => r.role === "share" || r.sharePpm !== null),
+        repaperConditionIds: p.rows.filter((r) => (r.category ?? "pub") === "pub" && r.representative !== true
+          && (r.role === "share" || r.sharePpm !== null) && r.docs.length > 0
+          && r.docs.every((d) => d.status === "issued" && d.templateKey !== PUB_COAUTHOR_LICENSE_KEY)).map((r) => r.conditionId),
         docs: [...docs.values()].sort((a, b) => rank(b.stage) - rank(a.stage) || b.id - a.id),
         pay
       };

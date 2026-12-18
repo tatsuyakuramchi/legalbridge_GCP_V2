@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { draftPlans, filterCheck, hasTodo } from "./WorkContractCheck.js";
+import { canReplace, draftPlans, filterCheck, hasTodo, repaperPlans } from "./WorkContractCheck.js";
 import type { CheckPerson, CheckWork } from "../server/works/contract-check.js";
 
 const person = (partyId: number, over: Partial<CheckPerson> = {}): CheckPerson => ({
   partyId, partyName: `人${partyId}`, category: "pub", covered: [], role: "share", representatives: ["代表"], sharePpm: 300000, stage: "none",
   conditions: [{ id: partyId * 10, conditionNo: null, usageType: "pub_print", role: "share", sharePpm: 300000, stage: "none" }],
-  missingConditionIds: [partyId * 10], coauthored: true, docs: [],
+  missingConditionIds: [partyId * 10], coauthored: true, repaperConditionIds: [], docs: [],
   pay: { stage: "noEvents", events: 0, unstated: [], drafts: [], unpaid: [], statements: [], payments: [] }, ...over });
 const work = (workId: number, people: CheckPerson[]): CheckWork => ({
   workId, workTitle: `作品${workId}`, stage: "none", coauthored: people.length >= 2, representative: false, people });
@@ -42,4 +42,16 @@ test("やることがある：契約が締結まで行っていないか、計�
   const works = [work(1, [pay("unpaid"), pay("paid")])];
   assert.deepEqual(filterCheck(works, "todo", "", false).map((w) => w.people.length), [1]);
   assert.deepEqual(filterCheck(works, "all", "", false, "paid").map((w) => w.people.length), [1]);
+});
+
+test("まき直し：まき直せる行だけを、人ごとの 1 通（作品をまとめる）にする。差し替えは決定済みの紙だけ・発注書は出さない", () => {
+  const d = (id: number) => ({ id, documentNo: `PUBT-${id}`, stage: "decided" as const, templateKey: "pub_license_terms_v3", templateLabel: null });
+  const old = (partyId: number, docId: number) => person(partyId, { stage: "decided", missingConditionIds: [], repaperConditionIds: [partyId * 10], docs: [d(docId)] });
+  const works = [work(1, [old(2, 1), person(5)]), work(2, [old(2, 1), old(6, 3)])];
+  const plans = repaperPlans(works, new Set(["1:2:pub", "2:2:pub", "1:5:pub", "2:6:pub"]));
+  assert.deepEqual(plans.map((p) => [p.partyId, p.workIds, p.docs]), [[2, [1, 2], ["PUBT-1"]], [6, [2], ["PUBT-3"]]]);
+  assert.deepEqual(repaperPlans(works, new Set(["1:5:pub"])), []);
+  assert.equal(canReplace(d(1)), true);
+  assert.equal(canReplace({ ...d(1), stage: "draft" }), false);
+  assert.equal(canReplace({ ...d(1), stage: "signed", templateKey: "intl_purchase_order" }), false);
 });

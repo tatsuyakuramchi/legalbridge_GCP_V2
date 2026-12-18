@@ -936,6 +936,7 @@ export function App() {
                                          initialTab={opsTab} onTabChange={setOpsTab} importPreset={importPreset}
                                          onOpenDocument={(id) => openDocumentAt(id)} onOpenDraft={(id) => openDocumentAt(id, null, null, true)}
                                          onCompose={(conditionIds, eventIds, matterId, templateKey) => startCompose(conditionIds, eventIds, matterId, templateKey)}
+            onRemakeStatement={mapLinks.remakeStatement}
                                          embedded={hubNow ? { title: tabNow?.label ?? hubNow.label, hint: tabNow?.hint ?? hubNow.hint ?? null } : undefined} />}
       </main>
       {docPopup && (

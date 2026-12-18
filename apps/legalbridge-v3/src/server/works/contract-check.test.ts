@@ -88,3 +88,21 @@ test("作品全域：同じ人でも種類（出版・利用許諾・業務委�
   assert.deepEqual(people[1]!.missingConditionIds, []);
   assert.equal(works[0]!.coauthored, false, "同じ人の種類違いは共著ではない");
 });
+
+test("まき直せる条件：出版の共著で、決定済みの旧い条件書・契約書だけが載っている条件", () => {
+  const works = foldCheck([
+    row(1, 20, { docs: [doc(1)] }), row(2, 20, { usageType: "pub_digital", docs: [doc(1)] }),
+    row(1, 30, { docs: [doc(2, { templateKey: "pub_coauthor_license" })] }),
+    row(1, 40, { docs: [doc(3), doc(4, { status: "draft", templateKey: "pub_coauthor_license" })] }),
+    row(1, 50),
+    row(1, 10, { sharePpm: null, docs: [doc(5)] }),
+    row(9, 60, { workId: 2, workTitle: "作品B", representative: true, docs: [doc(6)] })
+  ]);
+  const by = new Map(works.flatMap((w) => w.people).map((p) => [p.partyId, p.repaperConditionIds]));
+  assert.deepEqual(by.get(20), [1, 2]);
+  assert.deepEqual(by.get(30), [], "もう共著用の契約書がある");
+  assert.deepEqual(by.get(40), [], "下書きが開いている");
+  assert.deepEqual(by.get(50), [], "紙が無い（下書きを作る側）");
+  assert.deepEqual(by.get(10), [], "取り分の無い相手先は共著ではない");
+  assert.deepEqual(by.get(60), [], "代表が分配する条件");
+});

@@ -73,7 +73,7 @@ import { PartyAgreementMapService } from "./agreements/party-map.js";
 import { listPartyTerms, termsDraftFor } from "./agreements/party-terms.js";
 import { MERGE_REASON, planMerge, type MergeSource } from "./documents/merge-docs.js";
 import { REMAKE_REASON, bindToCurrentVersion, missingFromGrid, missingPubTerms, outdatedTemplates } from "./parties/doc-todo.js";
-import { createCoauthorDrafts, listWorkCoauthors } from "./documents/coauthor-set.js";
+import { createRepaperDraft, createCoauthorDrafts, listWorkCoauthors } from "./documents/coauthor-set.js";
 import { EMPTY_SHARE_IMPACT, shareImpact, workRateConditionIds } from "./royalty/share-impact.js";
 import { MasterMergeService } from "./agreements/master-merge.js";
 import { AGREEMENT_CSV_HEADERS, agreementCsvValues } from "./agreements/csv.js";
@@ -5086,6 +5086,26 @@ export function createRoutes(database: Transactable) {
   router.get("/works-contract-check", asyncRoute(async (req, res) => {
     const workId = req.query.workId ? z.coerce.number().int().positive().parse(req.query.workId) : null;
     res.json(await workContractCheck(database, { workId }));
+  }));
+  /**
+   * 作品ごとの契約の確認から、共著用の契約書へのまき直し。人ごとに、選んだ作品を 1 通にまとめた下書きを作る
+   * （documents/coauthor-set.ts）。旧い文書が退くのは下書きを決定したとき。1 人の失敗で他を止めない。
+   */
+  router.post("/works-contract-check/repaper", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
+    const body = z.object({ items: z.array(z.object({
+      partyId: z.coerce.number().int().positive(),
+      workIds: z.array(z.coerce.number().int().positive()).min(1).max(60)
+    })).min(1).max(50) }).parse(req.body ?? {});
+    const who = actor(res);
+    const outcomes: Array<{ partyId: number; documentId?: number; works?: number; replaced?: string[]; notes?: string[]; error?: string }> = [];
+    for (const item of body.items) {
+      try {
+        const r = await createRepaperDraft(database, (x) => issues.createDraft({ ...x, matterId: null }, who), item);
+        outcomes.push({ partyId: item.partyId, documentId: r.documentId, works: r.works,
+                        replaced: r.replaced.map((d) => d.documentNo ?? `#${d.id}`), notes: r.notes });
+      } catch (e) { outcomes.push({ partyId: item.partyId, error: (e as Error).message }); }
+    }
+    res.status(201).json({ outcomes });
   }));
   router.get("/works-check", asyncRoute(async (_req, res) => {
     res.json(await new WorkStructureCheckService(database).run());
