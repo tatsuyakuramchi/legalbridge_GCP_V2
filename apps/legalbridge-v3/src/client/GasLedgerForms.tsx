@@ -11,7 +11,7 @@ import { api } from "./api.js";
 const obj = (v: unknown) => (v && typeof v === "object" ? v : {}) as Record<string, any>;
 
 interface DirectoryReport {
-  ran: boolean; reason?: string; preview: boolean; exportedAt?: string;
+  ran: boolean; reason?: string; preview: boolean; exportedAt?: string; note?: string;
   counts: { parties: number; agreements: number; conditions: number; works: number };
 }
 
@@ -66,6 +66,7 @@ export function GasDirectoryForm({ value, onSaved }: { value: unknown; onSaved: 
           <button className="btn btn-sm" disabled={busy} onClick={() => void run(true)}>件数を見る（書かない）</button>
           <button className="btn btn-sm" disabled={busy} onClick={() => void run(false)}>いま書き出す</button>
         </div>
+        {report?.ran && report.note && <div className="alert">{report.note}</div>}
         {report && (!report.ran
           ? <div className="alert">{report.reason}</div>
           : <div className="faint">{report.preview ? "書き出すと " : "書き出しました："}取引先 {report.counts.parties}・契約 {report.counts.agreements}・条件 {report.counts.conditions}・作品 {report.counts.works}</div>)}

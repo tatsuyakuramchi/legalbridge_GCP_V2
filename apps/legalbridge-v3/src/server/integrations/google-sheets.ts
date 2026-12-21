@@ -1,12 +1,25 @@
 import fs from "node:fs";
-import { GoogleAuth } from "google-auth-library";
+import { GoogleAuth, Impersonated, type AuthClient } from "google-auth-library";
 
 /**
  * Google スプレッドシートの読み書き（GAS の作成ツールとのやり取り用）。
  *   読む … 台帳（GAS が書く）。シートの名前を指定できる（無ければ 1 枚目）
  *   書く … 一覧（アプリが書く。取引先・契約・作品など）。シートが無ければ足し、中身を丸ごと入れ替える
  * 認証は Drive と同じ順番（鍵ファイル → 実行用のサービスアカウント）。書くシートは編集者で共有してもらう。
+ * ローカル版（GCP の外の PC）は、人のログインから本番のサービスアカウントになりすまして使う
+ * （SHEETS_IMPERSONATE_SA。無ければ DRIVE_IMPERSONATE_SA。Drive への保存と同じ仕組み）。共有する相手は本番と同じサービスアカウント。
  */
+
+export interface GoogleSheetsOptions {
+  /** このサービスアカウントとして使う（ローカル版）。空なら、鍵ファイル／実行用のサービスアカウントのまま。 */
+  impersonate?: string;
+  /** なりすましの元の認証（人のログイン）。省くと既定の認証（GOOGLE_APPLICATION_CREDENTIALS など）。 */
+  impersonateSource?: () => Promise<AuthClient>;
+}
+
+/** ローカル版でなりすますサービスアカウント（環境変数）。 */
+export const sheetsImpersonateTarget = (env: Record<string, string | undefined> = process.env) =>
+  (env.SHEETS_IMPERSONATE_SA ?? "").trim() || (env.DRIVE_IMPERSONATE_SA ?? "").trim() || undefined;
 
 /** 台帳を読む口（テストでは差し替える）。sheet を省くと 1 枚目。 */
 export interface SheetValuesReader { values(spreadsheetId: string, sheet?: string): Promise<unknown[][]> }
@@ -19,17 +32,44 @@ export const a1 = (sheet: string, range: string) => `'${sheet.replace(/'/g, "''"
 
 export class GoogleSheets implements SheetValuesReader, SheetValuesWriter {
   private readonly auth: GoogleAuth;
-  constructor(keyFilePath = "", writable = false) {
+  private readonly scope: string;
+  private readonly impersonate: string;
+  private impersonated: { source: AuthClient; client: Impersonated } | null = null;
+  constructor(keyFilePath = "", writable = false, private readonly options: GoogleSheetsOptions = {}) {
     const keyFile = keyFilePath.trim();
+    this.scope = writable ? "https://www.googleapis.com/auth/spreadsheets" : "https://www.googleapis.com/auth/spreadsheets.readonly";
+    this.impersonate = options.impersonate?.trim() ?? "";
     this.auth = new GoogleAuth({
       ...(keyFile && fs.existsSync(keyFile) ? { keyFile } : {}),
-      scopes: [writable ? "https://www.googleapis.com/auth/spreadsheets" : "https://www.googleapis.com/auth/spreadsheets.readonly"]
+      // なりすますときの元の認証は、なりすましの許可（IAM）を呼べる範囲で取る。
+      scopes: [this.impersonate ? "https://www.googleapis.com/auth/cloud-platform" : this.scope]
     });
   }
 
+  private async token(): Promise<string> {
+    try {
+      let client: AuthClient;
+      if (this.impersonate) {
+        const source = this.options.impersonateSource ? await this.options.impersonateSource() : await this.auth.getClient() as AuthClient;
+        // 元の認証が差し替わったら（ログインし直し）作り直す。
+        if (!this.impersonated || this.impersonated.source !== source) {
+          this.impersonated = { source, client: new Impersonated({
+            sourceClient: source, targetPrincipal: this.impersonate, targetScopes: [this.scope], lifetime: 3600, delegates: [] }) };
+        }
+        client = this.impersonated.client;
+      } else client = await this.auth.getClient() as AuthClient;
+      const token = (await client.getAccessToken()).token;
+      if (!token) throw new Error("トークンが空です");
+      return token;
+    } catch (error) {
+      throw new Error(this.impersonate
+        ? `スプレッドシートの認証が取れません（${this.impersonate} になりすます）。Google にログインしているか、ログインした人にそのサービスアカウントの「サービス アカウント トークン作成者」があるかを確かめてください：${(error as Error).message}`
+        : `スプレッドシートの認証が取れません：${(error as Error).message}`);
+    }
+  }
+
   private async call(url: string, init: { method?: string; body?: unknown } = {}, what = "スプレッドシート"): Promise<any> {
-    const client = await this.auth.getClient();
-    const token = (await client.getAccessToken()).token;
+    const token = await this.token();
     const res = await fetch(url, {
       method: init.method ?? "GET",
       headers: { Authorization: `Bearer ${token}`, ...(init.body === undefined ? {} : { "Content-Type": "application/json" }) },

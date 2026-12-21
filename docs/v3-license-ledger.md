@@ -198,3 +198,26 @@ gcloud scheduler jobs create http legalbridge-v3-license-ledger-sync \
 - 番号は GAS（`ARC-GLA`・`GLN`・`GLX`）と別の系列（同じ番号がぶつからないように）
 - 文言を直すときは、GAS の側とシステムの側の両方を直す。食い違うとテスト（`documents/license-gas-templates.test.ts`）が落ちる
 - デプロイの migrate で登録される（`deploy-migrations.txt`）。止めるときは `UPDATE v3.document_templates SET is_active = false WHERE template_key = '…'`
+
+## ローカル版で一覧の書き出し・台帳の取り込みを使う（2026-12-21）
+
+ローカル版（`infra/local`。GCP の外の PC）には実行用のサービスアカウントが無いので、スプレッドシートは
+**人のログインから、本番のアプリのサービスアカウントになりすまして**読み書きする（Drive への保存と同じ仕組み。`integrations/google-sheets.ts`）。
+スプレッドシートを共有する相手は、本番と同じサービスアカウントのまま。
+
+`infra/local/.env`：
+
+```
+GMAIL_ADC_PATH=/keys/adc.json                 # 人のログイン（docker compose run --rm login で作る）
+SHEETS_IMPERSONATE_SA=<本番のアプリのサービスアカウントのメール>   # 空なら DRIVE_IMPERSONATE_SA を使う
+READ_ONLY=false                               # 書き出し・取り込みをするとき
+```
+
+要るもの：
+- ログインした人に、そのサービスアカウントの「サービス アカウント トークン作成者」（`roles/iam.serviceAccountTokenCreator`）
+- GCP のプロジェクトで Google Sheets API と IAM Service Account Credentials API が有効
+- 一覧のスプレッドシートはそのサービスアカウントに**編集者**、各台帳は**閲覧者**で共有
+
+手元の写しの DB（`DB_TARGET=standby`）につないでいるとき：
+- 定期実行では一覧を書き出さない（古い写しで、本番が書いた一覧を上書きしないため）
+- 画面の「いま書き出す」は通す。データの時点を画面に出し、一覧の「書き出し情報」にも「元のデータの時点（手元の写し）」として残す
