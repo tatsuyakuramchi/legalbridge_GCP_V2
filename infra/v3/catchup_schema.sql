@@ -83,6 +83,7 @@
 \ir 228_order_mail_candidates.sql
 \ir 230_order_supersedes.sql
 \ir 239_order_supersedes_no.sql
+\ir 285_order_source.sql
 
 \echo '== 3. 004_amend（もう一度） =='
 \ir 004_amend.sql

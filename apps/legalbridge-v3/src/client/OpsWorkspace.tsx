@@ -20,7 +20,7 @@ import { CompanyProfileForm } from "./CompanyProfileForm.js";
 import { DeliveryAlertForm } from "./DeliveryAlertForm.js";
 import { OrderAlertForm } from "./OrderAlertForm.js";
 import { SaleLedgerForm } from "./SaleLedgerForm.js";
-import { GasDirectoryForm, LicenseLedgerForm } from "./GasLedgerForms.js";
+import { GasDirectoryForm, LicenseLedgerForm, PoLedgerForm } from "./GasLedgerForms.js";
 import { MailTemplatesForm } from "./MailTemplatesForm.js";
 import { DispatchAllowlistForm } from "./DispatchAllowlistForm.js";
 import { GoogleLoginCard } from "./GoogleLoginCard.js";
@@ -370,6 +370,9 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
           onSaved={() => void reload()} />
         <LicenseLedgerForm
           value={settings.find((s) => s.key === "license_ledger")?.value}
+          onSaved={() => void reload()} />
+        <PoLedgerForm
+          value={settings.find((s) => s.key === "po_ledger")?.value}
           onSaved={() => void reload()} />
         <MailTemplatesForm
           value={settings.find((s) => s.key === "mail_templates")?.value}

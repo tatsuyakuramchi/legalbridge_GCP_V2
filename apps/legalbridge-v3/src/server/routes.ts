@@ -185,6 +185,7 @@ import { GoogleSheetsReader, parseSaleLedgerSettings, SALE_LEDGER_KEY, SaleLedge
 import { GoogleSheets } from "./integrations/google-sheets.js";
 import { GAS_DIRECTORY_KEY, GasDirectoryExport, parseGasDirectorySettings } from "./integrations/gas-directory.js";
 import { LICENSE_LEDGER_KEY, LicenseLedgerSync, parseLicenseLedgerSettings } from "./integrations/license-ledger.js";
+import { PO_LEDGER_KEY, PoLedgerSync, parsePoLedgerSettings } from "./integrations/po-ledger.js";
 import { ORDER_ALERT_KEY, parseOrderAlertSettings, withLegalCcList } from "./ops/order-alert-settings.js";
 import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
 import { PayDocsService } from "./paydocs/service.js";
@@ -782,6 +783,12 @@ export function createRoutes(database: Transactable) {
     asyncRoute(async (_req, res) => { res.json(await licenseLedger(database).run({ preview: true })); }));
   router.post("/jobs/license-ledger-sync", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (_req, res) => { res.json(await licenseLedger(database).run({ actor: actor(res) })); }));
+  // 企画の発注書の台帳（GAS のスプレッドシート）を発注台帳と条件明細に取り込む（integrations/po-ledger.ts）。
+  // 定期実行は /internal/jobs/po-ledger-sync。
+  router.get("/jobs/po-ledger-sync/preview", requireRole("admin", "legal"),
+    asyncRoute(async (_req, res) => { res.json(await poLedger(database).run({ preview: true })); }));
+  router.post("/jobs/po-ledger-sync", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (_req, res) => { res.json(await poLedger(database).run({ actor: actor(res) })); }));
   // 発注台帳のアラート（jobs/order-alert.ts）。定期実行は /internal/jobs/order-alert（平日朝）。
   router.post("/jobs/order-alert", requireRole("admin"),
     asyncRoute(async (_req, res) => { res.json(await orderAlerts(database, dispatch).run()); }));
@@ -7271,6 +7278,11 @@ export function createRoutes(database: Transactable) {
         if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
         value = parsed.value;
       }
+      if (key === PO_LEDGER_KEY) {
+        const parsed = parsePoLedgerSettings(input.value);
+        if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
+        value = parsed.value;
+      }
       if (key === ORDER_ALERT_KEY) {
         const parsed = parseOrderAlertSettings(input.value);
         if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
@@ -8253,6 +8265,10 @@ function gasDirectory(database: Transactable) {
 function licenseLedger(database: Transactable) {
   return new LicenseLedgerSync(database, new GoogleSheets(config.driveKeyFilePath), new ConditionWriteService(database));
 }
+/** 企画の発注書の台帳の取り込みを組む（読むだけ）。条件の登録・訂正・無効は画面と同じ ConditionWriteService。 */
+function poLedger(database: Transactable) {
+  return new PoLedgerSync(database, new GoogleSheets(config.driveKeyFilePath), new ConditionWriteService(database));
+}
 
 /** 納期アラートを組む。画面の経路と /internal で同じものを使う。 */
 function deliveryAlerts(database: Transactable, dispatch: ReturnType<typeof buildDispatch>) {
@@ -8354,6 +8370,8 @@ export function createWebhookRouter(database: Transactable) {
     // 作成ツール（GAS）用の一覧を書き出す（毎朝。GAS が起票で選ぶ）。ライセンス契約の台帳を取り込む（毎朝）。
     "gas-directory-export": () => gasDirectory(database).run(),
     "license-ledger-sync": () => licenseLedger(database).run(),
+    // 企画の発注書の台帳（GAS）を発注台帳と条件明細に取り込む（毎朝）。
+    "po-ledger-sync": () => poLedger(database).run(),
     "flow-notice": () => flowNoticeJob(database, dispatch,
       new MatterCommunicationService(database, dispatch), new MatterLinkService(database), intakeRequests).run(),
     "backlog-pull": (body) => new BacklogPullJob(database, buildBacklogReader(), () => ({

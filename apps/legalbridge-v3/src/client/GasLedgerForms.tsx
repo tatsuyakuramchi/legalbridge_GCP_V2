@@ -173,3 +173,72 @@ export function LicenseLedgerForm({ value, onSaved }: { value: unknown; onSaved:
     </div>
   );
 }
+
+interface PoReport {
+  ran: boolean; reason?: string; preview: boolean; rows: number;
+  created: Array<{ orderNo: string; party: string; lines: number; total: number }>;
+  updated: Array<{ orderNo: string; changes: string[] }>;
+  unchanged: number;
+  skipped: Array<{ orderNo: string; row: number; reason: string }>;
+}
+
+/** 企画の発注書の作成ツール（GAS）の台帳を、発注台帳と条件明細に取り込む（server/integrations/po-ledger.ts）。 */
+export function PoLedgerForm({ value, onSaved }: { value: unknown; onSaved: () => void }) {
+  const v = obj(value);
+  const [enabled, setEnabled] = useState(Boolean(v.enabled));
+  const [sheet, setSheet] = useState(String(v.spreadsheetId ?? ""));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [report, setReport] = useState<PoReport | null>(null);
+  useEffect(() => { setEnabled(Boolean(v.enabled)); setSheet(String(v.spreadsheetId ?? "")); }, [v.enabled, v.spreadsheetId]);
+
+  const save = async () => {
+    setBusy(true); setError(null);
+    try { await api.put("/settings/po_ledger", { value: { enabled, spreadsheetId: sheet } }); setSaved(true); onSaved(); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const run = async (preview: boolean) => {
+    setBusy(true); setError(null);
+    try { setReport(preview ? await api.get<PoReport>("/jobs/po-ledger-sync/preview") : await api.post<PoReport>("/jobs/po-ledger-sync", {})); }
+    catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="panel">
+      <div className="panel-hd"><h2>企画の発注書の台帳（GAS）</h2>
+        <span className="faint">発注書の作成ツールの台帳を読みます。発注 1 件を発注台帳に、品目 1 つを委託料の条件 1 本（請負・固定額・成果物は当社に帰属）に入れます。作品の台帳には当てません。訂正（版が上がる）は品目ごとに合わせ、取消は無効にします。取引先は作りません</span></div>
+      <div className="panel-bd stack">
+        {error && <div className="alert">{error}</div>}
+        <label className="stack">台帳のスプレッドシート（URL か ID）
+          <input id="po-ledger-sheet" value={sheet} onChange={(e) => { setSheet(e.target.value); setSaved(false); }}
+                 placeholder="https://docs.google.com/spreadsheets/d/…/edit" />
+          <span className="faint" style={{ fontSize: 11.5 }}>アプリのサービスアカウントに閲覧者以上で共有してください（読むだけです）。シート「台帳」「明細」「取引先」を読みます。発注先は、取引先のシートの「LegalBridge取引先ID」（無ければ登録番号・名前・メール）で当てます</span>
+        </label>
+        <label className="row" style={{ gap: 6 }}>
+          <input id="po-ledger-enabled" type="checkbox" checked={enabled} onChange={(e) => { setEnabled(e.target.checked); setSaved(false); }} />
+          毎朝取り込む（定期実行 /internal/jobs/po-ledger-sync）
+        </label>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn btn-sm primary" disabled={busy} onClick={() => void save()}>保存</button>
+          {saved && <span className="faint">保存しました</span>}
+          <span style={{ flex: 1 }} />
+          <button className="btn btn-sm" disabled={busy} onClick={() => void run(true)}>試しに見る（書かない）</button>
+          <button className="btn btn-sm" disabled={busy} onClick={() => void run(false)}>いま取り込む</button>
+        </div>
+        {report && (
+          <div className="stack" style={{ gap: 6 }}>
+            {!report.ran
+              ? <div className="alert">{report.reason}</div>
+              : <div className="faint">台帳 {report.rows} 行：{report.preview ? "取り込むと " : ""}新しく登録 {report.created.length}・合わせる {report.updated.length}・そのまま {report.unchanged}・取り込まない {report.skipped.length}</div>}
+            {report.created.length > 0 && <table><tbody>{report.created.map((c) => <tr key={c.orderNo}><td className="code">{c.orderNo}</td><td>{c.party}</td><td>{c.lines} 品目</td><td>¥{c.total.toLocaleString()}</td><td className="faint">{report.preview ? "登録する" : "登録した"}</td></tr>)}</tbody></table>}
+            {report.updated.length > 0 && <table><tbody>{report.updated.map((u) => <tr key={u.orderNo}><td className="code">{u.orderNo}</td><td>{u.changes.join("・")}</td></tr>)}</tbody></table>}
+            {report.skipped.length > 0 && <table><tbody>{report.skipped.map((s) => <tr key={s.orderNo + s.row}><td className="code">{s.orderNo}</td><td className="faint">{s.row} 行目</td><td>{s.reason}</td></tr>)}</tbody></table>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
