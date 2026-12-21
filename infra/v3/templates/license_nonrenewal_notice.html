@@ -1,0 +1,64 @@
+<!-- license_nonrenewal_notice r1 -->
+<!--
+  契約不更新通知書（license_nonrenewal_notice）。自動更新の契約を、期間満了で更新しないと通知する。
+  ライセンス契約の作成ツール（GAS。gas/license/templates/DECLINE.html）のひな形を、システムの差し込み（Handlebars）に直したもの。
+  項目はひな形の宣言（variables。infra/v3/tools/make-template-sql.mjs）で、相手先・自社・番号・日付は自動、ほかは画面で入れる。
+  文言を直すときは GAS の側も合わせる。本番へは infra/v3/286 が運ぶ。
+-->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>{{DOC_NO}} 契約不更新通知書</title>
+<style>
+@page { size: A4; margin: 14mm 16mm 14mm; }
+body { font-family: "Noto Sans JP","Yu Gothic","Hiragino Sans","Meiryo",sans-serif; font-size: 9.5pt; line-height: 1.6; color: #222222; margin: 0; }
+p { margin: 0 0 10px; }
+.meta { text-align: right; font-size: 8.5pt; margin-bottom: 8px; }
+table { border-collapse: collapse; width: 100%; }
+table.party { margin-bottom: 14px; }
+table.party td { vertical-align: top; width: 50%; }
+.to-name { font-size: 12.5pt; font-weight: bold; border-bottom: 1px solid #333333; padding-bottom: 2px; margin: 0 0 4px; }
+.muted { font-size: 8.5pt; color: #555555; margin: 0; }
+td.from { text-align: right; }
+.from-name { font-weight: bold; font-size: 10.5pt; margin: 0; }
+h1 { font-size: 16pt; text-align: center; letter-spacing: .2em; margin: 6px 0 12px; }
+p.ki { text-align: center; margin: 8px 0; }
+table.items { font-size: 9pt; margin-bottom: 10px; }
+table.items th, table.items td { border: 1px solid #c9c9c9; padding: 5px 8px; vertical-align: top; text-align: left; }
+table.items th { background: #f4f4f2; width: 26%; font-weight: bold; }
+p.note { font-size: 8.8pt; margin: 0 0 4px; }
+p.end { text-align: right; margin: 6px 0 14px; }
+table.consent td { border: 2px solid #333333; padding: 10px 14px; }
+table.consent h2 { font-size: 11pt; margin: 0 0 6px; letter-spacing: .1em; }
+table.cbox { margin-top: 8px; }
+table.cbox td { border: none; padding: 0 8px 0 0; vertical-align: bottom; }
+table.cbox td.lbl { font-size: 8.5pt; color: #555555; width: 12%; }
+table.cbox td.line { border-bottom: 1px solid #333333; height: 18pt; width: 24%; }
+table.cbox td.sig { border: 1px solid #999999; height: 17mm; vertical-align: middle; padding: 0 8px; }
+/* 章の番号（01, 02 …）。出ない章は数えない。 */
+body { counter-reset: sec; }
+h2 { counter-increment: sec; }
+h2 .no::before { content: counter(sec, decimal-leading-zero); }
+td.pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<p class="meta">文書番号 <b>{{DOC_NO}}</b>　　{{formatDate ISSUE_DATE}}</p>
+<table class="party"><tr>
+<td><p class="to-name">{{LICENSOR_NAME}}　{{LICENSOR_HONORIFIC}}</p><p class="muted">{{LICENSOR_REP}}</p><p class="muted">{{LICENSOR_ADDRESS}}</p></td>
+<td class="from"><p class="from-name">{{COMPANY_NAME}}</p><p class="muted">{{COMPANY_ADDRESS}}</p><p class="muted">{{COMPANY_REP}}</p><p class="muted">担当：{{STAFF_NAME}}</p></td>
+</tr></table>
+<h1>契約不更新通知書</h1>
+<p>当社は、貴殿との間の下記の原契約について、期間満了をもって更新しないことを、原契約の定めに基づき、本書により通知いたします。</p>
+<p class="ki">記</p>
+<table class="items">
+<tr><th>原契約</th><td>{{TARGET_AGREEMENT_TITLE}}（{{TARGET_AGREEMENT_NO}}）</td></tr>
+<tr><th>期間満了日（終了日）</th><td>{{formatDate CURRENT_END_DATE}}</td></tr>
+<tr><th>通知日</th><td>{{formatDate NOTICE_DATE}}</td></tr>
+</table>
+<p class="note">原契約は、上記の期間満了日をもって終了します。終了後の在庫の販売、許諾料の報告及び支払その他の措置は、原契約（基本契約があるときは基本契約を含みます。）の終了後の措置に関する定めによります。</p>
+<p class="note">終了日までに生じた許諾料については、原契約の定めに従い、報告及び支払を行います。</p>
+<p class="end">以上</p>
+</body>
+</html>

@@ -177,3 +177,24 @@ gcloud scheduler jobs create http legalbridge-v3-license-ledger-sync \
 - 書面のひな形 6 種は `gas/license/templates/<キー>.html` に下書きがある。デザインはアプリのひな形に寄せた（契約・合意書は `individual_license_terms_v5.html`、通知書・承諾書は `sublicense_notice.html` の組み方）。文言は法務の確認前。GAS の変換（HTML → PDF）での見た目は未確認（flex・@page は効かないので表で組んである）。
   個別条件書は、アプリの `individual_license_terms_v5.html` より簡略（別紙1〜3 なし）
 - 再許諾先の追加を、個別条件書の別紙3「再許諾先一覧」に自動で足すこと（いまは契約の下の文書と監査に残す）
+
+## システムからも同じ書面を作る（286。2026-12-21）
+
+作成ツール（GAS）のひな形のうち、システムに無かった 3 通を、システムのひな形として登録した（`infra/v3/286_license_gas_templates.sql`。
+本文は `infra/v3/templates/`）。文言と見た目は GAS と同じで、差し込みの書き方だけシステムの形（Handlebars）にしてある。
+
+| 書面 | GAS（`gas/license/templates/`） | システムのひな形 | 採番 |
+|---|---|---|---|
+| 変更合意書（延長・更新／条件の変更／再許諾先・販売者の追加） | `AMEND.html` | `license_amendment` | `ARC-LAM-…` |
+| 契約不更新通知書 | `DECLINE.html` | `license_nonrenewal_notice` | `ARC-LNR-…` |
+| 解除合意書 | `TERMINATE.html` | `license_termination` | `ARC-LTM-…` |
+| 個別条件書 | `TERMS.html` | もとからある `individual_license_terms_v5`（条件明細から組む） | — |
+| 再許諾先・OEM先の通知書／承諾書 | `SUB_NOTICE.html`・`OEM_NOTICE.html` | もとからある `sublicense_notice`・`sublicense_consent` | — |
+
+- 相手先・自社・書類番号・作成日は自動で入る。原契約の番号・件名・現在の期間満了日と、各章の中身は画面で入れる
+- 変更合意書は、入れた章だけ出る（新しい期間満了日 → 延長。「自動更新の契約」に印 → 更新。条件の変更の内容。追加する相手先の名称）。
+  条件の変更は、GAS は条件ごとの表、システムは文字（条件番号ごとに 1 行）で書く
+- **紙を作るだけ**。GAS の台帳の取り込みのように、契約の期間・条件明細・解除は自動では入らない。決定のあと、画面で記録する
+- 番号は GAS（`ARC-GLA`・`GLN`・`GLX`）と別の系列（同じ番号がぶつからないように）
+- 文言を直すときは、GAS の側とシステムの側の両方を直す。食い違うとテスト（`documents/license-gas-templates.test.ts`）が落ちる
+- デプロイの migrate で登録される（`deploy-migrations.txt`）。止めるときは `UPDATE v3.document_templates SET is_active = false WHERE template_key = '…'`
