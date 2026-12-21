@@ -1510,6 +1510,10 @@ function RevisionsTab({ order, onOpenDocument, locked, busy, onVoid }: {
   // 無効にできるのは、いちばん新しい生きている版だけ（途中の版を消すと、後の版の差分の元がずれる）。
   const latestLive = order.revisionList.filter((r) => r.status === "issued").reduce<number | null>(
     (m, r) => (m === null || r.revisionNo > m ? r.revisionNo : m), null);
+  if (order.source) return (
+    <p className="faint">発注書の作成ツール（GAS）で発行した発注です（第 {order.source.revision ?? 1} 版{order.source.state ? `・${order.source.state}` : ""}）。
+      訂正・取消は作成ツールで行うと、取り込みで台帳に反映されます。
+      {order.source.url && <> <a href={order.source.url} target="_blank" rel="noreferrer">発注書を開く</a></>}</p>);
   if (!order.revisionList.length) return <p className="faint">発行した版はまだありません。右の「発行する」で第1版（未定の事項があれば暫定版）を出します。</p>;
   return (
     <table>

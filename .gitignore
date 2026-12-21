@@ -7,3 +7,8 @@ dist/
 coverage/
 *.log
 *.tsbuildinfo
+
+# clasp：ライセンスのツールの紐づけ（人ごとに作る）と、売買のツールの雛形の埋め込み（Apps Script 側にだけ置く）
+gas/license/.clasp.json
+gas/sale/Templates.gs
+.clasprc.json

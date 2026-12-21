@@ -423,7 +423,7 @@ const flatAmountOf = (input: ConditionInput): number | null =>
       ? roundAmount(input.unitAmount * input.quantity) : null);
 
 /** 登録の入力の検証。トランザクションに入る前に済ませる。 */
-function validateConditionInput(input: ConditionInput): void {
+export function validateConditionInput(input: ConditionInput): void {
   const name = String(input.name ?? "").trim();
   if (!name) throw new DomainError("VALIDATION", "条件名は必須です");
   const pricing = input.pricingModel ?? "none";

@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>変更合意書（ひな形）</title>
+<style>
+@page { size: A4 portrait; margin: 14mm 16mm 13mm; }
+body { font-family: "Noto Sans JP","Yu Gothic","Hiragino Sans","Meiryo",sans-serif; font-size: 8.5pt; line-height: 1.6; color: #1c1c1c; margin: 0; }
+p { margin: 0 0 1.6mm; }
+h1 { font-size: 19pt; margin: 0; letter-spacing: .04em; }
+.title-en { font-size: 7pt; color: #777777; margin: 0 0 3mm; letter-spacing: .08em; }
+table { width: 100%; border-collapse: collapse; }
+td, th { padding: 1mm 1.5mm; vertical-align: top; text-align: left; font-weight: normal; }
+.meta td { border-top: 1px solid #222222; border-bottom: 1px solid #bebebe; }
+.k { color: #888888; font-weight: bold; letter-spacing: .06em; }
+.parties { margin: 1.5mm 0 3mm; }
+.parties td { width: 50%; border-top: 1px solid #222222; border-bottom: 1px solid #bebebe; padding: 1.5mm; }
+.name { font-weight: bold; }
+h2 { font-size: 10pt; margin: 4mm 0 1.5mm; padding-bottom: .6mm; border-bottom: 1px solid #222222; }
+h2 .no { color: #999999; font-size: 8.5pt; }
+h2 .en { color: #777777; font-size: 7pt; font-weight: normal; letter-spacing: .04em; }
+.kv td { border-bottom: 1px solid #d0d0d0; }
+.kv tr.first td { border-top: 1px solid #555555; }
+.kv td.key { width: 24%; background: #f5f5f5; font-weight: bold; }
+.grid th { background: #f2f2f2; font-weight: bold; border-top: 1px solid #555555; border-bottom: 1px solid #999999; }
+.grid td { border-bottom: 1px solid #d0d0d0; }
+.lead { color: #555555; }
+.sign { margin-top: 5mm; }
+.sign td { width: 50%; border-top: 1px solid #222222; padding: 1.5mm 1.5mm 2mm; }
+.box td { border: 1px solid #999999; height: 16mm; vertical-align: middle; }
+.box td.lbl { width: 24%; border: none; color: #555555; height: auto; }
+.box td.day { height: 7mm; }
+.box td.seal { width: 14mm; text-align: center; color: #aaaaaa; border-left: none; }
+.box td.pname { border-right: none; }
+</style>
+</head>
+<body>
+<h1>変更合意書</h1>
+<p class="title-en">AMENDMENT AGREEMENT ／ ボードゲーム</p>
+<table class="meta"><tr><td><span class="k">ISSUED</span>　<b>{{今日}}</b></td><td><span class="k">NO.</span>　<b>{{書類番号}}</b></td><td><span class="k">REF</span>　<b>{{対象の契約番号}}</b></td></tr></table>
+<table class="parties"><tr>
+<td><span class="k">LICENSOR / 許諾者</span><br><span class="name">{{相手方の名称}}</span><br>{{相手方の住所}}<br>{{相手方の代表者}}</td>
+<td><span class="k">LICENSEE / 被許諾者</span><br><span class="name">{{自社の名称}}</span><br>{{自社の住所}}<br>{{自社の代表者}}</td>
+</tr></table>
+<p>許諾者と被許諾者は、下記の原契約について、以下のとおり合意する。</p>
+<h2><span class="no">{{連番}}</span>　原契約　<span class="en">ORIGINAL AGREEMENT</span></h2>
+<table class="kv">
+<tr class="first"><td class="key">原契約</td><td>{{対象の契約の件名}}（{{対象の契約番号}}）</td></tr>
+<tr><td class="key">現在の期間満了日</td><td>{{いまの満了日}}</td></tr>
+</table>
+{{#if 期間の延長あり}}<h2><span class="no">{{連番}}</span>　期間の延長　<span class="en">TERM EXTENSION</span></h2>
+<table class="kv">
+<tr class="first"><td class="key">延長後の期間満了日</td><td>{{新しい終了日}}</td></tr>
+<tr><td class="key">期間の延長</td><td>原契約の期間を延長し、期間満了日を上記のとおりとする。原契約に基づく個別の許諾条件の許諾期間も、同日まで延長する。締結日が現在の期間満了日より後であるときも、延長は現在の期間満了日の翌日から効力を生じる。</td></tr>
+</table>
+{{/if}}
+{{#if 期間の更新あり}}<h2><span class="no">{{連番}}</span>　期間の更新　<span class="en">RENEWAL</span></h2>
+<table class="kv">
+<tr class="first"><td class="key">更新後の期間満了日</td><td>{{新しい終了日}}</td></tr>
+<tr><td class="key">更新の確認</td><td>原契約が現在の期間満了日の翌日から更新されること、及び更新後の期間満了日を上記のとおりとすることを確認する。原契約に基づく個別の許諾条件の許諾期間も、同日までとする。更新後の期間の満了時における更新は、原契約の定めに従う。</td></tr>
+</table>
+{{/if}}
+{{#if 条件の変更あり}}<h2><span class="no">{{連番}}</span>　許諾料に関する条件の変更　<span class="en">ROYALTY TERMS</span></h2>
+<p>原契約に定める次の条件番号の条件を、次の表のとおり変更する。空欄の項目は変更しない。変更後の条件は、表の適用開始日（記載がないときは本合意の締結日）以後に生じる許諾料の算定から適用する。</p>
+<table class="grid">
+<tr><th>条件番号</th><th>変更後の料率（%）</th><th>変更後の最低保証（円）</th><th>変更後の前払保証（円）</th><th>適用開始日</th></tr>
+<tr><td>{{条件:条件番号}}</td><td>{{条件:料率（%）}}</td><td>{{条件:最低保証（円）}}</td><td>{{条件:前払保証（円）}}</td><td>{{条件:適用開始日}}</td></tr>
+</table>
+{{/if}}
+{{#if 相手先の追加あり}}<h2><span class="no">{{連番}}</span>　再許諾先・販売者の追加　<span class="en">SUBLICENSE / OEM</span></h2>
+<p>許諾者は、被許諾者が次の{{追加の区分}}を追加することを、本合意により承諾する。次の{{追加の区分}}は、原契約の再許諾先の一覧（別紙3があるときは別紙3）に記載されたものとする。</p>
+<table class="kv">
+<tr class="first"><td class="key">対象の条件</td><td>{{対象の条件の名称}}（{{対象の条件番号}}）</td></tr>
+<tr><td class="key">取引モデル</td><td>{{取引モデル}}</td></tr>
+<tr><td class="key">{{追加の区分}}</td><td>{{追加する相手先の名称}}<br>{{追加する相手先の住所}}</td></tr>
+{{#if 販売名義}}<tr><td class="key">販売名義・ブランド</td><td>{{販売名義}}</td></tr>{{/if}}
+<tr><td class="key">地域 / 言語</td><td>{{許諾地域}} / {{許諾言語}}</td></tr>
+<tr><td class="key">料率</td><td>{{追加する相手先の料率の表示}}（原契約に基づき被許諾者が許諾者に支払う許諾料の料率）</td></tr>
+<tr><td class="key">開始日（予定）</td><td>{{追加の開始日の表示}}</td></tr>
+<tr><td class="key">条件の遵守</td><td>追加する相手先による利用の範囲、許諾料の算定及び支払、監修、表示その他の条件は、原契約及び基本契約の定めによる。被許諾者は、追加する相手先にこれらの定めを遵守させる。</td></tr>
+</table>
+{{/if}}
+<h2><span class="no">{{連番}}</span>　その他　<span class="en">GENERAL</span></h2>
+<table class="kv">
+<tr class="first"><td class="key">その他の条件</td><td>本合意に定める事項を除き、原契約の各条項は従前のとおり効力を有する。本合意と原契約が抵触するときは、本合意が優先する。</td></tr>
+</table>
+<p class="lead">許諾者及び被許諾者は、本書の成立を証するため、本書の電磁的記録を作成し、各自電子署名を施して保管する。書面により締結する場合は本書2通を作成し、記名押印のうえ各1通を保有する。</p>
+<table class="sign"><tr>
+<td><span class="k">LICENSOR / 許諾者</span>
+<table class="box"><tr><td class="lbl">署名日</td><td class="day" colspan="2"></td></tr>
+<tr><td class="lbl">記名<br>署名／押印</td><td class="pname">{{相手方の名称}}<br>{{相手方の代表者}}</td><td class="seal">印</td></tr></table></td>
+<td><span class="k">LICENSEE / 被許諾者</span>
+<table class="box"><tr><td class="lbl">署名日</td><td class="day" colspan="2"></td></tr>
+<tr><td class="lbl">記名<br>署名／押印</td><td class="pname">{{自社の名称}}<br>{{自社の代表者}}</td><td class="seal">印</td></tr></table></td>
+</tr></table>
+</body>
+</html>

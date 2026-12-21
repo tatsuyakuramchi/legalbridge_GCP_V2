@@ -112,6 +112,8 @@ export interface OrderDetail extends OrderSummary {
   /** 差し替え元の発注書（既存の発注書から起こした台帳。230）。第 1 版に「改めて明示し、これに代わる」旨を書く。 */
   /** もとの発注書。documentId が null なら番号だけの引用（システムに文書が無い・文書の中身は読まない）。 */
   supersedes: { documentId: number | null; documentNo: string | null; issuedOn: string | null } | null;
+  /** 外の道具（GAS の発注書ツール）から取り込んだ台帳（285）。紙は外で出しているので、アプリからは発行しない。 */
+  source: { system: string; url: string | null; revision: number | null; state: string | null } | null;
 }
 
 /** メールから拾った提出の候補（orders/mail-candidates.ts）。 */
@@ -371,6 +373,8 @@ export class OrdersService {
       mailCandidates: await this.mailCandidates(id),
       supersedes: await this.supersedesOf(row.supersedes_document_id, row.supersedes_document_no, row.supersedes_issued_on),
       kind: row.kind === "director" ? "director" : "standard",
+      source: str(row.source_system)
+        ? { system: String(row.source_system), url: str(row.source_url), revision: int(row.source_revision), state: str(row.source_state) } : null,
       revisionList: revisions.rows.map((d) => {
         const x = d as Row;
         return { documentId: Number(x.id), documentNo: str(x.document_no), revisionNo: Number(x.revision_no ?? 0),
@@ -1530,6 +1534,11 @@ export class OrdersService {
    */
   async issue(id: number, actor: string, change: ChangeInput = {}, via: EventVia = "legal",
               opts: { supplementOnly?: boolean; paperKind?: PaperKind } = {}): Promise<IssuedDocument & { revisionNo: number; kind: string; supplement?: { documentNo: string | null; revisionNo: number } }> {
+    // 外の道具（GAS の発注書ツール）から取り込んだ台帳は、紙を外で出している。アプリから出すと同じ番号の発注書が 2 通になる。
+    const src = await this.database.query("SELECT to_jsonb(o) ->> 'source_system' AS source_system FROM orders o WHERE o.id = $1", [id]);
+    if (str((src.rows[0] as Row | undefined)?.source_system)) {
+      throw new DomainError("CONFLICT", "この発注は発注書の作成ツール（GAS）で発行しています。訂正・取消は作成ツールで行ってください（取り込みで台帳に反映されます）");
+    }
     // 補充と変更が混ざっていれば分けて出す：先に補充（署名なし）、続けて変更（受注者の承諾）。
     // supplementOnly なら補充だけ出して止める（事業部の入力ページの「補充の書面を出す」）。
     // 人が出し方を選べる（paperKind）：変更＝補充にあたる事項も変更の書面 1 通にまとめる。補充＝補充にあたる事項だけを出す

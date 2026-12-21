@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<style>
+  body { font-family: "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif; font-size: 13px; color: #1b2733; margin: 14px; }
+  label { display: block; margin: 8px 0 2px; font-weight: 600; }
+  select, input, textarea { width: 100%; box-sizing: border-box; padding: 5px 6px; font-size: 13px; }
+  .row { display: flex; gap: 10px; } .row > div { flex: 1; }
+  .hint { color: #5d6b79; font-size: 12px; margin-top: 2px; }
+  .warn { background: #fbece8; border: 1px solid #c2412d; padding: 6px 8px; margin: 8px 0; }
+  table { border-collapse: collapse; width: 100%; margin-top: 6px; } th, td { border: 1px solid #cfd6dd; padding: 3px; font-size: 12px; }
+  th { background: #f3f5f7; white-space: nowrap; } td input, td select { padding: 3px; font-size: 12px; }
+  button { padding: 6px 14px; font-size: 13px; margin-top: 12px; } .primary { background: #1b2733; color: #fff; border: 0; }
+  [hidden] { display: none !important; }
+  body { max-width: 980px; margin: 14px auto; padding: 0 14px; }
+  #top { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid #cfd6dd; margin-bottom: 10px; }
+  #top button { margin: 0; border: 0; background: none; padding: 8px 12px; border-bottom: 3px solid transparent; }
+  #top button.on { border-bottom-color: #1b2733; font-weight: 600; }
+  #who { margin-left: auto; color: #5d6b79; font-size: 12px; }
+  #list td { padding: 5px 6px; vertical-align: top; } #list button { margin: 0 4px 2px 0; padding: 3px 8px; font-size: 12px; }
+  .st { display: inline-block; padding: 1px 7px; border-radius: 9px; background: #e8ecf0; white-space: nowrap; }
+  .st.wait { background: #fdf1d6; } .st.ng { background: #fbece8; } .st.ok { background: #e2f2e6; }
+  .ok-box { background: #eef6f0; border: 1px solid #4b8a5c; padding: 10px 12px; margin: 8px 0; }
+</style>
+</head>
+<body>
+<div id="top"><button type="button" id="tabNew" class="on">起票する</button><button type="button" id="tabMine">自分の起票</button><span id="who"></span></div>
+<div id="stale" class="warn" hidden></div>
+<div id="error" class="warn" hidden></div>
+<div id="done" class="ok-box" hidden><div id="doneText"></div>
+  <button type="button" id="donePdf">書面（PDF）を開く</button> <button type="button" id="doneSend" class="primary">相手方に送信する</button> <button type="button" id="doneAgain">続けて起票する</button>
+  <div class="hint">控え（PDF）は、あなたのメールにも送りました。</div></div>
+<div id="mine" hidden>
+  <label id="allWrap" style="font-weight:400" hidden><input type="checkbox" id="all" style="width:auto"> 全員の起票を見る（法務）</label>
+  <table id="list"><thead><tr><th>書類番号</th><th>書面</th><th>相手方／件名</th><th>状態</th><th>操作</th></tr></thead><tbody></tbody></table>
+  <div class="hint" id="listNote"></div>
+</div>
+<form id="f">
+  <label for="purpose">やりたいこと</label>
+  <select id="purpose"></select>
+  <div data-for="EXTEND AMEND PARTNER">
+    <label>同時に行うこと（任意。同じ「変更合意書」に章として載せます）</label>
+    <div id="also">
+      <label style="display:inline;font-weight:400;margin-right:14px" data-also="EXTEND"><input type="checkbox" value="EXTEND" style="width:auto"> 期間を延ばす</label>
+      <label style="display:inline;font-weight:400;margin-right:14px" data-also="AMEND"><input type="checkbox" value="AMEND" style="width:auto"> 条件を変える</label>
+      <label style="display:inline;font-weight:400;margin-right:14px" data-also="PARTNER"><input type="checkbox" value="PARTNER" style="width:auto"> 再許諾先・OEM先を追加する</label>
+    </div>
+  </div>
+  <div class="hint" id="kindHint"></div>
+
+  <div data-for="NEW">
+    <label for="party">相手先</label>
+    <select id="party"></select>
+    <div class="hint">一覧に無い相手先は、先に LegalBridge に登録してください（法務に依頼）。</div>
+    <label for="master">基本契約</label>
+    <select id="master"></select>
+  </div>
+  <div data-for="EXTEND AMEND END PARTNER">
+    <label for="target">対象の契約</label>
+    <select id="target"></select>
+  </div>
+  <label for="title">件名（空なら自動）</label>
+  <input id="title" data-col="件名">
+
+  <div data-for="NEW" class="row">
+    <div><label for="start">開始日</label><input id="start" type="date" data-col="開始日"></div>
+    <div><label for="end">終了日</label><input id="end" type="date" data-col="終了日"></div>
+  </div>
+  <div data-for="EXTEND">
+    <label for="newEnd">新しい終了日</label><input id="newEnd" type="date" data-col="新しい終了日">
+    <div class="hint" id="curEnd"></div>
+  </div>
+  <div data-for="END">
+    <label for="endMode">終え方</label>
+    <select id="endMode"></select>
+    <div class="hint" id="endHint"></div>
+  </div>
+  <div data-for="DECLINE"><label for="declined">不更新の通知日</label><input id="declined" type="date" data-col="不更新の通知日"></div>
+  <div data-for="TERMINATE">
+    <div class="row">
+      <div><label for="termOn">解除日</label><input id="termOn" type="date" data-col="解除日"></div>
+      <div><label for="selloff">在庫販売期間（か月）</label><input id="selloff" type="number" min="0" data-col="在庫販売期間（か月）"></div>
+    </div>
+    <label for="settle">清算の内容（前払保証・未払の扱い）</label><textarea id="settle" rows="2" data-col="清算の内容"></textarea>
+  </div>
+  <div data-for="PARTNER">
+    <label for="baseCond">対象の条件（再許諾／OEM）</label><select id="baseCond" data-col="対象の条件番号"></select>
+    <div class="hint" id="consentHint"></div>
+    <label for="partner">追加する相手先（一覧から。無ければ下に名称と住所）</label><select id="partner" data-col="追加する相手先の取引先ID"></select>
+    <div class="row">
+      <div><label for="pName">名称</label><input id="pName" data-col="追加する相手先の名称"></div>
+      <div><label for="pAddr">住所</label><input id="pAddr" data-col="追加する相手先の住所"></div>
+    </div>
+    <div class="row">
+      <div><label for="region">許諾地域</label><input id="region" data-col="許諾地域"></div>
+      <div><label for="lang">許諾言語</label><input id="lang" data-col="許諾言語"></div>
+      <div><label for="pRate">料率（%。いまの条件と同じなら空）</label><input id="pRate" type="number" step="0.1" data-col="追加する相手先の料率（%）"></div>
+      <div><label for="pStart">開始日</label><input id="pStart" type="date" data-col="追加の開始日"></div>
+    </div>
+    <div data-for="OEM"><label for="brand">販売名義・ブランド</label><input id="brand" data-col="販売名義"></div>
+  </div>
+
+  <div data-for="NEW AMEND">
+    <label>条件</label>
+    <div class="hint" id="rangeHint"></div>
+    <table id="conds"><thead><tr id="condHead"></tr></thead><tbody></tbody></table>
+    <button type="button" id="addCond">行を足す</button>
+  </div>
+  <div><button type="submit" class="primary" id="go">起票して書面を作る</button></div>
+</form>
+<script>
+var D = null;
+var $ = function (id) { return document.getElementById(id); };
+var opt = function (v, t) { var o = document.createElement('option'); o.value = v; o.textContent = t; return o; };
+var TERMS_COLS = ['作品ID', '利用区分', '独占', '再許諾', '事前承諾', '算定方式', '料率（%）', '最低保証（円）', '前払保証（円）', '計算の基礎', '地域', '言語', '報告の周期'];
+var AMEND_COLS = ['条件番号', '料率（%）', '最低保証（円）', '前払保証（円）', '適用開始日'];
+var CHOICES = { '利用区分': ['自社製造・自社販売', '自社製造・他社販売（OEM）', '再許諾'], '独占': ['非独占', '独占'], '再許諾': ['可', '不可'],
+                '事前承諾': ['要', '不要'], '算定方式': ['売上×料率', '数量×単価', '定額'], '報告の周期': ['四半期', '半期', '年', '月'] };
+
+function showError(m) { $('error').textContent = m; $('error').hidden = !m; }
+// 事業部が選ぶのは「やりたいこと」5 つ。書面の種類（Config.gs の KINDS）は、対象の契約・条件から決める。
+// 決め方は Ui.gs の resolveKind_ と同じ（最後に決めるのはサーバ側）。
+var PURPOSES = [['NEW', '新しい許諾（個別条件書）'], ['EXTEND', '期間を延ばす'], ['AMEND', '条件を変える'], ['END', '契約を終える'], ['PARTNER', '再許諾先・OEM先を追加する']];
+function purpose() { return $('purpose').value; }
+function targetOf() { return D.agreements.filter(function (a) { return a.no === $('target').value; })[0]; }
+function baseOf() { return D.conditions.filter(function (x) { return x.no === $('baseCond').value; })[0]; }
+/** 選んだこと（やりたいこと＋同時に行うこと）。まとめられるのは 期間を延ばす・条件を変える・再許諾先の追加 だけ。 */
+function actions() {
+  var p = purpose(), out = [p];
+  if (['EXTEND', 'AMEND', 'PARTNER'].indexOf(p) >= 0) {
+    document.querySelectorAll('#also input:checked').forEach(function (el) { if (out.indexOf(el.value) < 0) out.push(el.value); });
+  }
+  return out;
+}
+function has(a) { return actions().indexOf(a) >= 0; }
+function kind() {
+  var p = purpose(), t = targetOf(), c = baseOf();
+  if (p === 'NEW') return 'TERMS';
+  if (p === 'END') return $('endMode').value || 'TERMINATE';
+  // 通知でよい条件に相手先を足すだけなら通知書。それ以外（延長・条件の変更・承諾が要る追加・複数）は変更合意書 1 通。
+  if (actions().length === 1 && p === 'PARTNER' && c && c.consent.indexOf('不要') >= 0) return (c.usage.indexOf('OEM') >= 0 ? 'OEM' : 'SUB') + '_NOTICE';
+  return 'AMEND';
+}
+function kindLabel() { var k = kind(); return (D.kinds.filter(function (x) { return x.key === k; })[0] || {}).label || ''; }
+function refresh() {
+  document.querySelectorAll('#also [data-also]').forEach(function (el) {
+    var own = el.getAttribute('data-also') === purpose();
+    el.hidden = own; if (own) el.querySelector('input').checked = false;
+  });
+  var auto = (targetOf() || {}).autoRenew === 'あり';
+  var em = $('endMode'), keepEnd = em.value; em.innerHTML = '';
+  if (auto) em.appendChild(opt('DECLINE', '満了で終える（自動更新を止める通知）'));
+  em.appendChild(opt('TERMINATE', '途中で終える（解除合意）'));
+  if (keepEnd && (auto || keepEnd !== 'DECLINE')) em.value = keepEnd;
+  $('endHint').textContent = auto ? '' : 'この契約は自動更新ではないので、何もしなければ満了日で終わります（書面は要りません）。';
+  var partyId = purpose() === 'NEW' ? $('party').value : (targetOf() || {}).partyId;
+  var m = $('master'); m.innerHTML = ''; m.appendChild(opt('', '（基本契約なし。法務の確認になります）'));
+  D.agreements.filter(function (a) { return a.kind === '基本契約' && String(a.partyId) === String(partyId) && a.status === '締結済'; })
+    .forEach(function (a) { m.appendChild(opt(a.no, a.no + ' ' + a.title)); });
+  if (m.options.length > 1) m.selectedIndex = 1;
+  var t = D.agreements.filter(function (a) { return a.no === $('target').value; })[0];
+  $('curEnd').textContent = t ? 'いまの満了日：' + (t.end || '定めなし') : '';
+  var b = $('baseCond'); var keep = b.value; b.innerHTML = '';
+  D.conditions.filter(function (c) { return t && (c.agreementNo === t.no) && (c.usage === '再許諾' || c.usage.indexOf('OEM') >= 0); })
+    .forEach(function (c) { b.appendChild(opt(c.no, c.no + ' ' + c.name + '（' + c.rate + '%）')); });
+  if (keep) b.value = keep;
+  var c = D.conditions.filter(function (x) { return x.no === b.value; })[0];
+  $('consentHint').textContent = c ? ('この条件の事前承諾：' + c.consent + (c.consent.indexOf('不要') < 0 ? '。変更合意書で承諾を受けます（クラウドサインで締結）' : '。通知書を作ります（メールで送付）'))
+    : (purpose() === 'PARTNER' ? 'この契約には、再許諾／OEM の条件がありません。' : '');
+  // 表示：やりたいこと、または決まった書面の種類に当てはまる欄だけ
+  var tags = actions().concat(kind() === 'AMEND' ? [] : [kind()]).concat(c && c.usage.indexOf('OEM') >= 0 ? ['OEM'] : []);
+  document.querySelectorAll('[data-for]').forEach(function (el) { el.hidden = !el.getAttribute('data-for').split(' ').some(function (x) { return tags.indexOf(x) >= 0; }); });
+  var k = kind();
+  $('kindHint').textContent = k !== 'AMEND' ? '作る書面：' + kindLabel()
+    : '作る書面：変更合意書（選んだことが章になります。クラウドサインで締結' + (has('PARTNER') ? '。再許諾先・OEM先の追加は、この署名で承諾を受けます' : '') +
+      (has('EXTEND') ? (auto ? '。自動更新の契約なので「期間の更新」の章になります' : '') : '') + '）';
+  buildConds();
+}
+function buildConds() {
+  var cols = has('AMEND') ? AMEND_COLS : TERMS_COLS;
+  var key = has('AMEND') ? 'AMEND' : 'NEW';
+  if ($('condHead').getAttribute('data-kind') === key) return;
+  $('condHead').setAttribute('data-kind', key);
+  $('condHead').innerHTML = ''; cols.forEach(function (h) { var th = document.createElement('th'); th.textContent = h; $('condHead').appendChild(th); });
+  $('conds').tBodies[0].innerHTML = ''; addCond();
+  var s = D.standard;
+  $('rangeHint').textContent = '標準の範囲：料率 ' + s.rateMin + '〜' + s.rateMax + '%、最低保証 ' + s.mgMax + ' 円まで、前払保証 ' + s.agMax + ' 円まで、期間 ' + s.termMaxYears + ' 年まで' +
+    (s.allowExclusive ? '' : '、非独占') + '。外れると法務の承認を通ります。';
+}
+function addCond() {
+  var cols = has('AMEND') ? AMEND_COLS : TERMS_COLS;
+  var tr = document.createElement('tr');
+  cols.forEach(function (h) {
+    var td = document.createElement('td'), el;
+    if (h === '作品ID') { el = document.createElement('select'); D.works.forEach(function (w) { el.appendChild(opt(w.id, w.title)); }); }
+    else if (h === '条件番号') {
+      el = document.createElement('select');
+      var t = $('target').value;
+      D.conditions.filter(function (c) { return c.agreementNo === t; }).forEach(function (c) { el.appendChild(opt(c.no, c.no + ' ' + c.name + '（' + c.rate + '%）')); });
+    }
+    else if (CHOICES[h]) { el = document.createElement('select'); CHOICES[h].forEach(function (v) { el.appendChild(opt(v, v)); }); }
+    else { el = document.createElement('input'); if (h === '適用開始日') el.type = 'date'; if (/（%）|（円）/.test(h)) { el.type = 'number'; el.step = 'any'; } }
+    el.setAttribute('data-col', h); td.appendChild(el); tr.appendChild(td);
+  });
+  $('conds').tBodies[0].appendChild(tr);
+}
+/** サーバの関数を呼ぶ。 */
+function call(name, args, ok, ng) {
+  showError('');
+  var r = google.script.run.withFailureHandler(function (e) { showError(e.message); if (ng) ng(e); }).withSuccessHandler(ok);
+  r[name].apply(r, args);
+}
+function openPdf(docNo, btn) {
+  btn.disabled = true;
+  call('docPdf', [docNo], function (f) {
+    btn.disabled = false;
+    var bin = atob(f.base64), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })); a.download = f.name; a.target = '_blank';
+    document.body.appendChild(a); a.click(); a.remove();
+  }, function () { btn.disabled = false; });
+}
+function send(docNo, sign, btn, after) {
+  if (!confirm(docNo + ' を相手方に送信します（' + (sign ? 'クラウドサイン' : 'メール') + '）。よろしいですか？')) return;
+  btn.disabled = true;
+  call('sendDoc', [docNo], after, function () { btn.disabled = false; });
+}
+function show(tab) {
+  $('tabNew').className = tab === 'new' ? 'on' : ''; $('tabMine').className = tab === 'mine' ? 'on' : '';
+  $('mine').hidden = tab !== 'mine';
+  $('f').hidden = tab !== 'new' || !$('done').hidden;
+  if (tab !== 'new') $('done').hidden = true;
+  if (tab === 'mine') loadMine();
+}
+var ST_CLASS = { '承認待ち': 'wait', '送信依頼中': 'wait', '差戻し': 'ng', '却下': 'ng', '取消': 'ng', '締結済': 'ok', '通知済': 'ok' };
+function loadMine() {
+  $('listNote').textContent = '読み込んでいます…';
+  call('myDocs', [$('all').checked], function (rows) {
+    var tb = $('list').tBodies[0]; tb.innerHTML = '';
+    $('listNote').textContent = rows.length ? '' : 'まだ起票がありません。';
+    rows.forEach(function (r) {
+      var tr = document.createElement('tr');
+      var cell = function (text, sub) { var td = document.createElement('td'); td.textContent = text; if (sub) { var d = document.createElement('div'); d.className = 'hint'; d.textContent = sub; td.appendChild(d); } tr.appendChild(td); return td; };
+      cell(r.docNo, r.created + ($('all').checked ? ' ' + r.creator : ''));
+      cell(r.kind);
+      cell(r.party, r.title || r.targetNo);
+      var st = cell('', r.status === '承認待ち' ? r.reasons : r.note); var s = document.createElement('span'); s.className = 'st ' + (ST_CLASS[r.status] || ''); s.textContent = r.status; st.insertBefore(s, st.firstChild);
+      var ops = cell('');
+      var btn = function (label, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', function () { fn(b); }); ops.appendChild(b); };
+      if (r.hasPdf) btn('PDF', function (b) { openPdf(r.docNo, b); });
+      if (r.status === '作成済') btn('送信する', function (b) { send(r.docNo, r.sign, b, loadMine); });
+      if (['作成済', '承認待ち', '差戻し'].indexOf(r.status) >= 0) btn('取り消す', function (b) {
+        if (!confirm(r.docNo + ' を取り消します。よろしいですか？')) return;
+        b.disabled = true; call('cancelDoc', [r.docNo], loadMine, function () { b.disabled = false; });
+      });
+      tb.appendChild(tr);
+    });
+  }, function () { $('listNote').textContent = ''; });
+}
+$('tabNew').addEventListener('click', function () { show('new'); });
+$('tabMine').addEventListener('click', function () { show('mine'); });
+$('all').addEventListener('change', loadMine);
+$('doneAgain').addEventListener('click', function () { $('done').hidden = true; $('f').hidden = false; $('f').reset(); $('go').disabled = false; $('condHead').setAttribute('data-kind', ''); refresh(); });
+
+google.script.run.withFailureHandler(function (e) { showError(e.message); }).withSuccessHandler(function (data) {
+  D = data;
+  $('who').textContent = D.me; $('allWrap').hidden = !D.staff;
+  if (D.stale) { $('stale').textContent = D.stale; $('stale').hidden = false; }
+  PURPOSES.forEach(function (p) { $('purpose').appendChild(opt(p[0], p[1])); });
+  D.parties.forEach(function (p) { $('party').appendChild(opt(p.id, p.name)); });
+  D.agreements.forEach(function (a) { $('target').appendChild(opt(a.no, a.no + ' ' + a.party + '／' + a.title)); });
+  $('partner').appendChild(opt('', '（一覧に無い）'));
+  D.parties.forEach(function (p) { $('partner').appendChild(opt(p.id, p.name)); });
+  ['purpose', 'party', 'target', 'baseCond', 'endMode'].forEach(function (id) { $(id).addEventListener('change', function () { if (id !== 'baseCond' && id !== 'endMode') $('condHead').setAttribute('data-kind', ''); refresh(); }); });
+  $('also').addEventListener('change', refresh);
+  $('addCond').addEventListener('click', addCond);
+  refresh();
+}).getFormData();
+
+$('f').addEventListener('submit', function (ev) {
+  ev.preventDefault(); showError('');
+  var fields = {};
+  document.querySelectorAll('#f [data-col]').forEach(function (el) {
+    if (el.closest('table') || el.closest('[hidden]')) return;
+    if (el.value) fields[el.getAttribute('data-col')] = el.type === 'date' ? el.value.replace(/-/g, '/') : el.value;
+  });
+  var conditions = [];
+  if (has('NEW') || has('AMEND')) {
+    Array.prototype.forEach.call($('conds').tBodies[0].rows, function (tr) {
+      var line = {};
+      tr.querySelectorAll('[data-col]').forEach(function (el) {
+        var v = el.type === 'date' ? el.value.replace(/-/g, '/') : el.value;
+        if (v) line[el.getAttribute('data-col')] = v;
+        if (el.getAttribute('data-col') === '作品ID' && el.selectedOptions[0]) line['作品'] = el.selectedOptions[0].textContent;
+      });
+      if (line['料率（%）'] || line['最低保証（円）'] || line['前払保証（円）']) conditions.push(line);
+    });
+  }
+  $('go').disabled = true;
+  google.script.run.withFailureHandler(function (e) { $('go').disabled = false; showError(e.message); }).withSuccessHandler(function (r) {
+    $('f').hidden = true; $('done').hidden = false;
+    var ready = r.status === '作成済';
+    $('doneText').textContent = r.docNo + ' を起票しました。状態：' + r.status + (ready ? '。書面を確かめてから送信してください（あとで「自分の起票」からも送れます）。' : '（法務の承認待ち：' + r.reasons.replace(/\n/g, '／') + '）。承認されるとメールが届き、「自分の起票」から送れます。');
+    $('doneSend').hidden = !ready; $('doneSend').disabled = false;
+    $('donePdf').onclick = function () { openPdf(r.docNo, $('donePdf')); };
+    $('doneSend').onclick = function () { send(r.docNo, r.sign, $('doneSend'), function (st) { $('doneSend').hidden = true; $('doneText').textContent = r.docNo + ' を「' + st + '」にしました。'; }); };
+  }).createDoc({ purpose: purpose(), also: actions().slice(1), endMode: $('endMode').value, partyId: $('party').value, targetNo: purpose() === 'NEW' ? $('master').value : $('target').value, fields: fields, conditions: conditions });
+});
+</script>
+</body>
+</html>

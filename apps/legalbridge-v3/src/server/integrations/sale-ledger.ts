@@ -11,7 +11,8 @@ import { recordAudit } from "../core/audit.js";
  * アプリは台帳を読むだけ（読み取りの権限）。1 行 1 件を、書類番号で契約（agreements.agreement_no）に当てる：
  *   ・無ければ、売買の基本契約として登録する（source_system = gas_sale_ledger、source_url = PDF か Google ドキュメント）
  *   ・あれば、状態・締結日・期間を台帳に合わせる（GAS から来た契約だけ。ほかで登録した同じ番号の契約には触らない）
- * 相手先は名前（または相手方のメール）で既存の取引先に当てる。1 社に決まらなければ取り込まず、理由を返す（新しく作らない）。
+ * 相手先は、台帳に「取引先ID」の列があればその ID（アプリが書き出した一覧から GAS が選んだもの。integrations/gas-directory.ts）、
+ * 無ければ名前（または相手方のメール）で既存の取引先に当てる。1 社に決まらなければ取り込まず、理由を返す（新しく作らない）。
  * 列は見出しの名前で読む（GAS の Config.gs の LEDGER_COLS。並びが変わっても読める）。
  */
 
@@ -39,6 +40,8 @@ export interface LedgerRow {
   docNo: string;
   variant: string;
   contractDate: string | null;
+  /** 一覧（integrations/gas-directory.ts）から選んだ取引先の ID。列が無い・空なら null（名前で当てる）。 */
+  partyId: number | null;
   partyName: string;
   partyEmail: string;
   status: string;
@@ -52,7 +55,7 @@ export interface LedgerRow {
 const COL = {
   docNo: "書類番号", variant: "種類", contractDate: "締結日", partyName: "相手方の名称", partyEmail: "相手方のメール",
   status: "状態", docUrl: "GoogleドキュメントURL", pdfUrl: "PDF URL", termYears: "有効期間（年）",
-  renewalNoticeMonths: "更新拒絶の通知期限（か月前）"
+  renewalNoticeMonths: "更新拒絶の通知期限（か月前）", partyId: "取引先ID"
 } as const;
 
 const text = (v: unknown) => (v === null || v === undefined ? "" : String(v).trim());
@@ -75,6 +78,7 @@ export function parseLedger(values: unknown[][]): LedgerRow[] {
     if (!docNo) return [];
     return [{
       rowNumber: i + 2, docNo, variant: text(cell(row, COL.variant)), contractDate: ymd(cell(row, COL.contractDate)),
+      partyId: ((n) => (n && Number.isInteger(n) && n > 0 ? n : null))(num(cell(row, COL.partyId))),
       partyName: text(cell(row, COL.partyName)), partyEmail: text(cell(row, COL.partyEmail)).toLowerCase(),
       status: text(cell(row, COL.status)), docUrl: text(cell(row, COL.docUrl)), pdfUrl: text(cell(row, COL.pdfUrl)),
       termYears: num(cell(row, COL.termYears)), renewalNoticeMonths: num(cell(row, COL.renewalNoticeMonths))
@@ -232,6 +236,12 @@ export class SaleLedgerSync {
 
   /** 相手先：名前が 1 社に決まればそれ、だめなら相手方のメールで。決まらなければ理由。 */
   private async partyOf(r: LedgerRow): Promise<{ id: number; name: string } | { reason: string }> {
+    if (r.partyId) {
+      const hit = (await this.database.query("SELECT id, name, status FROM parties WHERE id = $1", [r.partyId])).rows[0] as Row | undefined;
+      if (!hit) return { reason: `取引先ID ${r.partyId} が取引先にありません` };
+      if (hit.status === "merged") return { reason: `取引先ID ${r.partyId} は統合済みです。一覧を書き出し直して選び直してください` };
+      return { id: Number(hit.id), name: String(hit.name) };
+    }
     const norm = (s: string) => s.normalize("NFKC").replace(/\s+/g, "");
     const byName = (await this.database.query(
       `SELECT id, name FROM parties WHERE status <> 'merged'

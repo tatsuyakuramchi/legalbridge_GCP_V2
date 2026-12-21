@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: "Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif; color: #222; margin: 0; background: #f6f6f6; font-size: 14px; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 24px 20px 60px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .lead { color: #555; font-size: 13px; margin: 0 0 18px; }
+  .card { background: #fff; border: 1px solid #ddd; padding: 16px 18px; margin-bottom: 14px; }
+  h2 { font-size: 15px; margin: 0 0 12px; border-left: 4px solid #222; padding-left: 8px; }
+  .row { display: grid; grid-template-columns: 250px 1fr; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid #f0f0f0; }
+  .row:first-of-type { border-top: none; }
+  label.k { font-weight: 600; font-size: 13px; }
+  label.k .req { color: #b00; margin-left: 4px; font-weight: 400; font-size: 12px; }
+  input[type=text], input[type=date], input[type=email], select, textarea { width: 100%; padding: 7px 9px; border: 1px solid #bbb; font: inherit; }
+  input.num { width: 120px; }
+  textarea { min-height: 90px; }
+  .opts label { display: block; margin: 2px 0; font-size: 13px; }
+  .ver label { display: block; padding: 8px 10px; border: 1px solid #ccc; margin-bottom: 6px; cursor: pointer; background: #fff; }
+  .ver input:checked + span { font-weight: 700; }
+  .hide { display: none !important; }
+  button { background: #222; color: #fff; border: none; padding: 12px 28px; font-size: 15px; cursor: pointer; }
+  button:disabled { background: #888; cursor: wait; }
+  #msg { margin-top: 14px; white-space: pre-wrap; }
+  .ok { background: #fff; border: 2px solid #222; padding: 14px 16px; }
+  .ok a { display: inline-block; margin-right: 18px; font-weight: 700; }
+  .err { background: #fff4f4; border: 1px solid #d99; color: #900; padding: 12px 14px; }
+  .note { font-size: 12px; color: #666; margin-top: 4px; }
+  .tabs { display: flex; gap: 0; border-bottom: 2px solid #222; margin-bottom: 16px; flex-wrap: wrap; }
+  .tabs button { background: #fff; color: #222; border: 1px solid #ccc; border-bottom: none; padding: 10px 18px; font-size: 14px; margin-right: 4px; }
+  .tabs button.on { background: #222; color: #fff; border-color: #222; }
+  button.sub { background: #fff; color: #222; border: 1px solid #222; padding: 9px 16px; font-size: 13px; }
+  .routes table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .routes th, .routes td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; vertical-align: top; }
+  .routes th { background: #f2f2f2; }
+  .pill { display: inline-block; border: 1px solid #222; padding: 0 6px; font-size: 11px; margin-left: 4px; }
+table.chg th{font-size:12px;text-align:left;padding:4px;background:#f2f2f2}table.chg td{padding:2px}table.chg input{width:100%;box-sizing:border-box}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>商品売買基本契約書 作成ツール</h1>
+  <p class="lead">入力内容を差し込んだGoogleドキュメントとPDFを作成し、書類番号を自動で振ります。既定値は標準条件です。交渉で変わった項目だけ変更してください。</p>
+
+  <div class="tabs" id="tabs">
+    <button type="button" data-tab="create" class="on">契約書を作成</button>
+    <button type="button" data-tab="request">クラウドサイン送信を依頼</button>
+    <button type="button" data-tab="revise">修正版・変更覚書</button>
+    <button type="button" data-tab="routes" class="hide" id="tabRoutes">設定（管理者）</button>
+  </div>
+
+  <div id="p_create">
+  <div class="card">
+    <h2>1. 契約書の種類</h2>
+    <div class="ver" id="ver"></div>
+  </div>
+
+  <form id="f" class="hide">
+    <div class="card hide" id="revbox" style="border-color:#c77d00">
+      <h2>修正版を作成中：<span id="rv_title"></span></h2>
+      <p class="note" style="margin:0 0 8px">読み込んだ内容を直して作成すると、同じ書類番号で次の版（ファイル名の末尾に「_第N版」）を作り、台帳を最新の版に更新します。前の版のファイルは残り、修正履歴シートに理由と変わった項目が記録されます。</p>
+      <div class="row"><label class="k">修正理由<span class="req">必須</span></label><div><textarea id="rv_reason" placeholder="例）先方の要望で検品期間を10営業日に変更"></textarea></div></div>
+      <button type="button" class="sub" id="rv_cancel">修正をやめて新規作成に戻る</button>
+    </div>
+    <div class="card"><h2>2. 相手方</h2><div id="g_party"></div></div>
+    <div class="card"><h2>3. 取引条件</h2><div id="g_terms"></div></div>
+    <div class="card"><h2>4. 決済情報</h2><div id="g_pay"></div></div>
+    <div class="card"><h2>5. 通知先</h2><div id="g_notice"></div><p class="note">当社側のCCは legal@arclight.co.jp で固定です（契約書に印字されます）。</p></div>
+    <div class="card"><h2>6. 有効期間・特約</h2><div id="g_term"></div></div>
+    <button type="submit" id="go">GoogleドキュメントとPDFを作成</button>
+    <div id="msg"></div>
+  </form>
+  </div>
+
+  <!-- 修正版・変更覚書 -->
+  <div id="p_revise" class="hide">
+    <div class="card">
+      <h2>修正版・変更覚書</h2>
+      <p class="note" style="margin:0 0 10px">送信前（作成済・送信依頼中・差戻し）の契約書は「修正版」で直します。送信後（送信済・締結済）の契約書の条件を変えるときは「変更覚書」を作ります。どちらも台帳の「修正履歴」シートに記録されます。</p>
+      <div class="row"><label class="k">書類番号<span class="req">必須</span></label><div style="display:flex;gap:8px"><input type="text" id="rv_doc" placeholder="例）ARC-SAL-2026-0001"><button type="button" class="sub" id="rv_load" style="white-space:nowrap">読み込む</button></div></div>
+      <div id="rv_out" style="margin-top:12px"></div>
+    </div>
+    <div class="card hide" id="memobox">
+      <h2>変更覚書を作成</h2>
+      <div class="row"><label class="k">当事者<span class="req">必須</span></label><div>
+        <table class="chg" style="width:100%;border-collapse:collapse"><thead><tr><th style="width:12%"></th><th>名称</th><th>住所</th><th style="width:24%">代表者</th></tr></thead><tbody id="mm_parties"></tbody></table>
+        <div class="note">原契約の入力内容と当社情報から自動で入れています。締結後に商号変更・本店移転・代表者交代があったときは、ここで現在の内容に直してください（直した内容は修正履歴に残ります）。</div></div></div>
+      <div class="row"><label class="k">覚書の締結日</label><div><input type="date" id="mm_date"><div class="note">空欄なら日付欄を空けて作成します（クラウドサインの締結日で管理する場合）。</div></div></div>
+      <div class="row"><label class="k">変更の効力発生日<span class="req">必須</span></label><div><input type="date" id="mm_eff"></div></div>
+      <div class="row"><label class="k">変更後の条件の適用範囲</label><div class="opts">
+        <label><input type="radio" name="mm_scope" value="0" checked> 効力発生日以後に成立する個別契約</label>
+        <label><input type="radio" name="mm_scope" value="1"> 効力発生日に履行が完了していない個別契約を含む</label></div></div>
+      <div class="row"><label class="k">変更内容<span class="req">必須</span></label><div>
+        <table class="chg" style="width:100%;border-collapse:collapse"><thead><tr><th style="width:30%">項目（原契約の条項）</th><th>変更前</th><th>変更後</th></tr></thead><tbody id="mm_rows"></tbody></table>
+        <button type="button" class="sub" id="mm_add" style="margin-top:6px">行を追加</button>
+        <div class="note">例）項目「基本条件・検品期間」／変更前「受領日から5営業日」／変更後「受領日から10営業日」</div></div></div>
+      <div class="row"><label class="k">変更の理由（台帳用）</label><div><textarea id="mm_reason" placeholder="例）先方からの申入れにより支払条件を変更"></textarea></div></div>
+      <div style="margin-top:12px"><button type="button" id="mm_go">変更覚書のGoogleドキュメントとPDFを作成</button></div>
+      <div id="mm_out" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <!-- 送信依頼（作成直後はここに書類番号が入る） -->
+  <div id="p_request" class="hide">
+    <div class="card">
+      <h2>クラウドサイン送信を依頼</h2>
+      <p class="note" style="margin:0 0 10px">クラウドサインに下書き（件名「売買基本契約_取引先名様_書類番号」、PDF、相手方の担当者を宛先）を作り、法務に送信を依頼します。送信は法務が内容を確認して行います。</p>
+      <div class="row"><label class="k">書類番号<span class="req">必須</span></label><div><input type="text" id="rq_doc" placeholder="例）ARC-SAL-2026-0001"></div></div>
+      <div class="row"><label class="k">承認ルート<span class="req">必須</span></label><div><select id="rq_route"></select><div class="note" id="rq_route_note"></div></div></div>
+      <div class="row"><label class="k">法務へのメッセージ（任意）</label><div><textarea id="rq_msg" placeholder="例）先方の希望で検品期間を10営業日にしています。12/10までに送信をお願いします。"></textarea></div></div>
+      <div style="margin-top:12px"><button type="button" id="rq_go">クラウドサイン送信を依頼（法務へ）</button></div>
+      <div id="rq_msg_out" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <!-- 承認ルート設定（管理者のみ） -->
+  <div id="p_routes" class="hide">
+    <div class="card">
+      <h2>クラウドサイン・当社情報</h2>
+      <div id="st_form"><p class="note">読み込んでいます…</p></div>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="st_save">保存</button><button type="button" class="sub" id="st_test">保存して接続テスト</button></div>
+      <div id="st_out" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card routes">
+      <h2>テンプレート（雛形）</h2>
+      <p class="note" style="margin:0 0 10px">契約書の作成に使う雛形（Googleドキュメント）です。入れ替えると、次に作成する契約書から反映されます。入れ替え前の雛形はゴミ箱に移ります。</p>
+      <div id="tp_list"><p class="note">読み込んでいます…</p></div>
+      <h3 style="font-size:14px;margin:14px 0 6px">まとめて設置・入れ替え</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="sub" id="tp_bundled">ツールに同梱の最新版で全部設置</button>
+        <button type="button" class="sub" id="tp_folder">「雛形_差し替え用」フォルダのWordで入れ替え</button>
+      </div>
+      <h3 style="font-size:14px;margin:14px 0 6px">Wordをアップロードして1本ずつ入れ替え</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <select id="tp_ver" style="max-width:260px"><option value="buy">買主版</option><option value="credit">売主版・掛売</option><option value="prepay">売主版・前払／代引</option><option value="memo">変更覚書</option></select>
+        <input type="file" id="tp_file" accept=".docx">
+        <button type="button" class="sub" id="tp_upload">アップロードして入れ替え</button>
+      </div>
+      <p class="note">差し込み記号（{{cp_name}} など）の入った雛形用のWordだけ受け付けます。記号がないWordは登録しません。</p>
+      <div id="tp_out" style="margin-top:10px;white-space:pre-wrap"></div>
+    </div>
+
+    <div class="card">
+      <h2>初期設定・保存先</h2>
+      <div id="sys_info" class="note"></div>
+      <div style="margin-top:10px"><button type="button" class="sub" id="sys_setup">初期設定を実行（出力フォルダ・台帳・未登録の雛形・自動実行）</button></div>
+      <div id="sys_out" style="margin-top:10px;white-space:pre-wrap"></div>
+    </div>
+
+    <div class="card routes">
+      <h2>承認ルート</h2>
+      <p class="note" style="margin:0 0 10px">送信依頼のときに選ぶ承認ルートです。法務はこのルートどおりにクラウドサインの承認者を設定して送信します。「既定」にしたルートは、対象の版で最初から選ばれます。</p>
+      <div id="rt_list"></div>
+    </div>
+    <div class="card">
+      <h2 id="rt_title">ルートを追加</h2>
+      <input type="hidden" id="rt_id">
+      <div class="row"><label class="k">ルート名<span class="req">必須</span></label><div><input type="text" id="rt_name" placeholder="例）標準（事業部長→法務）"></div></div>
+      <div class="row"><label class="k">対象の契約書</label><div class="opts" id="rt_target"></div></div>
+      <div class="row"><label class="k">既定のルートにする</label><div class="opts"><label><input type="checkbox" id="rt_default"> 対象の版で最初から選ぶ</label></div></div>
+      <div class="row"><label class="k">承認者（承認する順に1行に1人）<span class="req">必須</span></label><div><textarea id="rt_appr" placeholder="例）&#10;ボードゲーム事業部長　〇〇（xxx@arclight.co.jp）&#10;経営管理本部 法務部　倉持（tatsuya.kuramochi@arclight.co.jp）"></textarea></div></div>
+      <div class="row"><label class="k">備考</label><div><input type="text" id="rt_note" placeholder="例）取引額500万円以上はこちら"></div></div>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="button" id="rt_save">保存</button><button type="button" class="sub" id="rt_clear">新規入力に戻す</button></div>
+      <div id="rt_out" style="margin-top:10px"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const GROUPS = {
+  g_party:  ['cp_name', 'cp_address', 'cp_rep', 'contract_date'],
+  g_terms:  ['order_acceptance', 'order_reply_days', 'delivery_cost', 'free_shipping_threshold', 'inspection_days', 'title_transfer',
+             'billing_basis', 'closing_day', 'payment_day', 'payment_method', 'prepay_days', 'credit_limit', 'security_deposit', 'security_deposit_amount'],
+  g_pay:    ['cp_bank', 'bank_fee', 'cp_invoice', 'arc_bank', 'arc_invoice_no'],
+  g_notice: ['arc_contact', 'arc_email', 'arc_tel', 'cp_contact', 'cp_email', 'cp_tel', 'cp_cc'],
+  g_term:   ['term_years', 'renewal_notice_months', 'termination_notice_months', 'breach_cure_days', 'sell_off_period', 'sell_off_months', 'tokki'],
+};
+let CFG = null, VER = null, ROUTES = [], LAST_VER = null;
+
+google.script.run.withSuccessHandler(cfg => {
+  CFG = cfg;
+  const box = document.getElementById('ver');
+  Object.keys(cfg.versions).forEach(k => {
+    box.insertAdjacentHTML('beforeend',
+      `<label><input type="radio" name="version" value="${k}"> <span>${cfg.versions[k].label}</span></label>`);
+  });
+  box.addEventListener('change', e => { VER = e.target.value; render(); });
+  if (cfg.isAdmin) document.getElementById('tabRoutes').classList.remove('hide');
+  ROUTES = cfg.routes || [];
+  renderRoutes(); fillRouteSelect();
+}).getFormConfig();
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function render() {
+  document.getElementById('f').classList.remove('hide');
+  document.getElementById('msg').innerHTML = '';
+  Object.keys(GROUPS).forEach(g => {
+    const el = document.getElementById(g); el.innerHTML = '';
+    if (g === 'g_party') el.insertAdjacentHTML('beforeend', partyPickerHtml());
+    GROUPS[g].forEach(k => {
+      const c = CFG.choices[k], f = CFG.fields[k];
+      if (c && c.v.includes(VER)) {
+        const opts = c.options[VER].map((o, i) =>
+          `<label><input type="radio" name="${k}" value="${i}" ${i === ((c.def && c.def[VER]) || 0) ? 'checked' : ''}> ${esc(o)}</label>`).join('');
+        el.insertAdjacentHTML('beforeend', `<div class="row"><label class="k">${esc(c.label)}</label><div class="opts">${opts}</div></div>`);
+      } else if (f && f.v.includes(VER)) {
+        const def = (f.def && f.def[VER]) || CFG.defaults[k] || '';
+        const req = f.req ? '<span class="req">必須</span>' : (f.reqIf ? '<span class="req">選択により必須</span>' : '');
+        let input;
+        if (f.textarea) input = `<textarea name="${k}">${esc(def)}</textarea>`;
+        else if (f.select) input = `<select name="${k}">${f.select.map(o => `<option ${o === def ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select>`;
+        else if (f.date) input = `<input type="date" name="${k}">`;
+        else input = `<input type="text" name="${k}" value="${esc(def)}" class="${f.num ? 'num' : ''}">`;
+        el.insertAdjacentHTML('beforeend', `<div class="row" data-k="${k}"><label class="k">${esc(f.label)}${req}</label><div>${input}</div></div>`);
+      }
+    });
+  });
+  partyOptions('');
+  toggleDeps();
+}
+
+// ---------- 相手方を取引先の一覧（LegalBridge）から選ぶ ----------
+// 選ぶと名称・住所・代表者・担当者・メール・登録番号が入る（入ったあとも直せる）。選んだ取引先ID は台帳に残る。
+function partyPickerHtml() {
+  const d = CFG.directory || { on: false, parties: [], note: '' };
+  if (!d.on) return d.note ? `<p class="note">${esc(d.note)}</p>` : '';
+  return `<div class="row"><label class="k">相手方を一覧から選ぶ</label><div>
+    <input type="text" id="party_q" placeholder="名前の一部で絞り込む" style="margin-bottom:6px">
+    <select name="party_id" id="party_id"></select>
+    <div class="note">LegalBridge に登録済みの取引先です。選ぶと下の欄に入ります（直せます）。一覧に無い相手方は「一覧に無い」のまま手で入力し、法務に取引先の登録を依頼してください。${d.note ? '<br>' + esc(d.note) : ''}</div>
+  </div></div>`;
+}
+function partyOptions(q) {
+  const sel = document.getElementById('party_id'); if (!sel) return;
+  const keep = sel.value, key = String(q || '').trim().toLowerCase();
+  const list = CFG.directory.parties.filter(p => !key || p.name.toLowerCase().includes(key) || p.id === keep);
+  sel.innerHTML = '<option value="">（一覧に無い・手で入力する）</option>' +
+    list.map(p => `<option value="${esc(p.id)}">${esc(p.name)}${p.kind === '個人' ? '（個人）' : ''}</option>`).join('');
+  sel.value = keep;
+}
+function applyParty(id) {
+  const p = CFG.directory.parties.find(x => x.id === id); if (!p) return;
+  const f = document.getElementById('f');
+  const set = (k, v) => { const el = f.querySelector(`[name="${k}"]`); if (el && v) el.value = v; };
+  set('cp_name', p.name); set('cp_address', p.address); set('cp_rep', p.rep || (p.kind === '個人' ? p.name : ''));
+  set('cp_contact', p.contact); set('cp_email', p.email); set('cp_invoice', p.invoice);
+}
+document.getElementById('f').addEventListener('input', e => { if (e.target.id === 'party_q') partyOptions(e.target.value); });
+document.getElementById('f').addEventListener('change', e => { if (e.target.id === 'party_id') applyParty(e.target.value); });
+
+// 「保証金あり」「在庫販売期間あり」のときだけ金額・月数を表示
+function toggleDeps() {
+  const f = document.getElementById('f');
+  [['security_deposit', 'security_deposit_amount', '1'], ['sell_off_period', 'sell_off_months', '1'], ['delivery_cost', 'free_shipping_threshold', '2']].forEach(([sel, dep, val]) => {
+    const on = (f.querySelector(`input[name=${sel}]:checked`) || {}).value === val;
+    const row = f.querySelector(`[data-k=${dep}]`);
+    if (row) row.classList.toggle('hide', !on);
+  });
+}
+document.getElementById('f').addEventListener('change', toggleDeps);
+
+document.getElementById('f').addEventListener('submit', e => {
+  e.preventDefault();
+  const data = { version: VER };
+  new FormData(e.target).forEach((v, k) => data[k] = v);
+  const btn = document.getElementById('go'), msg = document.getElementById('msg');
+  const label = btn.textContent;
+  if (REVISE && !document.getElementById('rv_reason').value.trim()) { msg.innerHTML = '<div class="err">修正理由を入力してください。</div>'; return; }
+  btn.disabled = true; btn.textContent = '作成しています…'; msg.innerHTML = '';
+  const run = google.script.run
+    .withSuccessHandler(r => {
+      btn.disabled = false; btn.textContent = label;
+      if (REVISE) {
+        msg.innerHTML = `<div class="ok"><div>書類番号 <b>${esc(r.docNo)}</b> の<b>第${r.rev}版</b>を作成しました。</div><div style="margin-top:8px">
+          <a href="${r.docUrl}" target="_blank">Googleドキュメントを開く</a><a href="${r.pdfUrl}" target="_blank">PDFを開く</a></div>
+          <div class="note">変わった項目：${r.changes.length ? r.changes.map(esc).join('／') : '取引条件の変更なし（文言・相手方情報など）'}</div>
+          ${r.note ? `<div class="note" style="margin-top:6px">${esc(r.note)}</div>` : ''}</div>`;
+        return;
+      }
+      msg.innerHTML = `<div class="ok"><div>書類番号 <b>${esc(r.docNo)}</b> で作成しました。</div><div style="margin-top:8px">
+        <a href="${r.docUrl}" target="_blank">Googleドキュメントを開く</a><a href="${r.pdfUrl}" target="_blank">PDFを開く</a></div>
+        <div class="note">${esc(r.name)}</div>
+        <div style="margin-top:12px"><button type="button" class="sub" onclick="goRequest('${esc(r.docNo)}','${esc(r.version)}')">この契約書のクラウドサイン送信を依頼する</button></div></div>`;
+    })
+    .withFailureHandler(err => {
+      btn.disabled = false; btn.textContent = label;
+      msg.innerHTML = `<div class="err">${esc(err.message || err)}</div>`;
+    });
+  if (REVISE) run.reviseContract(REVISE.docNo, data, document.getElementById('rv_reason').value);
+  else run.generateContract(data);
+});
+
+// ---------- タブ ----------
+function showTab(t) {
+  ['create', 'request', 'revise', 'routes'].forEach(x => document.getElementById('p_' + x).classList.toggle('hide', x !== t));
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+}
+document.getElementById('tabs').addEventListener('click', e => { if (e.target.dataset.tab) { showTab(e.target.dataset.tab); if (e.target.dataset.tab === 'routes') loadAdmin(); } });
+
+// ---------- 修正版・変更覚書 ----------
+let REVISE = null;
+function enterRevise(src) {
+  REVISE = src; VER = src.version;
+  document.querySelectorAll('#ver input').forEach(r => { r.checked = r.value === VER; r.disabled = true; });
+  render();
+  const f = document.getElementById('f');
+  Object.keys(src.input).forEach(k => {
+    const v = src.input[k];
+    const radios = f.querySelectorAll(`input[type=radio][name="${k}"]`);
+    if (radios.length) { radios.forEach(r => r.checked = r.value === String(v)); return; }
+    const el = f.querySelector(`[name="${k}"]`);
+    if (el) el.value = v;
+  });
+  toggleDeps();
+  document.getElementById('rv_title').textContent = `${src.docNo}（${src.variant}・現在 第${src.rev}版 → 第${src.rev + 1}版）`;
+  document.getElementById('rv_reason').value = '';
+  document.getElementById('revbox').classList.remove('hide');
+  document.getElementById('go').textContent = `第${src.rev + 1}版を作成（同じ書類番号）`;
+  showTab('create'); window.scrollTo(0, 0);
+}
+function leaveRevise() {
+  REVISE = null;
+  document.querySelectorAll('#ver input').forEach(r => r.disabled = false);
+  document.getElementById('revbox').classList.add('hide');
+  document.getElementById('go').textContent = 'GoogleドキュメントとPDFを作成';
+  if (VER) render();
+}
+document.getElementById('rv_cancel').addEventListener('click', leaveRevise);
+let SRC = null;
+document.getElementById('rv_load').addEventListener('click', () => {
+  const out = document.getElementById('rv_out'), no = document.getElementById('rv_doc').value.trim();
+  document.getElementById('memobox').classList.add('hide');
+  if (!no) { out.innerHTML = '<div class="err">書類番号を入力してください。</div>'; return; }
+  out.innerHTML = '<div class="note">読み込んでいます…</div>';
+  google.script.run.withFailureHandler(fail('rv_out')).withSuccessHandler(src => {
+    SRC = src;
+    const head = `<div><b>${esc(src.docNo)}</b>　${esc(src.variant)}　${esc(src.cpName || '')}　状態：<b>${esc(src.status)}</b>　第${src.rev}版${src.memos ? '　変更覚書：' + esc(src.memos) : ''}</div>
+      <div style="margin-top:6px"><a href="${src.pdfUrl}" target="_blank">現在のPDFを開く</a></div>`;
+    if (src.canRevise) {
+      out.innerHTML = `<div class="ok">${head}<div class="note" style="margin-top:8px">送信前の契約書です。修正版（第${src.rev + 1}版）を作れます。${src.status === '送信依頼中' ? '送信依頼中のため、作成するとクラウドサインの下書きを新しい版に差し替え、法務に連絡します。' : ''}</div>
+        <div style="margin-top:10px"><button type="button" onclick="enterRevise(SRC)">作成フォームに読み込んで修正する</button></div></div>`;
+    } else if (src.canMemo) {
+      out.innerHTML = `<div class="ok">${head}<div class="note" style="margin-top:8px">相手方に送信済みのため、契約書そのものは直せません。条件を変えるときは下の「変更覚書」を作ってください。</div></div>`;
+      document.getElementById('mm_rows').innerHTML = ''; [0, 1, 2].forEach(addMemoRow);
+      document.getElementById('mm_parties').innerHTML = ['kou', 'otsu'].map(side => {
+        const p = src.parties[side], who = (side === 'kou' ? '甲（買主）' : '乙（売主）') + (src.parties.arcSide === side ? '<br><span class="note">当社</span>' : '<br><span class="note">相手方</span>');
+        return `<tr><td style="font-size:12px">${who}</td>` + ['name', 'address', 'rep'].map(f =>
+          `<td><input type="text" data-side="${side}" data-f="${f}" value="${esc(p[f] || '')}"></td>`).join('') + '</tr>';
+      }).join('');
+      document.getElementById('mm_out').innerHTML = '';
+      document.getElementById('memobox').classList.remove('hide');
+    } else {
+      out.innerHTML = `<div class="err">${head}<div style="margin-top:6px">「${esc(src.status)}」の契約書は修正版・変更覚書のどちらも作れません。必要なら新しく作成してください。</div></div>`;
+    }
+  }).getRevisionSource(no);
+});
+function addMemoRow() {
+  document.getElementById('mm_rows').insertAdjacentHTML('beforeend',
+    '<tr><td><input type="text" class="mi"></td><td><input type="text" class="mb"></td><td><input type="text" class="ma"></td></tr>');
+}
+document.getElementById('mm_add').addEventListener('click', addMemoRow);
+document.getElementById('mm_go').addEventListener('click', () => {
+  const btn = document.getElementById('mm_go'), out = document.getElementById('mm_out');
+  const changes = [...document.querySelectorAll('#mm_rows tr')].map(tr => ({
+    item: tr.querySelector('.mi').value, before: tr.querySelector('.mb').value, after: tr.querySelector('.ma').value }));
+  const parties = { kou: {}, otsu: {} };
+  document.querySelectorAll('#mm_parties input').forEach(el => parties[el.dataset.side][el.dataset.f] = el.value);
+  busy('mm_go', true, '作成しています…'); out.innerHTML = '';
+  google.script.run
+    .withSuccessHandler(r => {
+      busy('mm_go', false, '変更覚書のGoogleドキュメントとPDFを作成');
+      out.innerHTML = `<div class="ok"><div>変更覚書 <b>${esc(r.memoNo)}</b> を作成しました。</div><div style="margin-top:8px">
+        <a href="${r.docUrl}" target="_blank">Googleドキュメントを開く</a><a href="${r.pdfUrl}" target="_blank">PDFを開く</a></div>
+        <div class="note">${esc(r.name)}　締結はクラウドサインから別途送信してください（法務に依頼）。</div>
+        ${r.partyChanges.length ? `<div class="note">当事者を直した内容（修正履歴に記録）：${r.partyChanges.map(esc).join('／')}</div>` : ''}</div>`;
+    })
+    .withFailureHandler(e => { busy('mm_go', false, '変更覚書のGoogleドキュメントとPDFを作成'); fail('mm_out')(e); })
+    .createMemo({ docNo: SRC.docNo, memoDate: document.getElementById('mm_date').value, effectiveDate: document.getElementById('mm_eff').value,
+      applyScope: (document.querySelector('input[name=mm_scope]:checked') || {}).value || 0, changes: changes, parties: parties, reason: document.getElementById('mm_reason').value });
+});
+
+// ---------- 送信依頼 ----------
+function verOfDocNo(no) { return /^ARC-PUR/.test(no) ? 'buy' : null; }
+function fillRouteSelect(ver) {
+  const sel = document.getElementById('rq_route');
+  const list = ROUTES.filter(r => !ver || r.target.includes('all') || r.target.includes(ver) || (ver === 'sell' && (r.target.includes('credit') || r.target.includes('prepay'))));
+  sel.innerHTML = list.length ? list.map(r => `<option value="${esc(r.id)}" ${r.isDefault && (r.target.includes(ver) || r.target.includes('all')) ? 'selected' : ''}>${esc(r.name)}</option>`).join('')
+                              : '<option value="">（承認ルートが未登録です。管理者に登録を依頼してください）</option>';
+  showRouteNote();
+}
+function showRouteNote() {
+  const r = ROUTES.find(x => x.id === document.getElementById('rq_route').value);
+  document.getElementById('rq_route_note').textContent = r ? '承認者：' + (r.approvers.join(' → ') || 'なし') + (r.note ? '（' + r.note + '）' : '') : '';
+}
+document.getElementById('rq_route').addEventListener('change', showRouteNote);
+function goRequest(docNo, ver) {
+  document.getElementById('rq_doc').value = docNo; LAST_VER = ver;
+  fillRouteSelect(ver); showTab('request'); window.scrollTo(0, 0);
+}
+document.getElementById('rq_doc').addEventListener('change', e => fillRouteSelect(verOfDocNo(e.target.value.trim()) || LAST_VER));
+document.getElementById('rq_go').addEventListener('click', () => {
+  const btn = document.getElementById('rq_go'), out = document.getElementById('rq_msg_out');
+  if (!CFG.csEnabled) { out.innerHTML = '<div class="err">クラウドサイン連携が設定されていません（管理者がCS_CLIENT_IDを設定してください）。</div>'; return; }
+  btn.disabled = true; btn.textContent = '下書きを作成しています…'; out.innerHTML = '';
+  google.script.run
+    .withSuccessHandler(r => {
+      btn.disabled = false; btn.textContent = 'クラウドサイン送信を依頼（法務へ）';
+      out.innerHTML = `<div class="ok">クラウドサインに下書き「<b>${esc(r.title)}</b>」を作成し、${esc(r.legal)} に送信を依頼しました。<div class="note">台帳の状態は「送信依頼中」になりました。法務が送信すると「送信済」、締結されると「締結済」に変わります。</div></div>`;
+    })
+    .withFailureHandler(err => { btn.disabled = false; btn.textContent = 'クラウドサイン送信を依頼（法務へ）'; out.innerHTML = `<div class="err">${esc(err.message || err)}</div>`; })
+    .requestCloudSign({ docNo: document.getElementById('rq_doc').value.trim(), routeId: document.getElementById('rq_route').value, message: document.getElementById('rq_msg').value });
+});
+
+// ---------- 承認ルート設定 ----------
+const TARGETS = [['all', 'すべて'], ['buy', '買主版'], ['credit', '売主版・掛売'], ['prepay', '売主版・前払／代引']];
+document.getElementById('rt_target').innerHTML = TARGETS.map(([k, l]) => `<label><input type="checkbox" name="rt_t" value="${k}" ${k === 'all' ? 'checked' : ''}> ${l}</label>`).join('');
+function renderRoutes() {
+  const el = document.getElementById('rt_list');
+  if (!ROUTES.length) { el.innerHTML = '<p class="note">まだ登録されていません。下のフォームから追加してください。</p>'; return; }
+  const tl = Object.fromEntries(TARGETS);
+  el.innerHTML = '<table><tr><th>ルート名</th><th>対象</th><th>承認者（順に）</th><th>備考</th><th></th></tr>' + ROUTES.map(r =>
+    `<tr><td>${esc(r.name)}${r.isDefault ? '<span class="pill">既定</span>' : ''}</td><td>${r.target.map(t => esc(tl[t] || t)).join('、')}</td>
+     <td>${r.approvers.map(esc).join('<br>→ ')}</td><td>${esc(r.note)}</td>
+     <td style="white-space:nowrap"><button type="button" class="sub" onclick="editRoute('${esc(r.id)}')">編集</button> <button type="button" class="sub" onclick="delRoute('${esc(r.id)}')">削除</button></td></tr>`).join('') + '</table>';
+}
+function clearRoute() {
+  ['rt_id', 'rt_name', 'rt_appr', 'rt_note'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('rt_default').checked = false;
+  document.querySelectorAll('input[name=rt_t]').forEach(c => c.checked = c.value === 'all');
+  document.getElementById('rt_title').textContent = 'ルートを追加';
+}
+function editRoute(id) {
+  const r = ROUTES.find(x => x.id === id); if (!r) return;
+  document.getElementById('rt_id').value = r.id; document.getElementById('rt_name').value = r.name;
+  document.getElementById('rt_appr').value = r.approvers.join('\n'); document.getElementById('rt_note').value = r.note;
+  document.getElementById('rt_default').checked = r.isDefault;
+  document.querySelectorAll('input[name=rt_t]').forEach(c => c.checked = r.target.includes(c.value));
+  document.getElementById('rt_title').textContent = 'ルートを編集：' + r.name; window.scrollTo(0, document.body.scrollHeight);
+}
+function delRoute(id) {
+  if (!confirm('この承認ルートを削除しますか？')) return;
+  google.script.run.withSuccessHandler(list => { ROUTES = list; renderRoutes(); fillRouteSelect(LAST_VER); })
+    .withFailureHandler(err => document.getElementById('rt_out').innerHTML = `<div class="err">${esc(err.message || err)}</div>`).deleteRoute(id);
+}
+document.getElementById('rt_clear').addEventListener('click', clearRoute);
+document.getElementById('rt_save').addEventListener('click', () => {
+  const target = [...document.querySelectorAll('input[name=rt_t]:checked')].map(c => c.value);
+  const r = { id: document.getElementById('rt_id').value, name: document.getElementById('rt_name').value, target: target.includes('all') ? ['all'] : target,
+              isDefault: document.getElementById('rt_default').checked, approvers: document.getElementById('rt_appr').value, note: document.getElementById('rt_note').value };
+  const out = document.getElementById('rt_out');
+  google.script.run.withSuccessHandler(list => { ROUTES = list; renderRoutes(); fillRouteSelect(LAST_VER); clearRoute(); out.innerHTML = '<div class="ok">保存しました。</div>'; })
+    .withFailureHandler(err => out.innerHTML = `<div class="err">${esc(err.message || err)}</div>`).saveRoute(r);
+});
+
+// ---------- 設定（管理者） ----------
+function busy(id, on, text) { const b = document.getElementById(id); b.disabled = on; if (text) b.textContent = text; }
+function fail(outId) { return err => document.getElementById(outId).innerHTML = `<div class="err">${esc(err.message || err)}</div>`; }
+function loadAdmin() { google.script.run.withSuccessHandler(renderAdmin).withFailureHandler(fail('st_out')).getAdminSettings(); }
+function renderAdmin(a) {
+  document.getElementById('st_form').innerHTML = a.settings.map(x => {
+    let input;
+    if (x.type === 'env') input = `<select data-key="${x.key}"><option value="sandbox" ${x.value !== 'production' ? 'selected' : ''}>sandbox（サンドボックス・テスト用）</option><option value="production" ${x.value === 'production' ? 'selected' : ''}>production（本番）</option></select>`;
+    else if (x.type === 'secret') input = `<input type="password" data-key="${x.key}" placeholder="変更するときだけ入力" autocomplete="off"><div class="note">${esc(x.masked)}</div>`;
+    else if (x.type === 'bank') input = '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px">' +
+        x.labels.map((l, i) => `<input type="text" data-key="ARC_BANK" data-part="${i}" placeholder="${esc(l)}" value="${esc(x.parts[i] || '')}" aria-label="${esc(l)}">`).join('') +
+        '</div><div class="note">例）〇〇銀行／神田支店／普通／1234567／カ）アークライト</div>';
+    else if (x.type === 'folder') input = `<input type="text" data-key="${x.key}" placeholder="変更するときだけ、共有フォルダ・共有ドライブのフォルダのURLを貼り付け">
+        <div class="note">${x.value ? '現在：' + (x.url ? `<a href="${x.url}" target="_blank">${esc(x.name || x.value)}</a>` : esc(x.name || x.value)) : '未作成（初期設定で作られます）'}</div>
+        <label class="note" style="display:block;margin-top:4px"><input type="checkbox" id="st_move" checked> これまでの雛形と台帳も新しいフォルダへ移す（作成済みの契約書は元の場所に残します）</label>`;
+    else if (x.type === 'admins') input = `<input type="text" data-key="${x.key}" value="${esc(x.value)}" placeholder="例）legal@arclight.co.jp, xxx@arclight.co.jp"><div class="note">デプロイした人（${esc(x.owner)}）は、ここに入れなくても常に管理者です。</div>`;
+    else if (x.type === 'party') input = `<input type="text" data-key="${x.key}" value="${esc(x.value)}" placeholder="${esc(x.def)}"><div class="note">空欄なら「${esc(x.def)}」を使います。</div>`;
+    else if (x.type === 'invoice') input = `<input type="text" data-key="${x.key}" value="${esc(x.value)}" placeholder="T1234567890123">`;
+    else input = `<input type="text" data-key="${x.key}" value="${esc(x.value)}">`;
+    return `<div class="row"><label class="k">${esc(x.label)}</label><div>${input}</div></div>`;
+  }).join('');
+  document.getElementById('tp_list').innerHTML = '<table><tr><th>契約書</th><th>雛形</th><th>最終更新</th></tr>' + a.templates.map(t =>
+    `<tr><td>${esc(t.variant)}</td><td>${t.url ? `<a href="${t.url}" target="_blank">開く</a>` : '<b>未設置</b>'}</td><td>${esc(t.updated || '―')}</td></tr>`).join('') + '</table>' +
+    (a.srcFolderUrl ? `<p class="note">差し替え用フォルダ：<a href="${a.srcFolderUrl}" target="_blank">雛形_差し替え用</a></p>` : '');
+  const trg = ['syncCloudSign', 'onLedgerEdit'].map(f => `${f === 'syncCloudSign' ? '毎朝の状態同期' : '差戻し通知'}：${a.triggers.includes(f) ? '設定済み' : '未設定'}`).join('　');
+  document.getElementById('sys_info').innerHTML =
+    `出力フォルダ：${a.folderUrl ? `<a href="${a.folderUrl}" target="_blank">開く</a>` : '未作成'}　台帳：${a.ledgerUrl ? `<a href="${a.ledgerUrl}" target="_blank">開く</a>` : '未作成'}<br>自動実行　${trg}`;
+}
+function collectSettings() {
+  const mv = document.getElementById('st_move');
+  const obj = { ARC_BANK: [], MOVE_EXISTING: mv ? mv.checked : false };
+  document.querySelectorAll('#st_form [data-key]').forEach(el => {
+    if (el.dataset.key === 'ARC_BANK') obj.ARC_BANK[Number(el.dataset.part)] = el.value; else obj[el.dataset.key] = el.value;
+  });
+  return obj;
+}
+function afterSave(a) { renderAdmin(a); CFG.csEnabled = a.settings.some(x => x.key === 'CS_CLIENT_ID' && x.masked.indexOf('設定済み') === 0); }
+document.getElementById('st_save').addEventListener('click', () => {
+  busy('st_save', true);
+  google.script.run.withSuccessHandler(a => { busy('st_save', false); afterSave(a);
+      document.getElementById('st_out').innerHTML = '<div class="ok">保存しました。' + ((a.notes || []).length ? '<br>' + a.notes.map(esc).join('<br>') : '') + '</div>'; })
+    .withFailureHandler(e => { busy('st_save', false); fail('st_out')(e); }).saveAdminSettings(collectSettings());
+});
+document.getElementById('st_test').addEventListener('click', () => {
+  busy('st_test', true); document.getElementById('st_out').textContent = '保存して接続を確かめています…';
+  google.script.run.withSuccessHandler(r => { busy('st_test', false); afterSave(r.settings); document.getElementById('st_out').innerHTML = `<div class="ok">保存しました。${esc(r.message)}</div>`; })
+    .withFailureHandler(e => { busy('st_test', false); fail('st_out')(e); }).saveAndTestCloudSign(collectSettings());
+});
+function tplDone(btn) { return r => { busy(btn, false); document.getElementById('tp_out').innerHTML = `<div class="ok">${esc(r.log)}</div>`; renderAdmin(r.settings); }; }
+function tplFail(btn) { return e => { busy(btn, false); fail('tp_out')(e); }; }
+document.getElementById('tp_bundled').addEventListener('click', () => {
+  if (!confirm('ツールに同梱の最新版で全部設置し直します。雛形を直接編集していた場合、その修正は失われます。よろしいですか？')) return;
+  busy('tp_bundled', true); document.getElementById('tp_out').textContent = '設置しています…';
+  google.script.run.withSuccessHandler(tplDone('tp_bundled')).withFailureHandler(tplFail('tp_bundled')).adminInstallTemplates('bundled');
+});
+document.getElementById('tp_folder').addEventListener('click', () => {
+  busy('tp_folder', true); document.getElementById('tp_out').textContent = '入れ替えています…';
+  google.script.run.withSuccessHandler(tplDone('tp_folder')).withFailureHandler(tplFail('tp_folder')).adminInstallTemplates('folder');
+});
+document.getElementById('tp_upload').addEventListener('click', () => {
+  const f = document.getElementById('tp_file').files[0];
+  if (!f) { document.getElementById('tp_out').innerHTML = '<div class="err">Wordファイルを選んでください。</div>'; return; }
+  const rd = new FileReader();
+  rd.onload = () => {
+    busy('tp_upload', true); document.getElementById('tp_out').textContent = 'アップロードしています…';
+    google.script.run.withSuccessHandler(tplDone('tp_upload')).withFailureHandler(tplFail('tp_upload'))
+      .uploadTemplate(document.getElementById('tp_ver').value, String(rd.result).split(',')[1], f.name);
+  };
+  rd.readAsDataURL(f);
+});
+document.getElementById('sys_setup').addEventListener('click', () => {
+  busy('sys_setup', true); document.getElementById('sys_out').textContent = '実行しています…';
+  google.script.run.withSuccessHandler(log => { busy('sys_setup', false); document.getElementById('sys_out').innerHTML = `<div class="ok">${esc(log)}</div>`; loadAdmin(); })
+    .withFailureHandler(e => { busy('sys_setup', false); fail('sys_out')(e); }).adminRunSetup();
+});
+</script>
+</body>
+</html>

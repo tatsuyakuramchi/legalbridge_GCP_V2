@@ -1,0 +1,113 @@
+/**
+ * 書面を作る。ひな形（このプロジェクトの HTML ファイル templates/<種類のキー>.html）の {{見出しの名前}} を
+ * 台帳の値に置き換え、HTML からそのまま PDF にする（Google ドキュメントは経由しない）。
+ *   {{書類番号}} {{相手方の名称}} … 台帳の見出しそのまま
+ *   {{相手方の住所}} {{相手方の代表者}} {{インボイス登録番号}} … 一覧の取引先から
+ *   {{自社の名称}} {{自社の住所}} {{自社の代表者}} {{自社の担当}} … スクリプトのプロパティ COMPANY_NAME・COMPANY_ADDRESS・COMPANY_REP・COMPANY_CONTACT
+ *   {{対象の契約の件名}} {{いまの満了日}} {{基本契約の表示}} … 一覧の契約（対象の契約番号）から
+ *   {{対象の条件の名称}} {{追加する相手先の料率の表示}} … 一覧の条件（対象の条件番号）から
+ *   {{○○の表示}} … 空のときの決まり文句を入れたもの（下の values）
+ *   {{敬称}} … 法人は「御中」、個人は「様」
+ *   表の行（<tr>）に {{条件:料率（%）}} の形で書くと、その行を条件の数だけ繰り返す
+ *   {{条件一覧}} … 条件の行を 1 行ずつの文にしたもの。{{条件N:料率（%）}}（N は 1 から）でも書ける
+ *   {{今日}} … 作成日
+ *   {{#if 見出し}} … {{/if}} … 値が空でないときだけ出す（入れ子にはできない）。変更合意書の項目の出し分けに使う
+ *     {{期間の延長あり}} {{期間の更新あり}} {{条件の変更あり}} {{相手先の追加あり}} … 変更合意書にその項目があるとき「1」
+ *   {{連番}} … 出てきた順に 01, 02, …（{{#if}} で消えた見出しは数えない）
+ * 値は HTML として安全な形にして入れる（< > & を文字として出す。改行は <br>）。
+ * ひな形のデザインは、アプリのひな形（infra/v3/templates）に寄せてある。変換（HTML → PDF）は Google の変換で、
+ * flex・@page などは効かないので、ひな形は表（table）で組む。
+ * 出来た PDF を手で直したいときは、直した PDF を Drive に置き、台帳の「PDF URL」をその URL に書き換えてから送信する。
+ */
+function buildDocument_(docNo) {
+  var f = findDoc_(docNo);
+  var kind = kindByLabel_(f.record['種類']);
+  var folder = DriveApp.getFolderById(prop_('OUTPUT_FOLDER_ID', true));
+  var name = docNo + '_' + f.record['種類'] + '_' + f.record['相手方の名称'];
+  var values = {};
+  Object.keys(f.record).forEach(function (k) { values[k] = f.record[k]; });
+  if (f.record['取引先ID']) {
+    var p = lbParty_(f.record['取引先ID']);
+    values['相手方の住所'] = p['住所']; values['相手方の代表者'] = [p['代表者の肩書'], p['代表者']].filter(String).join('　');
+    values['インボイス登録番号'] = p['インボイス登録番号']; values['相手方の担当者'] = p['担当者'];
+    values['敬称'] = p['区分'] === '個人' ? '様' : '御中';
+  }
+  values['今日'] = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy年M月d日');
+  values['敬称'] = values['敬称'] || '御中';
+  values['自社の名称'] = prop_('COMPANY_NAME', true); values['自社の住所'] = prop_('COMPANY_ADDRESS'); values['自社の代表者'] = prop_('COMPANY_REP');
+  values['自社の担当'] = prop_('COMPANY_CONTACT') || f.record['作成者'];
+  var targetNo = f.record['対象の契約番号'];
+  if (targetNo) {
+    var t = lbAgreement_(targetNo);
+    values['対象の契約の件名'] = t['件名']; values['いまの満了日'] = t['満了日'] || '定めなし';
+    values['基本契約の表示'] = '両者間の' + t['件名'] + '（契約番号　' + targetNo + '。以下「基本契約」という。）';
+  } else {
+    values['基本契約の表示'] = '【基本契約なし：法務が条項を補うこと】';
+  }
+  var base = f.record['対象の条件番号'] ? lbConditions_().filter(function (c) { return c['条件番号'] === f.record['対象の条件番号']; })[0] : null;
+  values['対象の条件の名称'] = base ? base['名称'] : '';
+  var pRate = f.record['追加する相手先の料率（%）'];
+  values['追加する相手先の料率の表示'] = pRate !== '' && pRate != null ? pRate + '%' : (base && base['料率（%）'] !== '' ? base['料率（%）'] + '%（本条件書の条件のとおり）' : '本条件書の条件のとおり');
+  values['追加の開始日の表示'] = f.record['追加の開始日'] || '未定（決まり次第お知らせします）';
+  values['販売名義の表示'] = f.record['販売名義'] || f.record['追加する相手先の名称'];
+  values['新しい終了日の表示'] = f.record['新しい終了日'] || '変更なし';
+  values['在庫販売期間の表示'] = f.record['在庫販売期間（か月）'] !== '' && Number(f.record['在庫販売期間（か月）']) > 0 ? f.record['在庫販売期間（か月）'] + 'か月' : 'なし';
+  values['清算の内容の表示'] = f.record['清算の内容'] || '原契約の定めによる。';
+  var conds = conditionsOf_(docNo);
+  // 期間の章は 2 通り：自動更新でない契約は「期間の延長」、自動更新の契約は「期間の更新」（終了日を決め直す確認）。
+  var autoRenew = Boolean(targetNo) && lbAgreement_(targetNo)['自動更新'] === 'あり';
+  values['期間の延長あり'] = f.record['新しい終了日'] && !autoRenew ? '1' : '';
+  values['期間の更新あり'] = f.record['新しい終了日'] && autoRenew ? '1' : '';
+  values['条件の変更あり'] = conds.length ? '1' : '';
+  values['相手先の追加あり'] = f.record['追加する相手先の名称'] ? '1' : '';
+  values['追加の区分'] = String(f.record['取引モデル']).indexOf('OEM') >= 0 ? '販売者（他社販売（OEM））' : '再許諾先';
+  values['条件一覧'] = conds.map(function (c, i) {
+    return (i + 1) + '. ' + [c['作品'], c['利用区分'], c['独占'], c['算定方式'], c['料率（%）'] && ('料率 ' + c['料率（%）'] + '%'),
+      c['最低保証（円）'] && ('最低保証 ' + c['最低保証（円）'] + ' 円'), c['前払保証（円）'] && ('前払保証 ' + c['前払保証（円）'] + ' 円'),
+      c['地域'] && ('地域 ' + c['地域']), c['言語'] && ('言語 ' + c['言語']), c['適用開始日'] && (c['適用開始日'] + ' から')].filter(String).join('／');
+  }).join('\n');
+  conds.forEach(function (c, i) { Object.keys(c).forEach(function (k) { values['条件' + (i + 1) + ':' + k] = c[k]; }); });
+  var template = HtmlService.createHtmlOutputFromFile('templates/' + kind.key).getContent();
+  var html = fillTemplate_(template, values, conds);
+  var pdf = folder.createFile(Utilities.newBlob('', 'text/html', name + '.html').setDataFromString(html, 'UTF-8').getAs('application/pdf').setName(name + '.pdf'));
+  // 作り直したときは、前の PDF をゴミ箱へ（送信前だけ作り直せる）。
+  var old = f.record['PDF URL'];
+  if (old) { try { DriveApp.getFileById(fileIdOf_(old)).setTrashed(true); } catch (e) { /* 手で置き換えた・消した PDF は触らない */ } }
+  updateDoc_(docNo, { 'GoogleドキュメントURL': '', 'PDF URL': pdf.getUrl() });
+  return { pdfId: pdf.getId(), name: name };
+}
+
+/** 値を HTML に入れられる形にする。 */
+function escapeHtml_(v) {
+  return String(v === null || v === undefined ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/\r?\n/g, '<br>');
+}
+
+/**
+ * ひな形の HTML に値を入れる（GAS の機能を使わない。ひな形と一緒に手元で確かめられる）。
+ *   0. {{#if 見出し}}…{{/if}} を、値が空なら消す
+ *   1. {{条件:見出し}} のある <tr> を、条件の数だけ繰り返す（条件が無ければ行を消す）
+ *   2. {{見出し}} を値に置き換える
+ *   3. 残った {{…}} は空にする
+ */
+function fillTemplate_(template, values, conds) {
+  var html = template.replace(/\{\{#if ([^}]*)\}\}([\s\S]*?)\{\{\/if\}\}/g, function (_, k, inner) {
+    var v = values[k]; return v === undefined || v === null || v === '' ? '' : inner;
+  });
+  html = html.replace(/<tr\b[^>]*>[\s\S]*?<\/tr>/g, function (row) {
+    if (row.indexOf('{{条件:') < 0) return row;
+    return (conds || []).map(function (c) {
+      return row.replace(/\{\{条件:([^}]*)\}\}/g, function (_, k) { return escapeHtml_(c[k]); });
+    }).join('\n');
+  });
+  var n = 0;
+  html = html.replace(/\{\{連番\}\}/g, function () { n += 1; return (n < 10 ? '0' : '') + n; });
+  html = html.replace(/\{\{([^}]*)\}\}/g, function (_, k) { return escapeHtml_(values[k]); });
+  return html;
+}
+
+/** PDF URL から Drive のファイル ID を取り出す。 */
+function fileIdOf_(url) {
+  var m = /[-\w]{25,}/.exec(String(url || ''));
+  if (!m) throw new Error('PDF がまだありません。先に書面を作ってください');
+  return m[0];
+}
