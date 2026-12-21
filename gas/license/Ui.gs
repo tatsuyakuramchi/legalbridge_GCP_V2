@@ -159,8 +159,8 @@ function createDoc(input) {
   var rec = findDoc_(docNo).record;
   if (rec['状態'] === STATUS.REVIEW) {
     MailApp.sendEmail(approvers_().join(','), '【ライセンス契約】承認のお願い ' + docNo,
-      docNo + '（' + rec['種類'] + '／' + rec['相手方の名称'] + '）が標準の範囲の外です。\n\n' + rec['判定の理由'] + '\n\n書面：' + rec['GoogleドキュメントURL'] +
+      docNo + '（' + rec['種類'] + '／' + rec['相手方の名称'] + '）が標準の範囲の外です。\n\n' + rec['判定の理由'] + '\n\n書面：' + rec['PDF URL'] +
       '\n台帳：' + SpreadsheetApp.getActiveSpreadsheet().getUrl());
   }
-  return { docNo: docNo, status: rec['状態'], reasons: rec['判定の理由'], url: rec['GoogleドキュメントURL'] };
+  return { docNo: docNo, status: rec['状態'], reasons: rec['判定の理由'], url: rec['PDF URL'] };
 }

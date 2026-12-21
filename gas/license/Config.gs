@@ -11,12 +11,11 @@
  * スクリプトのプロパティ：
  *   LB_DIRECTORY_ID      一覧のスプレッドシートの ID（LegalBridge が書き出す）
  *   CLOUDSIGN_CLIENT_ID  クラウドサインのクライアント ID
- *   OUTPUT_FOLDER_ID     書面（Google ドキュメント・PDF）を置く Drive のフォルダ
+ *   OUTPUT_FOLDER_ID     書面（PDF）を置く Drive のフォルダ
  *   APPROVERS            承認できる人のメール（カンマ区切り。法務）
  *   NOTICE_FROM_NAME     通知書のメールの差出人名（省略可）
  *   NOTICE_CC            通知書のメールの CC（省略可。法務）
- *   TEMPLATE_<種類のキー> 書面のひな形（Google ドキュメント）の ID。キーは下の KINDS の key
- *                        ひな形の元は templates/<キー>.html（Google ドキュメントに変換して置く）
+ * 書面のひな形は、このプロジェクトの HTML ファイル templates/<種類のキー>.html（キーは下の KINDS の key）。HTML からそのまま PDF にする。
  *   COMPANY_NAME         自社の名称（書面の被許諾者・差出人）。COMPANY_ADDRESS 住所／COMPANY_REP 代表者／COMPANY_CONTACT 担当（省略可）
  */
 var SHEET_LEDGER = '台帳';
