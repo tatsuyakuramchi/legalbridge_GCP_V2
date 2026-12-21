@@ -84,11 +84,11 @@ function menuReject() {
 /**
  * 事業部が選ぶ「やりたいこと」（5 つ）から、書面の種類（KINDS）を決める。画面（Form.html の kind()）と同じ規則。
  *   NEW     … 個別条件書
- *   EXTEND  … 自動更新の契約は更新確認、そうでなければ延長合意
- *   AMEND   … 条件変更
+ *   EXTEND  … 変更合意書（期間の延長。自動更新の契約は「期間の更新」の章になる）
+ *   AMEND   … 変更合意書（条件の変更）
  *   END     … 満了で終える（endMode=DECLINE。自動更新の契約だけ）は不更新通知、途中で終える は解除合意
- *   PARTNER … 選んだ条件の利用区分（再許諾／OEM）と事前承諾（要＝承諾書、不要＝通知書）
- * 期間を延ばす・条件を変える・再許諾先の追加 は同時に選べる（input.also）。2 つ以上なら 1 通の変更合意書（AMEND）にまとめる。
+ *   PARTNER … 選んだ条件の事前承諾が「要」なら変更合意書（署名で承諾）、「不要」なら通知書（再許諾／OEM は条件の利用区分）
+ * 期間を延ばす・条件を変える・再許諾先の追加 は同時に選べる（input.also）。いくつ選んでも 1 通の変更合意書（AMEND）で、選んだ項目が章になる。
  * 両者が署名するので、再許諾先・OEM先の追加はその署名で承諾を受ける（通知書・承諾書は作らない）。
  * input.kind（KINDS の key）が直に来たら、それを使う。
  */
@@ -102,13 +102,13 @@ function actionsOf_(input) {
 function resolveKind_(input) {
   if (input.kind) return kindByKey_(input.kind);
   var p = input.purpose;
-  if (actionsOf_(input).length > 1) return kindByKey_('AMEND');
+  var acts = actionsOf_(input);
+  if (acts.length > 1 || p === 'EXTEND') return kindByKey_('AMEND');
   if (p === 'NEW') return kindByKey_('TERMS');
   if (p === 'AMEND') return kindByKey_('AMEND');
   var target = input.targetNo ? lbAgreement(input.targetNo) : null;
   if (!target) throw new Error('対象の契約を選んでください');
   var auto = target['自動更新'] === 'あり';
-  if (p === 'EXTEND') return kindByKey_(auto ? 'RENEW' : 'EXTEND');
   if (p === 'END') {
     if (input.endMode !== 'DECLINE') return kindByKey_('TERMINATE');
     if (!auto) throw new Error('この契約は自動更新ではないので、満了日で終わります（不更新の通知は要りません）');
@@ -118,7 +118,9 @@ function resolveKind_(input) {
     var no = (input.fields || {})['対象の条件番号'];
     var base = lbConditions().filter(function (c) { return c['条件番号'] === no && c['契約番号'] === input.targetNo; })[0];
     if (!base) throw new Error('対象の条件を選んでください（この契約に、再許諾／OEM の条件がありません）');
-    return kindByKey_((base['利用区分'].indexOf('OEM') >= 0 ? 'OEM' : 'SUB') + (base['事前承諾'].indexOf('不要') >= 0 ? '_NOTICE' : '_CONSENT'));
+    // 事前承諾が要る条件は、変更合意書（署名で承諾）。通知でよい条件は通知書。
+    if (base['事前承諾'].indexOf('不要') < 0) return kindByKey_('AMEND');
+    return kindByKey_((base['利用区分'].indexOf('OEM') >= 0 ? 'OEM' : 'SUB') + '_NOTICE');
   }
   throw new Error('やりたいことが読めません（' + p + '）');
 }

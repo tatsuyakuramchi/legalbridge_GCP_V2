@@ -48,7 +48,7 @@ function judge_(kind, record, conditions) {
     else if (y > st.termMaxYears + 0.01) reasons.push('許諾期間が ' + Math.round(y * 10) / 10 + ' 年（上限 ' + st.termMaxYears + ' 年）');
     if (!record['対象の契約番号']) reasons.push('基本契約がない（単体の契約になる）');
   }
-  if (kind.key === 'EXTEND' || kind.key === 'RENEW' || (kind.key === 'AMEND' && record['新しい終了日'])) {
+  if (kind.key === 'AMEND' && record['新しい終了日']) {
     var target = lbAgreement(record['対象の契約番号']);
     var ext = years_(target['満了日'], record['新しい終了日']);
     if (ext !== null && ext > st.termMaxYears + 0.01) reasons.push('延長が ' + Math.round(ext * 10) / 10 + ' 年（上限 ' + st.termMaxYears + ' 年）');

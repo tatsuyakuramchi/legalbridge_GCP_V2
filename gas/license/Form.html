@@ -23,7 +23,7 @@
   <label for="purpose">やりたいこと</label>
   <select id="purpose"></select>
   <div data-for="EXTEND AMEND PARTNER">
-    <label>同時に行うこと（任意。選ぶと 1 通の「変更合意書」にまとめます）</label>
+    <label>同時に行うこと（任意。同じ「変更合意書」に章として載せます）</label>
     <div id="also">
       <label style="display:inline;font-weight:400;margin-right:14px" data-also="EXTEND"><input type="checkbox" value="EXTEND" style="width:auto"> 期間を延ばす</label>
       <label style="display:inline;font-weight:400;margin-right:14px" data-also="AMEND"><input type="checkbox" value="AMEND" style="width:auto"> 条件を変える</label>
@@ -119,12 +119,11 @@ function actions() {
 function has(a) { return actions().indexOf(a) >= 0; }
 function kind() {
   var p = purpose(), t = targetOf(), c = baseOf();
-  if (actions().length > 1) return 'AMEND';
   if (p === 'NEW') return 'TERMS';
-  if (p === 'EXTEND') return t && t.autoRenew === 'あり' ? 'RENEW' : 'EXTEND';
   if (p === 'END') return $('endMode').value || 'TERMINATE';
-  if (p === 'PARTNER') return (c && c.usage.indexOf('OEM') >= 0 ? 'OEM' : 'SUB') + (c && c.consent.indexOf('不要') >= 0 ? '_NOTICE' : '_CONSENT');
-  return p;
+  // 通知でよい条件に相手先を足すだけなら通知書。それ以外（延長・条件の変更・承諾が要る追加・複数）は変更合意書 1 通。
+  if (actions().length === 1 && p === 'PARTNER' && c && c.consent.indexOf('不要') >= 0) return (c.usage.indexOf('OEM') >= 0 ? 'OEM' : 'SUB') + '_NOTICE';
+  return 'AMEND';
 }
 function kindLabel() { var k = kind(); return (D.kinds.filter(function (x) { return x.key === k; })[0] || {}).label || ''; }
 function refresh() {
@@ -150,13 +149,15 @@ function refresh() {
     .forEach(function (c) { b.appendChild(opt(c.no, c.no + ' ' + c.name + '（' + c.rate + '%）')); });
   if (keep) b.value = keep;
   var c = D.conditions.filter(function (x) { return x.no === b.value; })[0];
-  $('consentHint').textContent = c ? ('この条件の事前承諾：' + c.consent + (c.consent.indexOf('不要') < 0 ? '。承諾書を作ります（クラウドサインで相手先が承諾）' : '。通知書を作ります（メールで送付）'))
+  $('consentHint').textContent = c ? ('この条件の事前承諾：' + c.consent + (c.consent.indexOf('不要') < 0 ? '。変更合意書で承諾を受けます（クラウドサインで締結）' : '。通知書を作ります（メールで送付）'))
     : (purpose() === 'PARTNER' ? 'この契約には、再許諾／OEM の条件がありません。' : '');
   // 表示：やりたいこと、または決まった書面の種類に当てはまる欄だけ
-  var tags = actions().concat(actions().length > 1 ? [] : [kind()]).concat(c && c.usage.indexOf('OEM') >= 0 ? ['OEM'] : []);
+  var tags = actions().concat(kind() === 'AMEND' ? [] : [kind()]).concat(c && c.usage.indexOf('OEM') >= 0 ? ['OEM'] : []);
   document.querySelectorAll('[data-for]').forEach(function (el) { el.hidden = !el.getAttribute('data-for').split(' ').some(function (x) { return tags.indexOf(x) >= 0; }); });
-  $('kindHint').textContent = actions().length > 1 ? '作る書面：変更合意書（選んだことを 1 通にまとめます。クラウドサインで締結。再許諾先・OEM先の追加は、この署名で承諾を受けます）'
-    : '作る書面：' + kindLabel() + (purpose() === 'EXTEND' ? (auto ? '（自動更新の契約なので、終了日を決め直す確認書）' : '（自動更新でない契約なので、延長の合意書）') : '');
+  var k = kind();
+  $('kindHint').textContent = k !== 'AMEND' ? '作る書面：' + kindLabel()
+    : '作る書面：変更合意書（選んだことが章になります。クラウドサインで締結' + (has('PARTNER') ? '。再許諾先・OEM先の追加は、この署名で承諾を受けます' : '') +
+      (has('EXTEND') ? (auto ? '。自動更新の契約なので「期間の更新」の章になります' : '') : '') + '）';
   buildConds();
 }
 function buildConds() {

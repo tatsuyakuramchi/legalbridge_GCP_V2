@@ -32,19 +32,16 @@ var CONDITION_COLS = ['書類番号', '行', '条件番号', '作品ID', '作品
 
 /**
  * 書面の種類。label は台帳の「種類」に入る文字（LegalBridge はこの文字で種類を読む）。
+ * 合意して決めること（期間の延長・更新、条件の変更、承諾が要る再許諾先・OEM先の追加）は、すべて変更合意書（AMEND）1 通に項目として載せる。
  * sign … true はクラウドサインで締結、false は通知書（メールで送付して「通知済」）。
  */
 var KINDS = [
   { key: 'TERMS', label: '個別条件書', prefix: 'ARC-GLT', sign: true },
-  { key: 'EXTEND', label: '延長合意', prefix: 'ARC-GLE', sign: true },
-  { key: 'RENEW', label: '更新確認', prefix: 'ARC-GLE', sign: true },
   { key: 'AMEND', label: '変更合意書', prefix: 'ARC-GLA', sign: true },
   { key: 'DECLINE', label: '不更新通知', prefix: 'ARC-GLN', sign: false },
   { key: 'TERMINATE', label: '解除合意', prefix: 'ARC-GLX', sign: true },
   { key: 'SUB_NOTICE', label: '再許諾先の追加（通知書）', prefix: 'ARC-GLS', sign: false },
-  { key: 'SUB_CONSENT', label: '再許諾先の追加（承諾書）', prefix: 'ARC-GLS', sign: true },
-  { key: 'OEM_NOTICE', label: 'OEM先の追加（通知書）', prefix: 'ARC-GLS', sign: false },
-  { key: 'OEM_CONSENT', label: 'OEM先の追加（承諾書）', prefix: 'ARC-GLS', sign: true }
+  { key: 'OEM_NOTICE', label: 'OEM先の追加（通知書）', prefix: 'ARC-GLS', sign: false }
 ];
 
 var STATUS = { CREATED: '作成済', REVIEW: '承認待ち', REJECTED: '差戻し', REQUESTED: '送信依頼中', SENT: '送信済',

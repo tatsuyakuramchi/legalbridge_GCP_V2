@@ -54,6 +54,12 @@ h2 .en { color: #777777; font-size: 7pt; font-weight: normal; letter-spacing: .0
 <tr><td class="key">期間の延長</td><td>原契約の期間を延長し、期間満了日を上記のとおりとする。原契約に基づく個別の許諾条件の許諾期間も、同日まで延長する。締結日が現在の期間満了日より後であるときも、延長は現在の期間満了日の翌日から効力を生じる。</td></tr>
 </table>
 {{/if}}
+{{#if 期間の更新あり}}<h2><span class="no">{{連番}}</span>　期間の更新　<span class="en">RENEWAL</span></h2>
+<table class="kv">
+<tr class="first"><td class="key">更新後の期間満了日</td><td>{{新しい終了日}}</td></tr>
+<tr><td class="key">更新の確認</td><td>原契約が現在の期間満了日の翌日から更新されること、及び更新後の期間満了日を上記のとおりとすることを確認する。原契約に基づく個別の許諾条件の許諾期間も、同日までとする。更新後の期間の満了時における更新は、原契約の定めに従う。</td></tr>
+</table>
+{{/if}}
 {{#if 条件の変更あり}}<h2><span class="no">{{連番}}</span>　許諾料に関する条件の変更　<span class="en">ROYALTY TERMS</span></h2>
 <p>原契約に定める次の条件番号の条件を、次の表のとおり変更する。空欄の項目は変更しない。変更後の条件は、表の適用開始日（記載がないときは本合意の締結日）以後に生じる許諾料の算定から適用する。</p>
 <table class="grid">

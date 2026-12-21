@@ -298,9 +298,9 @@ test("GAS（gas/license/Config.gs）の見出しと種類が、取り込みの�
   assert.deepEqual(list("LEDGER_COLS"), [...LEDGER_HEADER]);
   assert.deepEqual(list("CONDITION_COLS"), [...CONDITION_HEADER]);
   const labels = [...src.matchAll(/label: '([^']*)'/g)].map((m) => m[1]);
-  assert.equal(labels.length, 10);
+  assert.equal(labels.length, 6);
   assert.deepEqual(labels.filter((l) => !kindOf(l)), [], "GAS の種類はすべて読める");
-  assert.deepEqual(labels.map((l) => kindOf(l)!.kind), ["terms", "extend", "extend", "amend", "decline", "terminate", "partner", "partner", "partner", "partner"]);
+  assert.deepEqual(labels.map((l) => kindOf(l)!.kind), ["terms", "amend", "decline", "terminate", "partner", "partner"]);
   const dir = fs.readFileSync(new URL("../../../../../gas/shared/Directory.gs", import.meta.url), "utf8");
   for (const sheet of Object.values(DIRECTORY_SHEETS)) assert.ok(dir.includes(`'${sheet.title}'`), `一覧のシート「${sheet.title}」`);
 });
