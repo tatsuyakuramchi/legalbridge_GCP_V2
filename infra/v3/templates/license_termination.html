@@ -1,0 +1,83 @@
+<!-- license_termination r1 -->
+<!--
+  解除合意書（license_termination）。原契約を合意で解除し、在庫販売期間と清算を定める。
+  ライセンス契約の作成ツール（GAS。gas/license/templates/TERMINATE.html）のひな形を、システムの差し込み（Handlebars）に直したもの。
+  項目はひな形の宣言（variables。infra/v3/tools/make-template-sql.mjs）で、相手先・自社・番号・日付は自動、ほかは画面で入れる。
+  文言を直すときは GAS の側も合わせる。本番へは infra/v3/286 が運ぶ。
+-->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>{{DOC_NO}} 解除合意書</title>
+<style>
+@page { size: A4 portrait; margin: 14mm 16mm 13mm; }
+body { font-family: "Noto Sans JP","Yu Gothic","Hiragino Sans","Meiryo",sans-serif; font-size: 8.5pt; line-height: 1.6; color: #1c1c1c; margin: 0; }
+p { margin: 0 0 1.6mm; }
+h1 { font-size: 19pt; margin: 0; letter-spacing: .04em; }
+.title-en { font-size: 7pt; color: #777777; margin: 0 0 3mm; letter-spacing: .08em; }
+table { width: 100%; border-collapse: collapse; }
+td, th { padding: 1mm 1.5mm; vertical-align: top; text-align: left; font-weight: normal; }
+.meta td { border-top: 1px solid #222222; border-bottom: 1px solid #bebebe; }
+.k { color: #888888; font-weight: bold; letter-spacing: .06em; }
+.parties { margin: 1.5mm 0 3mm; }
+.parties td { width: 50%; border-top: 1px solid #222222; border-bottom: 1px solid #bebebe; padding: 1.5mm; }
+.name { font-weight: bold; }
+h2 { font-size: 10pt; margin: 4mm 0 1.5mm; padding-bottom: .6mm; border-bottom: 1px solid #222222; }
+h2 .no { color: #999999; font-size: 8.5pt; }
+h2 .en { color: #777777; font-size: 7pt; font-weight: normal; letter-spacing: .04em; }
+.kv td { border-bottom: 1px solid #d0d0d0; }
+.kv tr.first td { border-top: 1px solid #555555; }
+.kv td.key { width: 24%; background: #f5f5f5; font-weight: bold; }
+.grid th { background: #f2f2f2; font-weight: bold; border-top: 1px solid #555555; border-bottom: 1px solid #999999; }
+.grid td { border-bottom: 1px solid #d0d0d0; }
+.lead { color: #555555; }
+.sign { margin-top: 5mm; }
+.sign td { width: 50%; border-top: 1px solid #222222; padding: 1.5mm 1.5mm 2mm; }
+.box td { border: 1px solid #999999; height: 16mm; vertical-align: middle; }
+.box td.lbl { width: 24%; border: none; color: #555555; height: auto; }
+.box td.day { height: 7mm; }
+.box td.seal { width: 14mm; text-align: center; color: #aaaaaa; border-left: none; }
+.box td.pname { border-right: none; }
+/* 章の番号（01, 02 …）。出ない章は数えない。 */
+body { counter-reset: sec; }
+h2 { counter-increment: sec; }
+h2 .no::before { content: counter(sec, decimal-leading-zero); }
+td.pre { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>解除合意書</h1>
+<p class="title-en">TERMINATION AGREEMENT ／ ボードゲーム</p>
+<table class="meta"><tr><td><span class="k">ISSUED</span>　<b>{{formatDate ISSUE_DATE}}</b></td><td><span class="k">NO.</span>　<b>{{DOC_NO}}</b></td><td><span class="k">REF</span>　<b>{{TARGET_AGREEMENT_NO}}</b></td></tr></table>
+<table class="parties"><tr>
+<td><span class="k">LICENSOR / 許諾者</span><br><span class="name">{{LICENSOR_NAME}}</span><br>{{LICENSOR_ADDRESS}}<br>{{LICENSOR_REP}}</td>
+<td><span class="k">LICENSEE / 被許諾者</span><br><span class="name">{{COMPANY_NAME}}</span><br>{{COMPANY_ADDRESS}}<br>{{COMPANY_REP}}</td>
+</tr></table>
+<p>許諾者と被許諾者は、下記の原契約を合意により解除することとし、以下のとおり合意する。</p>
+<h2><span class="no"></span>　原契約　<span class="en">ORIGINAL AGREEMENT</span></h2>
+<table class="kv">
+<tr class="first"><td class="key">原契約</td><td>{{TARGET_AGREEMENT_TITLE}}（{{TARGET_AGREEMENT_NO}}）</td></tr>
+<tr><td class="key">現在の期間満了日</td><td>{{formatDate CURRENT_END_DATE}}</td></tr>
+</table>
+<h2><span class="no"></span>　合意の内容　<span class="en">TERMS</span></h2>
+<table class="kv">
+<tr class="first"><td class="key">合意解除</td><td>原契約を、{{formatDate TERMINATION_DATE}}（以下「解除日」という。）をもって、将来に向かって合意により解除する。原契約が基本契約であるときは、これに基づく個別条件書も、解除日をもって終了する。</td></tr>
+<tr><td class="key">在庫販売期間</td><td>{{SELL_OFF_PERIOD}}</td></tr>
+<tr><td class="key">在庫の販売</td><td>被許諾者は、解除日に製造済みの対象製品の在庫（解除日に製造に着手していたものを含む。）を、解除日から上記の在庫販売期間、販売することができる。期間が「なし」のときは、解除日以後、販売しない。被許諾者は、解除日から30日以内に在庫数を許諾者に報告し、在庫販売期間の満了後に最終の報告を行う。在庫の販売に係る許諾料は、原契約の定めにより算定し、支払う。</td></tr>
+<tr><td class="key">清算</td><td>{{SETTLEMENT_TERMS}}　解除日までに生じた許諾料の報告及び支払の義務は、解除後も存続する。</td></tr>
+<tr><td class="key">再許諾先の取扱い</td><td>被許諾者は、原契約に基づく再許諾先及び他社販売の販売者に解除を通知し、在庫の販売及び清算について本合意と同じ取扱いを求める。</td></tr>
+<tr><td class="key">存続条項</td><td>原契約（基本契約があるときは基本契約を含む。）において契約終了後も効力を有すると定められた条項は、解除後もなお効力を有する。</td></tr>
+<tr><td class="key">清算条項</td><td>許諾者及び被許諾者は、本合意に定めるもののほか、原契約に関し、両者間に何らの債権債務がないことを相互に確認する。</td></tr>
+</table>
+<p class="lead">許諾者及び被許諾者は、本書の成立を証するため、本書の電磁的記録を作成し、各自電子署名を施して保管する。書面により締結する場合は本書2通を作成し、記名押印のうえ各1通を保有する。</p>
+<table class="sign"><tr>
+<td><span class="k">LICENSOR / 許諾者</span>
+<table class="box"><tr><td class="lbl">署名日</td><td class="day" colspan="2"></td></tr>
+<tr><td class="lbl">記名<br>署名／押印</td><td class="pname">{{LICENSOR_NAME}}<br>{{LICENSOR_REP}}</td><td class="seal">印</td></tr></table></td>
+<td><span class="k">LICENSEE / 被許諾者</span>
+<table class="box"><tr><td class="lbl">署名日</td><td class="day" colspan="2"></td></tr>
+<tr><td class="lbl">記名<br>署名／押印</td><td class="pname">{{COMPANY_NAME}}<br>{{COMPANY_REP}}</td><td class="seal">印</td></tr></table></td>
+</tr></table>
+</body>
+</html>

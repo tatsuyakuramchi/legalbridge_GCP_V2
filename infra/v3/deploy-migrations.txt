@@ -35,3 +35,4 @@
 282_pub_coauthor_license.sql
 283_pub_contracts_review.sql
 284_moral_rights_respect.sql
+286_license_gas_templates.sql

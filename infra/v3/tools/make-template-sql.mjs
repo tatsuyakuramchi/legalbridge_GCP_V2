@@ -10,6 +10,30 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 
+// ライセンス契約の作成ツール（GAS）から持ってきた 3 通に共通の項目。相手先・自社・番号・日付は自動で入る。
+const LICENSE_GAS_COMMON = [
+  { name: "DOC_NO", label: "書類番号", group: "I. 当事者", dbField: "auto.docNumber", noGuess: true },
+  { name: "ISSUE_DATE", label: "作成日", type: "date", group: "I. 当事者", required: true, dbField: "auto.today", noGuess: true },
+  { name: "LICENSOR_NAME", label: "許諾者（相手方）の名称", group: "I. 当事者", required: true, from: "condition.counterparty.name" },
+  { name: "LICENSOR_ADDRESS", label: "許諾者（相手方）の住所", type: "textarea", group: "I. 当事者", from: "condition.counterparty.address" },
+  { name: "LICENSOR_REP", label: "許諾者（相手方）の代表者", group: "I. 当事者", dbField: "vendor.vendor_rep_line", noGuess: true },
+  { name: "COMPANY_NAME", label: "被許諾者（自社）の名称", group: "I. 当事者", from: "company.name" },
+  { name: "COMPANY_ADDRESS", label: "被許諾者（自社）の住所", group: "I. 当事者", from: "company.address" },
+  { name: "COMPANY_REP", label: "被許諾者（自社）の代表者", group: "I. 当事者", from: "company.rep" },
+  { name: "TARGET_AGREEMENT_NO", label: "原契約の番号", group: "II. 原契約", required: true, noGuess: true,
+    helpText: "変更・不更新・解除の対象の契約（個別条件書か基本契約）の番号" },
+  { name: "TARGET_AGREEMENT_TITLE", label: "原契約の件名", group: "II. 原契約", required: true, noGuess: true },
+  { name: "CURRENT_END_DATE", label: "現在の期間満了日", type: "date", group: "II. 原契約", noGuess: true }
+];
+const LICENSE_GAS_INTRO = `--   ライセンス契約の作成ツール（GAS。gas/license/templates/）のひな形を、システムの差し込みに直して置く。
+--   事業部は GAS で起票し、法務はシステムからも同じ書面を作れる（文言・見た目は同じ）。
+--   ・変更合意書（license_amendment・LAM）… 期間の延長／更新、許諾料に関する条件の変更、再許諾先・販売者の追加。入れた章だけ出る
+--   ・契約不更新通知書（license_nonrenewal_notice・LNR）
+--   ・解除合意書（license_termination・LTM）
+--   ・項目はひな形の宣言（variables）。相手先・自社・番号・日付は自動、原契約の番号・件名・日付などは画面で入れる。
+--   ・紙を作るだけ。契約の期間・条件明細・解除は、決定のあと画面で記録する（GAS の台帳の取り込みのようには自動で入らない）。
+--   ・採番は GAS（ARC-GLA・GLN・GLX）と別の系列にして、番号がぶつからないようにしている。`;
+
 const TARGETS = [
   {
     no: "169", key: "service_completion_notice", label: "役務提供完了通知書",
@@ -599,6 +623,63 @@ const TARGETS = [
 --   戻すときは、ひとつ前の版へ current_version_id を向け直す。
 --   ・第5条第6項（英文・和文）：制作者から不行使の約束を取る定めを、ローカライズ版の利用・修正への同意の取得と
 --     著作者人格権の尊重に改めた。`
+  },
+  // 286：ライセンス契約の作成ツール（GAS）のひな形のうち、システムに無かった 3 通（変更合意書・不更新通知書・解除合意書）。
+  // 個別条件書・再許諾／OEM の通知書と承諾書は、システムのひな形（individual_license_terms_v5・sublicense_notice・sublicense_consent）がある。
+  {
+    no: "286", key: "license_amendment", label: "変更合意書（ライセンス。延長・条件変更・再許諾先の追加）",
+    body: "templates/license_amendment.html", mark: "<!-- license_amendment r1 -->",
+    prefix: "LAM", categoryFrom: "individual_license_terms_v4", out: "286_license_gas_templates.sql",
+    variables: [
+      ...LICENSE_GAS_COMMON,
+      { name: "NEW_END_DATE", label: "新しい期間満了日", type: "date", group: "III. 期間の延長・更新",
+        helpText: "入れると「期間の延長」の章が出る。延長・更新しないなら空のまま" },
+      { name: "IS_RENEWAL", label: "自動更新の契約（「期間の更新」として書く）", type: "boolean", group: "III. 期間の延長・更新",
+        helpText: "自動更新の契約で、更新後の期間満了日を確認するとき。オフなら「期間の延長」" },
+      { name: "CHANGE_DETAILS", label: "条件の変更の内容", type: "textarea", group: "IV. 条件の変更",
+        placeholder: "CL-2026-00012：料率 6% → 7%、適用開始日 2027年4月1日",
+        helpText: "条件番号ごとに 1 行。入れると「許諾料に関する条件の変更」の章が出る。決定のあと、条件明細は画面で改訂する" },
+      { name: "PARTNER_NAME", label: "追加する相手先の名称", group: "V. 再許諾先・販売者の追加", helpText: "入れると「再許諾先・販売者の追加」の章が出る", noGuess: true },
+      { name: "PARTNER_ADDRESS", label: "追加する相手先の住所", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_KIND", label: "追加の区分", type: "select", options: ["再許諾先", "販売者（他社販売（OEM））"], default: "再許諾先", group: "V. 再許諾先・販売者の追加" },
+      { name: "PARTNER_MODEL", label: "取引モデル", type: "select", options: ["再許諾", "他社販売（OEM）"], default: "再許諾", group: "V. 再許諾先・販売者の追加" },
+      { name: "PARTNER_CONDITION_NAME", label: "対象の条件の名称", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_CONDITION_NO", label: "対象の条件番号", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_BRAND", label: "販売名義・ブランド", group: "V. 再許諾先・販売者の追加", helpText: "他社販売（OEM）のとき。空なら行を出さない", noGuess: true },
+      { name: "PARTNER_REGIONS", label: "地域", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_LANGUAGES", label: "言語", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_RATE", label: "料率", group: "V. 再許諾先・販売者の追加", default: "原契約の料率のとおり", placeholder: "4%", noGuess: true },
+      { name: "PARTNER_START", label: "開始日（予定）", group: "V. 再許諾先・販売者の追加", default: "本合意の締結日", noGuess: true }
+    ],
+    title: "ライセンス契約の変更合意書・契約不更新通知書・解除合意書の登録（GAS の作成ツールのひな形をシステムにも置く）",
+    intro: LICENSE_GAS_INTRO
+  },
+  {
+    no: "286", key: "license_nonrenewal_notice", label: "契約不更新通知書（ライセンス）",
+    body: "templates/license_nonrenewal_notice.html", mark: "<!-- license_nonrenewal_notice r1 -->",
+    prefix: "LNR", categoryFrom: "individual_license_terms_v4", out: "286_license_gas_templates.sql",
+    variables: [
+      ...LICENSE_GAS_COMMON,
+      { name: "LICENSOR_HONORIFIC", label: "敬称", type: "select", options: ["御中", "様"], default: "御中", group: "I. 当事者" },
+      { name: "STAFF_NAME", label: "自社の担当", group: "I. 当事者", dbField: "staff.name" },
+      { name: "NOTICE_DATE", label: "通知日", type: "date", group: "III. 不更新", required: true, dbField: "auto.today", noGuess: true,
+        helpText: "原契約の更新拒絶の通知期限までの日付にする" }
+    ],
+    title: "契約不更新通知書（license_nonrenewal_notice）の登録",
+    intro: LICENSE_GAS_INTRO
+  },
+  {
+    no: "286", key: "license_termination", label: "解除合意書（ライセンス）",
+    body: "templates/license_termination.html", mark: "<!-- license_termination r1 -->",
+    prefix: "LTM", categoryFrom: "individual_license_terms_v4", out: "286_license_gas_templates.sql",
+    variables: [
+      ...LICENSE_GAS_COMMON,
+      { name: "TERMINATION_DATE", label: "解除日", type: "date", group: "III. 解除", required: true, noGuess: true },
+      { name: "SELL_OFF_PERIOD", label: "在庫販売期間", group: "III. 解除", default: "なし", placeholder: "解除日から6か月間", noGuess: true },
+      { name: "SETTLEMENT_TERMS", label: "清算の内容", type: "textarea", group: "III. 解除", default: "原契約の定めによる。", noGuess: true }
+    ],
+    title: "解除合意書（license_termination）の登録",
+    intro: LICENSE_GAS_INTRO
   }
 ];
 
