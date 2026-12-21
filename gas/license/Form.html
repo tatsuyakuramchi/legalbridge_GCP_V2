@@ -22,9 +22,17 @@
 <form id="f">
   <label for="purpose">やりたいこと</label>
   <select id="purpose"></select>
+  <div data-for="EXTEND AMEND PARTNER">
+    <label>同時に行うこと（任意。選ぶと 1 通の「変更合意書」にまとめます）</label>
+    <div id="also">
+      <label style="display:inline;font-weight:400;margin-right:14px" data-also="EXTEND"><input type="checkbox" value="EXTEND" style="width:auto"> 期間を延ばす</label>
+      <label style="display:inline;font-weight:400;margin-right:14px" data-also="AMEND"><input type="checkbox" value="AMEND" style="width:auto"> 条件を変える</label>
+      <label style="display:inline;font-weight:400;margin-right:14px" data-also="PARTNER"><input type="checkbox" value="PARTNER" style="width:auto"> 再許諾先・OEM先を追加する</label>
+    </div>
+  </div>
   <div class="hint" id="kindHint"></div>
 
-  <div data-for="TERMS">
+  <div data-for="NEW">
     <label for="party">相手先</label>
     <select id="party"></select>
     <div class="hint">一覧に無い相手先は、先に LegalBridge に登録してください（法務に依頼）。</div>
@@ -38,11 +46,11 @@
   <label for="title">件名（空なら自動）</label>
   <input id="title" data-col="件名">
 
-  <div data-for="TERMS" class="row">
+  <div data-for="NEW" class="row">
     <div><label for="start">開始日</label><input id="start" type="date" data-col="開始日"></div>
     <div><label for="end">終了日</label><input id="end" type="date" data-col="終了日"></div>
   </div>
-  <div data-for="EXTEND RENEW AMEND">
+  <div data-for="EXTEND">
     <label for="newEnd">新しい終了日</label><input id="newEnd" type="date" data-col="新しい終了日">
     <div class="hint" id="curEnd"></div>
   </div>
@@ -73,10 +81,10 @@
       <div><label for="pRate">料率（%。いまの条件と同じなら空）</label><input id="pRate" type="number" step="0.1" data-col="追加する相手先の料率（%）"></div>
       <div><label for="pStart">開始日</label><input id="pStart" type="date" data-col="追加の開始日"></div>
     </div>
-    <div data-for="OEM_NOTICE OEM_CONSENT"><label for="brand">販売名義・ブランド</label><input id="brand" data-col="販売名義"></div>
+    <div data-for="OEM"><label for="brand">販売名義・ブランド</label><input id="brand" data-col="販売名義"></div>
   </div>
 
-  <div data-for="TERMS AMEND">
+  <div data-for="NEW AMEND">
     <label>条件</label>
     <div class="hint" id="rangeHint"></div>
     <table id="conds"><thead><tr id="condHead"></tr></thead><tbody></tbody></table>
@@ -100,8 +108,18 @@ var PURPOSES = [['NEW', '新しい許諾（個別条件書）'], ['EXTEND', '期
 function purpose() { return $('purpose').value; }
 function targetOf() { return D.agreements.filter(function (a) { return a.no === $('target').value; })[0]; }
 function baseOf() { return D.conditions.filter(function (x) { return x.no === $('baseCond').value; })[0]; }
+/** 選んだこと（やりたいこと＋同時に行うこと）。まとめられるのは 期間を延ばす・条件を変える・再許諾先の追加 だけ。 */
+function actions() {
+  var p = purpose(), out = [p];
+  if (['EXTEND', 'AMEND', 'PARTNER'].indexOf(p) >= 0) {
+    document.querySelectorAll('#also input:checked').forEach(function (el) { if (out.indexOf(el.value) < 0) out.push(el.value); });
+  }
+  return out;
+}
+function has(a) { return actions().indexOf(a) >= 0; }
 function kind() {
   var p = purpose(), t = targetOf(), c = baseOf();
+  if (actions().length > 1) return 'AMEND';
   if (p === 'NEW') return 'TERMS';
   if (p === 'EXTEND') return t && t.autoRenew === 'あり' ? 'RENEW' : 'EXTEND';
   if (p === 'END') return $('endMode').value || 'TERMINATE';
@@ -110,6 +128,10 @@ function kind() {
 }
 function kindLabel() { var k = kind(); return (D.kinds.filter(function (x) { return x.key === k; })[0] || {}).label || ''; }
 function refresh() {
+  document.querySelectorAll('#also [data-also]').forEach(function (el) {
+    var own = el.getAttribute('data-also') === purpose();
+    el.hidden = own; if (own) el.querySelector('input').checked = false;
+  });
   var auto = (targetOf() || {}).autoRenew === 'あり';
   var em = $('endMode'), keepEnd = em.value; em.innerHTML = '';
   if (auto) em.appendChild(opt('DECLINE', '満了で終える（自動更新を止める通知）'));
@@ -131,15 +153,17 @@ function refresh() {
   $('consentHint').textContent = c ? ('この条件の事前承諾：' + c.consent + (c.consent.indexOf('不要') < 0 ? '。承諾書を作ります（クラウドサインで相手先が承諾）' : '。通知書を作ります（メールで送付）'))
     : (purpose() === 'PARTNER' ? 'この契約には、再許諾／OEM の条件がありません。' : '');
   // 表示：やりたいこと、または決まった書面の種類に当てはまる欄だけ
-  var tags = [purpose(), kind()];
+  var tags = actions().concat(actions().length > 1 ? [] : [kind()]).concat(c && c.usage.indexOf('OEM') >= 0 ? ['OEM'] : []);
   document.querySelectorAll('[data-for]').forEach(function (el) { el.hidden = !el.getAttribute('data-for').split(' ').some(function (x) { return tags.indexOf(x) >= 0; }); });
-  $('kindHint').textContent = '作る書面：' + kindLabel() + (purpose() === 'EXTEND' ? (auto ? '（自動更新の契約なので、終了日を決め直す確認書）' : '（自動更新でない契約なので、延長の合意書）') : '');
+  $('kindHint').textContent = actions().length > 1 ? '作る書面：変更合意書（選んだことを 1 通にまとめます。クラウドサインで締結。再許諾先・OEM先の追加は、この署名で承諾を受けます）'
+    : '作る書面：' + kindLabel() + (purpose() === 'EXTEND' ? (auto ? '（自動更新の契約なので、終了日を決め直す確認書）' : '（自動更新でない契約なので、延長の合意書）') : '');
   buildConds();
 }
 function buildConds() {
-  var cols = kind() === 'AMEND' ? AMEND_COLS : TERMS_COLS;
-  if ($('condHead').getAttribute('data-kind') === kind()) return;
-  $('condHead').setAttribute('data-kind', kind());
+  var cols = has('AMEND') ? AMEND_COLS : TERMS_COLS;
+  var key = has('AMEND') ? 'AMEND' : 'NEW';
+  if ($('condHead').getAttribute('data-kind') === key) return;
+  $('condHead').setAttribute('data-kind', key);
   $('condHead').innerHTML = ''; cols.forEach(function (h) { var th = document.createElement('th'); th.textContent = h; $('condHead').appendChild(th); });
   $('conds').tBodies[0].innerHTML = ''; addCond();
   var s = D.standard;
@@ -147,7 +171,7 @@ function buildConds() {
     (s.allowExclusive ? '' : '、非独占') + '。外れると法務の承認を通ります。';
 }
 function addCond() {
-  var cols = kind() === 'AMEND' ? AMEND_COLS : TERMS_COLS;
+  var cols = has('AMEND') ? AMEND_COLS : TERMS_COLS;
   var tr = document.createElement('tr');
   cols.forEach(function (h) {
     var td = document.createElement('td'), el;
@@ -172,6 +196,7 @@ google.script.run.withFailureHandler(function (e) { showError(e.message); }).wit
   $('partner').appendChild(opt('', '（一覧に無い）'));
   D.parties.forEach(function (p) { $('partner').appendChild(opt(p.id, p.name)); });
   ['purpose', 'party', 'target', 'baseCond', 'endMode'].forEach(function (id) { $(id).addEventListener('change', function () { if (id !== 'baseCond' && id !== 'endMode') $('condHead').setAttribute('data-kind', ''); refresh(); }); });
+  $('also').addEventListener('change', refresh);
   $('addCond').addEventListener('click', addCond);
   refresh();
 }).getFormData();
@@ -184,7 +209,7 @@ $('f').addEventListener('submit', function (ev) {
     if (el.value) fields[el.getAttribute('data-col')] = el.type === 'date' ? el.value.replace(/-/g, '/') : el.value;
   });
   var conditions = [];
-  if (kind() === 'TERMS' || kind() === 'AMEND') {
+  if (has('NEW') || has('AMEND')) {
     Array.prototype.forEach.call($('conds').tBodies[0].rows, function (tr) {
       var line = {};
       tr.querySelectorAll('[data-col]').forEach(function (el) {
@@ -199,7 +224,7 @@ $('f').addEventListener('submit', function (ev) {
   google.script.run.withFailureHandler(function (e) { $('go').disabled = false; showError(e.message); }).withSuccessHandler(function (r) {
     $('f').hidden = true; $('done').hidden = false;
     $('done').textContent = r.docNo + ' を起票しました。状態：' + r.status + (r.reasons ? '（法務の承認待ち：' + r.reasons.replace(/\n/g, '／') + '）' : '。台帳のメニュー「選んだ行を送信する」で送れます');
-  }).createDoc({ purpose: purpose(), endMode: $('endMode').value, partyId: $('party').value, targetNo: purpose() === 'NEW' ? $('master').value : $('target').value, fields: fields, conditions: conditions });
+  }).createDoc({ purpose: purpose(), also: actions().slice(1), endMode: $('endMode').value, partyId: $('party').value, targetNo: purpose() === 'NEW' ? $('master').value : $('target').value, fields: fields, conditions: conditions });
 });
 </script>
 </body>

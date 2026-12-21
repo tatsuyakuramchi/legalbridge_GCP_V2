@@ -19,6 +19,7 @@ import { ymd } from "./sale-ledger.js";
  *   延長合意・更新確認    … 元の契約と条件に「更新」（新しい終了日）を記録
  *   条件変更              … 条件明細を改訂（前の版は残る）。新しい終了日があれば更新も記録
  *   不更新通知            … 元の契約の自動更新を止める
+ *   （条件変更＝変更合意書は、期間の延長・条件の変更・再許諾先／OEM先の追加を 1 通にまとめられる）
  *   解除合意              … 元の契約を解除にし、条件の終了日を解除日に合わせる
  *   再許諾先・OEM先の追加 … 通知書／承諾書を契約の下の文書として記録（料率が違えば、その相手先だけの条件を足す）
  *
@@ -438,7 +439,7 @@ export class LicenseLedgerSync {
     if (r.partyId && r.partyId !== Number(t.counterparty_id)) throw new Skip(`対象の契約 ${r.targetNo} の相手先と、台帳の取引先ID が違います`);
     const targetId = Number(t.id);
     const rootId = t.kind === "supplement" && t.parent_id ? Number(t.parent_id) : targetId;
-    const common = { partyId: Number(t.counterparty_id), partyName: String(t.party_name), direction: (t.direction ?? "in") as "in" | "out",
+    const common: PlanCommon = { partyId: Number(t.counterparty_id), partyName: String(t.party_name), direction: (t.direction ?? "in") as "in" | "out",
                      parentId: rootId, effectiveOn: null as string | null, expiresOn: null as string | null, autoRenewal: false,
                      renewalMonths: null as number | null, renewalNoticeMonths: null as number | null };
     // 契約の下の条件（基本契約なら、その下の個別契約の条件も）。
@@ -451,13 +452,17 @@ export class LicenseLedgerSync {
       if (kind.kind === "extend" && !r.newEnd) throw new Skip("新しい終了日がありません");
       if (r.newEnd && ds(t.expires_on) && r.newEnd <= ds(t.expires_on)!) throw new Skip(`新しい終了日（${r.newEnd}）が、いまの満了日（${ds(t.expires_on)}）より後ではありません`);
       const changes = kind.kind === "amend" ? await this.amendments(r, Number(t.counterparty_id)) : [];
-      if (kind.kind === "amend" && !changes.length && !r.newEnd) throw new Skip("変える条件がありません（「条件」シートに条件番号の行を入れてください）");
-      const what = [...changes.map((c) => `条件 ${c.conditionNo} を改訂（${c.labels.join("・")}）`), ...(r.newEnd ? [`終了日を ${r.newEnd} に更新`] : [])];
-      return { ...common, title: r.title || (kind.kind === "amend" ? `条件変更の合意（${r.targetNo}）` : `契約期間の延長（${r.targetNo}）`), agreementKind: "supplement", what,
+      // 変更合意書は、期間の延長・条件の変更・再許諾先（OEM先）の追加を 1 通にまとめられる。
+      const partner = kind.kind === "amend" && (r.partnerName || r.partnerId) ? await this.partnerPlan(r, {}, t, common, targetId, true) : null;
+      if (kind.kind === "amend" && !changes.length && !r.newEnd && !partner) throw new Skip("変える条件がありません（「条件」シートに条件番号の行を入れてください）");
+      const what = [...changes.map((c) => `条件 ${c.conditionNo} を改訂（${c.labels.join("・")}）`), ...(r.newEnd ? [`終了日を ${r.newEnd} に更新`] : []), ...(partner?.what ?? [])];
+      return { ...common, title: r.title || (kind.kind === "amend" ? `変更の合意（${r.targetNo}）` : `契約期間の延長（${r.targetNo}）`), agreementKind: "supplement", what,
+        conditionInputs: partner?.conditionInputs ?? [],
         before: async (actor) => {
           for (const c of changes) await this.conditions.updateEconomics(c.id, c.patch, actor, c.effectiveFrom);
         },
         apply: async (client, refId, signedOn, actor) => {
+          await partner?.apply(client, refId, signedOn, actor);
           if (!r.newEnd) return;
           // 更新の記録は、次の期間が始まる日（満了日の翌日）までの日付でないと期間の行にならない（agreements/term-history.ts）。
           // 満了後に結んだ延長は、満了日の翌日に結んだものとして記録する（締結日は書面の器に残る）。
@@ -516,6 +521,19 @@ export class LicenseLedgerSync {
         } };
     }
     // 再許諾先・OEM先の追加（通知書／承諾書）。
+    return this.partnerPlan(r, kind, t, common, targetId);
+  }
+
+  /**
+   * 再許諾先・OEM先の追加。通知書／承諾書の 1 通でも、変更合意書の中の 1 項目でも同じ（combined）。
+   * 変更合意書は両者が署名するので承諾あり。再許諾か OEM かは、対象の条件の利用区分（無ければ台帳の取引モデル）で決める。
+   */
+  private async partnerPlan(r: LicenseLedgerRow, given: { consent?: boolean; oem?: boolean }, t: Row, common: PlanCommon, targetId: number,
+                            combined = false): Promise<Plan> {
+    const base = r.baseConditionNo ? (await this.database.query(
+      `SELECT id, agreement_id, counterparty_id, direction, work_id, rate_ppm, term_end, sublicense_consent, sublicensable, usage_type
+         FROM conditions WHERE condition_no = $1 LIMIT 1`, [r.baseConditionNo])).rows[0] as Row | undefined : undefined;
+    const kind = combined ? { consent: true, oem: base ? base.usage_type === "oem" : /OEM|他社販売/i.test(r.model) } : given;
     if (!r.partnerName && !r.partnerId) throw new Skip("追加する相手先がありません");
     let partnerName = r.partnerName;
     if (r.partnerId) {
@@ -524,13 +542,11 @@ export class LicenseLedgerSync {
       partnerName = partnerName || String(p.name);
     }
     const modelLabel = kind.oem ? "他社販売（OEM）先" : "再許諾先";
-    const title = r.title || `${modelLabel}の追加（${kind.consent ? "承諾書" : "通知書"}）：${partnerName}`;
+    const title = (!combined && r.title) || `${modelLabel}の追加（${kind.consent ? "承諾書" : "通知書"}）：${partnerName}`;
     let extra: { input: ConditionInput } | null = null;
     let baseNote = "";
     if (r.baseConditionNo) {
-      const b = (await this.database.query(
-        `SELECT id, agreement_id, counterparty_id, direction, work_id, rate_ppm, term_end, sublicense_consent, sublicensable, usage_type
-           FROM conditions WHERE condition_no = $1 LIMIT 1`, [r.baseConditionNo])).rows[0] as Row | undefined;
+      const b = base;
       if (!b) throw new Skip(`対象の条件 ${r.baseConditionNo} がアプリにありません`);
       if (Number(b.counterparty_id) !== Number(t.counterparty_id)) throw new Skip(`対象の条件 ${r.baseConditionNo} の相手先が、対象の契約と違います`);
       // 承諾が要る条件に、通知書で足すことはできない（空は「要」）。
@@ -608,6 +624,7 @@ export class LicenseLedgerSync {
   }
 }
 
+type PlanCommon = Pick<Plan, "partyId" | "partyName" | "direction" | "parentId" | "effectiveOn" | "expiresOn" | "autoRenewal" | "renewalMonths" | "renewalNoticeMonths">;
 interface Plan {
   title: string; partyId: number; partyName: string; direction: "in" | "out";
   agreementKind: "supplement" | "standalone" | "termination" | "document"; parentId: number | null;

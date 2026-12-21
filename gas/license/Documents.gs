@@ -11,6 +11,9 @@
  *   表の行（<tr>）に {{条件:料率（%）}} の形で書くと、その行を条件の数だけ繰り返す
  *   {{条件一覧}} … 条件の行を 1 行ずつの文にしたもの。{{条件N:料率（%）}}（N は 1 から）でも書ける
  *   {{今日}} … 作成日
+ *   {{#if 見出し}} … {{/if}} … 値が空でないときだけ出す（入れ子にはできない）。変更合意書の項目の出し分けに使う
+ *     {{期間の延長あり}} {{条件の変更あり}} {{相手先の追加あり}} … 変更合意書にその項目があるとき「1」
+ *   {{連番}} … 出てきた順に 01, 02, …（{{#if}} で消えた見出しは数えない）
  * 値は HTML として安全な形にして入れる（< > & を文字として出す。改行は <br>）。
  * ひな形のデザインは、アプリのひな形（infra/v3/templates）に寄せてある。変換（HTML → PDF）は Google の変換で、
  * flex・@page などは効かないので、ひな形は表（table）で組む。
@@ -51,6 +54,10 @@ function buildDocument_(docNo) {
   values['在庫販売期間の表示'] = f.record['在庫販売期間（か月）'] !== '' && Number(f.record['在庫販売期間（か月）']) > 0 ? f.record['在庫販売期間（か月）'] + 'か月' : 'なし';
   values['清算の内容の表示'] = f.record['清算の内容'] || '原契約の定めによる。';
   var conds = conditionsOf_(docNo);
+  values['期間の延長あり'] = f.record['新しい終了日'] ? '1' : '';
+  values['条件の変更あり'] = conds.length ? '1' : '';
+  values['相手先の追加あり'] = f.record['追加する相手先の名称'] ? '1' : '';
+  values['追加の区分'] = String(f.record['取引モデル']).indexOf('OEM') >= 0 ? '販売者（他社販売（OEM））' : '再許諾先';
   values['条件一覧'] = conds.map(function (c, i) {
     return (i + 1) + '. ' + [c['作品'], c['利用区分'], c['独占'], c['算定方式'], c['料率（%）'] && ('料率 ' + c['料率（%）'] + '%'),
       c['最低保証（円）'] && ('最低保証 ' + c['最低保証（円）'] + ' 円'), c['前払保証（円）'] && ('前払保証 ' + c['前払保証（円）'] + ' 円'),
@@ -74,17 +81,23 @@ function escapeHtml_(v) {
 
 /**
  * ひな形の HTML に値を入れる（GAS の機能を使わない。ひな形と一緒に手元で確かめられる）。
+ *   0. {{#if 見出し}}…{{/if}} を、値が空なら消す
  *   1. {{条件:見出し}} のある <tr> を、条件の数だけ繰り返す（条件が無ければ行を消す）
  *   2. {{見出し}} を値に置き換える
  *   3. 残った {{…}} は空にする
  */
 function fillTemplate_(template, values, conds) {
-  var html = template.replace(/<tr\b[^>]*>[\s\S]*?<\/tr>/g, function (row) {
+  var html = template.replace(/\{\{#if ([^}]*)\}\}([\s\S]*?)\{\{\/if\}\}/g, function (_, k, inner) {
+    var v = values[k]; return v === undefined || v === null || v === '' ? '' : inner;
+  });
+  html = html.replace(/<tr\b[^>]*>[\s\S]*?<\/tr>/g, function (row) {
     if (row.indexOf('{{条件:') < 0) return row;
     return (conds || []).map(function (c) {
       return row.replace(/\{\{条件:([^}]*)\}\}/g, function (_, k) { return escapeHtml_(c[k]); });
     }).join('\n');
   });
+  var n = 0;
+  html = html.replace(/\{\{連番\}\}/g, function () { n += 1; return (n < 10 ? '0' : '') + n; });
   html = html.replace(/\{\{([^}]*)\}\}/g, function (_, k) { return escapeHtml_(values[k]); });
   return html;
 }

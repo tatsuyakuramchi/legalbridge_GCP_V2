@@ -233,6 +233,27 @@ test("再許諾先の追加：承諾が要る条件に通知書では足せな�
   assert.deepEqual(w2.created[0].scopes, [{ scopeType: "region", label: "台湾", code: null }, { scopeType: "language", label: "繁体字中国語", code: null }]);
 });
 
+test("変更合意書：期間の延長と再許諾先の追加を 1 通で。承諾が要る条件でも足せる（両者が署名する）", async () => {
+  const responder: Responder = (t, p) => {
+    if (t.includes("FROM conditions WHERE condition_no = $1 LIMIT 1")) {
+      return [{ id: 501, agreement_id: 40, counterparty_id: 4, direction: "in", work_id: 12, rate_ppm: 60000, term_end: "2026-12-31",
+                sublicense_consent: null, sublicensable: true, usage_type: "sublicense" }];
+    }
+    if (t.includes("FROM parties WHERE id")) return [{ id: 9, name: "Taipei Games" }];
+    return target(t, p);
+  };
+  const ledger = [[...LEDGER_HEADER], L({ "書類番号": "ARC-GLA-2026-0005", "種類": "条件変更", "状態": "締結済", "対象の契約番号": "ARC-ILT-2026-0001",
+    "締結日": "2026/12/15", "新しい終了日": "2028/12/31", "対象の条件番号": "CL-2026-00011", "追加する相手先の取引先ID": "9", "許諾地域": "台湾" })];
+  const d = db(responder);
+  const w = writer();
+  const r = await new LicenseLedgerSync(d, reader(ledger, []), w).run();
+  assert.deepEqual(r.skipped, []);
+  assert.deepEqual(r.applied, [{ docNo: "ARC-GLA-2026-0005", what: ["終了日を 2028-12-31 に更新", "再許諾先「Taipei Games」を記録", "条件 CL-2026-00011"] }]);
+  assert.equal(d.find("INSERT INTO agreements")!.params[5], "supplement");
+  assert.equal(d.all("INSERT INTO term_events").length, 3, "契約 1 ＋ 条件 2 に更新を記録");
+  assert.equal(w.created.length, 0, "料率が同じなら条件は足さない");
+});
+
 test("一覧の書き出し：取引先・契約・条件・作品をシートごとに丸ごと入れ替える。振込先は出さない", async () => {
   const written: Array<{ sheet: string; values: unknown[][] }> = [];
   const d = new FakeDatabase((t) => {

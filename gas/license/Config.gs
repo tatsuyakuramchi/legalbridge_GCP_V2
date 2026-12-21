@@ -38,7 +38,7 @@ var KINDS = [
   { key: 'TERMS', label: '個別条件書', prefix: 'ARC-GLT', sign: true },
   { key: 'EXTEND', label: '延長合意', prefix: 'ARC-GLE', sign: true },
   { key: 'RENEW', label: '更新確認', prefix: 'ARC-GLE', sign: true },
-  { key: 'AMEND', label: '条件変更', prefix: 'ARC-GLA', sign: true },
+  { key: 'AMEND', label: '変更合意書', prefix: 'ARC-GLA', sign: true },
   { key: 'DECLINE', label: '不更新通知', prefix: 'ARC-GLN', sign: false },
   { key: 'TERMINATE', label: '解除合意', prefix: 'ARC-GLX', sign: true },
   { key: 'SUB_NOTICE', label: '再許諾先の追加（通知書）', prefix: 'ARC-GLS', sign: false },

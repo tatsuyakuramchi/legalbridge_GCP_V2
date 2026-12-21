@@ -88,11 +88,21 @@ function menuReject() {
  *   AMEND   … 条件変更
  *   END     … 満了で終える（endMode=DECLINE。自動更新の契約だけ）は不更新通知、途中で終える は解除合意
  *   PARTNER … 選んだ条件の利用区分（再許諾／OEM）と事前承諾（要＝承諾書、不要＝通知書）
+ * 期間を延ばす・条件を変える・再許諾先の追加 は同時に選べる（input.also）。2 つ以上なら 1 通の変更合意書（AMEND）にまとめる。
+ * 両者が署名するので、再許諾先・OEM先の追加はその署名で承諾を受ける（通知書・承諾書は作らない）。
  * input.kind（KINDS の key）が直に来たら、それを使う。
  */
+function actionsOf_(input) {
+  var out = [input.purpose];
+  if (['EXTEND', 'AMEND', 'PARTNER'].indexOf(input.purpose) >= 0) {
+    (input.also || []).forEach(function (a) { if (['EXTEND', 'AMEND', 'PARTNER'].indexOf(a) >= 0 && out.indexOf(a) < 0) out.push(a); });
+  }
+  return out;
+}
 function resolveKind_(input) {
   if (input.kind) return kindByKey_(input.kind);
   var p = input.purpose;
+  if (actionsOf_(input).length > 1) return kindByKey_('AMEND');
   if (p === 'NEW') return kindByKey_('TERMS');
   if (p === 'AMEND') return kindByKey_('AMEND');
   var target = input.targetNo ? lbAgreement(input.targetNo) : null;
@@ -115,7 +125,7 @@ function resolveKind_(input) {
 
 /**
  * 起票（画面から）。採番 → 台帳と条件の行を書く → 範囲を判定 → 書面を作る。
- * input = { purpose, endMode, partyId, targetNo, fields: { 見出し: 値 }, conditions: [{ 見出し: 値 }] }
+ * input = { purpose, also: [同時に行うこと], endMode, partyId, targetNo, fields: { 見出し: 値 }, conditions: [{ 見出し: 値 }] }
  */
 function createDoc(input) {
   var kind = resolveKind_(input);
@@ -130,6 +140,11 @@ function createDoc(input) {
     var party = lbParty(kind.key === 'TERMS' ? input.partyId : target['取引先ID']);
     if (kind.key === 'TERMS' && target && String(target['取引先ID']) !== String(party['取引先ID'])) throw new Error('基本契約の相手先が違います');
     if (kind.key === 'TERMS' && !conditions.length) throw new Error('条件を 1 行以上入れてください');
+    var acts = input.purpose ? actionsOf_(input) : [];
+    if (acts.indexOf('EXTEND') >= 0 && !fields['新しい終了日']) throw new Error('新しい終了日を入れてください');
+    if (acts.indexOf('AMEND') >= 0 && !conditions.length) throw new Error('変える条件を 1 行以上入れてください');
+    if (acts.indexOf('PARTNER') >= 0 && !fields['対象の条件番号']) throw new Error('対象の条件を選んでください（この契約に、再許諾／OEM の条件がありません）');
+    if (acts.indexOf('PARTNER') >= 0 && !fields['追加する相手先の取引先ID'] && !fields['追加する相手先の名称']) throw new Error('追加する相手先を入れてください');
     var record = { '種類': kind.label, '作成日時': now_(), '作成者': me_(), '取引先ID': party['取引先ID'], '相手方の名称': party['名称'],
                    '相手方のメール': party['メール'], '対象の契約番号': input.targetNo || '', '向き': 'IN' };
     Object.keys(fields).forEach(function (k) { if (LEDGER_COLS.indexOf(k) >= 0) record[k] = fields[k]; });
@@ -138,7 +153,13 @@ function createDoc(input) {
       record['追加する相手先の名称'] = record['追加する相手先の名称'] || partner['名称'];
       record['追加する相手先の住所'] = record['追加する相手先の住所'] || partner['住所'];
     }
-    if (/_/.test(kind.key) && /^(SUB|OEM)/.test(kind.key)) record['取引モデル'] = kind.key.indexOf('OEM') === 0 ? '自社製造・他社販売（OEM）' : '再許諾';
+    if (/^(SUB|OEM)_/.test(kind.key)) record['取引モデル'] = kind.key.indexOf('OEM') === 0 ? '自社製造・他社販売（OEM）' : '再許諾';
+    else if (record['対象の条件番号']) {
+      // 変更合意書の中で相手先を足すとき：再許諾か OEM かは、選んだ条件の利用区分。
+      var baseCond = lbConditions().filter(function (c) { return c['条件番号'] === record['対象の条件番号'] && c['契約番号'] === input.targetNo; })[0];
+      if (!baseCond) throw new Error('対象の条件 ' + record['対象の条件番号'] + ' が、この契約にありません');
+      record['取引モデル'] = baseCond['利用区分'].indexOf('OEM') >= 0 ? '自社製造・他社販売（OEM）' : '再許諾';
+    }
     var verdict = judge_(kind, record, conditions);
     docNo = nextDocNo_(kind.prefix);
     record['書類番号'] = docNo;
