@@ -34,6 +34,7 @@ function reviseContract(docNo, input, reason) {
   const ver = VERSIONS[input.version];
   const errors = validate_(input);
   if (errors.length) throw new Error('入力を確認してください：\n・' + errors.join('\n・'));
+  checkParty_(input);
   const { tpl, folder } = tplAndFolder_(input.version);
 
   const lock = LockService.getScriptLock();

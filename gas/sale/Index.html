@@ -201,6 +201,7 @@ function render() {
   document.getElementById('msg').innerHTML = '';
   Object.keys(GROUPS).forEach(g => {
     const el = document.getElementById(g); el.innerHTML = '';
+    if (g === 'g_party') el.insertAdjacentHTML('beforeend', partyPickerHtml());
     GROUPS[g].forEach(k => {
       const c = CFG.choices[k], f = CFG.fields[k];
       if (c && c.v.includes(VER)) {
@@ -219,8 +220,38 @@ function render() {
       }
     });
   });
+  partyOptions('');
   toggleDeps();
 }
+
+// ---------- 相手方を取引先の一覧（LegalBridge）から選ぶ ----------
+// 選ぶと名称・住所・代表者・担当者・メール・登録番号が入る（入ったあとも直せる）。選んだ取引先ID は台帳に残る。
+function partyPickerHtml() {
+  const d = CFG.directory || { on: false, parties: [], note: '' };
+  if (!d.on) return d.note ? `<p class="note">${esc(d.note)}</p>` : '';
+  return `<div class="row"><label class="k">相手方を一覧から選ぶ</label><div>
+    <input type="text" id="party_q" placeholder="名前の一部で絞り込む" style="margin-bottom:6px">
+    <select name="party_id" id="party_id"></select>
+    <div class="note">LegalBridge に登録済みの取引先です。選ぶと下の欄に入ります（直せます）。一覧に無い相手方は「一覧に無い」のまま手で入力し、法務に取引先の登録を依頼してください。${d.note ? '<br>' + esc(d.note) : ''}</div>
+  </div></div>`;
+}
+function partyOptions(q) {
+  const sel = document.getElementById('party_id'); if (!sel) return;
+  const keep = sel.value, key = String(q || '').trim().toLowerCase();
+  const list = CFG.directory.parties.filter(p => !key || p.name.toLowerCase().includes(key) || p.id === keep);
+  sel.innerHTML = '<option value="">（一覧に無い・手で入力する）</option>' +
+    list.map(p => `<option value="${esc(p.id)}">${esc(p.name)}${p.kind === '個人' ? '（個人）' : ''}</option>`).join('');
+  sel.value = keep;
+}
+function applyParty(id) {
+  const p = CFG.directory.parties.find(x => x.id === id); if (!p) return;
+  const f = document.getElementById('f');
+  const set = (k, v) => { const el = f.querySelector(`[name="${k}"]`); if (el && v) el.value = v; };
+  set('cp_name', p.name); set('cp_address', p.address); set('cp_rep', p.rep || (p.kind === '個人' ? p.name : ''));
+  set('cp_contact', p.contact); set('cp_email', p.email); set('cp_invoice', p.invoice);
+}
+document.getElementById('f').addEventListener('input', e => { if (e.target.id === 'party_q') partyOptions(e.target.value); });
+document.getElementById('f').addEventListener('change', e => { if (e.target.id === 'party_id') applyParty(e.target.value); });
 
 // 「保証金あり」「在庫販売期間あり」のときだけ金額・月数を表示
 function toggleDeps() {

@@ -21,8 +21,31 @@ function getFormConfig() {
   });
   let routes = [];
   try { routes = getRoutes(); } catch (e) {}
-  return { versions: VERSIONS, choices: CHOICES, fields: FIELDS, defaults: defaults, routes: routes,
+  return { versions: VERSIONS, choices: CHOICES, fields: FIELDS, defaults: defaults, routes: routes, directory: directory_(),
            isAdmin: isAdmin_(), csEnabled: !!PropertiesService.getScriptProperties().getProperty('CS_CLIENT_ID') };
+}
+
+/**
+ * 相手方の選択肢（LegalBridge が書き出す一覧の「取引先」。Directory.gs）。
+ * 出すのは契約書の頭書きと通知先に要るものだけ（振込先は一覧に無いので、今までどおり入力する）。
+ * LB_DIRECTORY_ID が未設定・一覧を開けないときは、手入力だけで使える（note に理由）。
+ */
+function directory_() {
+  if (!PropertiesService.getScriptProperties().getProperty('LB_DIRECTORY_ID')) return { on: false, parties: [], note: '' };
+  try {
+    return { on: true, note: lbDirectoryStaleNote_(36), parties: lbParties_().map(p => ({
+      id: String(p['取引先ID']), name: p['名称'], kind: p['区分'], address: p['住所'],
+      rep: [p['代表者の肩書'], p['代表者']].filter(Boolean).join('　'), email: p['メール'],
+      contact: [p['担当者の部署'], p['担当者']].filter(Boolean).join('　'), invoice: p['インボイス登録番号'] })) };
+  } catch (e) {
+    return { on: false, parties: [], note: '取引先の一覧を読めません（' + e.message + '）。相手方は手で入力してください。' };
+  }
+}
+
+/** 一覧から選んだ取引先ID が一覧にあるか確かめる（画面を開いたあとに統合・削除された取引先を台帳に残さない）。空は手入力。 */
+function checkParty_(input) {
+  input.party_id = String(input.party_id || '').trim();
+  if (input.party_id) lbParty_(input.party_id);
 }
 
 /** 契約書を作成する（フォームから呼ばれる） */
@@ -31,6 +54,7 @@ function generateContract(input) {
   if (!ver) throw new Error('契約書の種類を選んでください。');
   const errors = validate_(input);
   if (errors.length) throw new Error('入力を確認してください：\n・' + errors.join('\n・'));
+  checkParty_(input);
 
   const { tpl, folder } = tplAndFolder_(input.version);
 
@@ -172,6 +196,7 @@ function ledgerRow_(input, ver, extra) {
   const v = input.version;
   return LEDGER_COLS.map(([k]) => {
     if (k in extra) return extra[k];
+    if (k === '_party_id') return String(input.party_id || '');
     if (k.charAt(0) === '_') return '';
     const c = CHOICES[k], f = FIELDS[k];
     if (c) return c.v.indexOf(v) >= 0 ? c.options[v][Number(input[k])] : NA;

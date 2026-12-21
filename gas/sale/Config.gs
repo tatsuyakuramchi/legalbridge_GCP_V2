@@ -7,6 +7,8 @@
  *   TPL_BUY / TPL_CREDIT / TPL_PREPAY … 雛形のGoogleドキュメント
  *   ARC_BANK         … 当社の振込先（売主版の既定値）
  *   ARC_INVOICE_NO   … 当社の適格請求書発行事業者の登録番号（売主版の既定値）
+ *   LB_DIRECTORY_ID  … LegalBridge が書き出す一覧（取引先）のスプレッドシートの ID（Directory.gs）。
+ *                      入れると、相手方を一覧から選べる。選んだ取引先ID を台帳に残し、LegalBridge はその ID で取引先に当てる
  */
 
 /** 契約書の種類 */
@@ -121,6 +123,8 @@ const LEDGER_COLS = [
   ['_route', '承認ルート'], ['_cs_id', 'クラウドサイン書類ID'], ['_cs_requested', '送信依頼日時'], ['_cs_requester', '送信依頼者'], ['_memo', 'メモ（差戻し理由など）'],
   // 修正版・変更覚書（列は末尾に追加）
   ['_rev', '版'], ['_rev_at', '最終修正日時'], ['_rev_by', '最終修正者'], ['_memos', '変更覚書'],
+  // LegalBridge の取引先ID（一覧から選んだとき。列は末尾に追加。手入力の契約は空）
+  ['_party_id', '取引先ID'],
 ];
 const HISTORY_SHEET = '修正履歴';
 const HISTORY_HEADER = ['書類番号', '種別', '版・覚書番号', '日時', '作成者', '理由', '変わった項目', '前の版のPDF', '新しいPDF', '新しいGoogleドキュメント'];
