@@ -25,10 +25,10 @@ function showForm() {
 function getFormData() {
   var license = function (a) { return a['事業'] === 'license' || a['事業'] === 'hybrid'; };
   return {
-    kinds: KINDS.map(function (k) { return { key: k.key, label: k.label }; }),
+    kinds: KINDS.map(function (k) { return { key: k.key, label: k.label, sign: k.sign }; }),
     parties: lbParties().map(function (p) { return { id: p['取引先ID'], name: p['名称'], email: p['メール'], masters: p['有効な基本契約'] }; }),
     agreements: lbAgreements().filter(license).map(function (a) {
-      return { no: a['契約番号'], title: a['件名'], partyId: a['取引先ID'], party: a['取引先'], kind: a['種別'], end: a['満了日'], status: a['状態'] };
+      return { no: a['契約番号'], title: a['件名'], partyId: a['取引先ID'], party: a['取引先'], kind: a['種別'], end: a['満了日'], status: a['状態'], autoRenew: a['自動更新'] };
     }),
     conditions: lbConditions().map(function (c) {
       return { no: c['条件番号'], agreementNo: c['契約番号'], partyId: c['取引先ID'], work: c['作品'], name: c['名称'], rate: c['料率（%）'],
@@ -82,11 +82,43 @@ function menuReject() {
 }
 
 /**
+ * 事業部が選ぶ「やりたいこと」（5 つ）から、書面の種類（KINDS）を決める。画面（Form.html の kind()）と同じ規則。
+ *   NEW     … 個別条件書
+ *   EXTEND  … 自動更新の契約は更新確認、そうでなければ延長合意
+ *   AMEND   … 条件変更
+ *   END     … 満了で終える（endMode=DECLINE。自動更新の契約だけ）は不更新通知、途中で終える は解除合意
+ *   PARTNER … 選んだ条件の利用区分（再許諾／OEM）と事前承諾（要＝承諾書、不要＝通知書）
+ * input.kind（KINDS の key）が直に来たら、それを使う。
+ */
+function resolveKind_(input) {
+  if (input.kind) return kindByKey_(input.kind);
+  var p = input.purpose;
+  if (p === 'NEW') return kindByKey_('TERMS');
+  if (p === 'AMEND') return kindByKey_('AMEND');
+  var target = input.targetNo ? lbAgreement(input.targetNo) : null;
+  if (!target) throw new Error('対象の契約を選んでください');
+  var auto = target['自動更新'] === 'あり';
+  if (p === 'EXTEND') return kindByKey_(auto ? 'RENEW' : 'EXTEND');
+  if (p === 'END') {
+    if (input.endMode !== 'DECLINE') return kindByKey_('TERMINATE');
+    if (!auto) throw new Error('この契約は自動更新ではないので、満了日で終わります（不更新の通知は要りません）');
+    return kindByKey_('DECLINE');
+  }
+  if (p === 'PARTNER') {
+    var no = (input.fields || {})['対象の条件番号'];
+    var base = lbConditions().filter(function (c) { return c['条件番号'] === no && c['契約番号'] === input.targetNo; })[0];
+    if (!base) throw new Error('対象の条件を選んでください（この契約に、再許諾／OEM の条件がありません）');
+    return kindByKey_((base['利用区分'].indexOf('OEM') >= 0 ? 'OEM' : 'SUB') + (base['事前承諾'].indexOf('不要') >= 0 ? '_NOTICE' : '_CONSENT'));
+  }
+  throw new Error('やりたいことが読めません（' + p + '）');
+}
+
+/**
  * 起票（画面から）。採番 → 台帳と条件の行を書く → 範囲を判定 → 書面を作る。
- * input = { kind, partyId, targetNo, fields: { 見出し: 値 }, conditions: [{ 見出し: 値 }] }
+ * input = { purpose, endMode, partyId, targetNo, fields: { 見出し: 値 }, conditions: [{ 見出し: 値 }] }
  */
 function createDoc(input) {
-  var kind = kindByKey_(input.kind);
+  var kind = resolveKind_(input);
   var fields = input.fields || {};
   var conditions = input.conditions || [];
   var lock = LockService.getDocumentLock();
