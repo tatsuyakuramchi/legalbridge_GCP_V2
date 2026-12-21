@@ -34,35 +34,35 @@ function lbDirectoryRows_(sheetName) {
   return rows;
 }
 
-function lbParties() { return lbDirectoryRows_(LB_DIRECTORY.parties); }
-function lbAgreements() { return lbDirectoryRows_(LB_DIRECTORY.agreements); }
-function lbConditions() { return lbDirectoryRows_(LB_DIRECTORY.conditions); }
-function lbWorks() { return lbDirectoryRows_(LB_DIRECTORY.works); }
+function lbParties_() { return lbDirectoryRows_(LB_DIRECTORY.parties); }
+function lbAgreements_() { return lbDirectoryRows_(LB_DIRECTORY.agreements); }
+function lbConditions_() { return lbDirectoryRows_(LB_DIRECTORY.conditions); }
+function lbWorks_() { return lbDirectoryRows_(LB_DIRECTORY.works); }
 
 /** 取引先 1 件（取引先ID で）。無ければ投げる。 */
-function lbParty(partyId) {
-  var hit = lbParties().filter(function (p) { return String(p['取引先ID']) === String(partyId); })[0];
+function lbParty_(partyId) {
+  var hit = lbParties_().filter(function (p) { return String(p['取引先ID']) === String(partyId); })[0];
   if (!hit) throw new Error('取引先ID ' + partyId + ' が一覧にありません。LegalBridge に取引先を登録して、一覧を書き出し直してください');
   return hit;
 }
 
 /** 契約 1 件（契約番号で）。 */
-function lbAgreement(agreementNo) {
-  var hit = lbAgreements().filter(function (a) { return a['契約番号'] === agreementNo; })[0];
+function lbAgreement_(agreementNo) {
+  var hit = lbAgreements_().filter(function (a) { return a['契約番号'] === agreementNo; })[0];
   if (!hit) throw new Error('契約 ' + agreementNo + ' が一覧にありません');
   return hit;
 }
 
 /** 書き出し情報（項目 → 値）。標準の範囲や、書き出した日時。 */
-function lbInfo() {
+function lbInfo_() {
   var out = {};
   lbDirectoryRows_(LB_DIRECTORY.info).forEach(function (r) { out[r['項目']] = r['値']; });
   return out;
 }
 
 /** 一覧が古くないか（既定 36 時間）。古ければ起票の画面に出す文を返す。 */
-function lbDirectoryStaleNote(hours) {
-  var at = lbInfo()['書き出した日時'];
+function lbDirectoryStaleNote_(hours) {
+  var at = lbInfo_()['書き出した日時'];
   if (!at) return '一覧の書き出し日時が分かりません';
   var age = (Date.now() - new Date(at).getTime()) / 3600000;
   return age > (hours || 36) ? '一覧が ' + Math.floor(age) + ' 時間前のものです。新しい取引先が出ないときは、法務に「いま書き出す」を頼んでください' : '';
@@ -72,7 +72,7 @@ function lbDirectoryStaleNote(hours) {
  * 既存のツール（売買基本契約・発注書）への組み込み方：
  *   1. このファイルをプロジェクトに足し、スクリプトのプロパティ LB_DIRECTORY_ID を入れる
  *   2. 台帳の見出しに「取引先ID」の列を足す（位置はどこでもよい。LegalBridge は見出しの名前で読む）
- *   3. 入力フォームの相手方の欄を、lbParties() の選択にする。選んだら lbParty(id) の
+ *   3. 入力フォームの相手方の欄を、lbParties_() の選択にする。選んだら lbParty_(id) の
  *      名称・住所・代表者の肩書・代表者・メール・担当者・インボイス登録番号 を各欄に入れる（手で直せるままにしてよい）
  *   4. 台帳に書くとき、「取引先ID」に選んだ ID を入れる
  */

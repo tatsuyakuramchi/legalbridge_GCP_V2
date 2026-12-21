@@ -1,5 +1,7 @@
 /**
  * ライセンス契約（ボードゲーム）の作成ツール。台帳のスプレッドシートに付けて使う（コンテナバインド）。
+ * 事業部は起票の画面（ウェブアプリ）だけを使い、台帳・一覧・書面のフォルダは法務だけに共有する（gas/shared/WebApp.gs）。
+ * 法務は台帳のメニューから承認・差戻し・作り直しをする。
  *
  * 事業部が起票 → 採番・書面を作る・標準の範囲か確かめる →（範囲外・解除・条件変更は法務が承認）→
  * クラウドサインへ送信（通知書はメールで送付）→ 毎朝クラウドサインの状態を台帳に戻す。
@@ -13,6 +15,8 @@
  *   CLOUDSIGN_CLIENT_ID  クラウドサインのクライアント ID
  *   OUTPUT_FOLDER_ID     書面（PDF）を置く Drive のフォルダ
  *   APPROVERS            承認できる人のメール（カンマ区切り。法務）
+ *   REQUESTERS           起票できる人（省略可。空なら組織内の全員）。メールか @ドメイン をカンマ区切り
+ *   WEBAPP_URL           起票の画面の URL（省略可。メールに書く）
  *   NOTICE_FROM_NAME     通知書のメールの差出人名（省略可）
  *   NOTICE_CC            通知書のメールの CC（省略可。法務）
  * 書面のひな形は、このプロジェクトの HTML ファイル templates/<種類のキー>.html（キーは下の KINDS の key）。HTML からそのまま PDF にする。
@@ -62,5 +66,6 @@ function prop_(name, required) {
   if (!v && required) throw new Error('スクリプトのプロパティ ' + name + ' が設定されていません');
   return v || '';
 }
-function me_() { return Session.getActiveUser().getEmail() || Session.getEffectiveUser().getEmail(); }
+/** 開いている人。ウェブアプリは導入した人として動くので、Session.getEffectiveUser() は使わない。 */
+function me_() { return lbUser_(); }
 function now_() { return Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy/MM/dd HH:mm:ss'); }

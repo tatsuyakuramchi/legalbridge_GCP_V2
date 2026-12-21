@@ -27,7 +27,7 @@ function buildDocument_(docNo) {
   var values = {};
   Object.keys(f.record).forEach(function (k) { values[k] = f.record[k]; });
   if (f.record['取引先ID']) {
-    var p = lbParty(f.record['取引先ID']);
+    var p = lbParty_(f.record['取引先ID']);
     values['相手方の住所'] = p['住所']; values['相手方の代表者'] = [p['代表者の肩書'], p['代表者']].filter(String).join('　');
     values['インボイス登録番号'] = p['インボイス登録番号']; values['相手方の担当者'] = p['担当者'];
     values['敬称'] = p['区分'] === '個人' ? '様' : '御中';
@@ -38,13 +38,13 @@ function buildDocument_(docNo) {
   values['自社の担当'] = prop_('COMPANY_CONTACT') || f.record['作成者'];
   var targetNo = f.record['対象の契約番号'];
   if (targetNo) {
-    var t = lbAgreement(targetNo);
+    var t = lbAgreement_(targetNo);
     values['対象の契約の件名'] = t['件名']; values['いまの満了日'] = t['満了日'] || '定めなし';
     values['基本契約の表示'] = '両者間の' + t['件名'] + '（契約番号　' + targetNo + '。以下「基本契約」という。）';
   } else {
     values['基本契約の表示'] = '【基本契約なし：法務が条項を補うこと】';
   }
-  var base = f.record['対象の条件番号'] ? lbConditions().filter(function (c) { return c['条件番号'] === f.record['対象の条件番号']; })[0] : null;
+  var base = f.record['対象の条件番号'] ? lbConditions_().filter(function (c) { return c['条件番号'] === f.record['対象の条件番号']; })[0] : null;
   values['対象の条件の名称'] = base ? base['名称'] : '';
   var pRate = f.record['追加する相手先の料率（%）'];
   values['追加する相手先の料率の表示'] = pRate !== '' && pRate != null ? pRate + '%' : (base && base['料率（%）'] !== '' ? base['料率（%）'] + '%（本条件書の条件のとおり）' : '本条件書の条件のとおり');
@@ -55,7 +55,7 @@ function buildDocument_(docNo) {
   values['清算の内容の表示'] = f.record['清算の内容'] || '原契約の定めによる。';
   var conds = conditionsOf_(docNo);
   // 期間の章は 2 通り：自動更新でない契約は「期間の延長」、自動更新の契約は「期間の更新」（終了日を決め直す確認）。
-  var autoRenew = Boolean(targetNo) && lbAgreement(targetNo)['自動更新'] === 'あり';
+  var autoRenew = Boolean(targetNo) && lbAgreement_(targetNo)['自動更新'] === 'あり';
   values['期間の延長あり'] = f.record['新しい終了日'] && !autoRenew ? '1' : '';
   values['期間の更新あり'] = f.record['新しい終了日'] && autoRenew ? '1' : '';
   values['条件の変更あり'] = conds.length ? '1' : '';

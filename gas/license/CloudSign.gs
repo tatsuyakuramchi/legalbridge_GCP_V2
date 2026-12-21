@@ -18,13 +18,14 @@ function cs_(token, method, path, payload) {
   return res.getContentText() ? JSON.parse(res.getContentText()) : {};
 }
 
-/** 送信（起票者）。範囲内か、承認済みの行だけ。通知書はメールで送って「通知済」にする。 */
+/** 送信（起票した本人か法務）。範囲内か、承認済みの行だけ。通知書はメールで送って「通知済」にする。 */
 function sendDoc(docNo) {
-  var lock = LockService.getDocumentLock();
-  lock.waitLock(20000);
+  lbAssertRequester_();
+  var lock = lbLock_();
   try {
     var f = findDoc_(docNo);
     var rec = f.record;
+    lbAssertOwner_(rec['作成者'], docNo);
     if (rec['状態'] !== STATUS.CREATED) throw new Error(docNo + ' は「' + rec['状態'] + '」です。送れるのは「作成済」（範囲内か、承認済み）だけです');
     if (!rec['相手方のメール']) throw new Error('相手方のメールがありません。LegalBridge の取引先に署名者のメールを登録して、一覧を書き出し直してください');
     var kind = kindByLabel_(rec['種類']);
@@ -82,6 +83,7 @@ function syncCloudSign() {
 
 /** 最初に 1 回：毎朝 7 時台に syncCloudSign を動かす（LegalBridge は 8 時台に台帳を読む）。 */
 function installDailyTrigger() {
+  assertApprover_();
   ScriptApp.getProjectTriggers().filter(function (t) { return t.getHandlerFunction() === 'syncCloudSign'; }).forEach(function (t) { ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('syncCloudSign').timeBased().atHour(7).everyDays(1).inTimezone('Asia/Tokyo').create();
 }

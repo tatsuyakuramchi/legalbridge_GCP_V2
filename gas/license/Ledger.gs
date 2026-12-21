@@ -1,7 +1,7 @@
 /** 台帳の読み書き。列は見出しの名前で扱う（並びを変えても動く）。 */
 
 function sheet_(name, cols) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var ss = lbSpreadsheet_();
   var sh = ss.getSheetByName(name);
   if (!sh) {
     sh = ss.insertSheet(name);
@@ -14,6 +14,7 @@ function header_(sh) { return sh.getRange(1, 1, 1, sh.getLastColumn()).getDispla
 
 /** 最初に 1 回：シートと見出しを用意する。足りない見出しは右に足す。 */
 function setupSheets() {
+  assertApprover_();
   [[SHEET_LEDGER, LEDGER_COLS], [SHEET_CONDITIONS, CONDITION_COLS]].forEach(function (p) {
     var sh = sheet_(p[0], p[1]);
     var have = header_(sh);

@@ -5,7 +5,7 @@
  */
 
 function standard_() {
-  var info = lbInfo();
+  var info = lbInfo_();
   var n = function (k, d) { var v = Number(info[k]); return info[k] === undefined || info[k] === '' || isNaN(v) ? d : v; };
   var b = function (k, d) { return info[k] === undefined || info[k] === '' ? d : info[k] === 'はい'; };
   return {
@@ -49,12 +49,12 @@ function judge_(kind, record, conditions) {
     if (!record['対象の契約番号']) reasons.push('基本契約がない（単体の契約になる）');
   }
   if (kind.key === 'AMEND' && record['新しい終了日']) {
-    var target = lbAgreement(record['対象の契約番号']);
+    var target = lbAgreement_(record['対象の契約番号']);
     var ext = years_(target['満了日'], record['新しい終了日']);
     if (ext !== null && ext > st.termMaxYears + 0.01) reasons.push('延長が ' + Math.round(ext * 10) / 10 + ' 年（上限 ' + st.termMaxYears + ' 年）');
   }
   if (partner) {
-    var base = record['対象の条件番号'] ? lbConditions().filter(function (c) { return c['条件番号'] === record['対象の条件番号']; })[0] : null;
+    var base = record['対象の条件番号'] ? lbConditions_().filter(function (c) { return c['条件番号'] === record['対象の条件番号']; })[0] : null;
     if (!base) reasons.push('対象の条件が選ばれていない');
     else {
       var needConsent = base['事前承諾'].indexOf('不要') < 0;
@@ -69,10 +69,11 @@ function judge_(kind, record, conditions) {
 }
 
 function approvers_() {
-  return prop_('APPROVERS', true).split(/[,\s]+/).filter(String).map(function (s) { return s.toLowerCase(); });
+  prop_('APPROVERS', true);
+  return lbList_('APPROVERS');
 }
 function assertApprover_() {
-  if (approvers_().indexOf(me_().toLowerCase()) < 0) throw new Error('承認できるのは法務（APPROVERS）だけです');
+  if (approvers_().indexOf(me_()) < 0) throw new Error('承認できるのは法務（APPROVERS）だけです');
 }
 
 /** 承認（法務）：承認待ち → 作成済。起票者に知らせる。 */
@@ -82,7 +83,7 @@ function approveDoc(docNo) {
   if (f.record['状態'] !== STATUS.REVIEW) throw new Error(docNo + ' は「' + f.record['状態'] + '」です（承認待ちではありません）');
   updateDoc_(docNo, { '状態': STATUS.CREATED, '承認ルート': '承認 ' + me_() + ' ' + now_(), 'メモ（差戻し理由など）': '' });
   MailApp.sendEmail(f.record['作成者'], '【ライセンス契約】' + docNo + ' が承認されました',
-    docNo + '（' + f.record['種類'] + '／' + f.record['相手方の名称'] + '）が承認されました。台帳のメニューから送信してください。');
+    docNo + '（' + f.record['種類'] + '／' + f.record['相手方の名称'] + '）が承認されました。起票の画面の「自分の起票」から送信してください。\n' + lbWebUrl_());
 }
 
 /** 差戻し（法務）：承認待ち → 差戻し。理由を台帳に残し、起票者に知らせる。 */
@@ -92,5 +93,5 @@ function rejectDoc(docNo, reason) {
   var f = findDoc_(docNo);
   if (f.record['状態'] !== STATUS.REVIEW) throw new Error(docNo + ' は「' + f.record['状態'] + '」です（承認待ちではありません）');
   updateDoc_(docNo, { '状態': STATUS.REJECTED, 'メモ（差戻し理由など）': reason, '承認ルート': '差戻し ' + me_() + ' ' + now_() });
-  MailApp.sendEmail(f.record['作成者'], '【ライセンス契約】' + docNo + ' が差し戻されました', '理由：' + reason);
+  MailApp.sendEmail(f.record['作成者'], '【ライセンス契約】' + docNo + ' が差し戻されました', '理由：' + reason + '\n\n直すときは、起票の画面の「自分の起票」で取り消してから、起票し直してください。\n' + lbWebUrl_());
 }

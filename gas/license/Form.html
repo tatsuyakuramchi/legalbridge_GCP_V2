@@ -13,12 +13,29 @@
   th { background: #f3f5f7; white-space: nowrap; } td input, td select { padding: 3px; font-size: 12px; }
   button { padding: 6px 14px; font-size: 13px; margin-top: 12px; } .primary { background: #1b2733; color: #fff; border: 0; }
   [hidden] { display: none !important; }
+  body { max-width: 980px; margin: 14px auto; padding: 0 14px; }
+  #top { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid #cfd6dd; margin-bottom: 10px; }
+  #top button { margin: 0; border: 0; background: none; padding: 8px 12px; border-bottom: 3px solid transparent; }
+  #top button.on { border-bottom-color: #1b2733; font-weight: 600; }
+  #who { margin-left: auto; color: #5d6b79; font-size: 12px; }
+  #list td { padding: 5px 6px; vertical-align: top; } #list button { margin: 0 4px 2px 0; padding: 3px 8px; font-size: 12px; }
+  .st { display: inline-block; padding: 1px 7px; border-radius: 9px; background: #e8ecf0; white-space: nowrap; }
+  .st.wait { background: #fdf1d6; } .st.ng { background: #fbece8; } .st.ok { background: #e2f2e6; }
+  .ok-box { background: #eef6f0; border: 1px solid #4b8a5c; padding: 10px 12px; margin: 8px 0; }
 </style>
 </head>
 <body>
+<div id="top"><button type="button" id="tabNew" class="on">起票する</button><button type="button" id="tabMine">自分の起票</button><span id="who"></span></div>
 <div id="stale" class="warn" hidden></div>
 <div id="error" class="warn" hidden></div>
-<div id="done" hidden></div>
+<div id="done" class="ok-box" hidden><div id="doneText"></div>
+  <button type="button" id="donePdf">書面（PDF）を開く</button> <button type="button" id="doneSend" class="primary">相手方に送信する</button> <button type="button" id="doneAgain">続けて起票する</button>
+  <div class="hint">控え（PDF）は、あなたのメールにも送りました。</div></div>
+<div id="mine" hidden>
+  <label id="allWrap" style="font-weight:400" hidden><input type="checkbox" id="all" style="width:auto"> 全員の起票を見る（法務）</label>
+  <table id="list"><thead><tr><th>書類番号</th><th>書面</th><th>相手方／件名</th><th>状態</th><th>操作</th></tr></thead><tbody></tbody></table>
+  <div class="hint" id="listNote"></div>
+</div>
 <form id="f">
   <label for="purpose">やりたいこと</label>
   <select id="purpose"></select>
@@ -188,8 +205,68 @@ function addCond() {
   });
   $('conds').tBodies[0].appendChild(tr);
 }
+/** サーバの関数を呼ぶ。 */
+function call(name, args, ok, ng) {
+  showError('');
+  var r = google.script.run.withFailureHandler(function (e) { showError(e.message); if (ng) ng(e); }).withSuccessHandler(ok);
+  r[name].apply(r, args);
+}
+function openPdf(docNo, btn) {
+  btn.disabled = true;
+  call('docPdf', [docNo], function (f) {
+    btn.disabled = false;
+    var bin = atob(f.base64), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' })); a.download = f.name; a.target = '_blank';
+    document.body.appendChild(a); a.click(); a.remove();
+  }, function () { btn.disabled = false; });
+}
+function send(docNo, sign, btn, after) {
+  if (!confirm(docNo + ' を相手方に送信します（' + (sign ? 'クラウドサイン' : 'メール') + '）。よろしいですか？')) return;
+  btn.disabled = true;
+  call('sendDoc', [docNo], after, function () { btn.disabled = false; });
+}
+function show(tab) {
+  $('tabNew').className = tab === 'new' ? 'on' : ''; $('tabMine').className = tab === 'mine' ? 'on' : '';
+  $('mine').hidden = tab !== 'mine';
+  $('f').hidden = tab !== 'new' || !$('done').hidden;
+  if (tab !== 'new') $('done').hidden = true;
+  if (tab === 'mine') loadMine();
+}
+var ST_CLASS = { '承認待ち': 'wait', '送信依頼中': 'wait', '差戻し': 'ng', '却下': 'ng', '取消': 'ng', '締結済': 'ok', '通知済': 'ok' };
+function loadMine() {
+  $('listNote').textContent = '読み込んでいます…';
+  call('myDocs', [$('all').checked], function (rows) {
+    var tb = $('list').tBodies[0]; tb.innerHTML = '';
+    $('listNote').textContent = rows.length ? '' : 'まだ起票がありません。';
+    rows.forEach(function (r) {
+      var tr = document.createElement('tr');
+      var cell = function (text, sub) { var td = document.createElement('td'); td.textContent = text; if (sub) { var d = document.createElement('div'); d.className = 'hint'; d.textContent = sub; td.appendChild(d); } tr.appendChild(td); return td; };
+      cell(r.docNo, r.created + ($('all').checked ? ' ' + r.creator : ''));
+      cell(r.kind);
+      cell(r.party, r.title || r.targetNo);
+      var st = cell('', r.status === '承認待ち' ? r.reasons : r.note); var s = document.createElement('span'); s.className = 'st ' + (ST_CLASS[r.status] || ''); s.textContent = r.status; st.insertBefore(s, st.firstChild);
+      var ops = cell('');
+      var btn = function (label, fn) { var b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', function () { fn(b); }); ops.appendChild(b); };
+      if (r.hasPdf) btn('PDF', function (b) { openPdf(r.docNo, b); });
+      if (r.status === '作成済') btn('送信する', function (b) { send(r.docNo, r.sign, b, loadMine); });
+      if (['作成済', '承認待ち', '差戻し'].indexOf(r.status) >= 0) btn('取り消す', function (b) {
+        if (!confirm(r.docNo + ' を取り消します。よろしいですか？')) return;
+        b.disabled = true; call('cancelDoc', [r.docNo], loadMine, function () { b.disabled = false; });
+      });
+      tb.appendChild(tr);
+    });
+  }, function () { $('listNote').textContent = ''; });
+}
+$('tabNew').addEventListener('click', function () { show('new'); });
+$('tabMine').addEventListener('click', function () { show('mine'); });
+$('all').addEventListener('change', loadMine);
+$('doneAgain').addEventListener('click', function () { $('done').hidden = true; $('f').hidden = false; $('f').reset(); $('go').disabled = false; $('condHead').setAttribute('data-kind', ''); refresh(); });
+
 google.script.run.withFailureHandler(function (e) { showError(e.message); }).withSuccessHandler(function (data) {
   D = data;
+  $('who').textContent = D.me; $('allWrap').hidden = !D.staff;
   if (D.stale) { $('stale').textContent = D.stale; $('stale').hidden = false; }
   PURPOSES.forEach(function (p) { $('purpose').appendChild(opt(p[0], p[1])); });
   D.parties.forEach(function (p) { $('party').appendChild(opt(p.id, p.name)); });
@@ -224,7 +301,11 @@ $('f').addEventListener('submit', function (ev) {
   $('go').disabled = true;
   google.script.run.withFailureHandler(function (e) { $('go').disabled = false; showError(e.message); }).withSuccessHandler(function (r) {
     $('f').hidden = true; $('done').hidden = false;
-    $('done').textContent = r.docNo + ' を起票しました。状態：' + r.status + (r.reasons ? '（法務の承認待ち：' + r.reasons.replace(/\n/g, '／') + '）' : '。台帳のメニュー「選んだ行を送信する」で送れます');
+    var ready = r.status === '作成済';
+    $('doneText').textContent = r.docNo + ' を起票しました。状態：' + r.status + (ready ? '。書面を確かめてから送信してください（あとで「自分の起票」からも送れます）。' : '（法務の承認待ち：' + r.reasons.replace(/\n/g, '／') + '）。承認されるとメールが届き、「自分の起票」から送れます。');
+    $('doneSend').hidden = !ready; $('doneSend').disabled = false;
+    $('donePdf').onclick = function () { openPdf(r.docNo, $('donePdf')); };
+    $('doneSend').onclick = function () { send(r.docNo, r.sign, $('doneSend'), function (st) { $('doneSend').hidden = true; $('doneText').textContent = r.docNo + ' を「' + st + '」にしました。'; }); };
   }).createDoc({ purpose: purpose(), also: actions().slice(1), endMode: $('endMode').value, partyId: $('party').value, targetNo: purpose() === 'NEW' ? $('master').value : $('target').value, fields: fields, conditions: conditions });
 });
 </script>
