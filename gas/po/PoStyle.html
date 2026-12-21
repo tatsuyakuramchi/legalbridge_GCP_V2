@@ -1,0 +1,84 @@
+<style>
+/* 生成物：tools/sync-po-template.mjs が作る。直接直さない */
+
+  @page { size: A4; margin: 12mm 12mm 14mm; }
+  body { font-family: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Meiryo", sans-serif; font-size: 10pt; line-height: 1.5; color: #222; margin: 0; padding: 16px; }
+  h1.doc-title { font-size: 20pt; margin: 0 0 4px; letter-spacing: 4px; font-weight: 700; }
+  .doc-head { text-align: center; margin-bottom: 8px; }
+  .doc-sub { font-size: 9pt; color: #555; }
+  hr.rule { border: none; border-top: 2px solid #111; margin: 0 0 14px; }
+  table { border-collapse: collapse; }
+  .party { width: 100%; margin-bottom: 14px; }
+  .party td { vertical-align: top; }
+  .vlabel { font-size: 8pt; font-weight: 700; color: #555; margin-bottom: 3px; letter-spacing: .04em; }
+  .vendor-name { font-size: 13pt; font-weight: 800; border-bottom: 1px solid #111; padding-bottom: 3px; margin-bottom: 6px; }
+  .muted { color: #555; font-size: 9pt; }
+  .section-mark { font-weight: 700; font-size: 10pt; margin: 14px 0 6px; border-bottom: 1px solid #111; padding-bottom: 2px; }
+  table.summary { width: 100%; }
+  table.summary th, table.summary td { border: 1px solid #cfcfcf; padding: 5px 7px; vertical-align: top; text-align: left; font-size: 9.5pt; }
+  table.summary th { background: #f4f4f2; width: 30%; font-weight: 700; }
+  table.lines { width: 100%; }
+  table.lines th, table.lines td { border: 1px solid #cfcfcf; padding: 4px 6px; font-size: 9pt; vertical-align: top; }
+  table.lines th { background: #f4f4f2; text-align: left; }
+  .right { text-align: right; white-space: nowrap; }
+  .total-amount { font-size: 13pt; font-weight: 800; }
+  .amount-note { font-size: 8.5pt; color: #555; }
+  .bank-lines { font-size: 8.5pt; line-height: 1.45; }
+  .bank-lines .sep { margin-left: 8px; }
+  .sign2 { width: 60%; margin-left: auto; margin-top: 14px; }
+  .sign2 td { border: 1px solid #cfcfcf; padding: 6px 8px; font-size: 9pt; vertical-align: top; }
+  .sign-line { height: 28px; border-bottom: 1px solid #111; }
+  .foot-note { font-size: 8.5pt; color: #555; margin-top: 12px; }
+
+  /* ---- 147: 1 ページ目固定レイアウト（概要・支払情報・承諾欄）と 2 ページ目からの明細 ----
+     Word に貼っても枠が再現できるよう、箱と署名の下線は表（セルの罫線）で組む。
+     flex・grid・div の枠線は使わない。見た目はシンプルに：細い灰の罫線、薄い灰の見出しセル。 */
+  @page { size: A4; margin: 12mm 12mm 14mm; }
+  body { color: #222; }
+  hr.rule { border-top: 1px solid #333; margin: 0 0 12px; }
+  .vendor-name { border-bottom: 1px solid #333; }
+  .party td + td { border-left: 1px solid #d9d9d9; }
+  p.section-mark { font-size: 10pt; font-weight: 700; letter-spacing: .04em; margin: 12px 0 5px; padding: 0 0 3px;
+                   border: 0; border-bottom: 1px solid #bdbdbd; page-break-after: avoid; break-after: avoid-page; }
+  p.section-mark.first { margin-top: 4px; }
+  table.summary th, table.items th { background: #f4f4f2; border: 1px solid #d9d9d9; color: #333; font-weight: 600; }
+  table.summary td, table.items td { border: 1px solid #d9d9d9; }
+  table.summary.compact th, table.summary.compact td { padding: 5px 8px; }
+  table.items { margin-top: 2px; }
+  .item-detail td { border-top: 1px dashed #d9d9d9; }
+  .total-amount { font-size: 13pt; font-weight: 700; }
+  .tag { background: #eef1f4; color: #334; }
+  .page-break { page-break-before: always; break-before: page; }
+  table.sheet-title { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+  table.sheet-title td { border: 0; border-bottom: 1px solid #333; padding: 0 0 3px; vertical-align: bottom; }
+  table.sheet-title td.t { font-size: 12pt; font-weight: 700; letter-spacing: 2px; }
+  table.sheet-title td.doc-sub { font-size: 8.5pt; color: #555; }
+  table.box { width: 100%; border-collapse: collapse; margin-top: 4px; }
+  table.box td { border: 1px solid #d9d9d9; padding: 8px 10px; font-size: 9pt; }
+  table.sign2 { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 9.5pt; page-break-inside: avoid; }
+  table.sign2 th { background: #f4f4f2; border: 1px solid #d9d9d9; padding: 5px 8px; text-align: left; font-weight: 600; color: #333; }
+  table.sign2 td { border: 1px solid #d9d9d9; padding: 8px 10px; vertical-align: top; }
+  table.sign2 p { margin: 0; }
+  table.sign2 p.who { font-weight: 700; font-size: 10.5pt; margin-bottom: 2px; }
+  table.sign2 p.muted { font-size: 9pt; color: #555; }
+  table.sign-lines { border-collapse: collapse; width: 100%; margin-top: 6px; }
+  table.sign-lines td { border: 0; padding: 0; vertical-align: bottom; }
+  table.sign-lines td.lbl { width: 14mm; font-size: 8.5pt; color: #555; padding: 0 0 2px; white-space: nowrap; }
+  table.sign-lines td.ul { border-bottom: 1px solid #333; height: 7.5mm; font-size: 12pt; line-height: 1; padding: 0 4px 1px; }
+  table.sign-lines td.ul.date { width: 44mm; }
+  table.sign-lines td.ul.name { height: 9mm; }
+  table.sign-lines td.pad { width: auto; }
+  table.sign-lines tr + tr td { padding-top: 5px; }
+  table.sign-lines tr + tr td.ul { padding-top: 0; }
+  p.accept-note { font-size: 8.5pt; color: #555; margin: 0 0 4px; line-height: 1.5; }
+  p.foot-note { font-size: 8pt; color: #777; margin: 6px 0 0; }
+  table.items thead { display: table-header-group; }
+  table.items tr, table.box { page-break-inside: avoid; break-inside: avoid-page; }
+
+
+  .center { text-align: center; }
+  th.l, td.l { text-align: left; }
+  .item-detail td { font-size: 8.5pt; color: #333; line-height: 1.6; }
+  .item-detail ul { margin: 4px 0 2px; padding-left: 18px; }
+  .incl-note { font-size: 7.5pt; color: #555; font-weight: 400; }
+</style>
