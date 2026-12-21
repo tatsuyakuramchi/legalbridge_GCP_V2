@@ -92,6 +92,9 @@ services:
       DRIVE_ENVIRONMENT_TAG: ${DRIVE_ENVIRONMENT_TAG:-}
       DRIVE_MATTER_PARENT_FOLDER_ID: ${DRIVE_MATTER_PARENT_FOLDER_ID:-}
       DRIVE_IMPERSONATE_SA: ${DRIVE_IMPERSONATE_SA:-}
+      # 作成ツール（GAS）の台帳・一覧のスプレッドシートを読み書きするときに、なりすますサービスアカウント
+      # （空なら DRIVE_IMPERSONATE_SA を使う。認証は人のログイン GMAIL_ADC_PATH）。
+      SHEETS_IMPERSONATE_SA: ${SHEETS_IMPERSONATE_SA:-}
       LOCAL_FILES_DIR: /data/files
       CHROMIUM_PATH: /usr/bin/chromium-browser
       # 外部連携は既定で止める（設定しない＝off）。Backlog・Slack は送らない。

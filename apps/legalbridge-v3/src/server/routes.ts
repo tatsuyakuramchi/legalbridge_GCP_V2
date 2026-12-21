@@ -181,8 +181,9 @@ import { pageFitMessage } from "./documents/page-fit-core.js";
 import { bizLink } from "./orders/biz-page.js";
 import { OrderAlertJob } from "./jobs/order-alert.js";
 import { NotificationService } from "./notifications/service.js";
-import { GoogleSheetsReader, parseSaleLedgerSettings, SALE_LEDGER_KEY, SaleLedgerSync } from "./integrations/sale-ledger.js";
-import { GoogleSheets } from "./integrations/google-sheets.js";
+import { parseSaleLedgerSettings, SALE_LEDGER_KEY, SaleLedgerSync } from "./integrations/sale-ledger.js";
+import fs from "node:fs";
+import { GoogleSheets, sheetsImpersonateTarget } from "./integrations/google-sheets.js";
 import { GAS_DIRECTORY_KEY, GasDirectoryExport, parseGasDirectorySettings } from "./integrations/gas-directory.js";
 import { LICENSE_LEDGER_KEY, LicenseLedgerSync, parseLicenseLedgerSettings } from "./integrations/license-ledger.js";
 import { PO_LEDGER_KEY, PoLedgerSync, parsePoLedgerSettings } from "./integrations/po-ledger.js";
@@ -8255,19 +8256,33 @@ function orderAlerts(database: Transactable, dispatch: ReturnType<typeof buildDi
 
 /** 売買基本契約の台帳の取り込みを組む。認証は Drive と同じ（鍵ファイル → 実行用のサービスアカウント）。 */
 function saleLedger(database: Transactable) {
-  return new SaleLedgerSync(database, new GoogleSheetsReader(config.driveKeyFilePath));
+  return new SaleLedgerSync(database, sheets(false));
+}
+/**
+ * スプレッドシートの口。ローカル版（SHEETS_IMPERSONATE_SA か DRIVE_IMPERSONATE_SA があるとき）は、人のログインから
+ * 本番のサービスアカウントになりすます（Drive への保存と同じ）。本番は鍵ファイル／実行用のサービスアカウントのまま。
+ */
+function sheets(writable: boolean) {
+  const impersonate = sheetsImpersonateTarget();
+  return new GoogleSheets(config.driveKeyFilePath, writable, impersonate
+    ? { impersonate, ...(usesHumanLogin() ? { impersonateSource: () => googleLogin.sourceClient() } : {}) } : {});
 }
 /** 作成ツール（GAS）用の一覧の書き出しを組む。書くので、一覧のスプレッドシートは編集者で共有してもらう。 */
 function gasDirectory(database: Transactable) {
-  return new GasDirectoryExport(database, new GoogleSheets(config.driveKeyFilePath, true));
+  return new GasDirectoryExport(database, sheets(true), undefined, dataStamp);
+}
+/** 手元の写しの DB につないでいるときの、データの時点（同期の印）。本番・切り替えを使っていないときは null。 */
+function dataStamp(): string | null {
+  if (config.dbTarget.target !== "standby") return null;
+  try { return fs.readFileSync(config.dataStampPath, "utf8").trim() || "不明"; } catch { return "不明"; }
 }
 /** ライセンス契約の台帳の取り込みを組む（読むだけ）。条件の登録・改訂は画面と同じ ConditionWriteService。 */
 function licenseLedger(database: Transactable) {
-  return new LicenseLedgerSync(database, new GoogleSheets(config.driveKeyFilePath), new ConditionWriteService(database));
+  return new LicenseLedgerSync(database, sheets(false), new ConditionWriteService(database));
 }
 /** 企画の発注書の台帳の取り込みを組む（読むだけ）。条件の登録・訂正・無効は画面と同じ ConditionWriteService。 */
 function poLedger(database: Transactable) {
-  return new PoLedgerSync(database, new GoogleSheets(config.driveKeyFilePath), new ConditionWriteService(database));
+  return new PoLedgerSync(database, sheets(false), new ConditionWriteService(database));
 }
 
 /** 納期アラートを組む。画面の経路と /internal で同じものを使う。 */

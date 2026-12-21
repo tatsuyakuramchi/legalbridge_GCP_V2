@@ -59,11 +59,15 @@ export interface GasDirectoryReport {
   preview: boolean;
   counts: { parties: number; agreements: number; conditions: number; works: number };
   exportedAt?: string;
+  /** 手元の写しから書き出すときの注意（データの時点）。 */
+  note?: string;
 }
 
 export class GasDirectoryExport {
   constructor(private readonly database: Transactable, private readonly writer: SheetValuesWriter,
-              private readonly now: () => Date = () => new Date()) {}
+              private readonly now: () => Date = () => new Date(),
+              /** 手元の写しの DB につないでいるときの、データの時点（ローカル版）。本番は null。 */
+              private readonly dataStamp: () => string | null = () => null) {}
 
   /** 書き出す中身（見出しを含む）。 */
   async build(settings: GasDirectorySettings): Promise<Record<keyof typeof DIRECTORY_SHEETS, unknown[][]>> {
@@ -154,12 +158,17 @@ export class GasDirectoryExport {
     if (!settings.spreadsheetId) return { ...report, ran: false, reason: "一覧のスプレッドシートが設定されていません（設定の「作成ツール（GAS）用の一覧」）" };
     // 定期実行は「毎朝書き出す」のときだけ。画面の「いま書き出す」（actor あり）はいつでも。
     if (!settings.enabled && !preview && !options.actor) return { ...report, ran: false, reason: "書き出しは止めてあります（設定の「作成ツール（GAS）用の一覧」）" };
+    // 手元の写し（ローカル版）からは、定期実行では書き出さない：古い写しで、本番が書いた一覧を上書きしないため。
+    // 画面の「いま書き出す」は人が時点を見て押すので通し、一覧にも時点を残す。
+    const stamp = this.dataStamp();
+    if (stamp && !preview && !options.actor) return { ...report, ran: false, reason: `手元の写し（データ ${stamp} 時点）につないでいるので、定期実行では書き出しません` };
+    if (stamp) report.note = `手元の写し（データ ${stamp} 時点）から書き出します。本番のあとに取引先・契約を足していると、一覧から消えます`;
     const data = await this.build(settings);
     report.counts = { parties: data.parties.length - 1, agreements: data.agreements.length - 1,
                       conditions: data.conditions.length - 1, works: data.works.length - 1 };
     if (preview) return report;
     const exportedAt = this.now().toISOString();
-    data.info.push(["書き出した日時", exportedAt], ["取引先", report.counts.parties], ["契約", report.counts.agreements],
+    data.info.push(["書き出した日時", exportedAt], ...(stamp ? [["元のデータの時点（手元の写し）", stamp]] : []), ["取引先", report.counts.parties], ["契約", report.counts.agreements],
                    ["条件", report.counts.conditions], ["作品", report.counts.works],
                    ...standardRows(parseLicenseLedgerSettings((await this.database.query("SELECT value FROM settings WHERE key = $1", [LICENSE_LEDGER_KEY]))
                      .rows[0]?.value ?? {}).value.standard),
