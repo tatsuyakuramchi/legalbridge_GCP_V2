@@ -16,6 +16,8 @@
  *   NOTICE_FROM_NAME     通知書のメールの差出人名（省略可）
  *   NOTICE_CC            通知書のメールの CC（省略可。法務）
  *   TEMPLATE_<種類のキー> 書面のひな形（Google ドキュメント）の ID。キーは下の KINDS の key
+ *                        ひな形の元は templates/<キー>.html（Google ドキュメントに変換して置く）
+ *   COMPANY_NAME         自社の名称（書面の被許諾者・差出人）。COMPANY_ADDRESS 住所／COMPANY_REP 代表者／COMPANY_CONTACT 担当（省略可）
  */
 var SHEET_LEDGER = '台帳';
 var SHEET_CONDITIONS = '条件';

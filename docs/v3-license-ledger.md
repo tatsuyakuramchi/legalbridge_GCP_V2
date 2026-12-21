@@ -97,7 +97,8 @@ GAS ──毎朝 7 時台 状態を戻す──▶ 台帳 ──毎朝 8 時台 
 2. スクリプトのプロパティ：`LB_DIRECTORY_ID`・`CLOUDSIGN_CLIENT_ID`・`OUTPUT_FOLDER_ID`・`APPROVERS`、書面のひな形 `TEMPLATE_TERMS`・`TEMPLATE_EXTEND`・
    `TEMPLATE_RENEW`・`TEMPLATE_AMEND`・`TEMPLATE_DECLINE`・`TEMPLATE_TERMINATE`・`TEMPLATE_SUB_NOTICE`・`TEMPLATE_SUB_CONSENT`・`TEMPLATE_OEM_NOTICE`・`TEMPLATE_OEM_CONSENT`
 3. メニュー「ライセンス契約」›「シートを用意する」「毎朝の取り込みを入れる」
-4. ひな形は Google ドキュメント。`{{書類番号}}` `{{相手方の名称}}` のように台帳の見出しを書く。条件は `{{条件一覧}}` か `{{条件1:料率（%）}}`（`Documents.gs`）
+4. ひな形は Google ドキュメント（元は `gas/license/templates/`。ドライブに HTML を上げて Google ドキュメントに変換する）。自社の名称などは `COMPANY_NAME`・`COMPANY_ADDRESS`・`COMPANY_REP`・`COMPANY_CONTACT`。
+   表の行に `{{条件:料率（%）}}` の形で書くと、条件の数だけ行を繰り返す。`{{書類番号}}` `{{相手方の名称}}` のように台帳の見出しを書く。条件は `{{条件一覧}}` か `{{条件1:料率（%）}}`（`Documents.gs`）
 
 ## 4. 売買基本契約・発注書のツールを同じ形にする
 
@@ -128,5 +129,6 @@ gcloud scheduler jobs create http legalbridge-v3-license-ledger-sync \
 - クラウドサインの API の呼び方（宛先・ファイルの付け方、状態の番号）は、売買基本契約のツールで動いている呼び方と突き合わせる
 - 発注書の作成ツールの台帳の取り込み。台帳の見出しが分かってから（アプリの発注台帳 `v3.orders` に入れるか、契約として入れるかも決める）
 - 売買・発注書の GAS への `Directory.gs` の組み込み（GAS のプロジェクト側の作業）
-- 書面のひな形（Google ドキュメント）10 種。アプリの HTML のひな形（`infra/v3/templates/individual_license_terms_v5.html`・`sublicense_notice.html`）から起こす
+- 書面のひな形 10 種は `gas/license/templates/<キー>.html` に下書きがある（Google ドキュメントに変換して `TEMPLATE_<キー>` に ID を入れる）。文言は法務の確認前。
+  個別条件書は、アプリの `individual_license_terms_v5.html` より簡略（別紙1〜3 なし）
 - 再許諾先の追加を、個別条件書の別紙3「再許諾先一覧」に自動で足すこと（いまは契約の下の文書と監査に残す）
