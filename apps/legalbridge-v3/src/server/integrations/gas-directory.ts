@@ -2,6 +2,7 @@ import type { Transactable } from "../core/db.js";
 import { recordAudit } from "../core/audit.js";
 import { spreadsheetIdOf, type SheetValuesWriter } from "./google-sheets.js";
 import { LICENSE_LEDGER_KEY, parseLicenseLedgerSettings, standardRows } from "./license-ledger.js";
+import { termHistory, type TermEvent } from "../agreements/term-history.js";
 
 /**
  * 作成ツール（GAS）が起票のときに選ぶ一覧を、アプリの台帳からスプレッドシートに書き出す。
@@ -80,18 +81,24 @@ export class GasDirectoryExport {
         ORDER BY p.name, p.id`, [settings.includeIndividuals])).rows as Row[];
     const agreements = (await this.database.query(
       `SELECT a.agreement_no, a.title, a.counterparty_id, p.name AS party_name, a.kind, a.domain, a.direction, a.status,
-              a.effective_on, a.expires_on, a.auto_renewal, a.renewal_notice_months, m.agreement_no AS master_no
+              a.id, a.executed_on, a.effective_on, a.expires_on, a.auto_renewal, a.renewal_months, a.renewal_stopped_on, a.terminated_on,
+              a.renewal_notice_months, m.agreement_no AS master_no,
+              -- 事業が空の古い契約は、ライセンスの条件が載っていればライセンスとして出す（作成ツールはライセンス・ハイブリッド・空を出す）。
+              EXISTS (SELECT 1 FROM conditions c LEFT JOIN agreements ca ON ca.id = c.agreement_id
+                       WHERE c.kind = 'license' AND c.status IN ('active', 'scheduled') AND (c.agreement_id = a.id OR ca.parent_id = a.id)) AS has_license
          FROM agreements a JOIN parties p ON p.id = a.counterparty_id
          LEFT JOIN agreements m ON m.id = a.parent_id
         WHERE a.agreement_no IS NOT NULL AND a.status IN ('draft', 'negotiating', 'executed')
           AND a.kind IN ('master', 'standalone', 'supplement') AND a.order_document_id IS NULL
           -- ライセンスの台帳から来た延長・条件変更の書面（補助文書）は、対象に選ぶ契約ではないので出さない。
-          AND NOT (a.source_system = 'gas_license_ledger' AND a.agreement_no !~ '^ARC-GLT-') AND p.status = 'active' AND ($1::boolean OR p.kind = 'corporate')
+          -- （source_system が空の契約を落とさないよう、IS DISTINCT FROM で比べる）
+          AND (a.source_system IS DISTINCT FROM 'gas_license_ledger' OR a.agreement_no ~ '^ARC-GLT-') AND p.status = 'active' AND ($1::boolean OR p.kind = 'corporate')
         ORDER BY a.agreement_no`, [settings.includeIndividuals])).rows as Row[];
     const conditions = (await this.database.query(
       `SELECT c.condition_no, a.agreement_no, c.counterparty_id, p.name AS party_name, c.work_id, w.title AS work_title, c.name,
               c.pricing_model, c.rate_ppm, c.unit_amount, c.mg_amount, c.ag_amount, c.term_start, c.term_end, c.status,
-              c.usage_type, c.sublicensable, c.sublicense_consent
+              c.usage_type, c.sublicensable, c.sublicense_consent, c.id, c.auto_renew, c.renew_months, c.renew_stopped_on,
+              a.auto_renewal AS a_auto, a.renewal_months AS a_months, a.renewal_stopped_on AS a_stopped, a.terminated_on AS a_terminated
          FROM conditions c JOIN parties p ON p.id = c.counterparty_id
          LEFT JOIN agreements a ON a.id = c.agreement_id LEFT JOIN works w ON w.id = c.work_id
         WHERE c.kind = 'license' AND c.status IN ('active', 'scheduled') AND c.condition_no IS NOT NULL
@@ -99,18 +106,39 @@ export class GasDirectoryExport {
         ORDER BY c.condition_no`, [settings.includeIndividuals])).rows as Row[];
     const works = (await this.database.query(
       "SELECT id, work_code, title, status FROM works WHERE status <> 'archived' ORDER BY title, id")).rows as Row[];
+    // 満了日・終了日は「いまの終了日」（自動更新・合意による更新・不更新・解除を反映。agreements/term-history.ts）。
+    // 当初の終了日のまま出すと、延長したあとの書面に古い満了日が載る。
+    const events = new Map<string, TermEvent[]>();
+    for (const e of (await this.database.query(
+      "SELECT target_type, target_id, kind, on_date, new_end FROM term_events WHERE target_type IN ('agreement', 'condition')")).rows as Row[]) {
+      const key = `${e.target_type}:${e.target_id}`;
+      events.set(key, [...(events.get(key) ?? []), { kind: e.kind, onDate: d(e.on_date), newEnd: d(e.new_end) || null }]);
+    }
+    const today = this.now().toISOString().slice(0, 10);
+    const dn = (v: unknown) => d(v) || null;
+    const agreementEnd = (r: Row) => termHistory({ termStart: dn(r.effective_on) ?? dn(r.executed_on), termEnd: dn(r.expires_on),
+      autoRenew: r.auto_renewal === true, renewMonths: r.renewal_months === null ? null : Number(r.renewal_months),
+      renewStoppedOn: dn(r.renewal_stopped_on), terminatedOn: dn(r.terminated_on), events: events.get(`agreement:${r.id}`) ?? [] }, today).currentEnd ?? "";
+    // 条件は、自分の更新の決まりが無ければ契約の決まりを借りる（agreements/service.ts の termInputForCondition と同じ）。
+    const conditionEnd = (r: Row) => {
+      const borrow = (r.auto_renew === null || r.auto_renew === undefined) && r.a_auto === true;
+      return termHistory({ termStart: dn(r.term_start), termEnd: dn(r.term_end), autoRenew: borrow ? true : (r.auto_renew ?? null),
+        renewMonths: borrow ? (r.a_months === null ? null : Number(r.a_months)) : (r.renew_months === null ? null : Number(r.renew_months)),
+        renewStoppedOn: dn(r.renew_stopped_on) ?? (borrow ? dn(r.a_stopped) : null), terminatedOn: dn(r.a_terminated),
+        events: events.get(`condition:${r.id}`) ?? [] }, today).currentEnd ?? "";
+    };
     const S = DIRECTORY_SHEETS;
     return {
       parties: [[...S.parties.header], ...parties.map((r) => [s(r.id), s(r.party_code), s(r.name), r.kind === "individual" ? "個人" : "法人",
         s(r.address), s(r.representative_title), s(r.representative_name), s(r.email), s(r.contact_name), s(r.contact_department),
         s(r.invoice_no), s(r.masters)])],
       agreements: [[...S.agreements.header], ...agreements.map((r) => [s(r.agreement_no), s(r.title), s(r.counterparty_id), s(r.party_name),
-        KIND[r.kind] ?? s(r.kind), s(r.domain), r.direction === "in" ? "IN（当社が払う）" : "OUT（当社が受け取る）", STATUS[r.status] ?? s(r.status),
-        d(r.effective_on), d(r.expires_on), r.auto_renewal ? "あり" : "なし", s(r.renewal_notice_months), s(r.master_no)])],
+        KIND[r.kind] ?? s(r.kind), s(r.domain) || (r.has_license ? "license" : ""), r.direction === "in" ? "IN（当社が払う）" : "OUT（当社が受け取る）", STATUS[r.status] ?? s(r.status),
+        d(r.effective_on), agreementEnd(r), r.auto_renewal ? "あり" : "なし", s(r.renewal_notice_months), s(r.master_no)])],
       conditions: [[...S.conditions.header], ...conditions.map((r) => [s(r.condition_no), s(r.agreement_no), s(r.counterparty_id), s(r.party_name),
         s(r.work_id), s(r.work_title), s(r.name), PRICING[r.pricing_model] ?? s(r.pricing_model),
         r.rate_ppm === null || r.rate_ppm === undefined ? "" : String(Number(r.rate_ppm) / 10000), s(r.unit_amount), s(r.mg_amount), s(r.ag_amount),
-        d(r.term_start), d(r.term_end), r.status === "scheduled" ? "予定" : "有効", USAGE[r.usage_type] ?? s(r.usage_type),
+        d(r.term_start), conditionEnd(r), r.status === "scheduled" ? "予定" : "有効", USAGE[r.usage_type] ?? s(r.usage_type),
         // 再許諾の事前承諾：空は「要」として扱う（conditions.sublicense_consent）。
         r.sublicensable === false ? "不可" : "可", r.sublicense_consent === "covered" ? "不要（通知でよい）" : "要（承諾書）"])],
       works: [[...S.works.header], ...works.map((r) => [s(r.id), s(r.work_code), s(r.title), s(r.status)])],

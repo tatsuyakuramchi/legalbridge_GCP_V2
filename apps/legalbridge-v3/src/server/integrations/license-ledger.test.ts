@@ -3,7 +3,7 @@ import fs from "node:fs";
 import assert from "node:assert/strict";
 import { FakeDatabase } from "../core/fake-db.js";
 import type { ConditionInput, EconomicsPatch } from "../conditions/write-service.js";
-import { CONDITION_HEADER, conditionInputOf, kindOf, LEDGER_HEADER, ledgerStatusOf, LicenseLedgerSync, parseLicenseLedger,
+import { CONDITION_HEADER, conditionInputOf, cycleOf, kindOf, LEDGER_HEADER, ledgerStatusOf, LicenseLedgerSync, parseLicenseLedger,
          parseLicenseLedgerSettings } from "./license-ledger.js";
 import { GasDirectoryExport, DIRECTORY_SHEETS } from "./gas-directory.js";
 import { parseLedger, SaleLedgerSync } from "./sale-ledger.js";
@@ -105,6 +105,32 @@ test("個別条件書：締結前は器だけ。締結済になったら条件�
   assert.deepEqual(r4.applied, [{ docNo: "ARC-GLT-2026-0001", what: ["条件 1 本を登録"] }]);
   assert.equal(d4.find("INSERT INTO agreements"), undefined);
   assert.equal(w4.created.length, 0);
+});
+
+test("個別条件書：同じ作品・相手先・利用区分の生きた条件があれば入れない。報告の周期は決済の型に入る", async () => {
+  const ledger = [[...LEDGER_HEADER], L({ "書類番号": "ARC-GLT-2026-0005", "種類": "個別条件書", "状態": "締結済", "取引先ID": "4", "開始日": "2027/01/01", "終了日": "2029/12/31" })];
+  const one = (extra: Record<string, string>) => [[...CONDITION_HEADER], C({ "書類番号": "ARC-GLT-2026-0005", "作品ID": "12", "利用区分": "自社製造・自社販売", "料率（%）": "6", ...extra })];
+  const base = (clash: boolean): Responder => (t, p) => {
+    if (t.includes("FROM parties WHERE id")) return [{ id: 4, name: "ボドゲ工房", status: "active" }];
+    if (t.includes("FROM agreements WHERE agreement_no")) return [];
+    if (t.includes("c.target_party_id IS NULL")) { assert.deepEqual(p, [12, 4, "in", "in_house", "2027-01-01"]); return clash ? [{ condition_no: "CL-2026-00010" }] : []; }
+    if (t.includes("FROM works WHERE id = ANY")) return [{ id: 12, title: "森の宝石" }];
+    if (t.includes("INSERT INTO agreements")) return [{ id: 72 }];
+    return undefined;
+  };
+  const w1 = writer();
+  const r1 = await new LicenseLedgerSync(db(base(true)), reader(ledger, one({})), w1).run();
+  assert.match(r1.skipped[0].reason, /同じ相手先・同じ利用区分の条件（CL-2026-00010）が既にあります/);
+  assert.equal(w1.created.length, 0);
+  const w2 = writer();
+  const r2 = await new LicenseLedgerSync(db(base(false)), reader(ledger, one({ "報告の周期": "四半期" })), w2).run();
+  assert.deepEqual(r2.skipped, []);
+  assert.deepEqual([w2.created[0].settlementMode, w2.created[0].settlementCycle, w2.created[0].notes], ["term_bound", "quarter", null]);
+  // 同じ書面の中で 2 行
+  const two = [...one({}), C({ "書類番号": "ARC-GLT-2026-0005", "作品ID": "12", "利用区分": "自社製造・自社販売", "料率（%）": "8" })];
+  const r3 = await new LicenseLedgerSync(db(base(false)), reader(ledger, two), writer()).run();
+  assert.match(r3.skipped[0].reason, /同じ作品・同じ利用区分の行が 2 つ/);
+  assert.deepEqual(["四半期", "半期", "年", "月", "毎月", "製造ごと"].map(cycleOf), ["quarter", "half_year", "year", "month", "month", null]);
 });
 
 test("取り込まない行：アプリで登録した同じ番号、作品が無い、基本契約の相手先違い、条件の行なし", async () => {
@@ -301,6 +327,9 @@ test("GAS（gas/license/Config.gs）の見出しと種類が、取り込みの�
   assert.equal(labels.length, 6);
   assert.deepEqual(labels.filter((l) => !kindOf(l)), [], "GAS の種類はすべて読める");
   assert.deepEqual(labels.map((l) => kindOf(l)!.kind), ["terms", "amend", "decline", "terminate", "partner", "partner"]);
+  // 一覧の契約：source_system が空の契約（アプリで登録したもの）を落とさない比べ方（NOT (NULL = ...) は行を落とす）。
+  const exp = fs.readFileSync(new URL("./gas-directory.ts", import.meta.url), "utf8");
+  assert.ok(exp.includes("a.source_system IS DISTINCT FROM 'gas_license_ledger'") && !/NOT \(a\.source_system =/.test(exp));
   const dir = fs.readFileSync(new URL("../../../../../gas/shared/Directory.gs", import.meta.url), "utf8");
   for (const sheet of Object.values(DIRECTORY_SHEETS)) assert.ok(dir.includes(`'${sheet.title}'`), `一覧のシート「${sheet.title}」`);
 });

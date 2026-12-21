@@ -37,7 +37,8 @@ function showForm() {
 /** 起票の画面が最初に読む。選択肢は LegalBridge の一覧から。 */
 function getFormData() {
   var me = lbAssertRequester_();
-  var license = function (a) { return a['事業'] === 'license' || a['事業'] === 'hybrid'; };
+  // 事業が空の古い契約も出す（ライセンスの条件が載っていれば、一覧が license として書き出す）。業務委託・売買・その他は出さない。
+  var license = function (a) { return a['事業'] === 'license' || a['事業'] === 'hybrid' || a['事業'] === ''; };
   return {
     me: me, staff: lbIsStaff_(me),
     kinds: KINDS.map(function (k) { return { key: k.key, label: k.label, sign: k.sign }; }),

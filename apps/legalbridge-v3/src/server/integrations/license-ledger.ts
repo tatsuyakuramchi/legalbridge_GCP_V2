@@ -6,6 +6,7 @@ import { validateConditionInput, type ConditionInput, type EconomicsPatch } from
 import { conditionNameFor } from "../conditions/naming.js";
 import { spreadsheetIdOf, type SheetValuesReader } from "./google-sheets.js";
 import { ymd } from "./sale-ledger.js";
+import type { SettlementCycle } from "../conditions/settlement-mode.js";
 
 /**
  * ライセンス契約（ボードゲーム）の作成ツール（GAS）の台帳を、アプリの契約・条件の台帳に取り込む。
@@ -213,6 +214,10 @@ export function parseLicenseLedger(ledger: unknown[][], conditionSheet: unknown[
 const USAGE = (s: string): "in_house" | "sublicense" | "oem" =>
   (/再許諾|サブライセンス/.test(s) ? "sublicense" : /OEM|他社販売/i.test(s) ? "oem" : "in_house");
 const ppm = (pct: number) => Math.round(pct * 10000);
+/** 報告の周期 → 決済の型の周期。読めなければ null（備考に残す）。 */
+export const cycleOf = (s: string): SettlementCycle | null =>
+  (/四半期|3\s*か?月|quarter/i.test(s) ? "quarter" : /半期|半年|6\s*か?月|half/i.test(s) ? "half_year"
+    : /毎月|月次|^月$|1\s*か?月|month/i.test(s) ? "month" : /年|year|annual/i.test(s) ? "year" : null);
 
 /** 条件の行 → 条件の登録の入力。足りないものは理由にして返す。 */
 export function conditionInputOf(line: ConditionLine, base: { partyId: number; agreementId: number | null; direction: "in" | "out";
@@ -230,7 +235,9 @@ export function conditionInputOf(line: ConditionLine, base: { partyId: number; a
   if (termStart && termEnd && termEnd < termStart) errors.push("終了日が開始日より前です");
   if (errors.length) return { errors };
   const usage = USAGE(line.usage);
-  const notes = [line.royaltyBase && `計算の基礎：${line.royaltyBase}`, line.cycle && `報告の周期：${line.cycle}`, line.remarks].filter(Boolean).join("\n");
+  // 報告の周期は決済の型（期間で決まる型＋周期）に入れる。空のままだと計算書の締めが決まらず、条件の点検に残り続ける。
+  const cycle = cycleOf(line.cycle);
+  const notes = [line.royaltyBase && `計算の基礎：${line.royaltyBase}`, line.cycle && !cycle && `報告の周期：${line.cycle}`, line.remarks].filter(Boolean).join("\n");
   return { errors, input: {
     // 名前が空なら、作品と利用区分から決まりの名前が付く（ConditionWriteService）。
     name: line.name, direction: base.direction, kind: "license", counterpartyId: base.partyId, agreementId: base.agreementId,
@@ -239,6 +246,7 @@ export function conditionInputOf(line: ConditionLine, base: { partyId: number; a
     termStart, termEnd, pricingModel: pricing, ratePpm: pricing === "revenue_rate" ? ppm(line.ratePct!) : null,
     unitAmount: pricing === "unit_rate" ? line.unitAmount : null, flatAmount: pricing === "fixed" ? line.flatAmount : null,
     mgAmount: line.mgAmount, agAmount: line.agAmount, paymentTerms: line.paymentTerms || null, notes: notes || null, usageType: usage,
+    ...(cycle ? { settlementMode: "term_bound" as const, settlementCycle: cycle } : {}),
     scopes: [...line.regions.map((label) => ({ scopeType: "region" as const, label, code: null })),
              ...line.languages.map((label) => ({ scopeType: "language" as const, label, code: null }))]
   } };
@@ -378,13 +386,14 @@ export class LicenseLedgerSync {
 
   /** 締結済になったとき：更新・解除の記録と、条件の登録を、器と同じトランザクションで入れる。 */
   private async applyAll(client: Queryable, plan: Plan, agreementId: number, on: string, actor: string): Promise<void> {
-    await plan.apply(client, agreementId, on, actor);
+    // 条件を先に入れる（同じ書面で期間も延ばすとき、足した相手先だけの条件にも更新の記録が付くように）。
     for (const input of plan.conditionInputs ?? []) {
       // 個別条件書の条件は、いま置いた器（個別契約）に付ける。相手先だけの条件は、元の条件の契約のまま。
       const made = { ...input, agreementId: plan.ownsConditions ? agreementId : input.agreementId };
       validateConditionInput(made);
       await this.conditions.createWithin(client, made, actor);
     }
+    await plan.apply(client, agreementId, on, actor);
   }
 
   // -------------------------------------------------------------------
@@ -412,6 +421,24 @@ export class LicenseLedgerSync {
     const works = (await this.database.query("SELECT id, title FROM works WHERE id = ANY($1::bigint[])", [workIds])).rows as Row[];
     const missing = workIds.filter((id) => !works.some((w) => Number(w.id) === id));
     if (missing.length) throw new Skip(`作品ID ${missing.join("・")} が作品の台帳にありません`);
+    // 同じ作品・同じ相手先・同じ利用区分の生きた条件があれば入れない（画面の登録 createLicenseSet と同じ決まり）。
+    // 2 本あると、計算書・条件書がどちらの料率を使うか決められない。期間が終わった条件（解除・満了で自動更新なし）は当たらない。
+    const seen = new Set<string>();
+    for (const x of inputs) {
+      const key = `${x.input!.workId}:${x.input!.usageType}`;
+      if (seen.has(key)) throw new Skip(`条件 ${x.line.rowNumber} 行目：同じ作品・同じ利用区分の行が 2 つあります`);
+      seen.add(key);
+      const from = x.input!.termStart ?? r.executedOn ?? this.today();
+      const clash = (await this.database.query(
+        `SELECT c.condition_no FROM conditions c LEFT JOIN agreements a ON a.id = c.agreement_id
+          WHERE c.work_id = $1 AND c.counterparty_id = $2 AND c.direction = $3 AND c.kind = 'license' AND c.status IN ('active', 'scheduled')
+            AND COALESCE(c.usage_type, 'in_house') = $4 AND c.target_party_id IS NULL
+            AND (c.term_end IS NULL OR c.term_end >= $5::date
+                 OR (a.terminated_on IS NULL AND COALESCE(c.auto_renew, a.auto_renewal, false) AND COALESCE(c.renew_stopped_on, a.renewal_stopped_on) IS NULL)
+                 OR (a.terminated_on IS NULL AND EXISTS (SELECT 1 FROM term_events e WHERE e.target_type = 'condition' AND e.target_id = c.id AND e.kind = 'renewed' AND e.new_end >= $5::date)))
+          ORDER BY c.id LIMIT 1`, [x.input!.workId, party.id, r.direction, x.input!.usageType, from])).rows[0] as Row | undefined;
+      if (clash) throw new Skip(`条件 ${x.line.rowNumber} 行目：この作品には、同じ相手先・同じ利用区分の条件（${clash.condition_no}）が既にあります。料率を変えるなら「条件を変える」で起票してください`);
+    }
     const title = r.title || `個別利用許諾条件書（${works.map((w) => String(w.title)).join("・")}）`;
     return {
       title, partyId: party.id, partyName: party.name, direction: r.direction, agreementKind: parentId ? "supplement" : "standalone", parentId,
@@ -430,7 +457,8 @@ export class LicenseLedgerSync {
   private async planOnTarget(r: LicenseLedgerRow, kind: { kind: LedgerKind; consent?: boolean; oem?: boolean }): Promise<Plan> {
     if (!r.targetNo) throw new Skip("対象の契約番号がありません（一覧の「契約」から選んでください）");
     const t = (await this.database.query(
-      `SELECT a.id, a.agreement_no, a.kind, a.status, a.direction, a.counterparty_id, a.parent_id, a.expires_on, a.source_system, p.name AS party_name
+      `SELECT a.id, a.agreement_no, a.kind, a.status, a.direction, a.counterparty_id, a.parent_id, a.expires_on, a.source_system, p.name AS party_name,
+              a.executed_on, a.effective_on, a.auto_renewal, a.renewal_months, a.renewal_stopped_on, a.terminated_on
          FROM agreements a JOIN parties p ON p.id = a.counterparty_id WHERE a.agreement_no = $1 LIMIT 1`, [r.targetNo])).rows[0] as Row | undefined;
     if (!t) throw new Skip(`対象の契約 ${r.targetNo} がアプリにありません`);
     if (!["master", "standalone", "supplement"].includes(String(t.kind))) throw new Skip(`${r.targetNo} は契約ではありません（補助の文書）`);
@@ -450,7 +478,11 @@ export class LicenseLedgerSync {
 
     if (kind.kind === "extend" || kind.kind === "amend") {
       if (kind.kind === "extend" && !r.newEnd) throw new Skip("新しい終了日がありません");
-      if (r.newEnd && ds(t.expires_on) && r.newEnd <= ds(t.expires_on)!) throw new Skip(`新しい終了日（${r.newEnd}）が、いまの満了日（${ds(t.expires_on)}）より後ではありません`);
+      // いまの満了日（合意による更新を反映。自動更新で伸びた分は、合意で決め直す対象なので当初の満了日から数える）。
+      const evs = (await this.database.query(
+        "SELECT kind, on_date, new_end FROM term_events WHERE target_type = 'agreement' AND target_id = $1", [targetId])).rows as Row[];
+      const agreedEnd = evs.filter((e) => e.kind === "renewed" && e.new_end).map((e) => ds(e.new_end)!).sort().pop() ?? ds(t.expires_on);
+      if (r.newEnd && agreedEnd && r.newEnd <= agreedEnd) throw new Skip(`新しい終了日（${r.newEnd}）が、いまの満了日（${agreedEnd}）より後ではありません`);
       const changes = kind.kind === "amend" ? await this.amendments(r, Number(t.counterparty_id)) : [];
       // 変更合意書は、期間の延長・条件の変更・再許諾先（OEM先）の追加を 1 通にまとめられる。
       const partner = kind.kind === "amend" && (r.partnerName || r.partnerId) ? await this.partnerPlan(r, {}, t, common, targetId, true) : null;
@@ -466,7 +498,7 @@ export class LicenseLedgerSync {
           if (!r.newEnd) return;
           // 更新の記録は、次の期間が始まる日（満了日の翌日）までの日付でないと期間の行にならない（agreements/term-history.ts）。
           // 満了後に結んだ延長は、満了日の翌日に結んだものとして記録する（締結日は書面の器に残る）。
-          const next = ds(t.expires_on) ? new Date(new Date(`${ds(t.expires_on)}T00:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10) : null;
+          const next = agreedEnd ? new Date(new Date(`${agreedEnd}T00:00:00Z`).getTime() + 86400000).toISOString().slice(0, 10) : null;
           const on = next && signedOn > next ? next : signedOn;
           await client.query(
             `INSERT INTO term_events (target_type, target_id, kind, on_date, new_end, ref_agreement_id, note, created_by)
@@ -531,7 +563,8 @@ export class LicenseLedgerSync {
   private async partnerPlan(r: LicenseLedgerRow, given: { consent?: boolean; oem?: boolean }, t: Row, common: PlanCommon, targetId: number,
                             combined = false): Promise<Plan> {
     const base = r.baseConditionNo ? (await this.database.query(
-      `SELECT id, agreement_id, counterparty_id, direction, work_id, rate_ppm, term_end, sublicense_consent, sublicensable, usage_type
+      `SELECT id, agreement_id, counterparty_id, direction, work_id, rate_ppm, term_end, sublicense_consent, sublicensable, usage_type,
+                currency, tax_category, settlement_mode, settlement_cycle, settlement_count, settlement_grace_days, payment_terms
          FROM conditions WHERE condition_no = $1 LIMIT 1`, [r.baseConditionNo])).rows[0] as Row | undefined : undefined;
     const kind = combined ? { consent: true, oem: base ? base.usage_type === "oem" : /OEM|他社販売/i.test(r.model) } : given;
     if (!r.partnerName && !r.partnerId) throw new Skip("追加する相手先がありません");
@@ -558,6 +591,11 @@ export class LicenseLedgerSync {
           agreementId: b.agreement_id ? Number(b.agreement_id) : null, workId: b.work_id ? Number(b.work_id) : null, pricingModel: "revenue_rate",
           ratePpm: ppm(r.partnerRatePct), termStart: r.partnerStartOn, termEnd: ds(b.term_end), usageType: kind.oem ? "oem" : "sublicense",
           targetPartyId: r.partnerId, sublicensee: partnerName, notes: `${title}（${r.docNo}）`,
+          // 通貨・税・決済の型・支払条件は、元の条件と同じ（料率だけが違う）。
+          currency: b.currency ?? "JPY", taxCategory: b.tax_category ?? "taxable", paymentTerms: b.payment_terms ?? null,
+          settlementMode: b.settlement_mode ?? null, settlementCycle: b.settlement_cycle ?? null,
+          settlementCount: b.settlement_count === null || b.settlement_count === undefined ? null : Number(b.settlement_count),
+          settlementGraceDays: b.settlement_grace_days === null || b.settlement_grace_days === undefined ? null : Number(b.settlement_grace_days),
           scopes: [...list(r.region).map((label) => ({ scopeType: "region" as const, label, code: null })),
                    ...list(r.language).map((label) => ({ scopeType: "language" as const, label, code: null }))] } };
       }
@@ -601,6 +639,14 @@ export class LicenseLedgerSync {
       diff("flatAmount", c.flat_amount, line.flatAmount, `定額 ${line.flatAmount}`);
       diff("mgAmount", c.mg_amount, line.mgAmount, `最低保証 ${line.mgAmount}`);
       diff("agAmount", c.ag_amount, line.agAmount, `前払保証 ${line.agAmount}`);
+      // 先の日付からの改訂（予定）がもう入っていて、同じ値なら飛ばす（改訂だけ済んで器を置く前に止まった取り込みのやり直し）。
+      if (labels.length) {
+        const col = { ratePpm: "rate_ppm", unitAmount: "unit_amount", flatAmount: "flat_amount", mgAmount: "mg_amount", agAmount: "ag_amount" } as const;
+        const planned = (await this.database.query(
+          `SELECT rate_ppm, unit_amount, flat_amount, mg_amount, ag_amount FROM conditions
+            WHERE condition_no LIKE $1 || '-R%' AND status = 'scheduled' ORDER BY id DESC LIMIT 1`, [line.conditionNo])).rows[0] as Row | undefined;
+        if (planned && (Object.keys(patch) as Array<keyof typeof col>).every((k) => Number(planned[col[k]] ?? NaN) === Number(patch[k]))) continue;
+      }
       // いまの値と同じ行は飛ばす（途中で止まった取り込みをやり直しても、二重に改訂しない）。
       if (labels.length) out.push({ id: Number(c.id), conditionNo: line.conditionNo, patch, labels, effectiveFrom: line.effectiveFrom });
     }
