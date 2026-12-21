@@ -11,7 +11,7 @@
 //     POST /internal/slack/interactions  … モーダルの送信（同上）
 //     GET  /internal/upload              … 依頼者の資料アップロードのページ（署名付きリンクで守る）
 //     POST /internal/upload/file         … そのファイル（同上。1 ファイル 30MB まで）
-//     POST /internal/jobs/{delivery-alert,daily,mail-intake,backlog-pull,flow-notice,order-alert,sale-ledger-sync}
+//     POST /internal/jobs/{delivery-alert,daily,mail-intake,backlog-pull,flow-notice,order-alert,sale-ledger-sync,gas-directory-export,license-ledger-sync}
 //                                        … 定期実行（V3 本体の共有シークレットで守る）
 //     POST /internal/webhooks/cloudsign  … CloudSign の結果（?key= の共有シークレットで守る）
 //
@@ -64,6 +64,8 @@ export const ROUTES = [
   // 発注台帳のアラート（みなし受領を確かめてから、メールとアプリの通知で知らせる）。
   ["POST", "/internal/jobs/order-alert"],
   ["POST", "/internal/jobs/sale-ledger-sync"],
+  ["POST", "/internal/jobs/gas-directory-export"],
+  ["POST", "/internal/jobs/license-ledger-sync"],
   // 事業部の入力ページ（発注台帳）。署名付きリンク（?t=、30 日）で守る（V3 本体で照合）。
   ["GET", "/internal/orders"],
   ["POST", "/internal/orders/action"],

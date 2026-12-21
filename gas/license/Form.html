@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<style>
+  body { font-family: "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif; font-size: 13px; color: #1b2733; margin: 14px; }
+  label { display: block; margin: 8px 0 2px; font-weight: 600; }
+  select, input, textarea { width: 100%; box-sizing: border-box; padding: 5px 6px; font-size: 13px; }
+  .row { display: flex; gap: 10px; } .row > div { flex: 1; }
+  .hint { color: #5d6b79; font-size: 12px; margin-top: 2px; }
+  .warn { background: #fbece8; border: 1px solid #c2412d; padding: 6px 8px; margin: 8px 0; }
+  table { border-collapse: collapse; width: 100%; margin-top: 6px; } th, td { border: 1px solid #cfd6dd; padding: 3px; font-size: 12px; }
+  th { background: #f3f5f7; white-space: nowrap; } td input, td select { padding: 3px; font-size: 12px; }
+  button { padding: 6px 14px; font-size: 13px; margin-top: 12px; } .primary { background: #1b2733; color: #fff; border: 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="stale" class="warn" hidden></div>
+<div id="error" class="warn" hidden></div>
+<div id="done" hidden></div>
+<form id="f">
+  <label for="kind">書面の種類</label>
+  <select id="kind"></select>
+
+  <div data-for="TERMS">
+    <label for="party">相手先</label>
+    <select id="party"></select>
+    <div class="hint">一覧に無い相手先は、先に LegalBridge に登録してください（法務に依頼）。</div>
+    <label for="master">基本契約</label>
+    <select id="master"></select>
+  </div>
+  <div data-for="EXTEND RENEW AMEND DECLINE TERMINATE SUB_NOTICE SUB_CONSENT OEM_NOTICE OEM_CONSENT">
+    <label for="target">対象の契約</label>
+    <select id="target"></select>
+  </div>
+  <label for="title">件名（空なら自動）</label>
+  <input id="title" data-col="件名">
+
+  <div data-for="TERMS" class="row">
+    <div><label for="start">開始日</label><input id="start" type="date" data-col="開始日"></div>
+    <div><label for="end">終了日</label><input id="end" type="date" data-col="終了日"></div>
+  </div>
+  <div data-for="EXTEND RENEW AMEND">
+    <label for="newEnd">新しい終了日</label><input id="newEnd" type="date" data-col="新しい終了日">
+    <div class="hint" id="curEnd"></div>
+  </div>
+  <div data-for="DECLINE"><label for="declined">不更新の通知日</label><input id="declined" type="date" data-col="不更新の通知日"></div>
+  <div data-for="TERMINATE">
+    <div class="row">
+      <div><label for="termOn">解除日</label><input id="termOn" type="date" data-col="解除日"></div>
+      <div><label for="selloff">在庫販売期間（か月）</label><input id="selloff" type="number" min="0" data-col="在庫販売期間（か月）"></div>
+    </div>
+    <label for="settle">清算の内容（前払保証・未払の扱い）</label><textarea id="settle" rows="2" data-col="清算の内容"></textarea>
+  </div>
+  <div data-for="SUB_NOTICE SUB_CONSENT OEM_NOTICE OEM_CONSENT">
+    <label for="baseCond">対象の条件</label><select id="baseCond" data-col="対象の条件番号"></select>
+    <div class="hint" id="consentHint"></div>
+    <label for="partner">追加する相手先（一覧から。無ければ下に名称と住所）</label><select id="partner" data-col="追加する相手先の取引先ID"></select>
+    <div class="row">
+      <div><label for="pName">名称</label><input id="pName" data-col="追加する相手先の名称"></div>
+      <div><label for="pAddr">住所</label><input id="pAddr" data-col="追加する相手先の住所"></div>
+    </div>
+    <div class="row">
+      <div><label for="region">許諾地域</label><input id="region" data-col="許諾地域"></div>
+      <div><label for="lang">許諾言語</label><input id="lang" data-col="許諾言語"></div>
+      <div><label for="pRate">料率（%。いまの条件と同じなら空）</label><input id="pRate" type="number" step="0.1" data-col="追加する相手先の料率（%）"></div>
+      <div><label for="pStart">開始日</label><input id="pStart" type="date" data-col="追加の開始日"></div>
+    </div>
+    <div data-for="OEM_NOTICE OEM_CONSENT"><label for="brand">販売名義・ブランド</label><input id="brand" data-col="販売名義"></div>
+  </div>
+
+  <div data-for="TERMS AMEND">
+    <label>条件</label>
+    <div class="hint" id="rangeHint"></div>
+    <table id="conds"><thead><tr id="condHead"></tr></thead><tbody></tbody></table>
+    <button type="button" id="addCond">行を足す</button>
+  </div>
+  <div><button type="submit" class="primary" id="go">起票して書面を作る</button></div>
+</form>
+<script>
+var D = null;
+var $ = function (id) { return document.getElementById(id); };
+var opt = function (v, t) { var o = document.createElement('option'); o.value = v; o.textContent = t; return o; };
+var TERMS_COLS = ['作品ID', '利用区分', '独占', '再許諾', '事前承諾', '算定方式', '料率（%）', '最低保証（円）', '前払保証（円）', '計算の基礎', '地域', '言語', '報告の周期'];
+var AMEND_COLS = ['条件番号', '料率（%）', '最低保証（円）', '前払保証（円）', '適用開始日'];
+var CHOICES = { '利用区分': ['自社製造・自社販売', '自社製造・他社販売（OEM）', '再許諾'], '独占': ['非独占', '独占'], '再許諾': ['可', '不可'],
+                '事前承諾': ['要', '不要'], '算定方式': ['売上×料率', '数量×単価', '定額'], '報告の周期': ['四半期', '半期', '年', '月'] };
+
+function showError(m) { $('error').textContent = m; $('error').hidden = !m; }
+function kind() { return $('kind').value; }
+function refresh() {
+  document.querySelectorAll('[data-for]').forEach(function (el) { el.hidden = el.getAttribute('data-for').split(' ').indexOf(kind()) < 0; });
+  var partyId = kind() === 'TERMS' ? $('party').value : (D.agreements.filter(function (a) { return a.no === $('target').value; })[0] || {}).partyId;
+  var m = $('master'); m.innerHTML = ''; m.appendChild(opt('', '（基本契約なし。法務の確認になります）'));
+  D.agreements.filter(function (a) { return a.kind === '基本契約' && String(a.partyId) === String(partyId) && a.status === '締結済'; })
+    .forEach(function (a) { m.appendChild(opt(a.no, a.no + ' ' + a.title)); });
+  if (m.options.length > 1) m.selectedIndex = 1;
+  var t = D.agreements.filter(function (a) { return a.no === $('target').value; })[0];
+  $('curEnd').textContent = t ? 'いまの満了日：' + (t.end || '定めなし') : '';
+  var b = $('baseCond'); var keep = b.value; b.innerHTML = '';
+  var oem = kind().indexOf('OEM') === 0;
+  D.conditions.filter(function (c) { return t && (c.agreementNo === t.no) && c.usage === (oem ? '自社製造・他社販売（OEM）' : '再許諾'); })
+    .forEach(function (c) { b.appendChild(opt(c.no, c.no + ' ' + c.name + '（' + c.rate + '%）')); });
+  if (keep) b.value = keep;
+  var c = D.conditions.filter(function (x) { return x.no === b.value; })[0];
+  $('consentHint').textContent = c ? ('この条件の事前承諾：' + c.consent + (c.consent.indexOf('不要') < 0 ? '。承諾書で起票してください' : '。通知書で足ります')) : '';
+  buildConds();
+}
+function buildConds() {
+  var cols = kind() === 'AMEND' ? AMEND_COLS : TERMS_COLS;
+  if ($('condHead').getAttribute('data-kind') === kind()) return;
+  $('condHead').setAttribute('data-kind', kind());
+  $('condHead').innerHTML = ''; cols.forEach(function (h) { var th = document.createElement('th'); th.textContent = h; $('condHead').appendChild(th); });
+  $('conds').tBodies[0].innerHTML = ''; addCond();
+  var s = D.standard;
+  $('rangeHint').textContent = '標準の範囲：料率 ' + s.rateMin + '〜' + s.rateMax + '%、最低保証 ' + s.mgMax + ' 円まで、前払保証 ' + s.agMax + ' 円まで、期間 ' + s.termMaxYears + ' 年まで' +
+    (s.allowExclusive ? '' : '、非独占') + '。外れると法務の承認を通ります。';
+}
+function addCond() {
+  var cols = kind() === 'AMEND' ? AMEND_COLS : TERMS_COLS;
+  var tr = document.createElement('tr');
+  cols.forEach(function (h) {
+    var td = document.createElement('td'), el;
+    if (h === '作品ID') { el = document.createElement('select'); D.works.forEach(function (w) { el.appendChild(opt(w.id, w.title)); }); }
+    else if (h === '条件番号') {
+      el = document.createElement('select');
+      var t = $('target').value;
+      D.conditions.filter(function (c) { return c.agreementNo === t; }).forEach(function (c) { el.appendChild(opt(c.no, c.no + ' ' + c.name + '（' + c.rate + '%）')); });
+    }
+    else if (CHOICES[h]) { el = document.createElement('select'); CHOICES[h].forEach(function (v) { el.appendChild(opt(v, v)); }); }
+    else { el = document.createElement('input'); if (h === '適用開始日') el.type = 'date'; if (/（%）|（円）/.test(h)) { el.type = 'number'; el.step = 'any'; } }
+    el.setAttribute('data-col', h); td.appendChild(el); tr.appendChild(td);
+  });
+  $('conds').tBodies[0].appendChild(tr);
+}
+google.script.run.withFailureHandler(function (e) { showError(e.message); }).withSuccessHandler(function (data) {
+  D = data;
+  if (D.stale) { $('stale').textContent = D.stale; $('stale').hidden = false; }
+  D.kinds.forEach(function (k) { $('kind').appendChild(opt(k.key, k.label)); });
+  D.parties.forEach(function (p) { $('party').appendChild(opt(p.id, p.name)); });
+  D.agreements.forEach(function (a) { $('target').appendChild(opt(a.no, a.no + ' ' + a.party + '／' + a.title)); });
+  $('partner').appendChild(opt('', '（一覧に無い）'));
+  D.parties.forEach(function (p) { $('partner').appendChild(opt(p.id, p.name)); });
+  ['kind', 'party', 'target', 'baseCond'].forEach(function (id) { $(id).addEventListener('change', function () { if (id !== 'baseCond') $('condHead').setAttribute('data-kind', ''); refresh(); }); });
+  $('addCond').addEventListener('click', addCond);
+  refresh();
+}).getFormData();
+
+$('f').addEventListener('submit', function (ev) {
+  ev.preventDefault(); showError('');
+  var fields = {};
+  document.querySelectorAll('#f [data-col]').forEach(function (el) {
+    if (el.closest('table') || el.closest('[hidden]')) return;
+    if (el.value) fields[el.getAttribute('data-col')] = el.type === 'date' ? el.value.replace(/-/g, '/') : el.value;
+  });
+  var conditions = [];
+  if (kind() === 'TERMS' || kind() === 'AMEND') {
+    Array.prototype.forEach.call($('conds').tBodies[0].rows, function (tr) {
+      var line = {};
+      tr.querySelectorAll('[data-col]').forEach(function (el) {
+        var v = el.type === 'date' ? el.value.replace(/-/g, '/') : el.value;
+        if (v) line[el.getAttribute('data-col')] = v;
+        if (el.getAttribute('data-col') === '作品ID' && el.selectedOptions[0]) line['作品'] = el.selectedOptions[0].textContent;
+      });
+      if (line['料率（%）'] || line['最低保証（円）'] || line['前払保証（円）']) conditions.push(line);
+    });
+  }
+  $('go').disabled = true;
+  google.script.run.withFailureHandler(function (e) { $('go').disabled = false; showError(e.message); }).withSuccessHandler(function (r) {
+    $('f').hidden = true; $('done').hidden = false;
+    $('done').textContent = r.docNo + ' を起票しました。状態：' + r.status + (r.reasons ? '（法務の承認待ち：' + r.reasons.replace(/\n/g, '／') + '）' : '。台帳のメニュー「選んだ行を送信する」で送れます');
+  }).createDoc({ kind: kind(), partyId: $('party').value, targetNo: kind() === 'TERMS' ? $('master').value : $('target').value, fields: fields, conditions: conditions });
+});
+</script>
+</body>
+</html>

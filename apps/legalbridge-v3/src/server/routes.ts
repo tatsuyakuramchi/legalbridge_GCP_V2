@@ -182,6 +182,9 @@ import { bizLink } from "./orders/biz-page.js";
 import { OrderAlertJob } from "./jobs/order-alert.js";
 import { NotificationService } from "./notifications/service.js";
 import { GoogleSheetsReader, parseSaleLedgerSettings, SALE_LEDGER_KEY, SaleLedgerSync } from "./integrations/sale-ledger.js";
+import { GoogleSheets } from "./integrations/google-sheets.js";
+import { GAS_DIRECTORY_KEY, GasDirectoryExport, parseGasDirectorySettings } from "./integrations/gas-directory.js";
+import { LICENSE_LEDGER_KEY, LicenseLedgerSync, parseLicenseLedgerSettings } from "./integrations/license-ledger.js";
 import { ORDER_ALERT_KEY, parseOrderAlertSettings, withLegalCcList } from "./ops/order-alert-settings.js";
 import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
 import { PayDocsService } from "./paydocs/service.js";
@@ -767,6 +770,18 @@ export function createRoutes(database: Transactable) {
     asyncRoute(async (_req, res) => { res.json(await saleLedger(database).run({ preview: true })); }));
   router.post("/jobs/sale-ledger-sync", requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (_req, res) => { res.json(await saleLedger(database).run({ actor: actor(res) })); }));
+  // 作成ツール（GAS）が起票で選ぶ一覧（取引先・契約・条件・作品）をスプレッドシートに書き出す（integrations/gas-directory.ts）。
+  // 定期実行は /internal/jobs/gas-directory-export。試しに見るは書かない（件数だけ）。
+  router.get("/jobs/gas-directory-export/preview", requireRole("admin", "legal"),
+    asyncRoute(async (_req, res) => { res.json(await gasDirectory(database).run({ preview: true })); }));
+  router.post("/jobs/gas-directory-export", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (_req, res) => { res.json(await gasDirectory(database).run({ actor: actor(res) })); }));
+  // ライセンス契約の台帳（GAS のスプレッドシート）を契約・条件の台帳に取り込む（integrations/license-ledger.ts）。
+  // 定期実行は /internal/jobs/license-ledger-sync。
+  router.get("/jobs/license-ledger-sync/preview", requireRole("admin", "legal"),
+    asyncRoute(async (_req, res) => { res.json(await licenseLedger(database).run({ preview: true })); }));
+  router.post("/jobs/license-ledger-sync", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (_req, res) => { res.json(await licenseLedger(database).run({ actor: actor(res) })); }));
   // 発注台帳のアラート（jobs/order-alert.ts）。定期実行は /internal/jobs/order-alert（平日朝）。
   router.post("/jobs/order-alert", requireRole("admin"),
     asyncRoute(async (_req, res) => { res.json(await orderAlerts(database, dispatch).run()); }));
@@ -7246,6 +7261,16 @@ export function createRoutes(database: Transactable) {
         value = parsed.value;
       }
       // 発注台帳のアラートも形を確かめる（宛先のメール・Slack のチャンネル ID）。
+      if (key === GAS_DIRECTORY_KEY) {
+        const parsed = parseGasDirectorySettings(input.value);
+        if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
+        value = parsed.value;
+      }
+      if (key === LICENSE_LEDGER_KEY) {
+        const parsed = parseLicenseLedgerSettings(input.value);
+        if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
+        value = parsed.value;
+      }
       if (key === ORDER_ALERT_KEY) {
         const parsed = parseOrderAlertSettings(input.value);
         if (parsed.errors.length) throw new DomainError("VALIDATION", parsed.errors.join(" ／ "));
@@ -8220,6 +8245,14 @@ function orderAlerts(database: Transactable, dispatch: ReturnType<typeof buildDi
 function saleLedger(database: Transactable) {
   return new SaleLedgerSync(database, new GoogleSheetsReader(config.driveKeyFilePath));
 }
+/** 作成ツール（GAS）用の一覧の書き出しを組む。書くので、一覧のスプレッドシートは編集者で共有してもらう。 */
+function gasDirectory(database: Transactable) {
+  return new GasDirectoryExport(database, new GoogleSheets(config.driveKeyFilePath, true));
+}
+/** ライセンス契約の台帳の取り込みを組む（読むだけ）。条件の登録・改訂は画面と同じ ConditionWriteService。 */
+function licenseLedger(database: Transactable) {
+  return new LicenseLedgerSync(database, new GoogleSheets(config.driveKeyFilePath), new ConditionWriteService(database));
+}
 
 /** 納期アラートを組む。画面の経路と /internal で同じものを使う。 */
 function deliveryAlerts(database: Transactable, dispatch: ReturnType<typeof buildDispatch>) {
@@ -8318,6 +8351,9 @@ export function createWebhookRouter(database: Transactable) {
     "order-alert": () => orderAlerts(database, dispatch).run(),
     // 売買基本契約の台帳（GAS のスプレッドシート）を契約の台帳に取り込む。毎朝。
     "sale-ledger-sync": () => saleLedger(database).run(),
+    // 作成ツール（GAS）用の一覧を書き出す（毎朝。GAS が起票で選ぶ）。ライセンス契約の台帳を取り込む（毎朝）。
+    "gas-directory-export": () => gasDirectory(database).run(),
+    "license-ledger-sync": () => licenseLedger(database).run(),
     "flow-notice": () => flowNoticeJob(database, dispatch,
       new MatterCommunicationService(database, dispatch), new MatterLinkService(database), intakeRequests).run(),
     "backlog-pull": (body) => new BacklogPullJob(database, buildBacklogReader(), () => ({
