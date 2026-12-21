@@ -155,6 +155,15 @@ gcloud scheduler jobs create http legalbridge-v3-sale-ledger-sync \
   --location=$REGION --schedule="10 8 * * *" --time-zone="Asia/Tokyo" \
   --uri="${GW_URL}/internal/jobs/sale-ledger-sync" --http-method=POST \
   --headers="Content-Type=application/json,x-lb-webhook-token=${TOKEN}" --message-body='{}'
+
+# 作成ツール（GAS）用の一覧を書き出す（毎朝 6 時 30 分。GAS が起票で選ぶ取引先・契約・条件・作品）
+# ライセンス契約の台帳・企画の発注書の台帳を取り込む（毎朝 8 時 20 分・8 時 30 分）
+for job in "gas-directory-export|30 6 * * *" "license-ledger-sync|20 8 * * *" "po-ledger-sync|30 8 * * *"; do
+  gcloud scheduler jobs create http "legalbridge-v3-${job%%|*}" \
+    --location=$REGION --schedule="${job##*|}" --time-zone="Asia/Tokyo" \
+    --uri="${GW_URL}/internal/jobs/${job%%|*}" --http-method=POST \
+    --headers="Content-Type=application/json,x-lb-webhook-token=${TOKEN}" --message-body='{}'
+done
 ```
 
 既に V3 本体を直接呼ぶジョブ（`legalbridge-v3-daily`・`-mail` など）を作ってあるなら、
