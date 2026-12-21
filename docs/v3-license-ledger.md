@@ -129,6 +129,6 @@ gcloud scheduler jobs create http legalbridge-v3-license-ledger-sync \
 - クラウドサインの API の呼び方（宛先・ファイルの付け方、状態の番号）は、売買基本契約のツールで動いている呼び方と突き合わせる
 - 発注書の作成ツールの台帳の取り込み。台帳の見出しが分かってから（アプリの発注台帳 `v3.orders` に入れるか、契約として入れるかも決める）
 - 売買・発注書の GAS への `Directory.gs` の組み込み（GAS のプロジェクト側の作業）
-- 書面のひな形 10 種は `gas/license/templates/<キー>.html` に下書きがある（Google ドキュメントに変換して `TEMPLATE_<キー>` に ID を入れる）。文言は法務の確認前。
+- 書面のひな形 10 種は `gas/license/templates/<キー>.html` に下書きがある。デザインはアプリのひな形に寄せた（契約・合意書は `individual_license_terms_v5.html`、通知書・承諾書は `sublicense_notice.html` の組み方）（Google ドキュメントに変換して `TEMPLATE_<キー>` に ID を入れる）。文言は法務の確認前。
   個別条件書は、アプリの `individual_license_terms_v5.html` より簡略（別紙1〜3 なし）
 - 再許諾先の追加を、個別条件書の別紙3「再許諾先一覧」に自動で足すこと（いまは契約の下の文書と監査に残す）
