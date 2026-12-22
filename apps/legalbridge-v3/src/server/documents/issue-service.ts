@@ -323,11 +323,20 @@ export class DocumentIssueService {
         // 文書が案件に出てこない、という穴を塞ぐ。複数の案件に載っていれば決めない。
         const extra = Array.isArray((input.manualInputs as any)?._supersedesExtra) ? ((input.manualInputs as any)._supersedesExtra as unknown[]).map(Number) : [];
         let inheritedMatterId: number | null = null;
+        // 一緒に退かせる文書のうち、もう退いているもの（差し替え済み・無効）。元の版が以前まとめた文書の控えを
+        // 訂正版が引き継いでいると、ここに混ざる。退かせるものが無いだけなので、止めずに控えから外す。
+        const gone: number[] = [];
         for (const sid of [...(input.supersedesId ? [input.supersedesId] : []), ...extra]) {
           const prev = (await client.query("SELECT status, matter_id FROM documents WHERE id = $1", [sid])).rows[0] as any;
           if (!prev) throw new DomainError("NOT_FOUND", `訂正する元の文書 ${sid} が見つかりません`);
-          if (prev.status !== "issued") throw new DomainError("CONFLICT", `決定済みの文書だけ訂正版を出せます（${prev.status}）`);
+          if (prev.status !== "issued") {
+            if (sid !== input.supersedesId && (prev.status === "superseded" || prev.status === "void")) { gone.push(sid); continue; }
+            throw new DomainError("CONFLICT", `決定済みの文書だけ訂正版を出せます（${prev.status}）`);
+          }
           inheritedMatterId ??= int(prev.matter_id);
+        }
+        if (gone.length) {
+          input.manualInputs = { ...(input.manualInputs ?? {}), _supersedesExtra: extra.filter((x) => !gone.includes(x)) };
         }
         // 訂正版は元の版の案件を引き継ぐ（担当者・件名が元と同じ出どころから入る）。
         const matterId = input.matterId ?? await this.matterOfConditions(client, input.conditionIds) ?? inheritedMatterId;
@@ -1209,7 +1218,8 @@ export class DocumentIssueService {
 
         // 訂正版は条件を直した結果を載せるためのものなので、元の版の明細（items）は写さない（A-104）。
         // 写すと手入力の明細として固定され、条件を直しても金額が変わらなかった。欄の手入力・経費・手数料は写す。
-        const { items: _droppedItems, ...carriedInputs } = (row.manual_inputs ?? {}) as Record<string, unknown>;
+        // 元の版が一緒に退かせた文書の控え（_supersedesExtra）も写さない。訂正版が退かせるのは元の版だけ。
+        const { items: _droppedItems, _supersedesExtra: _droppedExtra, ...carriedInputs } = (row.manual_inputs ?? {}) as Record<string, unknown>;
         // 自動で組んだ特約も写さない（写すと条件を直しても特約が変わらない）。人が書いた特約はそのまま。A-105
         if (isAutoInLieuTerms(carriedInputs.SPECIAL_TERMS)) delete carriedInputs.SPECIAL_TERMS;
         const created = await client.query(
