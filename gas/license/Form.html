@@ -21,6 +21,11 @@
   #list td { padding: 5px 6px; vertical-align: top; } #list button { margin: 0 4px 2px 0; padding: 3px 8px; font-size: 12px; }
   .st { display: inline-block; padding: 1px 7px; border-radius: 9px; background: #e8ecf0; white-space: nowrap; }
   .st.wait { background: #fdf1d6; } .st.ng { background: #fbece8; } .st.ok { background: #e2f2e6; }
+  .ss { position: relative; } .ss-src { display: none; } #conds .ss { min-width: 180px; }
+  .ss > input { background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%235d6b79'/%3E%3C/svg%3E") no-repeat right 8px center; padding-right: 24px; }
+  .ss-list { position: absolute; z-index: 5; left: 0; right: 0; min-width: 280px; max-height: 280px; overflow: auto; background: #fff; border: 1px solid #8a96a3; box-shadow: 0 4px 12px rgba(0,0,0,.15); }
+  .ss-list div { padding: 5px 8px; cursor: pointer; font-size: 13px; } .ss-list div.on, .ss-list div.item:hover { background: #e8ecf0; }
+  .ss-list div.more { color: #5d6b79; cursor: default; }
   .ok-box { background: #eef6f0; border: 1px solid #4b8a5c; padding: 10px 12px; margin: 8px 0; }
 </style>
 </head>
@@ -118,6 +123,56 @@ var AMEND_COLS = ['条件番号', '料率（%）', '最低保証（円）', '前
 var CHOICES = { '利用区分': ['自社製造・自社販売', '自社製造・他社販売（OEM）', '再許諾'], '独占': ['非独占', '独占'], '再許諾': ['可', '不可'],
                 '事前承諾': ['要', '不要'], '算定方式': ['売上×料率', '数量×単価', '定額'], '報告の周期': ['四半期', '半期', '年', '月'] };
 
+/**
+ * 選択肢の多い欄を、文字で絞り込める入力にする。値は元の select が持ち続けるので、送信や欄どうしの連動はそのまま。
+ * 空白で区切ると、すべての語を含むものに絞る。全角／半角・大文字／小文字・ひらがな／カタカナは区別しない。
+ */
+var SEARCHABLE = [], SS_MAX = 80;
+function norm(s) { return String(s).normalize('NFKC').toLowerCase().replace(/[\u3041-\u3096]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); }); }
+function searchable(sel) {
+  var wrap = document.createElement('div'); wrap.className = 'ss';
+  var box = document.createElement('input'); box.type = 'text'; box.autocomplete = 'off'; box.placeholder = '文字を入れて絞り込む';
+  var list = document.createElement('div'); list.className = 'ss-list'; list.hidden = true;
+  sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(box); wrap.appendChild(list); wrap.appendChild(sel); sel.classList.add('ss-src');
+  var at = -1;
+  function sync() { var o = sel.selectedOptions[0]; box.value = o ? o.textContent : ''; }
+  function close() { list.hidden = true; at = -1; sync(); }
+  function pick(v) { sel.value = v; close(); sel.dispatchEvent(new Event('change', { bubbles: true })); }
+  function mark() { Array.prototype.forEach.call(list.querySelectorAll('.item'), function (d, i) { d.classList.toggle('on', i === at); if (i === at) d.scrollIntoView({ block: 'nearest' }); }); }
+  function open(q) {
+    var terms = norm(q).split(/\s+/).filter(Boolean), n = 0, more = 0;
+    list.innerHTML = '';
+    Array.prototype.forEach.call(sel.options, function (o) {
+      var hay = norm(o.textContent + ' ' + o.value);
+      if (!terms.every(function (t) { return hay.indexOf(t) >= 0; })) return;
+      if (n >= SS_MAX) { more++; return; }
+      n++;
+      var d = document.createElement('div'); d.className = 'item'; d.textContent = o.textContent;
+      d.addEventListener('mousedown', function (ev) { ev.preventDefault(); pick(o.value); });
+      d.setAttribute('data-v', o.value); list.appendChild(d);
+    });
+    var note = n === 0 ? '当てはまるものがありません。' : (more ? 'ほか ' + more + ' 件。文字を入れて絞り込めます。' : '');
+    if (note) { var m = document.createElement('div'); m.className = 'more'; m.textContent = note; list.appendChild(m); }
+    at = terms.length && n ? 0 : -1; list.hidden = false; mark();
+  }
+  box.addEventListener('focus', function () { box.select(); open(''); });
+  box.addEventListener('input', function () { open(box.value); });
+  box.addEventListener('blur', close);
+  box.addEventListener('keydown', function (ev) {
+    var items = list.querySelectorAll('.item');
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      ev.preventDefault(); if (list.hidden) { open(''); return; }
+      if (items.length) { at = (at + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; mark(); }
+    } else if (ev.key === 'Enter') {
+      if (list.hidden) return;
+      ev.preventDefault(); if (items[at]) pick(items[at].getAttribute('data-v'));
+    } else if (ev.key === 'Escape') { close(); box.blur(); }
+  });
+  SEARCHABLE.push({ sel: sel, sync: sync }); sync();
+}
+/** 選択が外から変わったとき（連動・やり直し・行の削除）に、表示をそろえる。 */
+function syncSearchable() { SEARCHABLE = SEARCHABLE.filter(function (x) { return document.body.contains(x.sel); }); SEARCHABLE.forEach(function (x) { x.sync(); }); }
+
 function showError(m) { $('error').textContent = m; $('error').hidden = !m; }
 // 事業部が選ぶのは「やりたいこと」5 つ。書面の種類（Config.gs の KINDS）は、対象の契約・条件から決める。
 // 決め方は Ui.gs の resolveKind_ と同じ（最後に決めるのはサーバ側）。
@@ -176,6 +231,7 @@ function refresh() {
     : '作る書面：変更合意書（選んだことが章になります。クラウドサインで締結' + (has('PARTNER') ? '。再許諾先・OEM先の追加は、この署名で承諾を受けます' : '') +
       (has('EXTEND') ? (auto ? '。自動更新の契約なので「期間の更新」の章になります' : '') : '') + '）';
   buildConds();
+  syncSearchable();
 }
 function buildConds() {
   var cols = has('AMEND') ? AMEND_COLS : TERMS_COLS;
@@ -202,6 +258,7 @@ function addCond() {
     else if (CHOICES[h]) { el = document.createElement('select'); CHOICES[h].forEach(function (v) { el.appendChild(opt(v, v)); }); }
     else { el = document.createElement('input'); if (h === '適用開始日') el.type = 'date'; if (/（%）|（円）/.test(h)) { el.type = 'number'; el.step = 'any'; } }
     el.setAttribute('data-col', h); td.appendChild(el); tr.appendChild(td);
+    if (h === '作品ID') searchable(el);
   });
   $('conds').tBodies[0].appendChild(tr);
 }
@@ -273,6 +330,7 @@ google.script.run.withFailureHandler(function (e) { showError(e.message); }).wit
   D.agreements.forEach(function (a) { $('target').appendChild(opt(a.no, a.no + ' ' + a.party + '／' + a.title)); });
   $('partner').appendChild(opt('', '（一覧に無い）'));
   D.parties.forEach(function (p) { $('partner').appendChild(opt(p.id, p.name)); });
+  ['party', 'target', 'partner'].forEach(function (id) { searchable($(id)); });
   ['purpose', 'party', 'target', 'baseCond', 'endMode'].forEach(function (id) { $(id).addEventListener('change', function () { if (id !== 'baseCond' && id !== 'endMode') $('condHead').setAttribute('data-kind', ''); refresh(); }); });
   $('also').addEventListener('change', refresh);
   $('addCond').addEventListener('click', addCond);
