@@ -131,6 +131,38 @@ export class StatementIssuer {
     return { id: made.draft.id, totals: made.totals, lines: made.lines, templateKey: made.templateKey };
   }
 
+  /**
+   * 退かせる計算書は、新しい計算書と宛先（受取人。無ければ条件の相手先）が同じものだけ。
+   * 共著は同じ実績から受取人ごとに 1 枚ずつ出す。別の受取人の計算書を訂正版に含めると、その人の計算書が
+   * 差し替え済みになって消える（実際に起きた）。取引先の統合は v_party_resolved で揃える。
+   */
+  private async assertSameAddressee(supersedes: number[], payeePartyId: number | null, conditionIds: number[]): Promise<void> {
+    if (!supersedes.length) return;
+    const mine = new Set(((await this.database.query(
+      `SELECT DISTINCT COALESCE(r.resolved_id, x.id) AS id
+         FROM (SELECT $1::bigint AS id WHERE $1::bigint IS NOT NULL
+               UNION SELECT c.counterparty_id FROM conditions c WHERE $1::bigint IS NULL AND c.id = ANY($2::bigint[])) x
+         LEFT JOIN v_party_resolved r ON r.party_id = x.id
+        WHERE x.id IS NOT NULL`, [payeePartyId, conditionIds])).rows as Array<{ id: number }>).map((r) => Number(r.id)));
+    const old = (await this.database.query(
+      `SELECT d.id, d.document_no, p.name, COALESCE(r.resolved_id, a.party_id) AS party_id
+         FROM documents d
+         JOIN LATERAL (
+           SELECT COALESCE(st.payee_party_id, c.counterparty_id) AS party_id
+             FROM statements st JOIN conditions c ON c.id = st.condition_id WHERE st.document_id = d.id
+           UNION
+           SELECT (d.manual_inputs->>'_payeePartyId')::bigint WHERE d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$') a ON a.party_id IS NOT NULL
+         LEFT JOIN v_party_resolved r ON r.party_id = a.party_id
+         LEFT JOIN parties p ON p.id = a.party_id
+        WHERE d.id = ANY($1::bigint[]) AND d.status = 'issued'`, [supersedes])).rows as Array<Record<string, any>>;
+    const bad = old.find((r) => !mine.has(Number(r.party_id)));
+    if (bad) {
+      throw new DomainError("VALIDATION",
+        `${bad.document_no ?? `文書 #${bad.id}`} は ${bad.name ?? "別の受取人"} 宛ての計算書なので、この訂正版には含められません。` +
+        "共著の計算書は受取人ごとに 1 枚ずつ出します（同じ実績をそのまま選べます）");
+    }
+  }
+
   private async prepare(input: IssueStatementInput, actor: string) {
     const supersedes = [...new Set(input.supersedes ?? [])];
     if (supersedes.length && !String(input.reason ?? "").trim()) {
@@ -138,6 +170,7 @@ export class StatementIssuer {
     }
     const previews = await this.previewBundle(input.entries, supersedes);
     const payeePartyId = this.payeeOf(previews);
+    await this.assertSameAddressee(supersedes, payeePartyId, input.entries.map((e) => e.conditionId));
     const totals = bundleTotals(previews);
     // 条件ごとに対象期間（回の期間）を指定されていれば、その条件の行に持たせる。紙の対象期間は
     // 載った実績の月ではなくこれを出す（売上の無い月があると作品ごとに期間がずれていた）。

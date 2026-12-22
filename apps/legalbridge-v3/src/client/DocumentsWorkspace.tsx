@@ -129,6 +129,8 @@ interface EventRow {
   amount: number; status: string; documentId?: number | null;
   /** 結び付いている文書の番号・状態（別の文書に載っている実績は、その文書を訂正版に含めないと選べない）。 */
   documentNo?: string | null; documentStatus?: string | null;
+  /** 載っている文書の受取人（共著の取り分の計算書）。 */
+  documentPayeePartyId?: number | null;
   /** どの条件の実績か。条件をまたいで1枚にするので、行に持たせる。 */
   conditionId: number; conditionNo: string | null; conditionName: string;
 }
@@ -841,7 +843,13 @@ export function DocumentsWorkspace(
       .catch(() => undefined);
   }, [picked, conditions]);
   /** その実績をこの文書に載せられるか（ほかの文書に載っていない。訂正版の元の文書に載っているものは引き継げる）。 */
-  const eventPickable = (e: EventRow) => !e.documentId || (reviseCtx?.ids ?? []).includes(Number(e.documentId));
+  /**
+   * 共著の取り分の計算書で、ほかの受取人の計算書に載っている実績か。同じ実績から受取人ごとに 1 枚ずつ出すので、
+   * その実績は選べる（サーバーも空きとして扱う）。その計算書を訂正版に含めて退かせてはいけない（別の人の計算書が消える）。
+   */
+  const heldByOtherPayee = (e: EventRow) => Boolean(e.documentId) && payeePartyId != null
+    && e.documentPayeePartyId != null && Number(e.documentPayeePartyId) !== Number(payeePartyId);
+  const eventPickable = (e: EventRow) => !e.documentId || heldByOtherPayee(e) || (reviseCtx?.ids ?? []).includes(Number(e.documentId));
   const scoped = Boolean(matterId) && scopeToMatter && matterConditions !== null;
   const candidateConditions = (scoped ? matterConditions! : conditions)
     .filter((c) => showSuperseded || picked.includes(c.id) || c.status !== "superseded");
@@ -2202,7 +2210,8 @@ export function DocumentsWorkspace(
                           {mine.map((e) => {
                             // 別の文書に載っている実績は選べない。ただし、この訂正版の元の文書（まとめて訂正する文書を含む）
                             // に載っているものは引き継げる。元でない決定済みの文書なら、その文書も訂正版に含めれば選べる。
-                            const heldByOther = Boolean(e.documentId) && !(reviseCtx?.ids ?? []).includes(Number(e.documentId));
+                            const otherPayee = heldByOtherPayee(e);
+                            const heldByOther = Boolean(e.documentId) && !otherPayee && !(reviseCtx?.ids ?? []).includes(Number(e.documentId));
                             const canAbsorb = heldByOther && Boolean(reviseCtx) && e.documentStatus === "issued" && e.documentId != null;
                             return (
                               <label key={e.id} className="pick" style={heldByOther ? { opacity: 0.6 } : undefined}>
@@ -2215,7 +2224,8 @@ export function DocumentsWorkspace(
                                 <span className="num">{money(e.amount)}</span>
                                 {e.documentId && (
                                   <span className="faint">
-                                    {heldByOther ? `${e.documentNo ?? `文書 #${e.documentId}`} に載っています` : "この訂正版の元の文書に載っています"}
+                                    {otherPayee ? `ほかの受取人の計算書（${e.documentNo ?? `文書 #${e.documentId}`}）にも載っています`
+                                      : heldByOther ? `${e.documentNo ?? `文書 #${e.documentId}`} に載っています` : "この訂正版の元の文書に載っています"}
                                   </span>
                                 )}
                                 {canAbsorb && (
