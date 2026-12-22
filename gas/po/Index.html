@@ -198,7 +198,7 @@ function boot() {
     $('who').textContent = b.me || '';
     document.querySelectorAll('.admin').forEach(function (x) { x.style.display = b.admin ? '' : 'none'; });
     if (!b.allowed) { $('gate').innerHTML = box('ng', ['このツールは使えません（' + (b.me || 'ログインしていません') + '）。法務に連絡してください。']); document.querySelectorAll('main section').forEach(function (s) { s.style.display = 'none'; }); return; }
-    if (!b.ready) { $('gate').innerHTML = box('warn', [(b.notLegal ? '台帳か出力フォルダが法務共有の外にあります（保存先を法務共有に固定しました）。' : 'まだ初期設定がされていません。') + (b.admin ? '「設定」タブで「初期設定を実行」を押してください。' : '法務に連絡してください。')]); if (b.admin) showTab('settings'); return; }
+    if (!b.ready) { $('gate').innerHTML = box('warn', [(b.ledgerGone ? '台帳が見つかりません（消されたか、ごみ箱にあります）。' : b.notLegal ? '台帳か出力フォルダが法務共有の外にあります（保存先を法務共有に固定しました）。' : 'まだ初期設定がされていません。') + (b.admin ? (b.ledgerGone ? '「設定」タブの「保存先」を見てください。' : '「設定」タブで「初期設定を実行」を押してください。') : '法務に連絡してください。')]); if (b.admin) showTab('settings'); return; }
     $('gate').innerHTML = '';
     var opts = b.titles.filter(function (t) { return t.enabled; }).map(function (t) { return '<option value="' + esc(t.code) + '">' + esc(t.name) + '（' + esc(t.code) + '）</option>'; }).join('');
     $('pTitle').innerHTML = opts; $('fTitle').innerHTML = opts;
@@ -530,16 +530,38 @@ function renderSettings(s) {
   }).join('');
   h += '<button class="p" onclick="saveSettings()">保存</button>';
   h += '<div class="card"><b>保存先（法務共有に固定）</b><p class="faint">台帳・発注書の PDF・取り込んだ進行表は、だれが使っても ' + esc(B.legalLabel || '法務共有') + ' の「業務委託発注書_出力」に保存します。ここでは変えられません。</p>' +
-    (s.ledgerId ? '<a href="https://docs.google.com/spreadsheets/d/' + esc(s.ledgerId) + '/edit" target="_blank">台帳</a>　' : '') +
-    (s.outputFolderId ? '<a href="https://drive.google.com/drive/folders/' + esc(s.outputFolderId) + '" target="_blank">出力フォルダ</a>' : '<span class="faint">まだありません（下の「初期設定を実行」で作ります）</span>') + '</div>';
+    placeRow('台帳', (s.places || {}).ledger) + placeRow('出力フォルダ', (s.places || {}).output) +
+    (s.places && s.places.me ? '<p class="faint">開けるかどうかは、デプロイした人（' + esc(s.places.me) + '）の権限で見ています。</p>' : '') + '<div id="sPlaceOut"></div></div>';
   h += '<div class="card"><b>見本の発注書</b><p class="faint">いまの設定で見本の発注書を 1 通、PDF にして出力フォルダに置きます（台帳には書きません）。最初に使う前と、設定を変えたときに見た目を確かめてください。</p><button class="s" onclick="renderSample()">見本の発注書を作る</button><div id="sSample"></div></div>';
   h += '<div class="card"><b>初期設定</b><p class="faint">法務共有の中に出力フォルダ・台帳（台帳・明細・修正履歴・取引先・タイトル設定）を作り、タイトル設定の初期値（NARUTO・OP・BS）を入れます。前にマイドライブに作った台帳・PDF があれば法務共有に移します（URL は変わりません）。何度押しても既存のデータは消えません。</p>' +
     '<button class="s" onclick="setup()">初期設定を実行</button><div id="sSetupOut"></div></div>';
   $('sForm').innerHTML = h;
 }
+/** 保存先の 1 行：名前・状態・URL（そのまま写せるように文字でも出す）。台帳が無いときは作り直しのボタン。 */
+var PLACE_STATE = { ok: ['ok', '法務共有にあります'], outside: ['warn', '法務共有の外にあります（下の「初期設定を実行」で移します）'], trashed: ['ng', 'ごみ箱にあります'], missing: ['ng', '見つかりません（消されたか、権限がありません）'] };
+function placeRow(label, p) {
+  if (!p || !p.id) return '<p><b>' + label + '</b>：<span class="faint">まだありません（下の「初期設定を実行」で作ります）</span></p>';
+  var st = PLACE_STATE[p.state] || ['warn', p.state];
+  var h = '<p><b>' + label + '</b>：' + (p.name ? esc(p.name) + '　' : '') + '<span class="box ' + st[0] + '" style="display:inline;padding:1px 8px">' + esc(st[1]) + '</span><br>' +
+    (p.state === 'missing' ? '<span class="faint">覚えている ID：' + esc(p.id) + '</span>' : '<a href="' + esc(p.url) + '" target="_blank">' + esc(p.url) + '</a>') + '</p>';
+  if (label === '台帳' && (p.state === 'missing' || p.state === 'trashed')) {
+    h += '<div class="box warn">' + (p.state === 'trashed' ? 'Drive のごみ箱から元に戻せば、そのまま使えます。戻せないときは作り直してください。' : '台帳を作り直すと使えるようになります。') +
+      '作り直すと、発注番号は 1 から振り直しになり、取引先・タイトル設定のシートも新しくなります（タイトル設定は初期値が入ります）。</div>' +
+      '<button class="s" onclick="recreateLedger()">台帳を作り直す</button>';
+  }
+  return h;
+}
+function recreateLedger() {
+  if (!confirm('台帳を新しく作ります。発注番号は 1 から振り直しになり、取引先のシートは空になります。よろしいですか？')) return;
+  call('apiRecreateLedger', [], function (r) {
+    renderSettings(r.settings);
+    $('sPlaceOut').innerHTML = box('ok', ['台帳を作り直しました。次に、台帳の「取引先」シートに作家・会社を登録してください。']);
+    boot();
+  });
+}
 function renderSample() { call('apiRenderSample', [], function (r) { $('sSample').innerHTML = '<div class="box ok">作りました：<a href="' + esc(r.pdfUrl) + '" target="_blank">見本の PDF</a></div>'; }); }
 function saveSettings() { var o = {}; document.querySelectorAll('[data-set]').forEach(function (x) { o[x.dataset.set] = x.value; }); call('apiSaveSettings', [o], function (s) { renderSettings(s); alert('保存しました'); }); }
-function setup() { call('apiSetup', [], function (r) { $('sSetupOut').innerHTML = box('ok', ['できました。'].concat(r.moved.length ? ['法務共有に移しました：' + r.moved.join('、')] : []).concat(r.oldFolderUrl ? ['前の出力フォルダは空になったはずです。確かめてから消してください。'] : [])) + '<a href="' + esc(r.ledgerUrl) + '" target="_blank">台帳</a>　<a href="' + esc(r.outputFolderUrl) + '" target="_blank">出力フォルダ</a><p class="faint">次に、台帳の「取引先」シートに作家・会社を登録し、「使える人」に担当者のメールを入れてください。</p>'; boot(); }); }
+function setup() { call('apiSetup', [], function (r) { renderSettings(r.settings); $('sSetupOut').innerHTML = box('ok', ['できました。'].concat(r.moved.length ? ['法務共有に移しました：' + r.moved.join('、')] : []).concat(r.oldFolderUrl ? ['前の出力フォルダは空になったはずです。確かめてから消してください。'] : [])) + '<a href="' + esc(r.ledgerUrl) + '" target="_blank">台帳</a>　<a href="' + esc(r.outputFolderUrl) + '" target="_blank">出力フォルダ</a><p class="faint">次に、台帳の「取引先」シートに作家・会社を登録し、「使える人」に担当者のメールを入れてください。</p>'; boot(); }); }
 
 boot();
 </script>

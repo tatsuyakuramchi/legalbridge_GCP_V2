@@ -73,6 +73,31 @@ function inLegalDrive_(id) {
   return ok;
 }
 
+/**
+ * 保存先（台帳・出力フォルダ）がいまどうなっているか。
+ * ''＝まだ決めていない／'ok'＝法務共有の中／'outside'＝法務共有の外／'trashed'＝ごみ箱／'missing'＝見つからない（消えたか、デプロイした人に権限が無い）
+ */
+function fileState_(id) {
+  if (!id) return '';
+  try {
+    var f = Drive.Files.get(id, { fields: 'id,driveId,trashed', supportsAllDrives: true });
+    if (f.trashed) return 'trashed';
+    return f.driveId === CONFIG.LEGAL_DRIVE_ID ? 'ok' : 'outside';
+  } catch (e) { return 'missing'; }
+}
+
+/** 設定の画面に出す保存先：場所（URL）と状態。「どこにあるか分からない」を無くすため、いつも出す。 */
+function places_() {
+  var s = getSettings_();
+  var one = function (id, url) {
+    var state = fileState_(id), name = '';
+    if (state && state !== 'missing') { try { name = DriveApp.getFileById(id).getName(); } catch (e) { try { name = DriveApp.getFolderById(id).getName(); } catch (e2) { /* 名前は無くてもよい */ } } }
+    return { id: id, state: state, url: id ? url + id : '', name: name };
+  };
+  return { ledger: one(s.ledgerId, 'https://docs.google.com/spreadsheets/d/'), output: one(s.outputFolderId, 'https://drive.google.com/drive/folders/'),
+    me: Session.getEffectiveUser().getEmail() };
+}
+
 function assertLegal_(id, what) {
   if (!inLegalDrive_(id)) throw new Error(what + 'が法務共有（' + CONFIG.LEGAL_LABEL + '）にありません。管理者が「設定」の「初期設定を実行」を押してください（法務共有に移します）');
 }

@@ -22,10 +22,14 @@ function apiBootstrap() {
   var admin = me && isAdmin_(me);
   var allowed = admin || emails_(getSettings_().users).indexOf(me) >= 0;
   var s = getSettings_();
-  var out = { me: me, admin: admin, allowed: allowed, ready: false, notLegal: false, legalLabel: CONFIG.LEGAL_LABEL, titles: [], vendors: [] };
+  var out = { me: me, admin: admin, allowed: allowed, ready: false, notLegal: false, ledgerGone: false, legalLabel: CONFIG.LEGAL_LABEL, titles: [], vendors: [] };
   if (!allowed || !s.ledgerId) return out;
   // 台帳が法務共有の外（前の版でマイドライブに作ったなど）なら、初期設定で移すまで使わせない
-  if (!inLegalDrive_(s.ledgerId) || !inLegalDrive_(s.outputFolderId)) { out.notLegal = true; return out; }
+  if (!inLegalDrive_(s.ledgerId) || !inLegalDrive_(s.outputFolderId)) {
+    var st = fileState_(s.ledgerId);
+    if (st === 'missing' || st === 'trashed') out.ledgerGone = true; else out.notLegal = true;
+    return out;
+  }
   out.ready = true;
   out.titles = listTitles_(admin).map(function (t) { return { code: t.code, name: t.name, enabled: t.enabled, spec: t.columns.spec.map(function (x) { return x.label; }) }; });
   out.vendors = listVendors_().map(function (v) { return { key: v.key, name: vendorDisplayName_(v), kind: v.kind }; });
@@ -137,10 +141,11 @@ function apiRecentOrders() {
 
 // ───────────── 管理者 ─────────────
 
-function apiGetSettings() { return run_(true, function () { return getSettings_(); }); }
+function apiGetSettings() { return run_(true, function () { return withPlaces_(getSettings_()); }); }
+function withPlaces_(s) { s.places = places_(); return s; }
 function apiRenderSample() { return run_(true, function () { return renderSample_(); }); }
 function apiSaveSettings(input) {
-  return run_(true, function () { var s = saveSettings_(input); shareManageBooks_(null); return s; });
+  return run_(true, function () { var s = saveSettings_(input); shareManageBooks_(null); return withPlaces_(s); });
 }
 
 function apiGetTitle(code) {
@@ -197,6 +202,10 @@ function apiSetup() {
       props.setProperty('ledgerId', book.getId());
       book.getSheets()[0].setName(CONFIG.SHEETS.ledger);
     } else if (!inLegalDrive_(s.ledgerId)) {
+      // 台帳そのものが無い（消えた・ごみ箱・権限が無い）ときは、移せない。理由と直し方をはっきり返す
+      var gone = fileState_(s.ledgerId);
+      if (gone === 'trashed') throw new Error('台帳がごみ箱にあります。Drive のごみ箱から元に戻してから、もう一度押してください。戻せないときは、この画面の「保存先」にある「台帳を作り直す」を押してください');
+      if (gone === 'missing') throw new Error('台帳が見つかりません（消されたか、デプロイした人 ' + Session.getEffectiveUser().getEmail() + ' に権限がありません）。この画面の「保存先」にある「台帳を作り直す」を押してください');
       try { DriveApp.getFileById(s.ledgerId).moveTo(out); }
       catch (e) { throw new Error('台帳を法務共有に移せません（' + e.message + '）。台帳を手で「' + CONFIG.OUTPUT_FOLDER_NAME + '」に移してから、もう一度押してください'); }
       moved.push('台帳');
@@ -220,8 +229,23 @@ function apiSetup() {
     sheet_(CONFIG.SHEETS.vendors, CONFIG.VENDORS_HEADER);
     var have = listTitles_(true).map(function (t) { return t.code; });
     DEFAULT_TITLES.forEach(function (t) { if (have.indexOf(t.code) < 0) saveTitle_(t, me); });
-    return { settings: getSettings_(), ledgerUrl: ledgerBook_().getUrl(), outputFolderUrl: out.getUrl(), moved: moved,
+    return { settings: withPlaces_(getSettings_()), ledgerUrl: ledgerBook_().getUrl(), outputFolderUrl: out.getUrl(), moved: moved,
       oldFolderUrl: oldOut ? oldOut.getUrl() : '' };
+  });
+}
+
+/**
+ * 台帳を作り直す：覚えている台帳が見つからない・ごみ箱にあるときだけ。台帳が生きているうちは断る（まちがって番号を 1 に戻さないため）。
+ * 前の台帳の ID は ledgerIdOld に残す（あとで見つかったときに戻せるように）。
+ */
+function apiRecreateLedger() {
+  return run_(true, function () {
+    var props = PropertiesService.getScriptProperties(), id = getSettings_().ledgerId, st = fileState_(id);
+    if (id && st !== 'missing' && st !== 'trashed') throw new Error('台帳はまだあります。作り直しません（保存先の「台帳」のリンクから開けます）');
+    if (id) { props.setProperty('ledgerIdOld', id); props.deleteProperty('ledgerId'); delete LEGAL_CHECKED_[id]; }
+    var r = apiSetup();
+    r.recreated = true;
+    return r;
   });
 }
 
