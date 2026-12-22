@@ -793,14 +793,17 @@ export function DocumentsWorkspace(
    * 下書きに控えた相手先（_partyId）を使う。使わないと、開き直した下書きで相手先の欄が「未入力」になる。
    */
   const startPartyId = start?.partyId ?? (Number(manual._partyId) > 0 ? Number(manual._partyId) : null);
-  /** 手入力に受取人を添える（条件書。計算書は試算の側で添える）。 */
+  /**
+   * 手入力に受取人を添える（条件書と計算書）。計算書の下書きを保存するときもこれを送る。
+   * 添えないと、保存した下書きから受取人が落ち、開き直すと相手先（代表）宛てになって決定できなかった。
+   */
   const inputsWithPayee = useMemo(
     () => {
-      const withPayee = isPubTerms && payeePartyId ? { ...inputs, _payeePartyId: payeePartyId } : inputs;
+      const withPayee = (isPubTerms || isStatement) && payeePartyId ? { ...inputs, _payeePartyId: payeePartyId } : inputs;
       // 条件の無い文書（基本契約書）は、呼んだ側が決めた相手先を添える（サーバは _partyId から相手先の欄を引く）。
       return !picked.length && startPartyId && !("_partyId" in withPayee) ? { ...withPayee, _partyId: startPartyId } : withPayee;
     },
-    [isPubTerms, payeePartyId, inputs, picked.length, startPartyId]);
+    [isPubTerms, isStatement, payeePartyId, inputs, picked.length, startPartyId]);
   const [stmtError, setStmtError] = useState<string | null>(null);
   // 条件ごとに実績をまとめる。計算は条件ごと（料率も MG・AG も条件ごとに違う）で、
   // 1枚にまとめるのは印字と支払のまとめ方だけ。
