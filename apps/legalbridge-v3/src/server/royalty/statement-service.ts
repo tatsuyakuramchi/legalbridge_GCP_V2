@@ -289,6 +289,16 @@ export class RoyaltyStatementService {
           free.add(documentId);
         }
       }
+      // 実績を指している文書（condition_events.document_id）が、ほかの受取人宛ての計算書なら空き。
+      // 訂正版が元の版の実績をまとめて引き取るので、その計算書の明細に無い実績を指していることがある。
+      const holders = await client.query(
+        `SELECT d.id FROM documents d
+          WHERE d.id IN (SELECT e.document_id FROM condition_events e WHERE e.id = ANY($1::bigint[]) AND e.document_id IS NOT NULL)
+            AND d.status = 'issued'
+            AND COALESCE(CASE WHEN d.manual_inputs->>'_payeePartyId' ~ '^[0-9]+$' THEN (d.manual_inputs->>'_payeePartyId')::bigint END,
+                         (SELECT min(st.payee_party_id) FROM statements st WHERE st.document_id = d.id)) <> $2`,
+        [ids, Number(input.payeePartyId)]);
+      for (const row of holders.rows as Array<{ id: number }>) free.add(Number(row.id));
     }
     for (const e of rows) {
       const tag = `実績 #${e.id}（${dateStr(e.occurred_on) ?? "日付なし"}）`;
