@@ -3,53 +3,84 @@
 <head>
 <base target="_top">
 <style>
-  body { font-family: "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif; font-size: 13px; color: #1b2733; margin: 14px; }
-  label { display: block; margin: 8px 0 2px; font-weight: 600; }
-  select, input, textarea { width: 100%; box-sizing: border-box; padding: 5px 6px; font-size: 13px; }
-  .row { display: flex; gap: 10px; } .row > div { flex: 1; }
-  .hint { color: #5d6b79; font-size: 12px; margin-top: 2px; }
-  .warn { background: #fbece8; border: 1px solid #c2412d; padding: 6px 8px; margin: 8px 0; }
-  table { border-collapse: collapse; width: 100%; margin-top: 6px; } th, td { border: 1px solid #cfd6dd; padding: 3px; font-size: 12px; }
-  th { background: #f3f5f7; white-space: nowrap; } td input, td select { padding: 3px; font-size: 12px; }
-  button { padding: 6px 14px; font-size: 13px; margin-top: 12px; } .primary { background: #1b2733; color: #fff; border: 0; }
+  :root { --ink: #2a2540; --sub: #6f6a8a; --line: #e2def5; --accent: #5b5bd6; --accent2: #8b5cf6; --tint: #efecff; --bg: #f5f3ff; }
+  body { font-family: "Hiragino Maru Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, sans-serif; font-size: 14px; color: var(--ink);
+         background: var(--bg); max-width: 1040px; margin: 0 auto; padding: 18px 16px 48px; }
+  h1 { font-size: 20px; margin: 0 0 12px; letter-spacing: .02em; }
+  label { display: block; margin: 16px 0 6px; font-weight: 700; }
+  select, input, textarea { width: 100%; box-sizing: border-box; padding: 9px 12px; font-size: 14px; font-family: inherit; color: inherit;
+         background: #fff; border: 2px solid var(--line); border-radius: 12px; outline: none; transition: border-color .12s, box-shadow .12s; }
+  select:focus, input:focus, textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(91,91,214,.15); }
+  input[type=checkbox] { width: auto; }
+  .row { display: flex; gap: 12px; } .row > div { flex: 1; }
+  .hint { color: var(--sub); font-size: 12px; margin-top: 5px; }
+  .warn { background: #fff0ec; border: 2px solid #ff9d85; border-radius: 12px; padding: 10px 14px; margin: 10px 0; }
+  .card { background: #fff; border-radius: 18px; padding: 8px 22px 22px; box-shadow: 0 6px 24px rgba(91,91,214,.10); }
+  table { border-collapse: separate; border-spacing: 0; width: 100%; margin-top: 8px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 5px 4px; font-size: 12px; }
+  th { background: var(--tint); white-space: nowrap; padding: 8px 6px; } th:first-child { border-radius: 10px 0 0 10px; } th:last-child { border-radius: 0 10px 10px 0; }
+  td select { padding: 6px 2px !important; }
+  td input, td select { padding: 6px 7px; font-size: 12px; border-width: 1.5px; border-radius: 8px; }
+  button { font-family: inherit; font-size: 14px; font-weight: 700; padding: 9px 18px; margin-top: 14px; cursor: pointer; color: var(--accent);
+         background: #fff; border: 2px solid var(--line); border-radius: 999px; transition: transform .08s, box-shadow .12s, border-color .12s; }
+  button:hover { border-color: var(--accent); } button:active { transform: translateY(1px); } button:disabled { opacity: .5; cursor: default; }
+  .primary { color: #fff; border: 0; background: linear-gradient(135deg, var(--accent), var(--accent2)); box-shadow: 0 6px 16px rgba(91,91,214,.35); padding: 12px 28px; }
   [hidden] { display: none !important; }
-  body { max-width: 980px; margin: 14px auto; padding: 0 14px; }
-  #top { display: flex; align-items: center; gap: 6px; border-bottom: 1px solid #cfd6dd; margin-bottom: 10px; }
-  #top button { margin: 0; border: 0; background: none; padding: 8px 12px; border-bottom: 3px solid transparent; }
-  #top button.on { border-bottom-color: #1b2733; font-weight: 600; }
-  #who { margin-left: auto; color: #5d6b79; font-size: 12px; }
-  #list td { padding: 5px 6px; vertical-align: top; } #list button { margin: 0 4px 2px 0; padding: 3px 8px; font-size: 12px; }
-  .st { display: inline-block; padding: 1px 7px; border-radius: 9px; background: #e8ecf0; white-space: nowrap; }
-  .st.wait { background: #fdf1d6; } .st.ng { background: #fbece8; } .st.ok { background: #e2f2e6; }
-  .ss { position: relative; } .ss-src { display: none; } #conds .ss { min-width: 180px; }
-  .ss > input { background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%235d6b79'/%3E%3C/svg%3E") no-repeat right 8px center; padding-right: 24px; }
-  .ss-list { position: absolute; z-index: 5; left: 0; right: 0; min-width: 280px; max-height: 280px; overflow: auto; background: #fff; border: 1px solid #8a96a3; box-shadow: 0 4px 12px rgba(0,0,0,.15); }
-  .ss-list div { padding: 5px 8px; cursor: pointer; font-size: 13px; } .ss-list div.on, .ss-list div.item:hover { background: #e8ecf0; }
-  .ss-list div.more { color: #5d6b79; cursor: default; }
-  .ok-box { background: #eef6f0; border: 1px solid #4b8a5c; padding: 10px 12px; margin: 8px 0; }
+  #top { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
+  #top button { margin: 0; padding: 8px 18px; color: var(--sub); border-color: transparent; background: transparent; }
+  #top button.on { color: #fff; background: var(--ink); }
+  #who { margin-left: auto; color: var(--sub); font-size: 12px; }
+  #list td { padding: 9px 8px; vertical-align: top; font-size: 13px; } #list button { margin: 0 4px 3px 0; padding: 4px 12px; font-size: 12px; }
+  .st { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #e8e6f3; white-space: nowrap; font-weight: 700; font-size: 12px; }
+  .st.wait { background: #ffefc2; } .st.ng { background: #ffdcd3; } .st.ok { background: #cdf3d8; }
+  .ok-box { background: #e9fbef; border: 2px solid #7fd69a; border-radius: 18px; padding: 16px 20px; margin: 10px 0; }
+  /* やりたいこと（大きなボタンで選ぶ） */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+  .tiles button { margin: 0; padding: 12px 8px; border-radius: 16px; color: var(--ink); font-size: 13px; line-height: 1.4; }
+  .tiles button .em { display: block; font-size: 26px; margin-bottom: 2px; }
+  .tiles button.on { border-color: var(--accent); background: var(--tint); color: var(--accent); box-shadow: 0 4px 12px rgba(91,91,214,.18); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; margin: 0 8px 6px 0; padding: 6px 14px; font-weight: 400; border: 2px solid var(--line); border-radius: 999px; cursor: pointer; background: #fff; }
+  .pill:has(input:checked) { border-color: var(--accent); background: var(--tint); color: var(--accent); font-weight: 700; }
+  /* 検索して選ぶ欄 */
+  .ss { position: relative; } .ss-src { display: none; } #conds .ss { min-width: 150px; }
+  .ss-box { position: relative; }
+  .ss-box svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 17px; height: 17px; stroke: var(--accent); fill: none; stroke-width: 2.4; stroke-linecap: round; pointer-events: none; }
+  .ss-box input { padding-left: 38px; background: #faf9ff; border-radius: 999px; }
+  .ss-box input::placeholder { color: #9a95b5; }
+  td .ss-box svg { left: 8px; width: 13px; height: 13px; } td .ss-box input { padding-left: 26px; border-radius: 8px; }
+  .ss-list { position: absolute; z-index: 5; left: 0; right: 0; top: 46px; min-width: 280px; max-height: 300px; overflow: auto; background: #fff; border: 2px solid var(--accent); border-radius: 14px; box-shadow: 0 12px 28px rgba(42,37,64,.18); padding: 4px; }
+  td .ss-list { top: 34px; }
+  .ss-list div { padding: 8px 12px; border-radius: 10px; cursor: pointer; font-size: 13px; } .ss-list div.on, .ss-list div.item:hover { background: var(--tint); }
+  .ss-list div.more { color: var(--sub); cursor: default; font-size: 12px; }
+  .ss-chip { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px 6px 14px; background: var(--tint); color: var(--accent); border-radius: 999px; font-weight: 700; max-width: 100%; }
+  .ss-chip small { font-weight: 400; color: var(--sub); }
+  .ss-chip button { margin: 0; padding: 0; width: 22px; height: 22px; line-height: 1; font-size: 12px; border: 0; background: #fff; flex: none; }
+  .ss-none { margin-top: 8px; color: var(--sub); font-size: 12px; }
 </style>
 </head>
 <body>
+<h1>📄 ライセンス契約の起票</h1>
 <div id="top"><button type="button" id="tabNew" class="on">起票する</button><button type="button" id="tabMine">自分の起票</button><span id="who"></span></div>
 <div id="stale" class="warn" hidden></div>
 <div id="error" class="warn" hidden></div>
 <div id="done" class="ok-box" hidden><div id="doneText"></div>
   <button type="button" id="donePdf">書面（PDF）を開く</button> <button type="button" id="doneSend" class="primary">相手方に送信する</button> <button type="button" id="doneAgain">続けて起票する</button>
   <div class="hint">控え（PDF）は、あなたのメールにも送りました。</div></div>
-<div id="mine" hidden>
-  <label id="allWrap" style="font-weight:400" hidden><input type="checkbox" id="all" style="width:auto"> 全員の起票を見る（法務）</label>
+<div id="mine" class="card" hidden>
+  <label id="allWrap" class="pill" hidden><input type="checkbox" id="all" style="width:auto"> 全員の起票を見る（法務）</label>
   <table id="list"><thead><tr><th>書類番号</th><th>書面</th><th>相手方／件名</th><th>状態</th><th>操作</th></tr></thead><tbody></tbody></table>
   <div class="hint" id="listNote"></div>
 </div>
-<form id="f">
-  <label for="purpose">やりたいこと</label>
-  <select id="purpose"></select>
+<form id="f" class="card">
+  <label>やりたいこと</label>
+  <div id="tiles" class="tiles"></div>
+  <select id="purpose" class="ss-src"></select>
   <div data-for="EXTEND AMEND PARTNER">
     <label>同時に行うこと（任意。同じ「変更合意書」に章として載せます）</label>
     <div id="also">
-      <label style="display:inline;font-weight:400;margin-right:14px" data-also="EXTEND"><input type="checkbox" value="EXTEND" style="width:auto"> 期間を延ばす</label>
-      <label style="display:inline;font-weight:400;margin-right:14px" data-also="AMEND"><input type="checkbox" value="AMEND" style="width:auto"> 条件を変える</label>
-      <label style="display:inline;font-weight:400;margin-right:14px" data-also="PARTNER"><input type="checkbox" value="PARTNER" style="width:auto"> 再許諾先・OEM先を追加する</label>
+      <label class="pill" data-also="EXTEND"><input type="checkbox" value="EXTEND" style="width:auto"> 期間を延ばす</label>
+      <label class="pill" data-also="AMEND"><input type="checkbox" value="AMEND" style="width:auto"> 条件を変える</label>
+      <label class="pill" data-also="PARTNER"><input type="checkbox" value="PARTNER" style="width:auto"> 再許諾先・OEM先を追加する</label>
     </div>
   </div>
   <div class="hint" id="kindHint"></div>
@@ -57,7 +88,7 @@
   <div data-for="NEW">
     <label for="party">相手先</label>
     <select id="party"></select>
-    <div class="hint">一覧に無い相手先は、先に LegalBridge に登録してください（法務に依頼）。</div>
+    <div class="hint">見つからない相手先は、先に LegalBridge に登録してください（法務に依頼）。</div>
     <label for="master">基本契約</label>
     <select id="master"></select>
   </div>
@@ -92,7 +123,7 @@
   <div data-for="PARTNER">
     <label for="baseCond">対象の条件（再許諾／OEM）</label><select id="baseCond" data-col="対象の条件番号"></select>
     <div class="hint" id="consentHint"></div>
-    <label for="partner">追加する相手先（一覧から。無ければ下に名称と住所）</label><select id="partner" data-col="追加する相手先の取引先ID"></select>
+    <label for="partner">追加する相手先（検索して選ぶ。見つからなければ下に名称と住所）</label><select id="partner" data-col="追加する相手先の取引先ID"></select>
     <div class="row">
       <div><label for="pName">名称</label><input id="pName" data-col="追加する相手先の名称"></div>
       <div><label for="pAddr">住所</label><input id="pAddr" data-col="追加する相手先の住所"></div>
@@ -124,25 +155,45 @@ var CHOICES = { '利用区分': ['自社製造・自社販売', '自社製造・
                 '事前承諾': ['要', '不要'], '算定方式': ['売上×料率', '数量×単価', '定額'], '報告の周期': ['四半期', '半期', '年', '月'] };
 
 /**
- * 選択肢の多い欄を、文字で絞り込める入力にする。値は元の select が持ち続けるので、送信や欄どうしの連動はそのまま。
+ * 選択肢の多い欄を、検索して選ぶ欄にする。値は元の select が持ち続けるので、送信や欄どうしの連動はそのまま。
  * 空白で区切ると、すべての語を含むものに絞る。全角／半角・大文字／小文字・ひらがな／カタカナは区別しない。
+ * noun を渡すと「検索窓＋選択中の表示」に、渡さないと表の中用の小さい形（選んだものを窓に表示）になる。
  */
 var SEARCHABLE = [], SS_MAX = 80;
+var SS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>';
 function norm(s) { return String(s).normalize('NFKC').toLowerCase().replace(/[\u3041-\u3096]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); }); }
-function searchable(sel) {
+function searchable(sel, noun) {
   var wrap = document.createElement('div'); wrap.className = 'ss';
-  var box = document.createElement('input'); box.type = 'text'; box.autocomplete = 'off'; box.placeholder = '文字を入れて絞り込む';
+  var boxWrap = document.createElement('div'); boxWrap.className = 'ss-box'; boxWrap.innerHTML = SS_ICON;
+  var box = document.createElement('input'); box.type = 'search'; box.autocomplete = 'off';
+  box.placeholder = noun ? noun + 'を検索（名前の一部を入力）' : '検索';
+  box.setAttribute('aria-label', (noun || '作品') + 'を検索');
   var list = document.createElement('div'); list.className = 'ss-list'; list.hidden = true;
-  sel.parentNode.insertBefore(wrap, sel); wrap.appendChild(box); wrap.appendChild(list); wrap.appendChild(sel); sel.classList.add('ss-src');
+  var chip = document.createElement('div'); chip.className = 'ss-chip'; chip.hidden = true;
+  var none = document.createElement('div'); none.className = 'ss-none'; none.hidden = true; none.textContent = sel.options.length && sel.options[0].value === '' && sel.options[0].textContent ? '選んでいません' + sel.options[0].textContent + '。' : 'まだ選んでいません。上の検索窓から選んでください。';
+  sel.parentNode.insertBefore(wrap, sel); boxWrap.appendChild(box); wrap.appendChild(boxWrap); wrap.appendChild(list);
+  if (noun) { wrap.appendChild(chip); wrap.appendChild(none); }
+  wrap.appendChild(sel); sel.classList.add('ss-src');
   var at = -1;
-  function sync() { var o = sel.selectedOptions[0]; box.value = o ? o.textContent : ''; }
+  function sync() {
+    var o = sel.selectedOptions[0], chosen = o && o.value !== '';
+    if (!noun) { box.value = o ? o.textContent : ''; return; }
+    box.value = ''; chip.hidden = !chosen; none.hidden = !!chosen; chip.innerHTML = '';
+    if (!chosen) return;
+    var lead = document.createElement('small'); lead.textContent = '選択中';
+    var t = document.createElement('span'); t.textContent = o.textContent;
+    var x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.title = '選択を外す'; x.setAttribute('aria-label', '選択を外す');
+    x.addEventListener('click', function () { pick(''); });
+    chip.appendChild(lead); chip.appendChild(t); chip.appendChild(x);
+  }
   function close() { list.hidden = true; at = -1; sync(); }
-  function pick(v) { sel.value = v; close(); sel.dispatchEvent(new Event('change', { bubbles: true })); }
+  function pick(v) { sel.value = v; close(); box.blur(); sel.dispatchEvent(new Event('change', { bubbles: true })); }
   function mark() { Array.prototype.forEach.call(list.querySelectorAll('.item'), function (d, i) { d.classList.toggle('on', i === at); if (i === at) d.scrollIntoView({ block: 'nearest' }); }); }
   function open(q) {
     var terms = norm(q).split(/\s+/).filter(Boolean), n = 0, more = 0;
     list.innerHTML = '';
     Array.prototype.forEach.call(sel.options, function (o) {
+      if (o.value === '') return;
       var hay = norm(o.textContent + ' ' + o.value);
       if (!terms.every(function (t) { return hay.indexOf(t) >= 0; })) return;
       if (n >= SS_MAX) { more++; return; }
@@ -164,19 +215,21 @@ function searchable(sel) {
       ev.preventDefault(); if (list.hidden) { open(''); return; }
       if (items.length) { at = (at + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; mark(); }
     } else if (ev.key === 'Enter') {
-      if (list.hidden) return;
-      ev.preventDefault(); if (items[at]) pick(items[at].getAttribute('data-v'));
+      ev.preventDefault(); if (!list.hidden && items[at]) pick(items[at].getAttribute('data-v'));
     } else if (ev.key === 'Escape') { close(); box.blur(); }
   });
   SEARCHABLE.push({ sel: sel, sync: sync }); sync();
 }
-/** 選択が外から変わったとき（連動・やり直し・行の削除）に、表示をそろえる。 */
-function syncSearchable() { SEARCHABLE = SEARCHABLE.filter(function (x) { return document.body.contains(x.sel); }); SEARCHABLE.forEach(function (x) { x.sync(); }); }
+/** 選択が外から変わったとき（連動・やり直し）に、表示をそろえる。 */
+function syncSearchable() {
+  SEARCHABLE = SEARCHABLE.filter(function (x) { return document.body.contains(x.sel); }); SEARCHABLE.forEach(function (x) { x.sync(); });
+  Array.prototype.forEach.call($('tiles').children, function (b) { b.classList.toggle('on', b.getAttribute('data-v') === purpose()); });
+}
 
 function showError(m) { $('error').textContent = m; $('error').hidden = !m; }
 // 事業部が選ぶのは「やりたいこと」5 つ。書面の種類（Config.gs の KINDS）は、対象の契約・条件から決める。
 // 決め方は Ui.gs の resolveKind_ と同じ（最後に決めるのはサーバ側）。
-var PURPOSES = [['NEW', '新しい許諾（個別条件書）'], ['EXTEND', '期間を延ばす'], ['AMEND', '条件を変える'], ['END', '契約を終える'], ['PARTNER', '再許諾先・OEM先を追加する']];
+var PURPOSES = [['NEW', '新しい許諾（個別条件書）', '✨'], ['EXTEND', '期間を延ばす', '📅'], ['AMEND', '条件を変える', '✏️'], ['END', '契約を終える', '🏁'], ['PARTNER', '再許諾先・OEM先を追加', '🤝']];
 function purpose() { return $('purpose').value; }
 function targetOf() { return D.agreements.filter(function (a) { return a.no === $('target').value; })[0]; }
 function baseOf() { return D.conditions.filter(function (x) { return x.no === $('baseCond').value; })[0]; }
@@ -199,6 +252,7 @@ function kind() {
 }
 function kindLabel() { var k = kind(); return (D.kinds.filter(function (x) { return x.key === k; })[0] || {}).label || ''; }
 function refresh() {
+  showError('');
   document.querySelectorAll('#also [data-also]').forEach(function (el) {
     var own = el.getAttribute('data-also') === purpose();
     el.hidden = own; if (own) el.querySelector('input').checked = false;
@@ -325,12 +379,20 @@ google.script.run.withFailureHandler(function (e) { showError(e.message); }).wit
   D = data;
   $('who').textContent = D.me; $('allWrap').hidden = !D.staff;
   if (D.stale) { $('stale').textContent = D.stale; $('stale').hidden = false; }
-  PURPOSES.forEach(function (p) { $('purpose').appendChild(opt(p[0], p[1])); });
+  PURPOSES.forEach(function (p) {
+    $('purpose').appendChild(opt(p[0], p[1]));
+    var b = document.createElement('button'); b.type = 'button'; b.setAttribute('data-v', p[0]);
+    var em = document.createElement('span'); em.className = 'em'; em.textContent = p[2]; b.appendChild(em); b.appendChild(document.createTextNode(p[1]));
+    b.addEventListener('click', function () { $('purpose').value = p[0]; $('purpose').dispatchEvent(new Event('change')); });
+    $('tiles').appendChild(b);
+  });
+  // 相手先と対象の契約は、最初は未選択（先頭が勝手に選ばれて、そのまま起票されるのを防ぐ）。
+  $('party').appendChild(opt('', '')); $('target').appendChild(opt('', ''));
   D.parties.forEach(function (p) { $('party').appendChild(opt(p.id, p.name)); });
   D.agreements.forEach(function (a) { $('target').appendChild(opt(a.no, a.no + ' ' + a.party + '／' + a.title)); });
   $('partner').appendChild(opt('', '（一覧に無い）'));
   D.parties.forEach(function (p) { $('partner').appendChild(opt(p.id, p.name)); });
-  ['party', 'target', 'partner'].forEach(function (id) { searchable($(id)); });
+  searchable($('party'), '相手先'); searchable($('target'), '対象の契約'); searchable($('partner'), '追加する相手先');
   ['purpose', 'party', 'target', 'baseCond', 'endMode'].forEach(function (id) { $(id).addEventListener('change', function () { if (id !== 'baseCond' && id !== 'endMode') $('condHead').setAttribute('data-kind', ''); refresh(); }); });
   $('also').addEventListener('change', refresh);
   $('addCond').addEventListener('click', addCond);
@@ -339,6 +401,8 @@ google.script.run.withFailureHandler(function (e) { showError(e.message); }).wit
 
 $('f').addEventListener('submit', function (ev) {
   ev.preventDefault(); showError('');
+  if (purpose() === 'NEW' && !$('party').value) { showError('相手先を選んでください（検索窓から選べます）。'); window.scrollTo(0, 0); return; }
+  if (purpose() !== 'NEW' && !$('target').value) { showError('対象の契約を選んでください（検索窓から選べます）。'); window.scrollTo(0, 0); return; }
   var fields = {};
   document.querySelectorAll('#f [data-col]').forEach(function (el) {
     if (el.closest('table') || el.closest('[hidden]')) return;
