@@ -519,6 +519,7 @@ var SETTING_FIELDS = [
   ['companyName', '当社の名称'], ['companyAddress', '当社の住所'], ['companyRep', '当社の代表者'], ['companyDept', '担当部署'],
   ['staffName', '担当者の名前（発注書の「担当」・通知先に出ます）'], ['staffPhone', '担当者の電話（空でよい）'],
   ['taxRate', '消費税率（0.1）'],
+  ['LB_DIRECTORY_ID', 'LegalBridge の一覧のスプレッドシート（URL か ID。取引先をここから取り込みます。LegalBridge の設定「作成ツール（GAS）用の一覧」で書き出しているもの）'],
   ['mailTestTo', 'テストの送り先（入れると、作家・会社へのメールはここにだけ送り、送ったことにしない。本番は空）'],
   ['mailBodyFirst', '第 1 版のメールの文（空なら既定の文。{発注先} {件名} {発注番号} {当社名} {部署} {担当者} {担当者メール} を差し込みます）'],
   ['mailBodyRevised', '訂正版のメールの文（空なら既定の文。上に加えて {版} {理由} {変わった項目}）']
@@ -532,6 +533,8 @@ function renderSettings(s) {
   h += '<div class="card"><b>保存先（法務共有に固定）</b><p class="faint">台帳・発注書の PDF・取り込んだ進行表は、だれが使っても ' + esc(B.legalLabel || '法務共有') + ' の「業務委託発注書_出力」に保存します。ここでは変えられません。</p>' +
     placeRow('台帳', (s.places || {}).ledger) + placeRow('出力フォルダ', (s.places || {}).output) +
     (s.places && s.places.me ? '<p class="faint">開けるかどうかは、デプロイした人（' + esc(s.places.me) + '）の権限で見ています。</p>' : '') + '<div id="sPlaceOut"></div></div>';
+  h += '<div class="card"><b>取引先（LegalBridge から取り込む）</b><p class="faint">取引先の登録は LegalBridge でします。LegalBridge が書き出す一覧の「取引先」を、台帳の「取引先」シートに写します。名称・区分・住所・担当者・メール・インボイス登録番号・源泉徴収は LegalBridge の値で上書きし、屋号・振込先・メモ・手で足した別名はそのまま残します。行は消しません。</p>' +
+    '<div id="sVendor">' + vendorSyncHtml(s.vendorSync) + '</div><div id="sVendorOut"></div></div>';
   h += '<div class="card"><b>見本の発注書</b><p class="faint">いまの設定で見本の発注書を 1 通、PDF にして出力フォルダに置きます（台帳には書きません）。最初に使う前と、設定を変えたときに見た目を確かめてください。</p><button class="s" onclick="renderSample()">見本の発注書を作る</button><div id="sSample"></div></div>';
   h += '<div class="card"><b>初期設定</b><p class="faint">法務共有の中に出力フォルダ・台帳（台帳・明細・修正履歴・取引先・タイトル設定）を作り、タイトル設定の初期値（NARUTO・OP・BS）を入れます。前にマイドライブに作った台帳・PDF があれば法務共有に移します（URL は変わりません）。何度押しても既存のデータは消えません。</p>' +
     '<button class="s" onclick="setup()">初期設定を実行</button><div id="sSetupOut"></div></div>';
@@ -551,6 +554,25 @@ function placeRow(label, p) {
   }
   return h;
 }
+function vendorSyncHtml(v) {
+  if (!v) return '';
+  if (!v.directoryId) return '<p class="faint">上の「LegalBridge の一覧のスプレッドシート」に URL を入れて保存すると、取り込めるようになります。</p>';
+  var l = v.last, h = '<p>毎朝の取り込み：<b>' + (v.daily ? '入っています（毎朝 ' + v.hour + ' 時台）' : '入っていません') + '</b></p>';
+  h += '<p>最後の取り込み：' + (!l ? '<span class="faint">まだありません</span>' : l.error ? '<span class="box ng" style="display:inline;padding:1px 8px">' + esc(l.at) + ' 失敗：' + esc(l.error) + '</span>'
+    : esc(l.at) + '（一覧 ' + l.total + ' 件。足した ' + l.added + '・直した ' + l.updated + '・変わりなし ' + l.unchanged + (l.notInList ? '・一覧に無い ' + l.notInList : '') + '）' + (l.note ? '<br><span class="faint">' + esc(l.note) + '</span>' : '')) + '</p>';
+  h += '<button class="s" onclick="syncVendors()">いま取り込む</button>　<button class="s" onclick="setVendorDaily(' + (v.daily ? 'false' : 'true') + ')">' + (v.daily ? '毎朝の取り込みを止める' : '毎朝の取り込みを入れる') + '</button>';
+  return h;
+}
+function syncVendors() {
+  call('apiSyncVendors', [], function (r) {
+    $('sVendor').innerHTML = vendorSyncHtml(r.status);
+    var list = function (label, a) { return a.length ? [label + ' ' + a.length + ' 件：' + a.slice(0, 20).join('、') + (a.length > 20 ? ' ほか' : '')] : []; };
+    $('sVendorOut').innerHTML = box('ok', ['取り込みました（一覧 ' + r.total + ' 件、変わりなし ' + r.unchanged + ' 件）。'].concat(list('足した', r.added)).concat(list('直した', r.updated))) +
+      box('warn', list('源泉徴収が変わった', r.withholdingChanged).concat(list('一覧に無い（行は残しています）', r.notInList)).concat(r.note ? [r.note] : []));
+    boot();
+  });
+}
+function setVendorDaily(on) { call('apiSetVendorDaily', [on], function (v) { $('sVendor').innerHTML = vendorSyncHtml(v); }); }
 function recreateLedger() {
   if (!confirm('台帳を新しく作ります。発注番号は 1 から振り直しになり、取引先のシートは空になります。よろしいですか？')) return;
   call('apiRecreateLedger', [], function (r) {

@@ -142,7 +142,7 @@ function apiRecentOrders() {
 // ───────────── 管理者 ─────────────
 
 function apiGetSettings() { return run_(true, function () { return withPlaces_(getSettings_()); }); }
-function withPlaces_(s) { s.places = places_(); return s; }
+function withPlaces_(s) { s.places = places_(); s.vendorSync = vendorSyncStatus_(); return s; }
 function apiRenderSample() { return run_(true, function () { return renderSample_(); }); }
 function apiSaveSettings(input) {
   return run_(true, function () { var s = saveSettings_(input); shareManageBooks_(null); return withPlaces_(s); });

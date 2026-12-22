@@ -36,7 +36,9 @@ export function parseGasDirectorySettings(input: unknown): { value: GasDirectory
 /** シートの名前と見出し（GAS の Config.gs の DIRECTORY と同じ。変えるときは両方）。 */
 export const DIRECTORY_SHEETS = {
   parties: { title: "取引先", header: ["取引先ID", "取引先コード", "名称", "区分", "住所", "代表者の肩書", "代表者", "メール", "担当者", "担当者の部署",
-                                       "インボイス登録番号", "有効な基本契約"] },
+                                       "インボイス登録番号", "有効な基本契約",
+                                       // 右端に足す（作成ツールは見出しの名前で読む）。企画の発注書ツールが取引先のシートへ取り込む
+                                       "別名", "源泉徴収"] },
   agreements: { title: "契約", header: ["契約番号", "件名", "取引先ID", "取引先", "種別", "事業", "向き", "状態", "開始日", "満了日",
                                         "自動更新", "更新拒絶の通知期限（か月前）", "基本契約の番号"] },
   conditions: { title: "条件", header: ["条件番号", "契約番号", "取引先ID", "取引先", "作品ID", "作品", "名称", "算定方式", "料率（%）", "単価（円）",
@@ -73,6 +75,7 @@ export class GasDirectoryExport {
   async build(settings: GasDirectorySettings): Promise<Record<keyof typeof DIRECTORY_SHEETS, unknown[][]>> {
     const parties = (await this.database.query(
       `SELECT p.id, p.party_code, p.name, p.kind, p.address, p.representative_title, p.representative_name, p.invoice_no,
+              array_to_string(p.aliases, '、') AS aliases, p.withholding,
               COALESCE(sg.email, pr.email, p.email) AS email, COALESCE(sg.name, pr.name) AS contact_name,
               COALESCE(sg.department, pr.department) AS contact_department,
               (SELECT string_agg(a.agreement_no, '、' ORDER BY a.agreement_no) FROM agreements a
@@ -135,7 +138,7 @@ export class GasDirectoryExport {
     return {
       parties: [[...S.parties.header], ...parties.map((r) => [s(r.id), s(r.party_code), s(r.name), r.kind === "individual" ? "個人" : "法人",
         s(r.address), s(r.representative_title), s(r.representative_name), s(r.email), s(r.contact_name), s(r.contact_department),
-        s(r.invoice_no), s(r.masters)])],
+        s(r.invoice_no), s(r.masters), s(r.aliases), r.withholding ? "する" : "しない"])],
       agreements: [[...S.agreements.header], ...agreements.map((r) => [s(r.agreement_no), s(r.title), s(r.counterparty_id), s(r.party_name),
         KIND[r.kind] ?? s(r.kind), s(r.domain) || (r.has_license ? "license" : ""), r.direction === "in" ? "IN（当社が払う）" : "OUT（当社が受け取る）", STATUS[r.status] ?? s(r.status),
         d(r.effective_on), agreementEnd(r), r.auto_renewal ? "あり" : "なし", s(r.renewal_notice_months), s(r.master_no)])],
