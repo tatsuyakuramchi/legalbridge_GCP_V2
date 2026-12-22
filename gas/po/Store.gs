@@ -7,7 +7,9 @@
 
 var SETTING_KEYS = ['ledgerId', 'outputFolderId', 'tmpFolderId', 'numberPrefix', 'users', 'admins',
   'companyName', 'companyAddress', 'companyRep', 'companyDept', 'staffName', 'staffPhone', 'legalEmail', 'taxRate',
-  'mailTestTo', 'mailBodyFirst', 'mailBodyRevised'];
+  'mailTestTo', 'mailBodyFirst', 'mailBodyRevised',
+  // LegalBridge が書き出す一覧（取引先を毎朝ここから取り込む。Directory.gs が同じ名前のプロパティを読む）
+  'LB_DIRECTORY_ID'];
 
 function getSettings_() {
   var p = PropertiesService.getScriptProperties().getProperties(), s = {};
@@ -25,7 +27,7 @@ function saveSettings_(input) {
   SETTING_KEYS.forEach(function (k) {
     if (input[k] === undefined || LOCKED_KEYS.indexOf(k) >= 0) return;
     var v = String(input[k]).trim();
-    if (/(Id)$/.test(k)) v = idFromUrl_(v);
+    if (/(Id|_ID)$/.test(k)) v = idFromUrl_(v);
     props.setProperty(k, v);
   });
   return getSettings_();
