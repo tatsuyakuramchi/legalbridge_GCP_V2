@@ -57,6 +57,12 @@ function buildDocument_(docNo) {
   values['在庫販売期間の表示'] = f.record['在庫販売期間（か月）'] !== '' && Number(f.record['在庫販売期間（か月）']) > 0 ? f.record['在庫販売期間（か月）'] + 'か月' : 'なし';
   values['清算の内容の表示'] = f.record['清算の内容'] || '原契約の定めによる。';
   var conds = conditionsOf_(docNo);
+  // 表に出す形：算定の基礎（入っていなければ算定方式）と、料率または定額。
+  conds.forEach(function (c) {
+    c['算定の基礎'] = c['計算の基礎'] || c['算定方式'];
+    c['料率・額'] = c['料率（%）'] !== '' && c['料率（%）'] !== undefined ? c['料率（%）'] + '%'
+      : c['定額（円）'] ? Number(String(c['定額（円）']).replace(/[,，]/g, '')).toLocaleString('ja-JP') + '円' : c['単価（円）'] ? '単価 ' + c['単価（円）'] + '円' : '';
+  });
   // 期間の章は 2 通り：自動更新でない契約は「期間の延長」、自動更新の契約は「期間の更新」（終了日を決め直す確認）。
   var autoRenew = Boolean(targetNo) && lbAgreement_(targetNo)['自動更新'] === 'あり';
   values['期間の延長あり'] = f.record['新しい終了日'] && !autoRenew ? '1' : '';

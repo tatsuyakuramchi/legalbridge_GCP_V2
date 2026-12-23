@@ -380,3 +380,17 @@ test("個別条件書：新しい作品（作品ID が「新規」）は、締�
   const r4 = await new LicenseLedgerSync(db(base([{ id: 88, title: "月夜の市場" }, { id: 89, title: "月夜の市場" }])), reader(ledger("締結済"), conds), writer()).run();
   assert.match(r4.skipped[0].reason, /「月夜の市場」という作品が 2 件あります/);
 });
+
+test("条件の行：フォームの算定の基礎は priceBasis に、再許諾の「目的：」は条件の目的に入る（備考に重ねない）", () => {
+  const base = { partyId: 4, agreementId: null, direction: "in" as const, termStart: null, termEnd: null };
+  const rows = parseLicenseLedger([[...LEDGER_HEADER], L({ "書類番号": "D1", "種類": "個別条件書", "状態": "締結済", "取引先ID": "4" })], [[...CONDITION_HEADER],
+    C({ "書類番号": "D1", "作品ID": "12", "利用区分": "自社製造・自社販売", "算定方式": "売上×料率", "料率（%）": "5", "計算の基礎": "基準価格 × 個数 × 料率" }),
+    C({ "書類番号": "D1", "作品ID": "12", "利用区分": "再許諾", "算定方式": "売上×料率", "料率（%）": "30", "計算の基礎": "受領額 × 料率（入金ベース）", "備考": "目的：英語版の製造販売" }),
+    C({ "書類番号": "D1", "作品ID": "12", "利用区分": "自社製造・他社販売（OEM）", "算定方式": "売上×料率", "料率（%）": "4", "計算の基礎": "受領価格 × 製造個数 × 料率（製造ベース）" }),
+    C({ "書類番号": "D1", "作品ID": "13", "利用区分": "自社製造・自社販売", "算定方式": "定額", "定額（円）": "300000", "計算の基礎": "固定額" })]);
+  const [a, b, c, d] = rows[0].conditions.map((l) => conditionInputOf(l, base).input!);
+  assert.deepEqual([a.usageType, a.priceBasis ?? null, a.notes], ["in_house", null, null]);
+  assert.deepEqual([b.usageType, b.priceBasis, b.purpose, b.notes], ["sublicense", "receipts", "英語版の製造販売", null]);
+  assert.deepEqual([c.usageType, c.priceBasis, c.notes], ["oem", "list", null]);
+  assert.deepEqual([d.pricingModel, d.flatAmount, d.priceBasis ?? null, d.notes], ["fixed", 300000, null, null]);
+});
