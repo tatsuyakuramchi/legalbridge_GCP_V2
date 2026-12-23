@@ -300,5 +300,5 @@ LegalBridge の画面にあってフォームに無いもの：通貨（円だ�
 ## 契約の番号の付け直しと旧番号（2026-12-23）
 
 - `agreements.former_nos`（`infra/v3/288_agreement_former_nos.sql`）に、付け直す前の番号を残す。全体の検索・契約の一覧の絞り込み・取引先ごとの契約の検索に当たり、契約の見出しに「旧番号」と出る。作成ツール（GAS）の台帳の取り込みも、旧番号で対象の契約に当てる。
-- いまの決まりと違う番号は `infra/v3/diag/agreement-number-check.sql`（読むだけ。個別契約・覚書は「直す案」つき）。付け直しは 1 件ずつ `infra/v3/diag/renumber-agreement.sql`（既定はお試し。`write=1` で書き込む）。発行済みの紙の中の番号は替わらない。
+- 古い形の番号（ARC- で始まらないもの）は `infra/v3/diag/agreement-number-check.sql`（読むだけ）。まとめて ARC-ILT-年-連番 へ付け直すのは `infra/v3/diag/renumber-legacy-agreements.sql`、番号を決めて 1 件ずつなら `infra/v3/diag/renumber-agreement.sql`（どちらも既定はお試し。`write=1` で書き込む）。文書の番号と、発行済みの紙の中の番号は替わらない（文書は、契約の新しい番号・旧番号からも検索に当たる）。
 - 「変更・終了の書面を作る」は、当社が許諾を受ける側（IN）の契約だけ。販売先・許諾先（OUT）の契約には出さない（当事者が逆の書面になるため）。
