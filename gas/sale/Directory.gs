@@ -20,6 +20,8 @@ function lbDirectoryRows_(sheetName) {
   if (hit) return JSON.parse(hit);
   var id = PropertiesService.getScriptProperties().getProperty('LB_DIRECTORY_ID');
   if (!id) throw new Error('一覧のスプレッドシートが設定されていません（スクリプトのプロパティ LB_DIRECTORY_ID）');
+  var m = /\/d\/([A-Za-z0-9_-]{20,})/.exec(id); if (m) id = m[1];   // URL を貼っても動くようにする
+  id = id.trim();
   var sheet = SpreadsheetApp.openById(id).getSheetByName(sheetName);
   if (!sheet) throw new Error('一覧にシート「' + sheetName + '」がありません。LegalBridge の設定から「いま書き出す」を押してください');
   var values = sheet.getDataRange().getDisplayValues();

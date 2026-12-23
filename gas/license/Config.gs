@@ -64,7 +64,9 @@ function kindByLabel_(label) {
 function prop_(name, required) {
   var v = PropertiesService.getScriptProperties().getProperty(name);
   if (!v && required) throw new Error('スクリプトのプロパティ ' + name + ' が設定されていません');
-  return v || '';
+  // ID の欄に URL を貼っても動くようにする（…/folders/ID、…/d/ID/edit）
+  if (v && /_ID$/.test(name)) { var m = /\/(?:d|folders)\/([A-Za-z0-9_-]{20,})/.exec(v); if (m) v = m[1]; }
+  return (v || '').trim();
 }
 /** 開いている人。ウェブアプリは導入した人として動くので、Session.getEffectiveUser() は使わない。 */
 function me_() { return lbUser_(); }
