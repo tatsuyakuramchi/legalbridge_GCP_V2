@@ -265,3 +265,45 @@ test("外部ディレクターへの発注：業務の範囲と固定の文言�
   assert.match(d.terms.join(""), /発注者の代理人ではありません[\s\S]*確定したものに限ります/);
   assert.equal(buildPoSheet([], { payDay: "末日" }).director, null);
 });
+
+// ── 海外向け（英文）の発注書（orders.intl） ──
+
+test("海外向け：欄の値は紙に出すときだけ英語にする（契約形態・権利の帰属・単価・納期）。自由に書いた値はそのまま", async () => {
+  const { displayTextEn, dateEn, openTextEn, ORDER_FIELDS, LINE_LABEL_EN } = await import("./ledger.js");
+  assert.equal(displayTextEn("form", "請負"), "Contract for Work");
+  assert.equal(displayTextEn("form", "準委任"), "Quasi-mandate");
+  assert.equal(displayTextEn("rights", "受注者"), "Contractor");
+  assert.equal(displayTextEn("price", "1200", "USD"), "USD 1,200");
+  assert.equal(displayTextEn("price", "1200.5", "EUR"), "EUR 1,200.50");
+  assert.equal(displayTextEn("due", "2027-01-31"), "January 31, 2027");
+  assert.equal(displayTextEn("due", "Within 30 days after kickoff"), "Within 30 days after kickoff");
+  assert.equal(displayTextEn("spec", "A3, 350dpi"), "A3, 350dpi");
+  assert.equal(dateEn("2027-03-01"), "March 1, 2027", "時差で前の日にならない");
+  assert.equal(openTextEn("Release date not fixed", "2027-02-10"), "To be determined (Release date not fixed; by February 10, 2027)");
+  assert.deepEqual(Object.keys(LINE_LABEL_EN).sort(), LINE_FIELDS.map((f) => f.key).sort(), "明細の欄はどれも英語の名前を持つ");
+  assert.deepEqual(ORDER_FIELDS.filter((f) => f.domesticOnly).map((f) => f.key), ["PAYMENT_DAY", "APPLICABLE_LAW", "DIRECTOR_SCOPE"],
+    "英文の紙に差し込み先が無い事項は海外向けの台帳で出さない");
+});
+
+test("海外向け：補充・変更の書面は英語で組む（項目名・未定・なし・担当者・変更の区分）。国内は今までどおり", () => {
+  const prev = snapshotOf(overlayLines([seed()], [f("qty", "open", null, { reason: "Depends on the design", dueOn: "2027-01-20" })]),
+    { OVERALL_DUE: "2027-03-31", VENDOR_EMAIL: "a@example.com" });
+  const cur = snapshotOf(overlayLines([seed({ payment_terms: "準委任" })], [f("qty", "set", { quantity: 3, unit: "pcs" })]),
+    { VENDOR_EMAIL: "b@example.com" }, [{ key: "OVERALL_DUE", reason: "Release date moved", due: "2027-04-10" }]);
+  const cls = classify(prev, cur);
+  const opts = { kind: "change" as const, revisionNo: 2, baseNo: "ARC-PO-2027-0001", baseDate: "2027-01-05", changeCategory: "redo", changeReason: "x" };
+  const en = revisionPaper(prev, cur, cls, { ...opts, lang: "en", currency: "USD" });
+  assert.equal(en.change_category, "Rework of submitted deliverables");
+  assert.deepEqual(en.defined, [{ item: "No.1 キービジュアル", label: "Quantity", value: "3 pcs", basis: "" }]);
+  assert.deepEqual(en.changes, [
+    { item: "No.1 キービジュアル", label: "Contract type", old: "Contract for Work", now: "Quasi-mandate" },
+    { item: "Order as a whole", label: "Overall final approval (target)", old: "2027-03-31",
+      now: "To be determined (Release date moved; by April 10, 2027)" }
+  ]);
+  assert.deepEqual(en.contacts, [{ label: "Contractor's contact", before: "a@example.com", after: "b@example.com", changed: true }]);
+  assert.deepEqual(en.still_open, [{ item: "Order as a whole", label: "Overall final approval (target)", reason: "Release date moved", due: "2027-04-10" }]);
+  const ja = revisionPaper(prev, cur, cls, opts);
+  assert.equal(ja.changes[0].label, "契約形態");
+  assert.equal(ja.changes[1].item, "発注全体");
+  assert.match(ja.changes[1].now, /^未定（/);
+});

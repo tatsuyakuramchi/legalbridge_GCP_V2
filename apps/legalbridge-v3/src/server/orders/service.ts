@@ -7,6 +7,7 @@ import { blockingPayments } from "../payments/blocking.js";
 import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix } from "../documents/numbering.js";
 import type { DocumentIssueService, DraftInput, IssuedDocument } from "../documents/issue-service.js";
 import { ConditionEventService } from "../conditions/event-service.js";
+import { contractFormJa } from "../conditions/contract-form.js";
 import { NotificationService } from "../notifications/service.js";
 import { ORDER_ALERT_KEY, readOrderAlertSettings } from "../ops/order-alert-settings.js";
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
@@ -15,7 +16,7 @@ import { dailyTaskSql } from "../matters/light.js";
 import {
   blockersOf, classify, KIND_LABEL, ORDER_FIELDS, supplementOnlyItems, supplementsOnly, lineFieldOf, orderFieldOf, orderInputs, orderOpenOf, orderSnapshotValues, overlayLines, revisionPaper,
   snapshotOf, withMarks, CHANGE_CATEGORIES, type RevisionPaper,
-  type Blocker, type Classification, type FieldRow, type FieldState, type OrderSnapshot
+  type Blocker, type Classification, type FieldRow, type FieldState, type OrderSnapshot, dateEn
 } from "./ledger.js";
 
 /**
@@ -28,6 +29,9 @@ import {
  * いまの段階（§15 の 2）で出せるのは第 1 版（暫定版・発注書）だけ。補充・変更は判定まで出し、
  * 書面は次の段階で開く（判定の結果は「いま発行すると」に出る）。
  */
+
+/** 海外向け（英文）の発注書のひな形。台帳の intl が立っているときに使う（289）。 */
+const INTL_ORDER_TEMPLATE = "intl_purchase_order";
 
 export type OrderStyle = "evolving" | "fixed";
 export type OrderState = "drafting" | "active" | "closed" | "void";
@@ -57,6 +61,11 @@ export interface OrderSummary {
   nextDue: string | null;
   revisions: number;
   updatedAt: string;
+  /**
+   * 海外向け（289）。紙は英文の発注書（ひな形 intl_purchase_order）で出る。台帳の欄・未定の事項・補充と変更の判定は国内と同じ。
+   * 289 を当てる前の環境では false。
+   */
+  intl: boolean;
 }
 
 export interface OrderLine {
@@ -215,7 +224,7 @@ export class OrdersService {
 
   async list(filter: { state?: OrderState | "open" | null; q?: string | null; partyId?: number | null } = {}): Promise<OrderSummary[]> {
     const r = await this.database.query(
-      `SELECT o.id, o.order_no, o.title, o.style, o.state, o.matter_id, o.updated_at,
+      `SELECT o.id, o.order_no, o.title, o.style, o.state, o.matter_id, o.updated_at, to_jsonb(o) ->> 'intl' AS intl,
               p.id AS party_id, p.name AS party_name,
               (SELECT count(*) FROM order_lines l WHERE l.order_id = o.id)::int AS line_count,
               (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open')::int AS open_count,
@@ -239,7 +248,8 @@ export class OrdersService {
       counterparty: row.party_id ? { id: Number(row.party_id), name: String(row.party_name ?? "") } : null,
       matterId: int(row.matter_id),
       lineCount: Number(row.line_count ?? 0), openCount: Number(row.open_count ?? 0),
-      nextDue: dateOnly(row.next_due), revisions: Number(row.revisions ?? 0), updatedAt: iso(row.updated_at)
+      nextDue: dateOnly(row.next_due), revisions: Number(row.revisions ?? 0), updatedAt: iso(row.updated_at),
+      intl: row.intl === true || row.intl === "true"
     };
   }
 
@@ -250,6 +260,8 @@ export class OrdersService {
   async create(input: {
     title: string; style?: OrderStyle; counterpartyId?: number | null; matterId?: number | null;
     agreementId?: number | null; contactEmail?: string | null; contactStaffId?: number | null; conditionIds?: number[];
+    /** 海外向け（英文の発注書で出す。289）。 */
+    intl?: boolean;
   }, actor: string): Promise<{ id: number; orderNo: string }> {
     const title = str(input.title);
     if (!title) throw new DomainError("VALIDATION", "件名を入れてください");
@@ -264,9 +276,11 @@ export class OrdersService {
           [orderNo, title, input.style ?? "evolving", input.counterpartyId ?? null, input.matterId ?? null,
            input.agreementId ?? null, str(input.contactEmail), input.contactStaffId ?? null, actor]);
         const id = Number((inserted.rows[0] as { id: number }).id);
+        // 海外向けは別の文で立てる（289 を当てる前の環境でも、国内の台帳は作れるように）。
+        if (input.intl) await client.query("UPDATE orders SET intl = true WHERE id = $1", [id]);
         if (input.conditionIds?.length) await this.insertLines(client, id, input.conditionIds, actor);
         await recordAudit(client, { actor, action: "order.create", targetType: "order", targetId: id,
-                                    detail: { orderNo, title, conditions: input.conditionIds ?? [] } });
+                                    detail: { orderNo, title, conditions: input.conditionIds ?? [], ...(input.intl ? { intl: true } : {}) } });
         return { id, orderNo };
       });
     } catch (error) { throw translate(error); }
@@ -613,9 +627,11 @@ export class OrdersService {
          LEFT JOIN document_templates t ON t.id = v.template_id WHERE d.id = $1`, [documentId]);
     const doc = d.rows[0] as Row | undefined;
     if (!doc) throw new DomainError("NOT_FOUND", `文書 ${documentId} が見つかりません`);
-    // システムで作った発注書（ひな形 purchase_order）か、取り込んで登録した発注書（ひな形なし・文書の種類が「発注書」）。
+    // システムで作った発注書（ひな形 purchase_order・海外向けの intl_purchase_order）か、取り込んで登録した発注書
+    // （ひな形なし・文書の種類が「発注書」）。海外向けの発注書から起こした台帳は海外向け（英文の紙で出し直す）。
     const imported = !doc.template_key && str(((doc.manual_inputs ?? {}) as Record<string, unknown>).documentKind) === "発注書";
-    if (String(doc.template_key) !== "purchase_order" && !imported) throw new DomainError("VALIDATION", "発注書の文書から起こしてください");
+    const fromIntl = String(doc.template_key) === INTL_ORDER_TEMPLATE;
+    if (String(doc.template_key) !== "purchase_order" && !fromIntl && !imported) throw new DomainError("VALIDATION", "発注書の文書から起こしてください");
     if (doc.order_id) throw new DomainError("VALIDATION", "この発注書はもう発注台帳から出したものです（台帳で補充・変更を出してください）");
     if (String(doc.status) === "void") throw new DomainError("VALIDATION", "無効にした発注書からは起こせません");
     const already = await this.database.query(
@@ -633,7 +649,7 @@ export class OrdersService {
     const created = await this.create({
       title, style: "fixed", counterpartyId: parties.length === 1 ? parties[0] : null,
       matterId: int(doc.matter_id), agreementId: int(doc.agreement_id), contactStaffId: int(inputs._ownerStaffId),
-      conditionIds: lines.map((x) => Number(x.condition_id))
+      conditionIds: lines.map((x) => Number(x.condition_id)), intl: fromIntl
     }, actor);
     // 手入力のうち、台帳の発注全体の事項と同じ名前の文字だけを引き継ぐ（未定にできる事項も値として）。
     // 台帳から出した紙は、台帳の特約を _orderSpecialTerms に持つ（自動の特約は引き継がない：条件から組み直る）。
@@ -729,12 +745,14 @@ export class OrdersService {
   }
 
   async createFromConditions(conditionIds: number[], matterId: number | null, actor: string,
-      options: { title?: string | null; supersedesDocumentNo?: string | null; supersedesIssuedOn?: string | null } = {}):
+      options: { title?: string | null; supersedesDocumentNo?: string | null; supersedesIssuedOn?: string | null;
+                 /** 海外向けにするか。指定しなければ相手先の居住区分で決める（非居住者なら海外向け）。 */
+                 intl?: boolean | null } = {}):
       Promise<Array<{ id: number; orderNo: string; counterparty: string | null; conditionIds: number[] }>> {
     const ids = [...new Set(conditionIds.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
     if (!ids.length) throw new DomainError("VALIDATION", "条件を選んでください");
     const r = await this.database.query(
-      `SELECT c.id, c.name, c.status, c.kind, c.counterparty_id, p.name AS party_name
+      `SELECT c.id, c.name, c.status, c.kind, c.counterparty_id, p.name AS party_name, to_jsonb(p) ->> 'residency' AS residency
          FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id
         WHERE c.id = ANY($1::bigint[]) ORDER BY array_position($1::bigint[], c.id)`, [ids]);
     // 明細は業務委託の条件だけ（利用許諾条件は「利用許諾条件」の表に出る。明細に入れると ¥0 の品目になっていた）。
@@ -752,7 +770,9 @@ export class OrdersService {
       const party = str(g[0].party_name);
       const created = await this.create({
         title: groups.size > 1 && party ? `${base}（${party}）` : base, style: "fixed",
-        counterpartyId: int(g[0].counterparty_id), matterId, conditionIds: g.map((x) => Number(x.id))
+        counterpartyId: int(g[0].counterparty_id), matterId, conditionIds: g.map((x) => Number(x.id)),
+        // 相手先が非居住者なら海外向け（英文の発注書）として作る。発行の前なら台帳の内容タブで国内に変えられる。
+        intl: options.intl ?? String(g[0].residency ?? "") === "non_resident"
       }, actor);
       out.push({ ...created, counterparty: party, conditionIds: g.map((x) => Number(x.id)) });
     }
@@ -880,7 +900,8 @@ export class OrdersService {
   }
 
   private async lockOrder(client: Queryable, id: number): Promise<Row> {
-    const r = await client.query("SELECT id, order_no, style, state FROM orders WHERE id = $1 FOR UPDATE", [id]);
+    const r = await client.query(`SELECT id, order_no, style, state, (to_jsonb(orders) ->> 'intl') = 'true' AS intl, to_jsonb(orders) ->> 'kind' AS kind
+         FROM orders WHERE id = $1 FOR UPDATE`, [id]);
     const row = r.rows[0] as Row | undefined;
     if (!row) throw new DomainError("NOT_FOUND", `発注台帳 ${id} が見つかりません`);
     if (row.state === "void" || row.state === "closed") {
@@ -891,7 +912,8 @@ export class OrdersService {
 
   async update(id: number, input: { title?: string; style?: OrderStyle; contactEmail?: string | null; contactStaffId?: number | null;
                                      directorRule?: string | null; counterpartyId?: number | null;
-                                     matterId?: number | null; agreementId?: number | null; kind?: OrderKind }, actor: string) {
+                                     matterId?: number | null; agreementId?: number | null; kind?: OrderKind;
+                                     intl?: boolean }, actor: string) {
     try {
       return await inTransaction(this.database, async (client) => {
         const order = await this.lockOrder(client, id);
@@ -920,6 +942,21 @@ export class OrdersService {
            input.matterId !== undefined, input.matterId ?? null,
            input.agreementId !== undefined, input.agreementId ?? null,
            input.contactStaffId !== undefined, input.contactStaffId ?? null]);
+        // 海外向け（289）。紙のことばとひな形が変わるので、生きている版があるうちは変えられない（補充・変更の書面が
+        // 当初の発注書と違うことばになる）。外部ディレクターへの発注の紙（国内の固定の文言）は英文に無い。
+        const nextIntl = input.intl ?? (order.intl === true);
+        const nextKind = input.kind ?? (order.kind === "director" ? "director" : "standard");
+        if (nextIntl && nextKind === "director" && (input.intl !== undefined || input.kind !== undefined)) {
+          throw new DomainError("VALIDATION", "外部ディレクターへの発注は海外向け（英文）の発注書にできません（外部ディレクター業務の文言は国内の発注書だけにあります）");
+        }
+        if (input.intl !== undefined && input.intl !== (order.intl === true)) {
+          const live = await client.query(
+            "SELECT count(*)::int AS n FROM documents WHERE order_id = $1 AND status = 'issued'", [id]);
+          if (Number((live.rows[0] as Row).n) > 0) {
+            throw new DomainError("VALIDATION", "発行済みの版があるうちは、国内・海外向けを変えられません（版を無効にしてから変えてください）");
+          }
+          await client.query("UPDATE orders SET intl = $2, updated_at = now() WHERE id = $1", [id, input.intl]);
+        }
         // 発注の種類（230）。発行後に変えると次の版の紙の題が変わる（変更として扱われる差分は出ないので、法務が判断する）。
         if (input.kind) await client.query("UPDATE orders SET kind = $2 WHERE id = $1", [id, input.kind]);
         if (input.matterId) await this.linkLinesToMatter(client, id);
@@ -1421,17 +1458,26 @@ export class OrdersService {
                                               ...(mailCc ? { _orderMailCc: mailCc } : {}),
                                               ...(orderOpen.length ? { _orderOpen: orderOpen } : {}),
                                               // 外部ディレクターへの発注（紙の題と業務の範囲の節）。
-                                              ...(order.kind === "director" ? { _director: true } : {}),
+                                              ...(order.kind === "director" && !order.intl ? { _director: true } : {}),
                                               // 差し替え元（既存の発注書から起こした台帳の第 1 版だけ）。
                                               ...(replaces ? { _supersedes: replaces }
                                                 : order.supersedes && isFirstIssue ? { _supersedes: order.supersedes } : {}) };
+    // 海外向け（289）は英文の発注書のひな形で出す。台帳の欄・写し・判定は国内と同じ。
     const base: DraftInput = {
-      templateKey: "purchase_order", conditionIds,
+      templateKey: order.intl ? INTL_ORDER_TEMPLATE : "purchase_order", conditionIds,
       matterId: order.matterId, agreementId: order.agreementId, manualInputs: inputs
     };
     // 種（条件から組んだ明細）を引く。手入力の items を渡さないと、文書は条件から行を組む。
     const seeded = conditionIds.length ? await this.documents.preview(base) : null;
     const seeds = (seeded?.lines.find((l) => l.name === "items")?.rows ?? []) as Row[];
+    // 海外向けのひな形は、明細の種の契約形態を英語（Contract for Work など）で返す。台帳の値と写しは国内と同じ語
+    // （請負・準委任）で持つ（英語にするのは紙に出すときだけ。同じ品目を「契約形態が変わった」と数えない）。
+    if (order.intl) for (const seed of seeds) if (seed.payment_terms) seed.payment_terms = contractFormJa(seed.payment_terms);
+    // 英文の補充・変更の書面は単価に通貨コードを付ける（USD 1,200）。明細の条件の通貨（先頭の条件。紙の通貨コードと同じ決め方）。
+    const currency = order.intl && conditionIds.length
+      ? str(((await this.database.query(
+          "SELECT to_jsonb(c) ->> 'currency' AS currency FROM conditions c WHERE c.id = $1", [conditionIds[0]])).rows[0] as Row | undefined)?.currency) ?? "JPY"
+      : "JPY";
     // 定期払いの回（予定の定期の回）が立っている条件は、回数を数量に出す：1 回あたり × 回数（紙は「1月あたり ¥250,000 × 12回」）。
     // 条件そのものは 1 回分の額しか持たないので、そのままだと「× 1回」・小計 1 回分になる。回の額が揃っているときだけ
     // （回ごとに額が違う条件はそのまま）。日額の定期払いは 日額 × 日数 で出すので触らない（template-context.ts の orderCalcExtras）。
@@ -1470,7 +1516,8 @@ export class OrdersService {
     // 人が「変更の書面にする」と選んだら、補充にあたる確定・延長・担当者の変更も変更の書面 1 通に載せる（受注者の承諾の署名を取る）。
     const autoKind = cls.kind;
     if (opts.paperKind === "change" && prevSnapshot && (cls.kind === "supplement" || cls.kind === "split")) cls = { ...cls, kind: "change" };
-    const marked = withMarks(lines, cls.marks);
+    // 海外向けは印の「前の値」を素のまま渡す（英語の書き方にするのは紙の組み立て。documents/intl-po-sheet.ts）。
+    const marked = order.intl ? withMarks(lines, cls.marks, (_key, text) => text) : withMarks(lines, cls.marks);
     // 補充・変更の書面（前回の版があって差分があるとき）。補充と変更が混ざれば変更として出す（承諾で確定もまとめて受ける）。
     let paper: RevisionPaper | null = null;
     if (prevSnapshot && (cls.kind === "supplement" || cls.kind === "change" || cls.kind === "split")) {
@@ -1485,11 +1532,13 @@ export class OrdersService {
       paper = revisionPaper(prevSnapshot, cur, cls, {
         kind: cls.kind === "supplement" ? "supplement" : "change", revisionNo: nextRevisionNo,
         baseNo: String(f?.document_no ?? order.orderNo), baseDate: dateOnly(f?.issued_at) ?? "",
-        basis, changeCategory: change.category ?? null, changeReason: change.reason ?? null, costText: change.cost ?? null
+        basis, changeCategory: change.category ?? null, changeReason: change.reason ?? null, costText: change.cost ?? null,
+        ...(order.intl ? { lang: "en" as const, currency } : {})
       });
       if (onlyItems) { paper.affected = onlyItems; paper.only_affected = true; }
       inputs._revision = paper;
-      inputs.ORDER_KIND = paper.kind === "supplement" ? "補充" : "変更";
+      inputs.ORDER_KIND = order.intl ? (paper.kind === "supplement" ? "Supplement" : "Amendment")
+        : paper.kind === "supplement" ? "補充" : "変更";
     }
     const draft: DraftInput = { ...base, manualInputs: { ...inputs, items: marked } };
     return { order, fields, lines: marked, cur, cls, draft, nextRevisionNo, paper, autoKind };
@@ -1631,8 +1680,22 @@ export class OrdersService {
     const cc = [...new Set([...(staffEmail ? [staffEmail] : []), ...legal].map((e) => e.toLowerCase()))]
       .filter((e) => e !== vendorEmail.toLowerCase());
     const p = x.paper;
-    const subject = `【補充】発注書 ${x.documentNo} のご送付（${x.order.title}）`;
-    const body = [
+    const subject = x.order.intl ? `Supplement to Purchase Order ${x.order.orderNo} (${x.order.title})`
+      : `【補充】発注書 ${x.documentNo} のご送付（${x.order.title}）`;
+    const body = x.order.intl ? [
+      `Dear ${vendorName || x.order.counterparty?.name || "Sir or Madam"},`, "",
+      `Please find attached a notice supplementing Purchase Order No. ${x.order.orderNo}, which specifies matters that were left to be determined.`, "",
+      `Document No.: ${x.documentNo} (Rev. ${x.revisionNo})`,
+      ...(p?.defined.length ? ["", "Matters now specified:", ...p.defined.map((d) => `- ${d.item} / ${d.label}: ${d.value}`)] : []),
+      ...(p?.extended.length ? ["", "Dates for specifying open matters (extended as agreed):",
+        ...p.extended.map((d) => `- ${d.item} / ${d.label}: ${dateEn(d.from)} -> ${dateEn(d.to)}${d.reason ? ` (${d.reason})` : ""}`)] : []),
+      ...(p?.contacts_changed ? ["", "Contacts for notices have changed as stated in the notice."] : []),
+      ...(p?.still_open.length ? ["", `${p.still_open.length} matter(s) remain to be determined, as stated in the notice.`] : []),
+      "",
+      "This notice does not require your signature.",
+      "If you object to its content, please let us know so that we can discuss it.",
+      "", "Best regards,"
+    ].join("\n") : [
       x.order.counterparty?.name ?? "", vendorName ? `${vendorName} 様` : "ご担当者様", "",
       "いつもお世話になっております。",
       `発注書（発注番号 ${x.order.orderNo}）で内容が定められなかった事項を補充する書面をお送りします。`, "",

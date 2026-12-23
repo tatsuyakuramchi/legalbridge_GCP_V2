@@ -121,6 +121,37 @@ const TARGETS = [
        (strpos(v.html_source, '{{> ') > 0) AS terms_partial,`
   },
   {
+    // r7（290）：発注台帳から出す海外向けの発注書（orders.intl。289）。値はアプリが ipo として差す（documents/intl-po-sheet.ts）。
+    // 題に種別（PROVISIONAL／SUPPLEMENT／AMENDMENT）、当初の発注である旨、未定の事項（理由と予定期日）、確定・延長・変更の印、
+    // 補充・変更の書面の 1 ページ目、補充は署名欄なし（交付の記録）。ipo が無い発注書（一括作成・文書作成の画面）は r6 と同じに出る。
+    // 187（r6）の SQL と本文（intl_purchase_order_v3_body.html）はそのまま残し、290 が置き換える。
+    no: "290", key: "intl_purchase_order", label: "海外版の発注書",
+    body: "templates/intl_purchase_order_r7_body.html", css: "templates/intl_purchase_order_r7_css.txt",
+    mark: 'data-layout="ipo-v3-2026-12r7"', family: 'data-layout="ipo-v3',
+    out: "290_intl_po_layout_v3_r7.sql",
+    // r7 はまだ直す（台帳の欄を足すなど）。目印があっても本文が違えば新しい版として入れ直す。
+    refresh: true,
+    versionComment: "r7（発注台帳から出す：種別・未定の事項・確定や変更の印・補充と変更の書面）",
+    termsPlaceholder: "__TERMS_BLOCK__",
+    termsFallback: "terms_spot_intl_2026",
+    title: "海外版の発注書のひな形 r7：発注台帳から出せるようにする（未定の事項・補充と変更の書面を英文で）",
+    intro: `--   発注台帳の海外向け（v3.orders.intl。289）から出す発注書。値はアプリが ipo として差す。
+--   ・題に種別：PROVISIONAL（未定の事項がある当初の発注）／SUPPLEMENT · Rev. n（補充）／AMENDMENT · Rev. n（変更）。
+--   ・当初の発注：未定の事項は明細の品目の下と「MATTERS TO BE DETERMINED」に、理由と予定期日つきで出す。
+--     数量・単価が未定の品目の額は「To be determined」、確定額の小計は「+ amounts to be determined」。
+--   ・補充・変更の書面：1 ページ目は ORDER SUMMARY・PAYMENT の代わりに、定めた事項・予定期日の延長・変更の内容
+--     （変更前 → 変更後）・担当者の変更・なお未定の事項。補充は署名欄を置かず交付の記録、変更は受注者の承諾の署名。
+--     約款は第 1 版にだけ付ける。
+--   ・台帳の「検査」「受領の場所」「生成AIの利用」「報酬に含む修正の回数」は、入れたときだけ GENERAL CONDITIONS に出す
+--     （空なら Standard Terms のとおり）。通知先の追加・通知特約は NOTICES に出す。
+--   ・ipo が無い発注書（一括作成・文書作成の画面から作る海外発注書）は r6 と同じに出る。`,
+    checks: `       (strpos(v.html_source, 'ACCEPTANCE OF AMENDMENT') > 0) AS acceptance,
+       (strpos(v.html_source, 'ipo.revision') > 0) AS ledger_revision,
+       (strpos(v.html_source, 'MATTERS TO BE DETERMINED') > 0) AS open_matters,
+       (strpos(v.html_source, 'RECORD OF DELIVERY') > 0) AS supplement_delivery,
+       (strpos(v.html_source, '{{> ') > 0) AS terms_partial,`
+  },
+  {
     // r2（189）：頭書きの契約種別を、今回検収する行の契約形式を重複なく並べたもの（請負／準委任）にする（A-118）。
     // r3（236）：明細の品目の下に「算定: 固定／定期払い／ロイヤリティ／時間積算 ＋ 根拠の行」を出す
     //            （役務提供完了通知書と同じ欄 calc_label・basis_text。documents/calc-basis.ts）。

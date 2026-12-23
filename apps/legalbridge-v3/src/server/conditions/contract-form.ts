@@ -36,6 +36,13 @@ export function contractFormEn(value: unknown): string {
     .filter(Boolean).join(" / ");
 }
 
+/** 海外版の語 → 国内の契約形式（発注台帳は国内の語で持つ）。表に無い語はそのまま。 */
+export function contractFormJa(value: unknown): string {
+  const back = new Map(Object.entries(CONTRACT_FORM_EN).map(([ja, en]) => [en.toLowerCase(), ja]));
+  return String(value ?? "").split(/[／/]/).map((v) => back.get(v.trim().toLowerCase()) ?? v.trim())
+    .filter(Boolean).join("／");
+}
+
 /** 入力された契約形式を整える。空白だけなら null。 */
 export function readContractForm(raw: unknown): string | null {
   const text = String(raw ?? "").trim();

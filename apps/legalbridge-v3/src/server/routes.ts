@@ -529,7 +529,9 @@ export function createRoutes(database: Transactable) {
       agreementId: z.coerce.number().int().positive().optional().nullable(),
       contactEmail: z.string().trim().max(200).optional().nullable(),
       contactStaffId: z.coerce.number().int().positive().optional().nullable(),
-      conditionIds: z.array(z.coerce.number().int().positive()).max(100).optional()
+      conditionIds: z.array(z.coerce.number().int().positive()).max(100).optional(),
+      // 海外向け（英文の発注書で出す）。
+      intl: z.boolean().optional()
     }).parse(req.body ?? {});
     res.status(201).json(await orders.create(b, actor(res)));
   }));
@@ -667,7 +669,8 @@ export function createRoutes(database: Transactable) {
       counterpartyId: z.coerce.number().int().positive().optional().nullable(),
       matterId: z.coerce.number().int().positive().optional().nullable(),
       agreementId: z.coerce.number().int().positive().optional().nullable(),
-      kind: z.enum(["standard", "director"]).optional()
+      kind: z.enum(["standard", "director"]).optional(),
+      intl: z.boolean().optional()
     }).parse(req.body ?? {});
     res.json(await orders.update(orderId(req), b, actor(res)));
   }));

@@ -223,7 +223,7 @@ export function BulkOrders(
         </div>
         <div className="panel-bd stack">
           {error && <div className="alert">{error}</div>}
-          <div className="note">発注書（国内）は発注台帳から作ります（作業台 › 発注台帳。案件の工程表・条件の「発注台帳を作る」で、相手先ごとに台帳ができます）。ここで一括で作れるのは海外向けの発注書だけです。</div>
+          <div className="note">発注書（国内）は発注台帳から作ります（作業台 › 発注台帳。案件の工程表・条件の「発注台帳を作る」で、相手先ごとに台帳ができます）。ここで一括で作れるのは海外向けの発注書だけです。海外向けも、未定の事項がある発注や、補充・変更の書面を出す発注は発注台帳から作れます（台帳の「発注書」を「海外向け（英文）」に）。</div>
           <div className="frow"><div className="flabel"><span>ひな形</span></div>
             <div className="fbody">
               <select value={templateKey} onChange={(e) => setTemplateKey(e.target.value)}>

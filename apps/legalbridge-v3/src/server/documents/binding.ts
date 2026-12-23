@@ -176,8 +176,12 @@ export interface BindOptions {
  * ひな形の宣言に無くても画面で直せるようにする項目（A-118）。検収書の件名は本文が {{PROJECT_TITLE}} を
  * 読んでいるのに宣言が無く、案件の件名が出るだけで上書きできなかった。宣言に同名があれば足さない。
  */
-export function withImpliedVariables(templateKey: string, variables: TemplateVariable[]): TemplateVariable[] {
+export function withImpliedVariables(templateKey: string, variables: TemplateVariable[],
+                                     manual?: Record<string, unknown> | null): TemplateVariable[] {
   const implied: TemplateVariable[] = [];
+  // 発注台帳から出す発注書：国内（purchase_order は台帳からしか作らない）と、台帳から出す海外向け（orders.intl。
+  // 手入力に _orderLedger を持つ）。一括作成・文書作成の画面から作る海外発注書は、これまでどおり宣言のままにする。
+  const ledgerOrder = templateKey === "purchase_order" || (templateKey === "intl_purchase_order" && manual?._orderLedger === true);
   if (/inspection_certificate|acceptance_certificate|delivery_note|service_completion/.test(templateKey)) {
     implied.push({ name: "PROJECT_TITLE", label: "件名", group: "I. 検収概要",
                    helpText: "空なら案件の件名（この文書に載っている作品に絞る）。検収書だけ別の件名にするならここで上書き" });
@@ -189,7 +193,7 @@ export function withImpliedVariables(templateKey: string, variables: TemplateVar
   }
   // 発注書の件名・特約・備考。発注台帳（orders/service.ts）は台帳の件名と欄をこの名前の手入力で渡す。
   // 宣言の無い版だと手入力が束縛されず、件名が明細の品目名で出ていた（空なら今までどおり案件・条件から）。
-  if (templateKey === "purchase_order") {
+  if (ledgerOrder) {
     implied.push({ name: "PROJECT_TITLE", label: "件名", group: "I. 発注概要",
                    helpText: "空なら案件の件名。発注台帳から出すときは台帳の件名が入る" });
     implied.push({ name: "SPECIAL_TERMS", label: "本件業務の特約", type: "textarea", group: "I. 発注概要" });
@@ -209,7 +213,7 @@ export function withImpliedVariables(templateKey: string, variables: TemplateVar
   // 発注書の受注者の担当者は、ひな形の宣言（from・dbField・既定）があっても手入力（台帳の値）だけにする。
   // 本番のひな形が記録から引く宣言を持っていると、受注者欄の「担当:」に当社の担当者が出ていた（2026-12-06、
   // ハーベストバレー宛ての発注書）。記録から引く欄は手入力より記録が勝つので、台帳に書いても直らなかった。
-  const declared = templateKey === "purchase_order"
+  const declared = ledgerOrder
     ? variables.map((v) => (PO_VENDOR_CONTACT.has(v.name)
       ? { ...v, from: undefined, dbField: undefined, default: undefined, noGuess: true } : v))
     : variables;

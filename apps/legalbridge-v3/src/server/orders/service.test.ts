@@ -318,3 +318,55 @@ test("名義の変更：理由が要る。締結済みの版があれば変え�
     : t.includes("counterparty_id IS DISTINCT FROM $2") && t.includes("count(*)") ? [{ n: 0 }] : undefined));
   await assert.rejects(same.s.rename(1, { partyId: 2, reason: "x" }, "a"), /もう テスト社 の名義/);
 });
+
+// ── 海外向け（英文の発注書で出す。289） ──
+
+test("海外向け：発行済みの版があるうちは国内・海外向けを変えられない。外部ディレクターへの発注は海外向けにできない", async () => {
+  const issued = svc((t) => head()(t) ?? (t.includes("FROM documents WHERE order_id = $1 AND status = 'issued'") ? [{ n: 1 }] : undefined));
+  await assert.rejects(issued.s.update(1, { intl: true }, "a"), /発行済みの版があるうちは、国内・海外向けを変えられません/);
+  assert.equal(issued.db.find("UPDATE orders SET intl"), undefined);
+  const draft = svc((t) => head()(t) ?? (t.includes("FROM documents WHERE order_id = $1 AND status = 'issued'") ? [{ n: 0 }] : undefined));
+  await draft.s.update(1, { intl: true }, "a");
+  assert.deepEqual(draft.db.find("UPDATE orders SET intl")!.params, [1, true]);
+  await assert.rejects(svc(head({ kind: "director" })).s.update(1, { intl: true }, "a"), /外部ディレクターへの発注は海外向け/);
+  await assert.rejects(svc(head({ intl: true })).s.update(1, { kind: "director" }, "a"), /外部ディレクターへの発注は海外向け/);
+  // 同じ値を送り直しても何もしない（件名だけ直すときなど）。
+  const same = svc(head({ intl: true }));
+  await same.s.update(1, { intl: true, title: "Game X artwork" }, "a");
+  assert.equal(same.db.find("UPDATE orders SET intl"), undefined);
+});
+
+test("海外向け：条件から台帳を作るとき、相手先が非居住者なら海外向けにする。海外向けの発注書から起こした台帳も海外向け", async () => {
+  const mk = (residency: string) => new FakeDatabase((t) => {
+    if (t.includes("FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id") && t.includes("array_position")) {
+      return [{ id: 7, name: "Card illustrations", status: "active", kind: "service", counterparty_id: 4, party_name: "Noa Vassalli", residency }];
+    }
+    if (t.includes("INSERT INTO document_sequences")) return [{ current_value: 100 }];
+    if (t.includes("INSERT INTO orders")) return [{ id: 30, order_no: "ARC-PO-2026-0100" }];
+    if (t.includes("FROM conditions WHERE id = ANY")) return [{ id: 7, status: "active", kind: "service" }];
+    return undefined;
+  });
+  const abroad = mk("non_resident");
+  await new OrdersService(abroad, {} as never).createFromConditions([7], null, "legal@example.test");
+  assert.deepEqual(abroad.find("UPDATE orders SET intl = true")!.params, [30]);
+  const home = mk("resident");
+  await new OrdersService(home, {} as never).createFromConditions([7], null, "legal@example.test");
+  assert.equal(home.find("UPDATE orders SET intl = true"), undefined);
+  const forced = mk("resident");
+  await new OrdersService(forced, {} as never).createFromConditions([7], null, "legal@example.test", { intl: true });
+  assert.ok(forced.find("UPDATE orders SET intl = true"), "指定すれば居住区分によらない");
+
+  const fromDoc = new FakeDatabase((t) => {
+    if (t.includes("FROM documents d LEFT JOIN document_template_versions v")) {
+      return [{ id: 12, document_no: "ARC-IPO-2026-0007", status: "issued", matter_id: 3, agreement_id: null, order_id: null,
+                manual_inputs: { PROJECT_TITLE: "Game X artwork" }, template_key: "intl_purchase_order" }];
+    }
+    if (t.includes("FROM document_conditions dc JOIN conditions c")) return [{ condition_id: 7, counterparty_id: 4, status: "active", kind: "service" }];
+    if (t.includes("INSERT INTO document_sequences")) return [{ current_value: 101 }];
+    if (t.includes("INSERT INTO orders")) return [{ id: 31, order_no: "ARC-PO-2026-0101" }];
+    if (t.includes("FROM conditions WHERE id = ANY")) return [{ id: 7, status: "active", kind: "service" }];
+    return undefined;
+  });
+  await new OrdersService(fromDoc, {} as never).createFromDocument(12, "legal@example.test");
+  assert.deepEqual(fromDoc.find("UPDATE orders SET intl = true")!.params, [31]);
+});
