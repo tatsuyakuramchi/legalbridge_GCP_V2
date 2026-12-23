@@ -378,7 +378,7 @@ function addWork() {
 
   var common = el('div', 'row3');
   fld(common, '再許諾', 'sub', pickOf(['可（許諾者の事前の書面承諾を要する）', '可（承諾不要）', '不可']));
-  fld(common, '報告の周期', 'cycle', pickOf(['四半期', '半期', '年', '月']));
+  fld(common, '報告の周期', 'cycle', pickOf(['四半期', '半期', '年', '月', ['製造・印刷のたび', '製造・印刷のたび（イベントごと）']]));
   fld(common, '支払条件', 'pay', inputOf('text', '計算書送付後30日以内'));
   fld(common, '地域（空なら全世界）', 'region', inputOf('text', '日本'));
   fld(common, '言語', 'lang', inputOf('text', '日本語'));

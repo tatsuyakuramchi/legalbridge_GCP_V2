@@ -240,7 +240,9 @@ export function conditionInputOf(line: ConditionLine, base: { partyId: number; a
   if (errors.length) return { errors };
   const usage = USAGE(line.usage);
   // 報告の周期は決済の型（期間で決まる型＋周期）に入れる。空のままだと計算書の締めが決まらず、条件の点検に残り続ける。
-  const cycle = cycleOf(line.cycle);
+  // 「製造・印刷のたび」は、回数無制限の型（製造・増刷のたびに計算書。画面の「回数無制限：製造ごと」と同じ）。
+  const perEvent = /製造|印刷|増刷|都度|イベント/.test(line.cycle);
+  const cycle = perEvent ? null : cycleOf(line.cycle);
   // 算定の基礎（フォームの選択肢）：受領額 × 料率 は入金ベース、基準価格・受領価格 × 数量 は製造・部数ベース。
   // 画面の登録（LicenseSetForm）と同じく、再許諾・他社販売の料率の条件にだけ付ける。読めた文字は備考に重ねない。
   const basisKnown = /^(固定額|基準価格\s*×\s*個数\s*×\s*料率)$/.test(line.royaltyBase)
@@ -250,7 +252,7 @@ export function conditionInputOf(line: ConditionLine, base: { partyId: number; a
   // 再許諾の目的（フォームは備考に「目的：◯◯」と書く）。条件名に添う。
   const purposeOf = usage === "sublicense" ? /^目的[:：]\s*(.+)$/m.exec(line.remarks) : null;
   const remarks = purposeOf ? line.remarks.replace(purposeOf[0], "").trim() : line.remarks;
-  const notes = [line.royaltyBase && !basisKnown && `計算の基礎：${line.royaltyBase}`, line.cycle && !cycle && `報告の周期：${line.cycle}`, remarks].filter(Boolean).join("\n");
+  const notes = [line.royaltyBase && !basisKnown && `計算の基礎：${line.royaltyBase}`, line.cycle && !cycle && !perEvent && `報告の周期：${line.cycle}`, remarks].filter(Boolean).join("\n");
   return { errors, input: {
     // 名前が空なら、作品と利用区分から決まりの名前が付く（ConditionWriteService）。
     name: line.name, direction: base.direction, kind: "license", counterpartyId: base.partyId, agreementId: base.agreementId,
@@ -261,6 +263,7 @@ export function conditionInputOf(line: ConditionLine, base: { partyId: number; a
     mgAmount: line.mgAmount, agAmount: line.agAmount, paymentTerms: line.paymentTerms || null, notes: notes || null, usageType: usage,
     ...(priceBasis ? { priceBasis } : {}), ...(purposeOf ? { purpose: purposeOf[1].trim() } : {}),
     ...(cycle ? { settlementMode: "term_bound" as const, settlementCycle: cycle } : {}),
+    ...(perEvent ? { settlementMode: "open" as const, statementTiming: "event" as const } : {}),
     scopes: [...line.regions.map((label) => ({ scopeType: "region" as const, label, code: null })),
              ...line.languages.map((label) => ({ scopeType: "language" as const, label, code: null }))]
   } };
