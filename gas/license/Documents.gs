@@ -70,6 +70,9 @@ function buildDocument_(docNo) {
   values['条件の変更あり'] = conds.length ? '1' : '';
   values['相手先の追加あり'] = f.record['追加する相手先の名称'] ? '1' : '';
   values['追加の区分'] = String(f.record['取引モデル']).indexOf('OEM') >= 0 ? '販売者（他社販売（OEM））' : '再許諾先';
+  values['追加先の一覧'] = String(f.record['取引モデル']).indexOf('OEM') >= 0 ? '販売者の一覧（別紙に定めがあるときは当該別紙）' : '再許諾先の一覧（別紙3があるときは別紙3）';
+  var terms = termsWords_(conds);
+  values['報告の表示'] = terms.report; values['支払条件の表示'] = terms.pay;
   values['条件一覧'] = conds.map(function (c, i) {
     return (i + 1) + '. ' + [c['作品'], c['利用区分'], c['独占'], c['算定方式'], c['料率（%）'] && ('料率 ' + c['料率（%）'] + '%'),
       c['最低保証（円）'] && ('最低保証 ' + c['最低保証（円）'] + ' 円'), c['前払保証（円）'] && ('前払保証 ' + c['前払保証（円）'] + ' 円'),
@@ -98,6 +101,30 @@ function escapeHtml_(v) {
  *   2. {{見出し}} を値に置き換える
  *   3. 残った {{…}} は空にする
  */
+/**
+ * 個別条件書の「報告・支払」に入れる言葉。報告の周期と支払条件は条件の行（作品ごと）にあるので、
+ * 全部同じなら 1 つの言い方に、作品で違えば作品ごとに並べる。入っていなければ空（基本契約の定めだけになる）。
+ */
+function termsWords_(conds) {
+  var CYCLE = { '四半期': '四半期ごと', '半期': '半期ごと', '年': '1年ごと', '月': '毎月' };
+  var cycleOf = function (v) { return !v ? '' : /製造|印刷|増刷/.test(v) ? '対象製品の製造又は印刷のたび' : (CYCLE[v] || v); };
+  var perWork = function (col, word) {
+    var seen = {}, out = [];
+    (conds || []).forEach(function (c) {
+      var v = word(String(c[col] || '').trim()); if (!v) return;
+      var k = c['作品'] + '\n' + v; if (seen[k]) return; seen[k] = true; out.push({ work: c['作品'], v: v });
+    });
+    var same = out.every(function (x) { return x.v === out[0].v; });
+    return { list: out, same: same };
+  };
+  var r = perWork('報告の周期', cycleOf), p = perWork('支払条件', function (v) { return v; });
+  var each = function (x) { return x.list.map(function (o) { return o.work + '：' + o.v; }).join('、'); };
+  return {
+    report: !r.list.length ? '' : r.same ? r.list[0].v + 'に、' : '対象著作物ごとに次の周期で（' + each(r) + '）、',
+    pay: !p.list.length ? '' : p.same ? '支払条件は、' + p.list[0].v + 'とする。' : '支払条件は、対象著作物ごとに次のとおりとする（' + each(p) + '）。'
+  };
+}
+
 function fillTemplate_(template, values, conds) {
   // 入れ子に対応する：中に {{#if}} を含まない（いちばん内側の）ものから順に片付ける。
   // 外側から当てると、外側の {{#if}} が内側の {{/if}} で閉じてしまい、章の後ろ半分が残る。
