@@ -50,6 +50,10 @@ export interface OrderFieldDef {
   fallback?: string;
   /** 入力の候補（よく使う書き方）。選んでも、自由に書いてもよい。 */
   suggestions?: string[];
+  /** 国内の発注書だけの欄（海外向けの台帳では画面に出さない。英文の紙に差し込み先が無い）。 */
+  domesticOnly?: boolean;
+  /** 海外向け（英文）の台帳で出す既定の説明と入力の候補。値は紙にそのまま出るので英語で書く。 */
+  en?: { fallback?: string; suggestions?: string[] };
 }
 
 /**
@@ -60,9 +64,10 @@ export const ORDER_FIELDS: OrderFieldDef[] = [
   // 発注日（紙の「発注日」）。第 1 版の発注書の日付になる。空なら発行した日。先の日付は置けない。
   // 発行後は変えない（紙の日付は発行のときに決まる）。写し（変更の判定）には入れない。
   { key: "ORDER_DATE", label: "発注日", cls: "optional", input: "date", fallback: "発行した日" },
+  // 海外向けの紙は、支払条件を条件明細の支払条件・支払日から出す（Payment Terms / Payment Due）。この欄は使わない。
   { key: "PAYMENT_DAY", label: "支払日（受領月の翌月）", cls: "required", input: "text", fallback: "個人は20日・法人は末日",
-    suggestions: ["末日", "20日", "10日", "15日", "25日"] },
-  { key: "APPLICABLE_LAW", label: "適用される法令", cls: "required", input: "text", fallback: "個人はフリーランス法・法人は取適法",
+    suggestions: ["末日", "20日", "10日", "15日", "25日"], domesticOnly: true },
+  { key: "APPLICABLE_LAW", label: "適用される法令", cls: "required", input: "text", fallback: "個人はフリーランス法・法人は取適法", domesticOnly: true,
     // 両方が適用される取引（個人の受注者で、取適法の対象にもなる）と、どちらも適用されない取引（相手が大企業など）もある。
     suggestions: ["中小受託取引適正化法", "特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）",
                   "中小受託取引適正化法 および 特定受託事業者に係る取引の適正化等に関する法律（フリーランス法）",
@@ -70,15 +75,26 @@ export const ORDER_FIELDS: OrderFieldDef[] = [
   { key: "AI_POLICY", label: "生成AIの利用", cls: "required", input: "text", fallback: "事前に発注者の承諾が必要（約款第9条）",
     suggestions: ["成果物に生成AIの出力を含めるときは、事前に発注者の承諾が必要（約款第9条）",
                   "成果物に生成AIの出力を含めることはできない",
-                  "生成AIの利用を承諾済み（利用したツールと箇所を納品時に申告する）"] },
+                  "生成AIの利用を承諾済み（利用したツールと箇所を納品時に申告する）"],
+    en: { fallback: "紙に出さない（Standard Terms 第8条5項：事前の承諾が必要）",
+          suggestions: ["Generative AI output may be included in the deliverables only with the Purchaser's prior consent (Standard Terms, Article 8.5)",
+                        "Generative AI output must not be included in the deliverables",
+                        "Use of generative AI is approved; the Contractor shall declare the tools used and the affected parts upon delivery"] } },
   { key: "INSPECTION_RULE", label: "検査", cls: "required", input: "text", fallback: "受領日から10営業日以内（約款第4条）",
     suggestions: ["受領日から10営業日以内に検査し、結果を通知（約款第4条）",
-                  "受領日から5営業日以内に検査し、結果を通知"] },
+                  "受領日から5営業日以内に検査し、結果を通知"],
+    en: { fallback: "紙に出さない（Standard Terms 第4条2項：受領から10営業日以内）",
+          suggestions: ["Within ten (10) business days after receipt (Standard Terms, Article 4.2)",
+                        "Within five (5) business days after receipt"] } },
   { key: "RECEIPT_PLACE", label: "受領の場所", cls: "required", input: "text", fallback: "発注者が指定する場所",
     suggestions: ["発注者が指定する場所（電子データは発注者が指定する共有フォルダへの格納）",
                   "発注者が指定する共有フォルダへの格納（電子データ）",
                   "発注者の担当者あての電子メールへの添付",
-                  "発注者の本店所在地"] },
+                  "発注者の本店所在地"],
+    en: { fallback: "紙に出さない（明細・仕様の定めによる）",
+          suggestions: ["Upload to the shared folder designated by the Purchaser (electronic data)",
+                        "By e-mail to the Purchaser's contact person",
+                        "The Purchaser's head office"] } },
   // 受注者の担当者（紙の受注者欄の「担当」）。取引先の担当者マスタからは自動で入れない（書類ごとに宛てる人が違う）。
   { key: "VENDOR_CONTACT_NAME", label: "受注者の担当者", cls: "optional", input: "text", notice: true },
   { key: "VENDOR_EMAIL", label: "受注者の担当者のメール", cls: "optional", input: "text", notice: true },
@@ -90,7 +106,7 @@ export const ORDER_FIELDS: OrderFieldDef[] = [
   { key: "OVERALL_DUE", label: "全体の校了予定", cls: "deferrable", input: "text" },
   { key: "SPEC_ANNEX", label: "別紙仕様書", cls: "deferrable", input: "text" },
   // 外部ディレクターへの発注（orders.kind = director）だけで使う：担当する案件・作品と業務の内容。紙の「外部ディレクターの業務」に出す。
-  { key: "DIRECTOR_SCOPE", label: "外部ディレクターの業務の範囲", cls: "optional", input: "longtext" },
+  { key: "DIRECTOR_SCOPE", label: "外部ディレクターの業務の範囲", cls: "optional", input: "longtext", domesticOnly: true },
   { key: "REVISION_COUNT_INCLUDED", label: "報酬に含む修正の回数", cls: "optional", input: "text", suggestions: ["1", "2", "3"] },
   { key: "SPECIAL_TERMS", label: "本件業務の特約", cls: "optional", input: "longtext" },
   { key: "REMARKS", label: "備考", cls: "optional", input: "longtext" }
@@ -408,12 +424,12 @@ export function displayText(key: string, text: string): string {
 }
 
 /** 印を明細の行に付ける（r7 の明細が「v◯で確定」などを出す）。 */
-export function withMarks(lines: Row[], marks: Mark[]): Row[] {
+export function withMarks(lines: Row[], marks: Mark[], show: (key: string, text: string) => string = displayText): Row[] {
   return lines.map((row) => {
     const mine = marks.filter((m) => m.conditionId === Number(row.condition_id));
     if (!mine.length) return row;
     const out: Row = { ...(row.marks ?? {}) };
-    for (const m of mine) out[m.key] = { mark: m.mark, old: displayText(m.key, m.old) };
+    for (const m of mine) out[m.key] = { mark: m.mark, old: show(m.key, m.old) };
     return { ...row, marks: out };
   });
 }
@@ -426,6 +442,61 @@ export const KIND_LABEL: Record<RevisionKind, string> = {
   split: "補充と変更（分けて 2 通出す）",
   none: "差分なし（出さない）"
 };
+
+// ── 海外向け（英文）の発注書（orders.intl。紙は intl_purchase_order） ──
+// 台帳の値と写しは国内と同じ形（契約形態は 請負／準委任、権利の帰属は 発注者／受注者）で持ち、紙に出すときだけ英語にする。
+// 自由に書く欄（仕様・理由・特約など）は、書いたとおりに出る（英語で書く）。
+
+export const LINE_LABEL_EN: Record<LineKey, string> = {
+  form: "Contract type", rights: "Ownership of deliverables", price: "Unit price", qty: "Quantity",
+  due: "Delivery / service period", recv: "Receipt", place: "Place of delivery", insp: "Inspection",
+  pay: "Payment due", hand: "Materials provided by the Purchaser", spec: "Specifications"
+};
+
+export const ORDER_LABEL_EN: Record<string, string> = {
+  ORDER_DATE: "Order date", PAYMENT_DAY: "Payment day", APPLICABLE_LAW: "Applicable statute", AI_POLICY: "Generative AI",
+  INSPECTION_RULE: "Inspection", RECEIPT_PLACE: "Place of delivery", VENDOR_CONTACT_NAME: "Contractor's contact person",
+  VENDOR_EMAIL: "Contractor's contact e-mail", VENDOR_CONTACT_PHONE: "Contractor's contact phone", NOTICE_TERMS: "Notice terms",
+  notice_contacts: "Additional notice recipients", OVERALL_DUE: "Overall final approval (target)", SPEC_ANNEX: "Specification annex",
+  DIRECTOR_SCOPE: "Scope of director services", REVISION_COUNT_INCLUDED: "Revisions included in the fee",
+  SPECIAL_TERMS: "Special terms", REMARKS: "Remarks"
+};
+
+const CHANGE_CATEGORY_EN: Record<string, string> = {
+  spec_change: "Change of specifications requested by the Purchaser",
+  redo: "Rework of submitted deliverables",
+  addition: "Addition of items or drafts not included in the Purchase Order",
+  other: "Other change of terms agreed by the parties"
+};
+
+const FORM_EN: Record<string, string> = { 請負: "Contract for Work", 準委任: "Quasi-mandate", 委任: "Mandate" };
+const RIGHTS_EN: Record<string, string> = { 発注者: "Purchaser", 受注者: "Contractor" };
+
+/** 2027-01-31 → January 31, 2027。日付の形でなければそのまま。 */
+export function dateEn(v: unknown): string {
+  const s = str(v);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return s;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
+    .toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+}
+
+/** 英文の紙に出す欄の値。契約形態・権利の帰属・単価・納期を英語の書き方にする。 */
+export function displayTextEn(key: string, text: string, currency = "JPY"): string {
+  const t = text.trim();
+  if (key === "form") return t.split(/[／/]/).map((v) => FORM_EN[v.trim()] ?? v.trim()).filter(Boolean).join(" / ");
+  if (key === "rights") return RIGHTS_EN[t] ?? t;
+  if (key === "price" && /^-?\d+(\.\d+)?$/.test(t)) {
+    const n = Number(t);
+    return `${currency} ${n.toLocaleString("en-US", { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 })}`;
+  }
+  if (key === "due") return dateEn(t);
+  return text;
+}
+
+/** 英文の紙の「未定」。 */
+export const openTextEn = (reason: string, due: string): string =>
+  `To be determined (${[str(reason), str(due) && `by ${dateEn(due)}`].filter(Boolean).join("; ")})`;
 
 // ── 補充・変更の書面（§6.1 の表の 1 ページ目） ──
 
@@ -498,11 +569,12 @@ export function supplementOnlyItems(cls: Classification): number[] {
 }
 
 const ORDER_LABEL: Record<string, string> = Object.fromEntries(ORDER_FIELDS.map((f) => [f.key, f.label]));
-const contactsText = (json: string | undefined): string => {
+const contactsText = (json: string | undefined, en = false): string => {
   if (!json) return "";
   try {
-    return noticeContactsOf(JSON.parse(json)).map((c) => [c.label && `${c.label}：`, c.name, c.contact && `（${c.contact}）`]
-      .filter(Boolean).join("")).join("、");
+    return noticeContactsOf(JSON.parse(json)).map((c) => (en
+      ? [c.label && `${c.label}: `, c.name, c.contact && ` (${c.contact})`]
+      : [c.label && `${c.label}：`, c.name, c.contact && `（${c.contact}）`]).filter(Boolean).join("")).join(en ? ", " : "、");
   } catch { return json; }
 };
 const vendorText = (o: Record<string, string>) =>
@@ -515,29 +587,38 @@ const vendorText = (o: Record<string, string>) =>
 export function revisionPaper(prev: OrderSnapshot, cur: OrderSnapshot, cls: Classification, opts: {
   kind: "supplement" | "change"; revisionNo: number; baseNo: string; baseDate: string;
   basis?: Map<string, string>; changeCategory?: string | null; changeReason?: string | null; costText?: string | null;
+  /** 紙のことば。en は海外向け（英文）の発注書。currency は単価に付ける通貨コード（en のとき）。 */
+  lang?: "ja" | "en"; currency?: string;
 }): RevisionPaper {
+  const en = opts.lang === "en";
+  const WHOLE = en ? "Order as a whole" : "発注全体";
+  const NONE = en ? "(none)" : "（なし）";
+  const show = (k: string, text: string) => (en ? displayTextEn(k, text, opts.currency) : displayText(k, text));
+  const openText = (reason: string, due: string) => (en ? openTextEn(reason, due) : `未定（${reason}／${due}まで）`);
   const no = new Map(cur.lines.map((l, i) => [l.conditionId, `No.${i + 1} ${l.name}`]));
-  const itemOf = (id: number) => no.get(id) ?? prev.lines.find((l) => l.conditionId === id)?.name ?? `条件 ${id}`;
-  const label = (k: string) => lineFieldOf(k)?.label.replace(/（.*?）$/, "") ?? ORDER_LABEL[k] ?? k;
+  const itemOf = (id: number) => no.get(id) ?? prev.lines.find((l) => l.conditionId === id)?.name ?? (en ? `Item ${id}` : `条件 ${id}`);
+  const label = (k: string) => (en
+    ? (lineFieldOf(k) ? LINE_LABEL_EN[k as LineKey] : ORDER_LABEL_EN[k] ?? k)
+    : lineFieldOf(k)?.label.replace(/（.*?）$/, "") ?? ORDER_LABEL[k] ?? k);
   const curField = (id: number, k: LineKey) => cur.lines.find((l) => l.conditionId === id)?.fields[k];
   const prevField = (id: number, k: LineKey) => prev.lines.find((l) => l.conditionId === id)?.fields[k];
 
   const whole = (id: number) => id === ORDER_LEVEL;
   const defined = cls.supplements.filter((m) => m.mark === "conf").map((m) => whole(m.conditionId)
-    ? { item: "発注全体", label: label(m.key), value: str(cur.order[m.key]), basis: opts.basis?.get(`null:${m.key}`) ?? "" }
+    ? { item: WHOLE, label: label(m.key), value: str(cur.order[m.key]), basis: opts.basis?.get(`null:${m.key}`) ?? "" }
     : {
-      item: itemOf(m.conditionId), label: label(m.key), value: displayText(m.key, curField(m.conditionId, m.key)?.text ?? ""),
+      item: itemOf(m.conditionId), label: label(m.key), value: show(m.key, curField(m.conditionId, m.key)?.text ?? ""),
       basis: opts.basis?.get(`${m.conditionId}:${m.key}`) ?? ""
     });
   const extended = cls.supplements.filter((m) => m.mark === "ext").map((m) => whole(m.conditionId)
-    ? { item: "発注全体", label: label(m.key), from: prev.orderOpen?.[m.key]?.due ?? m.old,
+    ? { item: WHOLE, label: label(m.key), from: prev.orderOpen?.[m.key]?.due ?? m.old,
         to: cur.orderOpen?.[m.key]?.due ?? "", reason: cur.orderOpen?.[m.key]?.reason ?? "" }
     : {
       item: itemOf(m.conditionId), label: label(m.key), from: prevField(m.conditionId, m.key)?.due ?? m.old,
       to: curField(m.conditionId, m.key)?.due ?? "", reason: curField(m.conditionId, m.key)?.reason ?? ""
     });
   const stillOpen: RevisionPaper["still_open"] = Object.entries(cur.orderOpen ?? {})
-    .map(([k, o]) => ({ item: "発注全体", label: label(k), reason: o.reason, due: o.due }));
+    .map(([k, o]) => ({ item: WHOLE, label: label(k), reason: o.reason, due: o.due }));
   for (const l of cur.lines) {
     for (const def of LINE_FIELDS) {
       const f = l.fields[def.key];
@@ -546,10 +627,11 @@ export function revisionPaper(prev: OrderSnapshot, cur: OrderSnapshot, cls: Clas
   }
   const contactRow = (lab: string, before: string, after: string) => ({ label: lab, before, after, changed: before !== after });
   const contacts = [
-    contactRow("発注者の担当者", prev.order._ownerStaff ?? "", cur.order._ownerStaff ?? ""),
-    contactRow("受注者の担当者", vendorText(prev.order), vendorText(cur.order)),
-    contactRow("通知先の追加", contactsText(prev.order.notice_contacts), contactsText(cur.order.notice_contacts)),
-    contactRow("通知特約", prev.order.NOTICE_TERMS ?? "", cur.order.NOTICE_TERMS ?? "")
+    contactRow(en ? "Purchaser's contact" : "発注者の担当者", prev.order._ownerStaff ?? "", cur.order._ownerStaff ?? ""),
+    contactRow(en ? "Contractor's contact" : "受注者の担当者", vendorText(prev.order), vendorText(cur.order)),
+    contactRow(en ? "Additional notice recipients" : "通知先の追加",
+      contactsText(prev.order.notice_contacts, en), contactsText(cur.order.notice_contacts, en)),
+    contactRow(en ? "Notice terms" : "通知特約", prev.order.NOTICE_TERMS ?? "", cur.order.NOTICE_TERMS ?? "")
   ].filter((r) => r.before || r.after);
 
   const changes: RevisionPaper["changes"] = [];
@@ -564,19 +646,22 @@ export function revisionPaper(prev: OrderSnapshot, cur: OrderSnapshot, cls: Clas
     }
     if (c.conditionId === ORDER_LEVEL) {
       const o = cur.orderOpen?.[c.key];
-      changes.push({ item: "発注全体", label: label(c.key), old: c.old || "（なし）",
-                     now: o ? `未定（${o.reason}／${o.due}まで）` : cur.order[c.key] ?? "（なし）" });
+      // 前回が未定だった欄の「変更前」は classify が日本語で組んでいる。英文の紙では写しから組み直す。
+      const was = prev.orderOpen?.[c.key];
+      changes.push({ item: WHOLE, label: label(c.key), old: (en && was ? openText(was.reason, was.due) : c.old) || NONE,
+                     now: o ? openText(o.reason, o.due) : cur.order[c.key] ?? NONE });
       continue;
     }
     const nowF = curField(c.conditionId, c.key as LineKey);
-    changes.push({ item: itemOf(c.conditionId), label: label(c.key), old: c.old ? displayText(c.key, c.old) : "（なし）",
-                   now: nowF?.state === "open" ? `未定（${nowF.reason ?? ""}／${nowF.due ?? ""}まで）`
-                     : nowF?.text ? displayText(c.key, nowF.text) : "（なし）" });
+    changes.push({ item: itemOf(c.conditionId), label: label(c.key), old: c.old ? show(c.key, c.old) : NONE,
+                   now: nowF?.state === "open" ? openText(nowF.reason ?? "", nowF.due ?? "")
+                     : nowF?.text ? show(c.key, nowF.text) : NONE });
     affected.add(c.conditionId);
   }
   // 変更の書面に確定・延長も載せる（補充と変更が混ざったとき）。明細はその品目も出す。
   if (opts.kind === "change") for (const m of cls.supplements) if (!whole(m.conditionId)) affected.add(m.conditionId);
-  const category = CHANGE_CATEGORIES.find((x) => x.key === opts.changeCategory)?.label ?? "";
+  const category = en ? CHANGE_CATEGORY_EN[str(opts.changeCategory)] ?? ""
+    : CHANGE_CATEGORIES.find((x) => x.key === opts.changeCategory)?.label ?? "";
   return {
     kind: opts.kind, revision_no: opts.revisionNo, base_no: opts.baseNo, base_date: opts.baseDate,
     defined, extended, still_open: stillOpen, contacts, contacts_changed: contacts.some((r) => r.changed),

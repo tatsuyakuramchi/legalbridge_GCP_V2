@@ -26,6 +26,8 @@ import type { OrderDetail, OrderOutlook, OrderSummary } from "../server/orders/s
  */
 
 const STATE_LABEL: Record<string, string> = { drafting: "未発行", active: "発行済み・進行中", closed: "完了", void: "無効" };
+/** 海外向けの台帳（orders.intl）。紙は英文の発注書で出る。 */
+const INTL_LABEL = "海外向け（英文）";
 const STYLE_LABEL: Record<string, string> = { evolving: "仕様を固めながら進める", fixed: "仕様が決まっている" };
 const CLASS_LABEL: Record<string, string> = { required: "空欄にできない", fixed: "固定文言", deferrable: "未定にできる", optional: "任意" };
 const FILTERS: Array<{ key: string; label: string }> = [
@@ -96,6 +98,8 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
   const [title, setTitle] = useState("");
   const [style, setStyle] = useState<"evolving" | "fixed">("evolving");
   const [partyId, setPartyId] = useState("");
+  /** 海外向け（英文の発注書で出す）。 */
+  const [intl, setIntl] = useState(false);
 
   const load = useCallback(async () => {
     const p = new URLSearchParams();
@@ -111,7 +115,7 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
   async function create() {
     try {
       const r = await api.post<{ id: number }>("/orders", {
-        title, style, counterpartyId: partyId ? Number(partyId) : null
+        title, style, counterpartyId: partyId ? Number(partyId) : null, intl
       });
       onOpen(r.id);
     } catch (e) { setError(message(e)); }
@@ -143,6 +147,13 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
                   <option value="fixed">{STYLE_LABEL.fixed}</option>
                 </select>
               </label>
+              <label className="stack" style={{ flex: 1 }}>発注書
+                <select value={intl ? "intl" : "domestic"} onChange={(e) => setIntl(e.target.value === "intl")}
+                        title="海外向けは英文の発注書（PURCHASE ORDER）で出ます。未定の事項・補充・変更の書面も英文です">
+                  <option value="domestic">国内</option>
+                  <option value="intl">{INTL_LABEL}</option>
+                </select>
+              </label>
             </div>
             <div className="row">
               <span className="faint">発注番号は作った時点で振ります（未発行でもメールの件名に書けます）。</span>
@@ -170,7 +181,7 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
             {(rows ?? []).map((r) => (
               <tr key={r.id}>
                 <td><button className="linky code" onClick={() => onOpen(r.id)}>{r.orderNo}</button></td>
-                <td>{r.title}<div className="faint">{STYLE_LABEL[r.style]}</div></td>
+                <td>{r.title}{r.intl && <span className="tag accent" style={{ marginLeft: 6 }}>{INTL_LABEL}</span>}<div className="faint">{STYLE_LABEL[r.style]}</div></td>
                 <td>{r.counterparty?.name ?? <span className="faint">未設定</span>}</td>
                 <td>{STATE_LABEL[r.state] ?? r.state}</td>
                 <td className="num">{r.lineCount}</td>
@@ -265,6 +276,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
           <span className="tag">{STATE_LABEL[order.state]}</span>
           <span className="tag">{STYLE_LABEL[order.style]}</span>
           {order.kind === "director" && <span className="tag accent">外部ディレクター</span>}
+          {order.intl && <span className="tag accent" title="英文の発注書（PURCHASE ORDER）で出ます">{INTL_LABEL}</span>}
           {order.supersedes && (
             <button className="tag warn linky" disabled={order.supersedes.documentId === null}
                     onClick={() => { if (order.supersedes!.documentId !== null) onOpenDocument(order.supersedes!.documentId); }}
@@ -617,7 +629,11 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
   const valueOf = (key: string) => { const f = fieldOf(order, null, key); return f?.state === "set" ? f.value : null; };
   const noticeDefs = ORDER_FIELDS.filter((d) => d.notice);
   // 外部ディレクターの業務の範囲は、外部ディレクターへの発注のときだけ出す。
-  const termDefs = ORDER_FIELDS.filter((d) => !d.notice && (d.key !== "DIRECTOR_SCOPE" || order.kind === "director"));
+  // 海外向けの台帳では、国内の発注書だけの事項（支払日・適用される法令など。英文の紙に差し込み先が無い）を出さない。
+  const termDefs = ORDER_FIELDS.filter((d) => !d.notice && (d.key !== "DIRECTOR_SCOPE" || order.kind === "director")
+    && !(order.intl && d.domesticOnly));
+  // 生きている版があるうちは、国内・海外向けを変えられない（補充・変更の書面が当初の発注書と違うことばになる）。
+  const hasLivePaper = order.revisionList.some((r) => r.status === "issued");
   const row = (def: (typeof ORDER_FIELDS)[number]) => (
     <tr key={def.key}>
       <td style={{ width: 190 }}>{def.label}</td>
@@ -633,9 +649,11 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
         ? <DateEditor value={String(valueOf(def.key) ?? "")} disabled={locked || busy || issued}
             note={issued ? "発行済みの発注書の日付は変えられません" : "第 1 版の発注書の「発注日」になります。空なら発行した日。先の日付は置けません"}
             onSave={(v) => setField({ conditionId: null, key: def.key, state: v ? "set" : "blank", value: v })} />
-        : <TextEditor multiline={def.input === "longtext"} value={String(valueOf(def.key) ?? "")} suggestions={def.suggestions}
+        : <TextEditor multiline={def.input === "longtext"} value={String(valueOf(def.key) ?? "")}
+            suggestions={order.intl ? def.en?.suggestions ?? (def.suggestions?.every((x) => /^[\x20-\x7e]*$/.test(x)) ? def.suggestions : undefined) : def.suggestions}
             snippets={def.input === "longtext" ? (def.key === "DIRECTOR_SCOPE" ? "work_item" : "special_terms") : undefined}
-            placeholder={def.fallback ? `空なら：${def.fallback}` : ""} disabled={locked || busy}
+            placeholder={order.intl ? (def.en?.fallback ? `空なら：${def.en.fallback}` : def.input === "longtext" ? "英語で書く（紙にそのまま出ます）" : "")
+              : def.fallback ? `空なら：${def.fallback}` : ""} disabled={locked || busy}
             onSave={(v) => setField({ conditionId: null, key: def.key, state: "set", value: v })} />}
         {def.key === "SPECIAL_TERMS" && <SpecialTermsNote auto={autoSpecialTerms ?? ""} />}</td>
     </tr>
@@ -670,8 +688,17 @@ function ContentTab({ order, locked, busy, setField, setFields, onUpdate, onSetL
           <select value={order.kind ?? "standard"} disabled={locked || busy}
                   onChange={(e) => void onUpdate({ kind: e.target.value })}>
             <option value="standard">通常（受注者への発注）</option>
-            <option value="director">外部ディレクターへの発注</option>
+            <option value="director" disabled={order.intl}>外部ディレクターへの発注</option>
           </select></label>
+        <label className="row" style={{ gap: 6 }}>発注書
+          <select value={order.intl ? "intl" : "domestic"} disabled={locked || busy || hasLivePaper || order.kind === "director"}
+                  title={hasLivePaper ? "発行済みの版があるうちは変えられません（版を無効にしてから変えてください）"
+                    : order.kind === "director" ? "外部ディレクターへの発注は国内の発注書だけです" : undefined}
+                  onChange={(e) => void onUpdate({ intl: e.target.value === "intl" })}>
+            <option value="domestic">国内</option>
+            <option value="intl">{INTL_LABEL}</option>
+          </select></label>
+        {order.intl && <span className="faint" style={{ fontSize: 12 }}>英文の発注書（PURCHASE ORDER）で出ます。未定の理由・仕様・特約など自由に書く事項は、紙にそのまま出るので英語で入れてください。補充・変更の書面も英文です</span>}
         {order.kind === "director" && <span className="faint" style={{ fontSize: 12 }}>紙の題が「発注書（外部ディレクター業務）」になり、業務の範囲と取り決め（代理権がないこと等）が明細の下に入ります</span>}
       </div>
       <div className="row">

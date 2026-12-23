@@ -85,6 +85,7 @@ export interface DraftInput {
 
 /** プレビューでの文書番号。発行のときに本物へ置き換わる。 */
 export const PREVIEW_NUMBER = "（決定時に採番）";
+export const PREVIEW_NUMBER_EN = "(assigned on issue)";
 
 export interface PreviewResult {
   html: string;
@@ -231,7 +232,7 @@ export class DocumentIssueService {
       // 明細・合計・消費税。本文はこれを差すだけなので、作らないと空欄で出る。
       // 先に一度束縛して、項目に入った値も計算ブロックに渡す（条件書は本文の
       // 見出しが項目の値そのものなので、手入力だけでは空欄になる）。
-      const first = bindVariables(withImpliedVariables(template.templateKey, template.variables), context, manual,
+      const first = bindVariables(withImpliedVariables(template.templateKey, template.variables, manual), context, manual,
         { templateKey: template.templateKey });
       // 文案（条件から組み立てた地域・言語・許諾範囲）。1回目の束縛で埋まった
       // 値を見るので、人が欄で直していればそちらで組み直る。本文もこれを差すので、
@@ -239,7 +240,7 @@ export class DocumentIssueService {
       const suggested = suggestionsFor(template.templateKey, context, withCoversKey(first.values, manual));
       const computed = buildTemplateContext(template.templateKey, context, manual,
         { ...suggested, ...first.values });
-      const binding = bindVariables(withImpliedVariables(template.templateKey, template.variables), context, manual,
+      const binding = bindVariables(withImpliedVariables(template.templateKey, template.variables, manual), context, manual,
         { templateKey: template.templateKey, computed, suggested });
       requireCollectedWorks(template.templateKey, manual as Record<string, unknown>, binding.missing);
       // 候補は文脈そのものから作る。ひな形の宣言には依らない。
@@ -261,7 +262,7 @@ export class DocumentIssueService {
         candidates: buildCandidates(context, template.templateKey),
         // 宣言済みの項目は binding.missing が別に報告する。重ねない。
         warnings: [
-          ...documentWarnings(template.htmlSource, values, withImpliedVariables(template.templateKey, template.variables).map((v) => v.name), template.templateKey),
+          ...documentWarnings(template.htmlSource, values, withImpliedVariables(template.templateKey, template.variables, manual).map((v) => v.name), template.templateKey),
           // ひな形ごとの警告（出版の条件書：一覧に載せられない条件明細）。
           ...templateWarnings(template.templateKey, context, manual),
           // 清算済みの線（中間・最終清算。270）より前の実績を載せるなら二重請求の確認（止めない）。
@@ -304,7 +305,8 @@ export class DocumentIssueService {
           conditionIds: await this.followRevisions(client, requested.conditionIds),
           templateKey: await this.resolveTemplateKey(client, requested.templateKey, requested.conditionIds) };
         // 発注書（国内）は発注台帳から作る（2026-12-01 の決定。仕様が決まっている単発の発注も台帳に寄せる）。
-        // 台帳が出す下書きは手入力に _orderLedger を持つ。海外向けの発注書（intl_purchase_order）は台帳の対象外なので通す。
+        // 台帳が出す下書きは手入力に _orderLedger を持つ。海外向けの発注書（intl_purchase_order）は台帳からも出せるが（orders.intl）、
+        // 一括作成・文書作成の画面からも作れるので通す。
         if (input.templateKey === "purchase_order" && !(input.manualInputs as Record<string, unknown> | undefined)?._orderLedger) {
           throw new DomainError("VALIDATION", ORDER_LEDGER_ONLY);
         }
@@ -655,7 +657,7 @@ export class DocumentIssueService {
         const manual = settled.manual;
         // プレビューと同じ順で組む。先に一度束縛して、項目に入った値も
         // 計算ブロックへ渡す（条件書の見出しは項目の値そのもの）。
-        const first = bindVariables(withImpliedVariables(template.templateKey, template.variables), context, manual,
+        const first = bindVariables(withImpliedVariables(template.templateKey, template.variables, manual), context, manual,
           { templateKey: template.templateKey });
         const suggested = suggestionsFor(template.templateKey, context, withCoversKey(first.values, manual));
         // 検収書の減額ガード（A-100）：初版の利用許諾料で払う行は仮計算額が下限。下回る行があれば決定しない。
@@ -668,7 +670,7 @@ export class DocumentIssueService {
         }
         const computed = buildTemplateContext(template.templateKey, context, manual,
           { ...suggested, ...first.values });
-        const binding = bindVariables(withImpliedVariables(template.templateKey, template.variables), context, manual,
+        const binding = bindVariables(withImpliedVariables(template.templateKey, template.variables, manual), context, manual,
           { templateKey: template.templateKey, computed, suggested });
         requireCollectedWorks(template.templateKey, manual as Record<string, unknown>, binding.missing);
         assertComplete(binding);
@@ -1200,7 +1202,9 @@ export class DocumentIssueService {
         const tk = await client.query(
           `SELECT t.template_key FROM document_template_versions v JOIN document_templates t ON t.id = v.template_id WHERE v.id = $1`,
           [row.template_version_id]);
-        if ((tk.rows[0] as { template_key?: string } | undefined)?.template_key === "purchase_order") {
+        // 台帳から出した海外向けの発注書（manual_inputs._orderLedger）も同じ。台帳を通さない海外発注書は、これまでどおり訂正版を作れる。
+        const tkey = (tk.rows[0] as { template_key?: string } | undefined)?.template_key;
+        if (tkey === "purchase_order" || (tkey === "intl_purchase_order" && (row.manual_inputs as Record<string, unknown> | null)?._orderLedger === true)) {
           throw new DomainError("VALIDATION", "発注書の訂正は発注台帳から出します。台帳から出した発注書は台帳で補充・変更を、"
             + "それ以外の発注書は 作業台 › 発注台帳 の「既存の発注書から起こす」で台帳を起こして出し直してください");
         }
@@ -1499,6 +1503,8 @@ export class DocumentIssueService {
    * 新規は決定時に採番するので、その旨を置く。
    */
   private async previewNumber(input: Omit<DraftInput, "manualInputs">, manual: Record<string, unknown>): Promise<string> {
+    // 台帳から出す海外向けの発注書（英文）のプレビューは、採番前の断りも英語で置く。
+    if (!input.supersedesId && input.templateKey === "intl_purchase_order" && manual._orderLedger === true) return PREVIEW_NUMBER_EN;
     if (!input.supersedesId) return PREVIEW_NUMBER;
     const prev = str(((await this.database.query("SELECT document_no FROM documents WHERE id = $1",
                                                  [input.supersedesId])).rows[0] as { document_no?: string } | undefined)?.document_no);
