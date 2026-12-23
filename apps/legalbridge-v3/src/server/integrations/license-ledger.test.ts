@@ -394,3 +394,13 @@ test("条件の行：フォームの算定の基礎は priceBasis に、再許�
   assert.deepEqual([c.usageType, c.priceBasis, c.notes], ["oem", "list", null]);
   assert.deepEqual([d.pricingModel, d.flatAmount, d.priceBasis ?? null, d.notes], ["fixed", 300000, null, null]);
 });
+
+test("条件の行：報告の周期「製造・印刷のたび」は、回数無制限の型（製造ごとに計算書）になる", () => {
+  const base = { partyId: 4, agreementId: null, direction: "in" as const, termStart: null, termEnd: null };
+  const rows = parseLicenseLedger([[...LEDGER_HEADER], L({ "書類番号": "D1", "種類": "個別条件書", "状態": "締結済", "取引先ID": "4" })], [[...CONDITION_HEADER],
+    C({ "書類番号": "D1", "作品ID": "12", "利用区分": "自社製造・自社販売", "料率（%）": "5", "報告の周期": "製造・印刷のたび" }),
+    C({ "書類番号": "D1", "作品ID": "13", "利用区分": "自社製造・自社販売", "料率（%）": "5", "報告の周期": "四半期" })]);
+  const [a, b] = rows[0].conditions.map((l) => conditionInputOf(l, base).input!);
+  assert.deepEqual([a.settlementMode, a.statementTiming, a.settlementCycle ?? null, a.notes], ["open", "event", null, null]);
+  assert.deepEqual([b.settlementMode, b.settlementCycle, b.statementTiming ?? null], ["term_bound", "quarter", null]);
+});
