@@ -102,6 +102,7 @@
     <div class="hint">見つからない相手先は、先に LegalBridge に登録してください（法務に依頼）。</div>
     <label for="master">基本契約</label>
     <select id="master"></select>
+    <div class="hint" id="masterHint"></div>
   </div>
   <div data-for="EXTEND AMEND END PARTNER">
     <label for="target">対象の契約</label>
@@ -294,10 +295,23 @@ function refresh() {
   if (keepEnd && (auto || keepEnd !== 'DECLINE')) em.value = keepEnd;
   $('endHint').textContent = auto ? '' : 'この契約は自動更新ではないので、何もしなければ満了日で終わります（書面は要りません）。';
   var partyId = purpose() === 'NEW' ? $('party').value : (targetOf() || {}).partyId;
-  var m = $('master'); m.innerHTML = ''; m.appendChild(opt('', '（基本契約なし。法務の確認になります）'));
-  D.agreements.filter(function (a) { return a.kind === '基本契約' && String(a.partyId) === String(partyId) && a.status === '締結済'; })
-    .forEach(function (a) { m.appendChild(opt(a.no, a.no + ' ' + a.title)); });
-  if (m.options.length > 1) m.selectedIndex = 1;
+  // 基本契約：LegalBridge の締結済の基本契約から、選んだ相手先のものを出す。ライセンスの契約を先に、ほかの事業は事業名を添える。
+  var m = $('master'), keepMaster = m.getAttribute('data-party') === String(partyId) ? m.value : null;
+  m.innerHTML = ''; m.appendChild(opt('', '（基本契約なし。法務の確認になります）')); m.setAttribute('data-party', String(partyId));
+  var DOMAIN = { license: 'ライセンス', hybrid: 'ライセンス', service: '業務委託', sale: '売買', other: 'その他', '': '事業未設定' };
+  var isLic = function (a) { return a.domain === 'license' || a.domain === 'hybrid'; };
+  var mine = (D.masters || []).filter(function (a) { return partyId && String(a.partyId) === String(partyId); })
+    .sort(function (a, b) { return (isLic(b) - isLic(a)) || String(a.no).localeCompare(String(b.no)); });
+  mine.forEach(function (a) {
+    m.appendChild(opt(a.no, a.no + ' ' + a.title + (isLic(a) ? '' : '【' + (DOMAIN[a.domain] || a.domain) + '】') + (a.end ? '（満了 ' + a.end + (a.autoRenew === 'あり' ? '・自動更新' : '') + '）' : '')));
+  });
+  var lic = mine.filter(isLic).length;
+  if (keepMaster !== null) m.value = keepMaster;                 // 自分で選んだものは、ほかの欄を触っても変えない
+  else if (lic) m.value = mine[0].no;                            // ライセンスの基本契約があれば、最初のものを選んでおく
+  $('masterHint').textContent = purpose() !== 'NEW' ? '' : !partyId ? '相手先を選ぶと、その相手先の締結済の基本契約（LegalBridge の登録）が出ます。'
+    : !mine.length ? 'この相手先の締結済の基本契約が LegalBridge にありません。登録・締結済にすると、次の書き出し（毎朝）から選べます。'
+    : lic ? '締結済の基本契約 ' + mine.length + ' 件から選べます。'
+    : 'ライセンスの基本契約はありません。ほかの事業の基本契約が ' + mine.length + ' 件あります（この契約の下で結ぶなら選んでください）。';
   var t = D.agreements.filter(function (a) { return a.no === $('target').value; })[0];
   $('curEnd').textContent = t ? 'いまの満了日：' + (t.end || '定めなし') : '';
   var b = $('baseCond'); var keep = b.value; b.innerHTML = '';
