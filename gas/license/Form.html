@@ -135,6 +135,14 @@
   <div data-for="PARTNER">
     <label for="baseCond">対象の条件（再許諾／OEM）</label><select id="baseCond" data-col="対象の条件番号"></select>
     <div class="hint" id="consentHint"></div>
+    <div id="partnerDocBox">
+      <label for="partnerDoc">作る書面</label>
+      <select id="partnerDoc">
+        <option value="AMEND">変更合意書（相手先と双方で署名。クラウドサインで締結）</option>
+        <option value="NOTICE">通知書（当社から通知。メールで送付）</option>
+      </select>
+      <div class="hint" id="partnerDocHint"></div>
+    </div>
     <label for="partner">追加する相手先（検索して選ぶ。見つからなければ下に名称と住所）</label><select id="partner" data-col="追加する相手先の取引先ID"></select>
     <div class="row">
       <div><label for="pName">名称</label><input id="pName" data-col="追加する相手先の名称"></div>
@@ -277,8 +285,8 @@ function kind() {
   var p = purpose(), t = targetOf(), c = baseOf();
   if (p === 'NEW') return 'TERMS';
   if (p === 'END') return $('endMode').value || 'TERMINATE';
-  // 通知でよい条件に相手先を足すだけなら通知書。それ以外（延長・条件の変更・承諾が要る追加・複数）は変更合意書 1 通。
-  if (actions().length === 1 && p === 'PARTNER' && c && c.consent.indexOf('不要') >= 0) return (c.usage.indexOf('OEM') >= 0 ? 'OEM' : 'SUB') + '_NOTICE';
+  // 相手先を足すだけのときは、起票者が選んだ書面（変更合意書か通知書）。ほかの項目と一緒なら変更合意書 1 通。
+  if (actions().length === 1 && p === 'PARTNER' && c && $('partnerDoc').value === 'NOTICE') return (c.usage.indexOf('OEM') >= 0 ? 'OEM' : 'SUB') + '_NOTICE';
   return 'AMEND';
 }
 function kindLabel() { var k = kind(); return (D.kinds.filter(function (x) { return x.key === k; })[0] || {}).label || ''; }
@@ -319,8 +327,15 @@ function refresh() {
     .forEach(function (c) { b.appendChild(opt(c.no, c.no + ' ' + c.name + '（' + c.rate + '%）')); });
   if (keep) b.value = keep;
   var c = D.conditions.filter(function (x) { return x.no === b.value; })[0];
-  $('consentHint').textContent = c ? ('この条件の事前承諾：' + c.consent + (c.consent.indexOf('不要') < 0 ? '。変更合意書で承諾を受けます（クラウドサインで締結）' : '。通知書を作ります（メールで送付）'))
-    : (purpose() === 'PARTNER' ? 'この契約には、再許諾／OEM の条件がありません。' : '');
+  var needConsent = c ? c.consent.indexOf('不要') < 0 : false;
+  $('consentHint').textContent = c ? ('この条件の事前承諾：' + c.consent) : (purpose() === 'PARTNER' ? 'この契約には、再許諾／OEM の条件がありません。' : '');
+  // 作る書面（変更合意書か通知書か）は起票者が選ぶ。条件を選び直したときだけ、決まりに合う方に戻す。
+  var pd = $('partnerDoc'), alone = purpose() === 'PARTNER' && actions().length === 1;
+  if (pd.getAttribute('data-cond') !== (c ? c.no : '')) { pd.setAttribute('data-cond', c ? c.no : ''); pd.value = needConsent ? 'AMEND' : 'NOTICE'; }
+  $('partnerDocBox').hidden = !alone || !c;
+  $('partnerDocHint').textContent = !c ? '' : pd.value === 'NOTICE'
+    ? (needConsent ? 'この条件は事前の承諾が要る決まりです。通知書にすると、法務の承認を通ります。' : 'この条件は通知でよい決まりです。')
+    : (needConsent ? 'この署名で、相手先の追加の承諾を受けます。' : 'この条件は通知でもよい決まりですが、合意書で残すこともできます。');
   // 表示：やりたいこと、または決まった書面の種類に当てはまる欄だけ
   var tags = actions().concat(kind() === 'AMEND' ? [] : [kind()]).concat(c && c.usage.indexOf('OEM') >= 0 ? ['OEM'] : []);
   document.querySelectorAll('[data-for]').forEach(function (el) { el.hidden = !el.getAttribute('data-for').split(' ').some(function (x) { return tags.indexOf(x) >= 0; }); });
@@ -546,7 +561,7 @@ function loadMine() {
 $('tabNew').addEventListener('click', function () { show('new'); });
 $('tabMine').addEventListener('click', function () { show('mine'); });
 $('all').addEventListener('change', loadMine);
-$('doneAgain').addEventListener('click', function () { $('done').hidden = true; $('f').hidden = false; $('f').reset(); $('go').disabled = false; $('condHead').setAttribute('data-kind', ''); $('works').innerHTML = ''; refresh(); });
+$('doneAgain').addEventListener('click', function () { $('done').hidden = true; $('f').hidden = false; $('f').reset(); $('partnerDoc').setAttribute('data-cond', '-'); $('go').disabled = false; $('condHead').setAttribute('data-kind', ''); $('works').innerHTML = ''; refresh(); });
 
 google.script.run.withFailureHandler(function (e) { showError(e.message); }).withSuccessHandler(function (data) {
   D = data;
@@ -566,7 +581,7 @@ google.script.run.withFailureHandler(function (e) { showError(e.message); }).wit
   $('partner').appendChild(opt('', '（一覧に無い）'));
   D.parties.forEach(function (p) { $('partner').appendChild(opt(p.id, p.name)); });
   searchable($('party'), '相手先'); searchable($('target'), '対象の契約'); searchable($('partner'), '追加する相手先');
-  ['purpose', 'party', 'target', 'baseCond', 'endMode'].forEach(function (id) { $(id).addEventListener('change', function () { if (id === 'purpose' || id === 'target') $('condHead').setAttribute('data-kind', ''); refresh(); }); });
+  ['purpose', 'party', 'target', 'baseCond', 'endMode', 'partnerDoc'].forEach(function (id) { $(id).addEventListener('change', function () { if (id === 'purpose' || id === 'target') $('condHead').setAttribute('data-kind', ''); refresh(); }); });
   $('also').addEventListener('change', refresh);
   $('addCond').addEventListener('click', addCond);
   $('addWork').addEventListener('click', addWork);
@@ -605,7 +620,7 @@ $('f').addEventListener('submit', function (ev) {
     $('doneSend').hidden = !ready; $('doneSend').disabled = false;
     $('donePdf').onclick = function () { openPdf(r.docNo, $('donePdf')); };
     $('doneSend').onclick = function () { send(r.docNo, r.sign, $('doneSend'), function (st) { $('doneSend').hidden = true; $('doneText').textContent = r.docNo + ' を「' + st + '」にしました。'; }); };
-  }).createDoc({ purpose: purpose(), also: actions().slice(1), endMode: $('endMode').value, partyId: $('party').value, targetNo: purpose() === 'NEW' ? $('master').value : $('target').value, fields: fields, conditions: conditions });
+  }).createDoc({ partnerDoc: purpose() === 'PARTNER' && actions().length === 1 ? $('partnerDoc').value : '', purpose: purpose(), also: actions().slice(1), endMode: $('endMode').value, partyId: $('party').value, targetNo: purpose() === 'NEW' ? $('master').value : $('target').value, fields: fields, conditions: conditions });
 });
 </script>
 </body>

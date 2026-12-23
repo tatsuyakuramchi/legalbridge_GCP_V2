@@ -169,8 +169,9 @@ function resolveKind_(input) {
     var no = (input.fields || {})['対象の条件番号'];
     var base = lbConditions_().filter(function (c) { return c['条件番号'] === no && c['契約番号'] === input.targetNo; })[0];
     if (!base) throw new Error('対象の条件を選んでください（この契約に、再許諾／OEM の条件がありません）');
-    // 事前承諾が要る条件は、変更合意書（署名で承諾）。通知でよい条件は通知書。
-    if (base['事前承諾'].indexOf('不要') < 0) return kindByKey_('AMEND');
+    // 起票者が選ぶ（input.partnerDoc：AMEND＝変更合意書／NOTICE＝通知書）。選んでいなければ、事前承諾が要る条件は変更合意書、通知でよい条件は通知書。
+    var doc = input.partnerDoc === 'AMEND' || input.partnerDoc === 'NOTICE' ? input.partnerDoc : (base['事前承諾'].indexOf('不要') < 0 ? 'AMEND' : 'NOTICE');
+    if (doc === 'AMEND') return kindByKey_('AMEND');
     return kindByKey_((base['利用区分'].indexOf('OEM') >= 0 ? 'OEM' : 'SUB') + '_NOTICE');
   }
   throw new Error('やりたいことが読めません（' + p + '）');

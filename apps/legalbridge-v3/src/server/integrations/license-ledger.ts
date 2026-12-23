@@ -637,8 +637,10 @@ export class LicenseLedgerSync {
       const b = base;
       if (!b) throw new Skip(`対象の条件 ${r.baseConditionNo} がアプリにありません`);
       if (Number(b.counterparty_id) !== Number(t.counterparty_id)) throw new Skip(`対象の条件 ${r.baseConditionNo} の相手先が、対象の契約と違います`);
-      // 承諾が要る条件に、通知書で足すことはできない（空は「要」）。
-      if (!kind.consent && !kind.oem && b.sublicense_consent !== "covered") throw new Skip(`条件 ${r.baseConditionNo} は再許諾に事前の承諾が要ります。通知書ではなく承諾書で起票してください`);
+      // 承諾が要る条件（空は「要」）に通知書で足すのは、法務が承認したときだけ（作成ツールは、この組み合わせを必ず範囲外＝承認に回す）。
+      if (!kind.consent && !kind.oem && b.sublicense_consent !== "covered" && !/範囲外/.test(r.verdict)) {
+        throw new Skip(`条件 ${r.baseConditionNo} は再許諾に事前の承諾が要ります。通知書で足すなら法務の承認が要ります（作成ツールで起票し直すか、変更合意書にしてください）`);
+      }
       if (!kind.oem && b.sublicensable === false) throw new Skip(`条件 ${r.baseConditionNo} は再許諾できません`);
       // 料率がいまの条件と違うときだけ、その相手先だけに効く条件を足す。
       if (r.partnerRatePct !== null && r.partnerId && ppm(r.partnerRatePct) !== Number(b.rate_ppm ?? -1)) {
