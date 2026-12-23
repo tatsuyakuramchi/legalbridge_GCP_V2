@@ -209,6 +209,7 @@ function createDoc(input) {
       if (!baseCond) throw new Error('対象の条件 ' + record['対象の条件番号'] + ' が、この契約にありません');
       record['取引モデル'] = baseCond['利用区分'].indexOf('OEM') >= 0 ? '自社製造・他社販売（OEM）' : '再許諾';
     }
+    if (kind.key === 'TERMS') resolveNewWorks_(conditions);
     var verdict = judge_(kind, record, conditions);
     docNo = nextDocNo_(kind.prefix);
     record['書類番号'] = docNo;

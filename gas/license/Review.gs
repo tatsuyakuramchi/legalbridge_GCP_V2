@@ -22,6 +22,33 @@ function years_(from, to) {
   return (new Date(to).getTime() - new Date(from).getTime()) / (365.25 * 86400000);
 }
 
+/** 「作品ID」のこの文字は、新しい作品（一覧に無い作品を、フォームで名前を入れて起票した行）。LegalBridge の取り込みも同じ文字で読む。 */
+var NEW_WORK = '新規';
+function workKey_(s) { return String(s === null || s === undefined ? '' : s).normalize('NFKC').replace(/\s+/g, '').toLowerCase(); }
+/**
+ * 新しい作品の行を整える（起票のとき）。
+ *   同じ名前の作品が一覧にあれば、その作品ID に替える（二重に登録しない）。
+ *   無ければ「新規」のまま残し、似た名前の作品を _newWork に付ける（判定で法務の確認に回し、理由に出す）。
+ * 作品そのものは、締結済になったときに LegalBridge が登録する（このツールは作らない）。
+ */
+function resolveNewWorks_(conditions) {
+  var works = null;
+  conditions.forEach(function (c, i) {
+    if (String(c['作品ID']) !== NEW_WORK) return;
+    var title = String(c['作品'] || '').trim();
+    if (!title) throw new Error('条件 ' + (i + 1) + ' 行目：新しい作品の名前を入れてください');
+    works = works || lbWorks_();
+    var key = workKey_(title);
+    var same = works.filter(function (w) { return workKey_(w['作品名']) === key; });
+    if (same.length === 1) { c['作品ID'] = same[0]['作品ID']; c['作品'] = same[0]['作品名']; return; }
+    if (same.length > 1) throw new Error('条件 ' + (i + 1) + ' 行目：「' + title + '」という作品が一覧に ' + same.length + ' 件あります。検索から選んでください');
+    var near = works.filter(function (w) { var k = workKey_(w['作品名']); return k.length >= 2 && (k.indexOf(key) >= 0 || key.indexOf(k) >= 0); })
+      .slice(0, 5).map(function (w) { return w['作品名']; });
+    c['作品'] = title;
+    c._newWork = { title: title, near: near };
+  });
+}
+
 /** 判定。{ inRange, reasons }。reasons は範囲外の理由（法務が見る）。 */
 function judge_(kind, record, conditions) {
   var st = standard_();
@@ -34,6 +61,8 @@ function judge_(kind, record, conditions) {
   if (kind.key === 'TERMS' || kind.key === 'AMEND') {
     conditions.forEach(function (c, i) {
       var at = '条件 ' + (i + 1) + ' 行目：';
+      if (c._newWork) reasons.push(at + '新しい作品「' + c._newWork.title + '」を登録する（作品の台帳に同じ作品が無いか確かめる' +
+        (c._newWork.near.length ? '。似た名前：' + c._newWork.near.join('、') : '') + '）');
       var rate = num_(c['料率（%）']), mg = num_(c['最低保証（円）']), ag = num_(c['前払保証（円）']);
       if (rate !== null && (rate < st.rateMin || rate > st.rateMax)) reasons.push(at + '料率 ' + rate + '% が範囲（' + st.rateMin + '〜' + st.rateMax + '%）の外');
       if (mg !== null && mg > st.mgMax) reasons.push(at + '最低保証 ' + mg + ' 円が上限（' + st.mgMax + ' 円）を超える');

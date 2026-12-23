@@ -333,3 +333,50 @@ test("GAS（gas/license/Config.gs）の見出しと種類が、取り込みの�
   const dir = fs.readFileSync(new URL("../../../../../gas/shared/Directory.gs", import.meta.url), "utf8");
   for (const sheet of Object.values(DIRECTORY_SHEETS)) assert.ok(dir.includes(`'${sheet.title}'`), `一覧のシート「${sheet.title}」`);
 });
+
+test("個別条件書：新しい作品（作品ID が「新規」）は、締結済になったときに作品を登録して条件を付ける。同じ名前があればそれに当てる", async () => {
+  const conds = [[...CONDITION_HEADER],
+    C({ "書類番号": "ARC-GLT-2026-0009", "作品ID": "新規", "作品": "月夜の市場", "利用区分": "自社製造・自社販売", "料率（%）": "6" }),
+    C({ "書類番号": "ARC-GLT-2026-0009", "作品ID": "新規", "作品": "月夜の 市場", "利用区分": "再許諾", "料率（%）": "5" }),
+    C({ "書類番号": "ARC-GLT-2026-0009", "作品ID": "12", "利用区分": "自社製造・自社販売", "料率（%）": "6" })];
+  const ledger = (status: string) => [[...LEDGER_HEADER], L({ "書類番号": "ARC-GLT-2026-0009", "種類": "個別条件書", "状態": status, "取引先ID": "4",
+    "締結日": "2026/12/20", "開始日": "2027/01/01", "終了日": "2029/12/31" })];
+  const base = (same: Array<{ id: number; title: string }>): Responder => (t, p) => {
+    if (t.includes("FROM parties WHERE id")) return [{ id: 4, name: "ボドゲ工房", status: "active" }];
+    if (t.includes("FROM agreements WHERE agreement_no")) return [];
+    if (t.includes("normalize(title, NFKC)")) { assert.equal(p[0], "月夜の市場"); return same; }
+    if (t.includes("FROM works WHERE id = ANY")) return [{ id: 12, title: "森の宝石" }, ...same].filter((w) => (p[0] as number[]).includes(w.id));
+    if (t.includes("UPDATE document_sequences")) return [{ current_value: 1 }];
+    if (t.includes("INSERT INTO works")) return [{ id: 501 }];
+    if (t.includes("INSERT INTO agreements")) return [{ id: 72 }];
+    return undefined;
+  };
+  // 締結前：作品は登録しない。
+  const w0 = writer(), d0 = db(base([]));
+  await new LicenseLedgerSync(d0, reader(ledger("送信済"), conds), w0).run();
+  assert.equal(d0.find("INSERT INTO works"), undefined);
+  assert.equal(d0.find("INSERT INTO agreements")!.params[1], "個別利用許諾条件書（月夜の市場・森の宝石）");
+  // 締結済：作品を 1 件だけ登録し、2 本の条件をその作品に付ける。
+  const w1 = writer(), d1 = db(base([]));
+  const r1 = await new LicenseLedgerSync(d1, reader(ledger("締結済"), conds), w1).run();
+  assert.deepEqual(r1.skipped, []);
+  assert.deepEqual(r1.applied, [{ docNo: "ARC-GLT-2026-0009", what: ["作品「月夜の市場」を新しく登録", "条件 3 本を登録"] }]);
+  assert.equal(d1.queries.filter((q) => q.text.includes("INSERT INTO works")).length, 1);
+  assert.equal(d1.find("INSERT INTO works")!.params[1], "月夜の市場");
+  assert.deepEqual(w1.created.map((c) => c.workId), [501, 501, 12]);
+  assert.match(w1.created[0].name ?? "", /月夜の市場/);
+  // 試しに見るは書かない。
+  const w2 = writer(), d2 = db(base([]));
+  const r2 = await new LicenseLedgerSync(d2, reader(ledger("締結済"), conds), w2).run({ preview: true });
+  assert.deepEqual(r2.applied[0].what, ["作品「月夜の市場」を新しく登録", "条件 3 本を登録"]);
+  assert.equal(d2.find("INSERT INTO works"), undefined);
+  // 同じ名前の作品が既にある：登録せず、それに当てる。
+  const w3 = writer(), d3 = db(base([{ id: 88, title: "月夜の市場" }]));
+  const r3 = await new LicenseLedgerSync(d3, reader(ledger("締結済"), conds), w3).run();
+  assert.deepEqual(r3.applied, [{ docNo: "ARC-GLT-2026-0009", what: ["条件 3 本を登録"] }]);
+  assert.equal(d3.find("INSERT INTO works"), undefined);
+  assert.deepEqual(w3.created.map((c) => c.workId), [88, 88, 12]);
+  // 同じ名前が 2 件：決められないので止める。
+  const r4 = await new LicenseLedgerSync(db(base([{ id: 88, title: "月夜の市場" }, { id: 89, title: "月夜の市場" }])), reader(ledger("締結済"), conds), writer()).run();
+  assert.match(r4.skipped[0].reason, /「月夜の市場」という作品が 2 件あります/);
+});

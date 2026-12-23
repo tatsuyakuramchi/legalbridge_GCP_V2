@@ -1,6 +1,7 @@
 import { inTransaction, type Queryable, type Transactable } from "../core/db.js";
 import { translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
+import { createWorkWithin } from "../works/write-service.js";
 import { noteAgreementChange } from "../agreements/versions.js";
 import { validateConditionInput, type ConditionInput, type EconomicsPatch } from "../conditions/write-service.js";
 import { conditionNameFor } from "../conditions/naming.js";
@@ -129,6 +130,8 @@ export function ledgerStatusOf(s: string): "draft" | "negotiating" | "executed" 
 
 export interface ConditionLine {
   rowNumber: number; conditionNo: string; workId: number | null; workTitle: string; name: string; usage: string;
+  /** 新しい作品（作品ID が「新規」で、作品に名前がある）。締結済になったときに作品を登録して条件を付ける。 */
+  newWork: boolean;
   exclusive: boolean | null; sublicensable: boolean | null; consentRequired: boolean | null; pricing: string;
   ratePct: number | null; unitAmount: number | null; flatAmount: number | null; mgAmount: number | null; agAmount: number | null;
   royaltyBase: string; regions: string[]; languages: string[]; termStart: string | null; termEnd: string | null;
@@ -178,6 +181,7 @@ export function parseLicenseLedger(ledger: unknown[][], conditionSheet: unknown[
       };
       const line: ConditionLine = {
         rowNumber: i + 2, conditionNo: text(C.cell(row, "条件番号")), workId: idOf(C.cell(row, "作品ID")), workTitle: text(C.cell(row, "作品")),
+        newWork: NEW_WORK.test(text(C.cell(row, "作品ID"))) && text(C.cell(row, "作品")) !== "",
         name: text(C.cell(row, "名称")), usage: text(C.cell(row, "利用区分")), exclusive: yes(C.cell(row, "独占")),
         sublicensable: yes(C.cell(row, "再許諾")), consentRequired: yes(C.cell(row, "事前承諾")), pricing: text(C.cell(row, "算定方式")),
         ratePct: amount("料率（%）"), unitAmount: amount("単価（円）"), flatAmount: amount("定額（円）"), mgAmount: amount("最低保証（円）"),
@@ -223,7 +227,7 @@ export const cycleOf = (s: string): SettlementCycle | null =>
 export function conditionInputOf(line: ConditionLine, base: { partyId: number; agreementId: number | null; direction: "in" | "out";
                                                                  termStart: string | null; termEnd: string | null }): { input?: ConditionInput; errors: string[] } {
   const errors = [...line.errors];
-  if (!line.workId) errors.push("作品ID がありません（一覧の「作品」から選んでください）");
+  if (!line.workId && !line.newWork) errors.push("作品ID がありません（一覧の「作品」から選んでください）");
   const pricing = /定額|一括|買取/.test(line.pricing) ? "fixed" : /単価|数量/.test(line.pricing) ? "unit_rate"
     : /料率|売上|印税/.test(line.pricing) ? "revenue_rate"
     : line.ratePct !== null ? "revenue_rate" : line.unitAmount !== null ? "unit_rate" : line.flatAmount !== null ? "fixed" : "none";
@@ -282,6 +286,10 @@ export interface LicenseLedgerReport {
 type Row = Record<string, any>;
 const ds = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : null);
 class Skip extends Error {}
+/** 「作品ID」の欄のこの文字は、新しい作品（作成ツールのフォームで「新しい作品」を選んだ行）。 */
+export const NEW_WORK = /^新規/;
+/** 作品名を比べる形（全角半角・大文字小文字・空白をそろえる）。 */
+const titleKey = (s: string) => s.normalize("NFKC").replace(/\s+/g, "").toLowerCase();
 const KIND_LABEL: Record<LedgerKind, string> = { terms: "個別条件書", extend: "延長・更新", amend: "条件変更", decline: "不更新", terminate: "解除合意", partner: "再許諾先・OEM先の追加" };
 
 export class LicenseLedgerSync {
@@ -387,9 +395,22 @@ export class LicenseLedgerSync {
   /** 締結済になったとき：更新・解除の記録と、条件の登録を、器と同じトランザクションで入れる。 */
   private async applyAll(client: Queryable, plan: Plan, agreementId: number, on: string, actor: string): Promise<void> {
     // 条件を先に入れる（同じ書面で期間も延ばすとき、足した相手先だけの条件にも更新の記録が付くように）。
-    for (const input of plan.conditionInputs ?? []) {
+    const madeWorks = new Map<string, number>();
+    for (const [i, input] of (plan.conditionInputs ?? []).entries()) {
+      // 新しい作品は、ここで登録する（契約・条件と同じトランザクション。途中で止まれば作品も残らない）。同じ名前は 1 件だけ。
+      const newTitle = plan.newWorkTitles?.[i] ?? null;
+      let workId = input.workId;
+      if (newTitle) {
+        const key = titleKey(newTitle);
+        if (!madeWorks.has(key)) {
+          madeWorks.set(key, await createWorkWithin(client,
+            { title: newTitle, remarks: `ライセンスの作成ツール（${plan.docNo ?? ""}）の起票で登録。種別・状態・原作との関係を確かめてください` },
+            actor, { source: LICENSE_SOURCE, docNo: plan.docNo ?? null }));
+        }
+        workId = madeWorks.get(key)!;
+      }
       // 個別条件書の条件は、いま置いた器（個別契約）に付ける。相手先だけの条件は、元の条件の契約のまま。
-      const made = { ...input, agreementId: plan.ownsConditions ? agreementId : input.agreementId };
+      const made = { ...input, workId, agreementId: plan.ownsConditions ? agreementId : input.agreementId };
       validateConditionInput(made);
       await this.conditions.createWithin(client, made, actor);
     }
@@ -417,7 +438,24 @@ export class LicenseLedgerSync {
     const inputs = r.conditions.map((line) => ({ line, ...conditionInputOf(line, base) }));
     const bad = inputs.filter((x) => x.errors.length);
     if (bad.length) throw new Skip(bad.map((x) => `条件 ${x.line.rowNumber} 行目：${x.errors.join("・")}`).join(" ／ "));
-    const workIds = [...new Set(r.conditions.map((c) => c.workId!))];
+    // 新しい作品：同じ名前の作品が既にあれば、それに当てる（法務が先に登録した・前の書面で登録した）。無ければ締結済のときに登録する。
+    const newTitles = new Map<string, string>();
+    const toCreate: string[] = [];
+    for (const x of inputs.filter((i) => i.line.newWork)) {
+      const key = titleKey(x.line.workTitle);
+      if (!newTitles.has(key)) {
+        newTitles.set(key, x.line.workTitle);
+        const same = (await this.database.query(
+          `SELECT id, title FROM works WHERE status <> 'archived'
+              AND lower(regexp_replace(normalize(title, NFKC), '\\s', '', 'g')) = $1 ORDER BY id`, [key])).rows as Row[];
+        if (same.length > 1) throw new Skip(`条件 ${x.line.rowNumber} 行目：「${x.line.workTitle}」という作品が ${same.length} 件あります。台帳の作品ID に、どれかの ID を入れてください`);
+        if (same.length === 1) newTitles.set(key, `#${same[0].id}`);
+        else toCreate.push(x.line.workTitle);
+      }
+      const hit = newTitles.get(key)!;
+      if (hit.startsWith("#")) { x.input!.workId = Number(hit.slice(1)); x.line.newWork = false; }
+    }
+    const workIds = [...new Set(inputs.filter((x) => !x.line.newWork).map((x) => x.input!.workId!))];
     const works = (await this.database.query("SELECT id, title FROM works WHERE id = ANY($1::bigint[])", [workIds])).rows as Row[];
     const missing = workIds.filter((id) => !works.some((w) => Number(w.id) === id));
     if (missing.length) throw new Skip(`作品ID ${missing.join("・")} が作品の台帳にありません`);
@@ -425,9 +463,10 @@ export class LicenseLedgerSync {
     // 2 本あると、計算書・条件書がどちらの料率を使うか決められない。期間が終わった条件（解除・満了で自動更新なし）は当たらない。
     const seen = new Set<string>();
     for (const x of inputs) {
-      const key = `${x.input!.workId}:${x.input!.usageType}`;
+      const key = `${x.line.newWork ? titleKey(x.line.workTitle) : x.input!.workId}:${x.input!.usageType}`;
       if (seen.has(key)) throw new Skip(`条件 ${x.line.rowNumber} 行目：同じ作品・同じ利用区分の行が 2 つあります`);
       seen.add(key);
+      if (x.line.newWork) continue;   // まだ無い作品に、既にある条件は無い
       const from = x.input!.termStart ?? r.executedOn ?? this.today();
       const clash = (await this.database.query(
         `SELECT c.condition_no FROM conditions c LEFT JOIN agreements a ON a.id = c.agreement_id
@@ -439,14 +478,17 @@ export class LicenseLedgerSync {
           ORDER BY c.id LIMIT 1`, [x.input!.workId, party.id, r.direction, x.input!.usageType, from])).rows[0] as Row | undefined;
       if (clash) throw new Skip(`条件 ${x.line.rowNumber} 行目：この作品には、同じ相手先・同じ利用区分の条件（${clash.condition_no}）が既にあります。料率を変えるなら「条件を変える」で起票してください`);
     }
-    const title = r.title || `個別利用許諾条件書（${works.map((w) => String(w.title)).join("・")}）`;
+    // 新しい作品の名前は、最初に出てきた書き方にそろえる（空白や全角半角の違いで 2 つに見えないように）。
+    const titleOf = (x: typeof inputs[number]) => x.line.newWork ? newTitles.get(titleKey(x.line.workTitle))! : String(works.find((w) => Number(w.id) === x.input!.workId)?.title ?? "");
+    const title = r.title || `個別利用許諾条件書（${[...new Set(inputs.map(titleOf))].join("・")}）`;
     return {
       title, partyId: party.id, partyName: party.name, direction: r.direction, agreementKind: parentId ? "supplement" : "standalone", parentId,
       effectiveOn: r.startOn, expiresOn: r.endOn, autoRenewal: r.autoRenewal,
       renewalMonths: r.renewalMonths && r.renewalMonths > 0 && r.renewalMonths <= 120 ? Math.round(r.renewalMonths) : null,
-      renewalNoticeMonths: r.renewalNoticeMonths, what: [`条件 ${inputs.length} 本を登録`],
+      renewalNoticeMonths: r.renewalNoticeMonths, what: [...toCreate.map((t) => `作品「${t}」を新しく登録`), `条件 ${inputs.length} 本を登録`],
       apply: async () => undefined, ownsConditions: true,
-      conditionInputs: inputs.map((x) => ({ ...x.input!, name: x.input!.name || nameOf(String(works.find((w) => Number(w.id) === x.input!.workId)?.title ?? ""), x.input!) }))
+      conditionInputs: inputs.map((x) => ({ ...x.input!, name: x.input!.name || nameOf(titleOf(x), x.input!) })),
+      newWorkTitles: inputs.map((x) => (x.line.newWork ? titleOf(x) : null)), docNo: r.docNo
     };
   }
 
@@ -684,4 +726,7 @@ interface Plan {
   /** 締結済になったときに登録する条件。ownsConditions なら agreementId を器の id にする（個別条件書）。 */
   conditionInputs?: ConditionInput[];
   ownsConditions?: boolean;
+  /** conditionInputs と同じ並び。新しい作品の行は作品名、既にある作品の行は null。 */
+  newWorkTitles?: Array<string | null>;
+  docNo?: string;
 }
