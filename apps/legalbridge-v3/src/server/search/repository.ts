@@ -144,7 +144,7 @@ const SPECS: Spec[] = [
                  LEFT JOIN parties p ON p.id = c.counterparty_id
                  LEFT JOIN works w ON w.id = c.work_id
                 WHERE dc.document_id = d.id) dp ON true`,
-    hay: `concat_ws(' ', d.document_no, t.label, a.title, dp.parties, dp.works)`,
+    hay: `concat_ws(' ', d.document_no, t.label, a.title, dp.parties, dp.works, a.agreement_no, to_jsonb(a)->>'former_nos')`,
     code: "d.document_no", name: "t.label", tie: "d.created_at DESC",
     map: (r) => ({ target: "document", id: Number(r.id), code: str(r.document_no),
       title: str(r.template) ?? str(r.agreement) ?? "（テンプレート不明）",
