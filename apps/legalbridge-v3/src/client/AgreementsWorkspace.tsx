@@ -1,3 +1,4 @@
+import { LicenseDeskDialog } from "./LicenseDeskDialog.js";
 import { useEffect, useRef, useState } from "react";
 import { useKept } from "./kept.js";
 import { api, ApiError, money } from "./api.js";
@@ -142,6 +143,7 @@ export function AgreementsWorkspace(
   /** この契約に繋がっている文書の一覧（ポップアップ）。 */
   const [docsOpen, setDocsOpen] = useState(false);
   const [replaceOf, setReplaceOf] = useState<ReplaceTarget | null>(null);
+  const [deskOpen, setDeskOpen] = useState(false);
 
   useEffect(() => {
     api.get<{ agreements: AgreementRow[] }>(
@@ -296,6 +298,11 @@ export function AgreementsWorkspace(
                     {!readOnly && (
                       <button className="ct-act" title="いまの文書を、登録済みの別の文書（署名済みの PDF・作り直した版）に差し替える"
                               onClick={() => setReplaceOf({ id: a.id, agreementNo: a.agreementNo, kind: a.kind, partyId: a.counterparty.id })}>文書を差し替え</button>
+                    )}
+                    {/* ライセンスの変更合意書・通知書・不更新通知・解除合意書（作成ツール（GAS）の起票と同じことを、ここから）。 */}
+                    {!readOnly && ["master", "standalone", "supplement"].includes(a.kind) && a.status !== "terminated" && (a.domain === "license" || !a.domain) && (
+                      <button className="ct-act" title="期間の延長・条件の変更・再許諾先／OEM先の追加・不更新・解除の書面を、この契約から下書きする"
+                              onClick={() => setDeskOpen(true)}>変更・終了の書面を作る</button>
                     )}</span>
                   {detail.parent && (
                     <span><span className="faint">親 </span>
@@ -531,6 +538,8 @@ export function AgreementsWorkspace(
                   setReplaceOf({ id: a.id, agreementNo: a.agreementNo, kind: a.kind, partyId: a.counterparty.id, oldId }); }}
                 onOpenDocument={(id) => { setDocsOpen(false); onOpen?.("document", id); }} />
             )}
+            {deskOpen && a && <LicenseDeskDialog agreementId={a.id} onClose={() => setDeskOpen(false)}
+                                               onMade={(id) => { setDeskOpen(false); onOpen?.("document", id); }} />}
             {replaceOf && <ReplaceDocDialog target={replaceOf} onDone={() => bump()} onClose={() => setReplaceOf(null)} />}
           </>
         )}

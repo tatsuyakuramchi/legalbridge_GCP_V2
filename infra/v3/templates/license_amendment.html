@@ -1,4 +1,4 @@
-<!-- license_amendment r1 -->
+<!-- license_amendment r2 -->
 <!--
   変更合意書（license_amendment）。期間の延長・更新、許諾料に関する条件の変更、再許諾先・販売者の追加を 1 通にまとめる。入れた章だけ出る。
   ライセンス契約の作成ツール（GAS。gas/license/templates/AMEND.html）のひな形を、システムの差し込み（Handlebars）に直したもの。
@@ -79,7 +79,7 @@ td.pre { white-space: pre-wrap; }
 </table>
 {{/if}}
 {{#if PARTNER_NAME}}<h2><span class="no"></span>　再許諾先・販売者の追加　<span class="en">SUBLICENSE / OEM</span></h2>
-<p>許諾者は、被許諾者が次の{{PARTNER_KIND}}を追加することを、本合意により承諾する。次の{{PARTNER_KIND}}は、原契約の再許諾先の一覧（別紙3があるときは別紙3）に記載されたものとする。</p>
+<p>許諾者は、被許諾者が次の{{PARTNER_KIND}}を追加することを、本合意により承諾する。次の{{PARTNER_KIND}}は、原契約の{{PARTNER_LIST}}に記載されたものとする。</p>
 <table class="kv">
 <tr class="first"><td class="key">対象の条件</td><td>{{PARTNER_CONDITION_NAME}}（{{PARTNER_CONDITION_NO}}）</td></tr>
 <tr><td class="key">取引モデル</td><td>{{PARTNER_MODEL}}</td></tr>

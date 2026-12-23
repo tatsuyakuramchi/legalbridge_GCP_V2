@@ -628,7 +628,7 @@ const TARGETS = [
   // 個別条件書・再許諾／OEM の通知書と承諾書は、システムのひな形（individual_license_terms_v5・sublicense_notice・sublicense_consent）がある。
   {
     no: "286", key: "license_amendment", label: "変更合意書（ライセンス。延長・条件変更・再許諾先の追加）",
-    body: "templates/license_amendment.html", mark: "<!-- license_amendment r1 -->",
+    body: "templates/license_amendment.html", mark: "<!-- license_amendment r2 -->",
     prefix: "LAM", categoryFrom: "individual_license_terms_v4", out: "286_license_gas_templates.sql",
     variables: [
       ...LICENSE_GAS_COMMON,
@@ -649,6 +649,10 @@ const TARGETS = [
       { name: "PARTNER_REGIONS", label: "地域", group: "V. 再許諾先・販売者の追加", noGuess: true },
       { name: "PARTNER_LANGUAGES", label: "言語", group: "V. 再許諾先・販売者の追加", noGuess: true },
       { name: "PARTNER_RATE", label: "料率", group: "V. 再許諾先・販売者の追加", default: "原契約の料率のとおり", placeholder: "4%", noGuess: true },
+      { name: "PARTNER_LIST", label: "追加先を記載する一覧", type: "select",
+        options: ["再許諾先の一覧（別紙3があるときは別紙3）", "販売者の一覧（別紙に定めがあるときは当該別紙）"],
+        default: "再許諾先の一覧（別紙3があるときは別紙3）", group: "V. 再許諾先・販売者の追加",
+        helpText: "他社販売（OEM）の販売者を足すときは「販売者の一覧」" },
       { name: "PARTNER_START", label: "開始日（予定）", group: "V. 再許諾先・販売者の追加", default: "本合意の締結日", noGuess: true }
     ],
     title: "ライセンス契約の変更合意書・契約不更新通知書・解除合意書の登録（GAS の作成ツールのひな形をシステムにも置く）",
@@ -680,6 +684,42 @@ const TARGETS = [
     ],
     title: "解除合意書（license_termination）の登録",
     intro: LICENSE_GAS_INTRO
+  },
+  // 287：変更合意書 r2（GAS の AMEND.html の直しに合わせる。286 と同じ本文から組む）。
+  {
+    no: "287", key: "license_amendment", label: "変更合意書（ライセンス。延長・条件変更・再許諾先の追加）",
+    body: "templates/license_amendment.html", mark: "<!-- license_amendment r2 -->",
+    prefix: "LAM", categoryFrom: "individual_license_terms_v4", out: "287_license_amendment_r2.sql",
+    variables: [
+      ...LICENSE_GAS_COMMON,
+      { name: "NEW_END_DATE", label: "新しい期間満了日", type: "date", group: "III. 期間の延長・更新",
+        helpText: "入れると「期間の延長」の章が出る。延長・更新しないなら空のまま" },
+      { name: "IS_RENEWAL", label: "自動更新の契約（「期間の更新」として書く）", type: "boolean", group: "III. 期間の延長・更新",
+        helpText: "自動更新の契約で、更新後の期間満了日を確認するとき。オフなら「期間の延長」" },
+      { name: "CHANGE_DETAILS", label: "条件の変更の内容", type: "textarea", group: "IV. 条件の変更",
+        placeholder: "CL-2026-00012：料率 6% → 7%、適用開始日 2027年4月1日",
+        helpText: "条件番号ごとに 1 行。入れると「許諾料に関する条件の変更」の章が出る。決定のあと、条件明細は画面で改訂する" },
+      { name: "PARTNER_NAME", label: "追加する相手先の名称", group: "V. 再許諾先・販売者の追加", helpText: "入れると「再許諾先・販売者の追加」の章が出る", noGuess: true },
+      { name: "PARTNER_ADDRESS", label: "追加する相手先の住所", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_KIND", label: "追加の区分", type: "select", options: ["再許諾先", "販売者（他社販売（OEM））"], default: "再許諾先", group: "V. 再許諾先・販売者の追加" },
+      { name: "PARTNER_MODEL", label: "取引モデル", type: "select", options: ["再許諾", "他社販売（OEM）"], default: "再許諾", group: "V. 再許諾先・販売者の追加" },
+      { name: "PARTNER_CONDITION_NAME", label: "対象の条件の名称", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_CONDITION_NO", label: "対象の条件番号", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_BRAND", label: "販売名義・ブランド", group: "V. 再許諾先・販売者の追加", helpText: "他社販売（OEM）のとき。空なら行を出さない", noGuess: true },
+      { name: "PARTNER_REGIONS", label: "地域", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_LANGUAGES", label: "言語", group: "V. 再許諾先・販売者の追加", noGuess: true },
+      { name: "PARTNER_RATE", label: "料率", group: "V. 再許諾先・販売者の追加", default: "原契約の料率のとおり", placeholder: "4%", noGuess: true },
+      { name: "PARTNER_LIST", label: "追加先を記載する一覧", type: "select",
+        options: ["再許諾先の一覧（別紙3があるときは別紙3）", "販売者の一覧（別紙に定めがあるときは当該別紙）"],
+        default: "再許諾先の一覧（別紙3があるときは別紙3）", group: "V. 再許諾先・販売者の追加",
+        helpText: "他社販売（OEM）の販売者を足すときは「販売者の一覧」" },
+      { name: "PARTNER_START", label: "開始日（予定）", group: "V. 再許諾先・販売者の追加", default: "本合意の締結日", noGuess: true }
+    ],
+    title: "ライセンス契約の変更合意書 r2：販売者（OEM）の追加は「販売者の一覧」に記載すると書く",
+    intro: `--   286 の変更合意書（license_amendment）の r2。GAS のひな形（gas/license/templates/AMEND.html）の直しに合わせる。
+--   ・再許諾先・販売者の追加の章：追加先を記載する一覧を項目（PARTNER_LIST）にする。
+--     再許諾先は「再許諾先の一覧（別紙3があるときは別紙3）」、販売者（OEM）は「販売者の一覧（別紙に定めがあるときは当該別紙）」。
+--   ・契約の画面の「変更・終了の書面を作る」（documents/license-desk.ts）が、取引モデルから自動で入れる。`
   }
 ];
 
