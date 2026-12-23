@@ -47,8 +47,11 @@ function buildDocument_(docNo) {
   var base = f.record['対象の条件番号'] ? lbConditions_().filter(function (c) { return c['条件番号'] === f.record['対象の条件番号']; })[0] : null;
   values['対象の条件の名称'] = base ? base['名称'] : '';
   var pRate = f.record['追加する相手先の料率（%）'];
-  values['追加する相手先の料率の表示'] = pRate !== '' && pRate != null ? pRate + '%' : (base && base['料率（%）'] !== '' ? base['料率（%）'] + '%（本条件書の条件のとおり）' : '本条件書の条件のとおり');
-  values['追加の開始日の表示'] = f.record['追加の開始日'] || '未定（決まり次第お知らせします）';
+  // 入力が無いときの書き方。「本条件書」は変更合意書では指すものが無いので、どの書面でも通じる「対象の条件」で書く。
+  values['追加する相手先の料率の表示'] = pRate !== '' && pRate != null ? pRate + '%'
+    : (base && base['料率（%）'] !== '' ? base['料率（%）'] + '%（対象の条件のとおり）' : '対象の条件に定める料率のとおり');
+  // 開始日が未定のとき：合意書は条項の書き方、通知書（当社からのお知らせ）は案内の書き方。
+  values['追加の開始日の表示'] = f.record['追加の開始日'] || (kind.key === 'AMEND' ? '別途定める日' : '未定（決まり次第お知らせします）');
   values['販売名義の表示'] = f.record['販売名義'] || f.record['追加する相手先の名称'];
   values['新しい終了日の表示'] = f.record['新しい終了日'] || '変更なし';
   values['在庫販売期間の表示'] = f.record['在庫販売期間（か月）'] !== '' && Number(f.record['在庫販売期間（か月）']) > 0 ? f.record['在庫販売期間（か月）'] + 'か月' : 'なし';
