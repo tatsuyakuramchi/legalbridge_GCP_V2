@@ -46,6 +46,10 @@ function getFormData() {
     agreements: lbAgreements_().filter(license).map(function (a) {
       return { no: a['契約番号'], title: a['件名'], partyId: a['取引先ID'], party: a['取引先'], kind: a['種別'], end: a['満了日'], status: a['状態'], autoRenew: a['自動更新'] };
     }),
+    // 基本契約の欄に出すもの：締結済の基本契約は、事業を問わず出す（業務委託の基本契約の下でライセンスの条件書を結ぶことがある）。
+    masters: lbAgreements_().filter(function (a) { return a['種別'] === '基本契約' && a['状態'] === '締結済'; }).map(function (a) {
+      return { no: a['契約番号'], title: a['件名'], partyId: a['取引先ID'], domain: a['事業'], end: a['満了日'], autoRenew: a['自動更新'] };
+    }),
     conditions: lbConditions_().map(function (c) {
       return { no: c['条件番号'], agreementNo: c['契約番号'], partyId: c['取引先ID'], work: c['作品'], name: c['名称'], rate: c['料率（%）'],
                usage: c['利用区分'], sublicensable: c['再許諾'], consent: c['事前承諾'] };
