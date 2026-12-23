@@ -36,3 +36,4 @@
 283_pub_contracts_review.sql
 284_moral_rights_respect.sql
 286_license_gas_templates.sql
+287_license_amendment_r2.sql

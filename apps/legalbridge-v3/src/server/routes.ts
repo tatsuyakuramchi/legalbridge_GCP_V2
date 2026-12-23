@@ -151,6 +151,7 @@ import {
 import { buildXlsx } from "./exports/xlsx.js";
 import { buildAccountingBundle, combinedAccountingSheets } from "./exports/accounting-bundle.js";
 import { draftSublicenseNotice } from "./documents/sublicense-notice.js";
+import { LicenseDeskService } from "./documents/license-desk.js";
 import { LATE_RATES, lateCandidates } from "./documents/late-interest.js";
 import { FEE_AMENDMENT_KEY, applyFeeAmendment, assertFeeAmendmentApplicable, draftFeeAmendment, previewFeeAmendment, updateFeeAmendmentDraft } from "./documents/fee-amendment.js";
 import { XLS_MIME, toXls, withXlsBom, xlsFilename } from "./exports/xls.js";
@@ -6231,6 +6232,32 @@ export function createRoutes(database: Transactable) {
     asyncRoute(async (req, res) => {
       const input = draftSchema.parse(req.body ?? {});
       res.status(201).json(await issues.createDraft(input, actor(res)));
+    }));
+
+  // ライセンス契約の変更・終了の書面を、契約から起こす（作成ツール（GAS）の起票と同じことをアプリで。documents/license-desk.ts）。
+  const licenseDesk = new LicenseDeskService(database, issues);
+  router.get("/agreements/:id/license-desk", asyncRoute(async (req, res) => {
+    res.json(await licenseDesk.detail(z.coerce.number().int().positive().parse(req.params.id)));
+  }));
+  const deskDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
+  const deskNum = z.coerce.number().min(0).nullable().optional();
+  const deskSchema = z.object({
+    actions: z.array(z.enum(["extend", "amend", "partner"])).max(3).default([]),
+    end: z.enum(["decline", "terminate"]).nullable().optional(),
+    partnerDoc: z.enum(["amend", "notice"]).nullable().optional(),
+    newEnd: deskDate,
+    changes: z.array(z.object({ conditionId: z.coerce.number().int().positive(), ratePct: deskNum, mgAmount: deskNum, agAmount: deskNum,
+                                effectiveFrom: deskDate })).max(100).optional(),
+    partner: z.object({ baseConditionId: z.coerce.number().int().positive(), name: z.string().trim().max(200),
+                        address: z.string().trim().max(500).nullable().optional(), brand: z.string().trim().max(200).nullable().optional(),
+                        regions: z.string().trim().max(300).nullable().optional(), languages: z.string().trim().max(300).nullable().optional(),
+                        ratePct: deskNum, startOn: deskDate }).nullable().optional(),
+    noticeDate: deskDate, terminationDate: deskDate, sellOffMonths: deskNum, settlement: z.string().trim().max(2000).nullable().optional()
+  });
+  router.post("/agreements/:id/license-desk", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const agreementId = z.coerce.number().int().positive().parse(req.params.id);
+      res.status(201).json(await licenseDesk.create({ ...deskSchema.parse(req.body ?? {}), agreementId }, actor(res)));
     }));
 
   /**
