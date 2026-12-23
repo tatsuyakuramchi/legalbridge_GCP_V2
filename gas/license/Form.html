@@ -56,6 +56,14 @@
   .ss-chip small { font-weight: 400; color: var(--sub); }
   .ss-chip button { margin: 0; padding: 0; width: 22px; height: 22px; line-height: 1; font-size: 12px; border: 0; background: #fff; flex: none; }
   .ss-list div.new { color: var(--accent); font-weight: 700; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }
+  /* 新しい許諾：作品のカードと、取引モデルごとの入力 */
+  .wk { border: 2px solid var(--line); border-radius: 18px; padding: 14px 16px 16px; margin-top: 12px; background: #fff; }
+  .wk-head { display: flex; align-items: center; justify-content: space-between; } .wk-no { color: var(--accent); font-size: 15px; }
+  .wk-head button, .wk-new { margin: 0; padding: 4px 14px; font-size: 12px; } .wk-new { margin-top: 8px; }
+  .row3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0 12px; }
+  .md { margin-top: 12px; padding: 10px 12px; border: 2px dashed var(--line); border-radius: 14px; }
+  .md.on { border-style: solid; border-color: var(--accent); background: #fbfaff; }
+  .md .pill { margin: 0 8px 0 0; } .md-hint { display: inline; }
   .nw { margin-top: 5px; min-width: 220px; } .nw input { border-color: var(--accent); }
   .nw-near { font-size: 12px; margin-top: 4px; color: #b4530a; } .nw-near button { margin: 2px 4px 0 0; padding: 2px 10px; font-size: 12px; }
   .ss-none { margin-top: 8px; color: var(--sub); font-size: 12px; }
@@ -140,7 +148,14 @@
     <div data-for="OEM"><label for="brand">販売名義・ブランド</label><input id="brand" data-col="販売名義"></div>
   </div>
 
-  <div data-for="NEW AMEND">
+  <div data-for="NEW">
+    <label>作品と取引モデル</label>
+    <div class="hint">作品ごとに、使う取引モデルにチェックを入れて料率などを入れます。チェックした取引モデルごとに条件が 1 本できます。</div>
+    <div class="hint" id="rangeHintNew"></div>
+    <div id="works"></div>
+    <button type="button" id="addWork">＋ 作品を足す</button>
+  </div>
+  <div data-for="AMEND">
     <label>条件</label>
     <div class="hint" id="rangeHint"></div>
     <table id="conds"><thead><tr id="condHead"></tr></thead><tbody></tbody></table>
@@ -152,10 +167,14 @@
 var D = null;
 var $ = function (id) { return document.getElementById(id); };
 var opt = function (v, t) { var o = document.createElement('option'); o.value = v; o.textContent = t; return o; };
-var TERMS_COLS = ['作品ID', '利用区分', '独占', '再許諾', '事前承諾', '算定方式', '料率（%）', '最低保証（円）', '前払保証（円）', '計算の基礎', '地域', '言語', '報告の周期'];
+// 取引モデル（LegalBridge の「許諾の条件を登録」と同じ 3 つ）。basis は算定の基礎の選択肢（1 つだけなら選ばせない）。
+var MODELS = [
+  { key: 'in_house', label: '自社製造・自社販売', hint: '自社で作って自社で売る', basis: ['基準価格 × 個数 × 料率'] },
+  { key: 'sublicense', label: '再許諾', hint: '相手に許諾して、相手から受け取った額で計算する', basis: ['受領額 × 料率（入金ベース）', '基準価格 × 数量 × 料率（製造・部数ベース）'] },
+  { key: 'oem', label: '自社製造・他社販売（OEM）', hint: '自社で作って相手が売る', basis: ['受領価格 × 製造個数 × 料率（製造ベース）', '受領額 × 料率（入金ベース）'] }
+];
 var AMEND_COLS = ['条件番号', '料率（%）', '最低保証（円）', '前払保証（円）', '適用開始日'];
-var CHOICES = { '利用区分': ['自社製造・自社販売', '自社製造・他社販売（OEM）', '再許諾'], '独占': ['非独占', '独占'], '再許諾': ['可', '不可'],
-                '事前承諾': ['要', '不要'], '算定方式': ['売上×料率', '数量×単価', '定額'], '報告の周期': ['四半期', '半期', '年', '月'] };
+var CHOICES = {};
 
 /**
  * 選択肢の多い欄を、検索して選ぶ欄にする。値は元の select が持ち続けるので、送信や欄どうしの連動はそのまま。
@@ -298,34 +317,132 @@ function refresh() {
   buildConds();
   syncSearchable();
 }
-function buildConds() {
-  var cols = has('AMEND') ? AMEND_COLS : TERMS_COLS;
-  var key = has('AMEND') ? 'AMEND' : 'NEW';
-  if ($('condHead').getAttribute('data-kind') === key) return;
-  $('condHead').setAttribute('data-kind', key);
-  $('condHead').innerHTML = ''; cols.forEach(function (h) { var th = document.createElement('th'); th.textContent = h; $('condHead').appendChild(th); });
-  $('conds').tBodies[0].innerHTML = ''; addCond();
+function rangeText() {
   var s = D.standard;
-  $('rangeHint').textContent = '標準の範囲：料率 ' + s.rateMin + '〜' + s.rateMax + '%、最低保証 ' + s.mgMax + ' 円まで、前払保証 ' + s.agMax + ' 円まで、期間 ' + s.termMaxYears + ' 年まで' +
-    (s.allowExclusive ? '' : '、非独占') + '。外れると法務の承認を通ります。';
+  return '標準の範囲：料率 ' + s.rateMin + '〜' + s.rateMax + '%、最低保証 ' + s.mgMax + ' 円まで、前払保証 ' + s.agMax + ' 円まで、期間 ' + s.termMaxYears + ' 年まで' +
+    (s.allowExclusive ? '' : '、非独占') + '、売上×料率。外れると法務の承認を通ります。';
+}
+function buildConds() {
+  $('rangeHintNew').textContent = rangeText();
+  if (!$('works').children.length) addWork();
+  if ($('condHead').getAttribute('data-kind') === 'AMEND') return;
+  $('condHead').setAttribute('data-kind', 'AMEND');
+  $('condHead').innerHTML = ''; AMEND_COLS.forEach(function (h) { var th = document.createElement('th'); th.textContent = h; $('condHead').appendChild(th); });
+  $('conds').tBodies[0].innerHTML = ''; addCond();
+  $('rangeHint').textContent = rangeText();
 }
 function addCond() {
-  var cols = has('AMEND') ? AMEND_COLS : TERMS_COLS;
   var tr = document.createElement('tr');
-  cols.forEach(function (h) {
+  AMEND_COLS.forEach(function (h) {
     var td = document.createElement('td'), el;
-    if (h === '作品ID') { el = document.createElement('select'); D.works.forEach(function (w) { el.appendChild(opt(w.id, w.title)); }); el.appendChild(opt(NEW_WORK, '＋ 新しい作品')); }
-    else if (h === '条件番号') {
+    if (h === '条件番号') {
       el = document.createElement('select');
       var t = $('target').value;
       D.conditions.filter(function (c) { return c.agreementNo === t; }).forEach(function (c) { el.appendChild(opt(c.no, c.no + ' ' + c.name + '（' + c.rate + '%）')); });
     }
-    else if (CHOICES[h]) { el = document.createElement('select'); CHOICES[h].forEach(function (v) { el.appendChild(opt(v, v)); }); }
     else { el = document.createElement('input'); if (h === '適用開始日') el.type = 'date'; if (/（%）|（円）/.test(h)) { el.type = 'number'; el.step = 'any'; } }
     el.setAttribute('data-col', h); td.appendChild(el); tr.appendChild(td);
-    if (h === '作品ID') { searchable(el); newWorkBox(td, el); }
   });
   $('conds').tBodies[0].appendChild(tr);
+}
+
+/**
+ * 新しい許諾：作品 1 点ぶんの入力（LegalBridge の「許諾の条件を登録」と同じ並び）。
+ * 作品 → 作品に共通のこと（再許諾・周期・支払・地域・言語）→ 取引モデルごと（チェックしたものだけ条件になる）。
+ */
+function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; }
+function fld(parent, label, key, make) {
+  var d = el('div'), l = el('label', '', label), c = make();
+  c.setAttribute('data-k', key); d.appendChild(l); d.appendChild(c); parent.appendChild(d); return c;
+}
+function pickOf(values) { return function () { var s = document.createElement('select'); values.forEach(function (v) { s.appendChild(Array.isArray(v) ? opt(v[0], v[1]) : opt(v, v)); }); return s; }; }
+function inputOf(type, ph) { return function () { var i = document.createElement('input'); if (type === 'number') { i.type = 'number'; i.step = 'any'; i.min = '0'; } if (ph) i.placeholder = ph; return i; }; }
+function addWork() {
+  var card = el('div', 'wk');
+  var head = el('div', 'wk-head'); head.appendChild(el('b', 'wk-no'));
+  var del = el('button', 'wk-del', 'この作品を外す'); del.type = 'button';
+  del.addEventListener('click', function () { card.remove(); renumberWorks(); });
+  head.appendChild(del); card.appendChild(head);
+
+  var wbox = el('div'); wbox.appendChild(el('label', '', '作品'));
+  var sel = document.createElement('select'); sel.setAttribute('data-k', 'work');
+  sel.appendChild(opt('', '')); D.works.forEach(function (w) { sel.appendChild(opt(w.id, w.title)); }); sel.appendChild(opt(NEW_WORK, '新しい作品'));
+  wbox.appendChild(sel); card.appendChild(wbox);
+  searchable(sel, '作品');
+  var fresh = el('button', 'wk-new', '＋ 新しい作品として入力する'); fresh.type = 'button';
+  fresh.addEventListener('click', function () { sel.value = NEW_WORK; sel.dispatchEvent(new Event('change', { bubbles: true })); syncSearchable(); });
+  wbox.appendChild(fresh);
+  wbox.appendChild(el('div', 'hint', '一覧に無い作品は、上のボタンから名前を入れて起票できます。'));
+  newWorkBox(wbox, sel);
+  sel.addEventListener('change', function () { fresh.hidden = sel.value === NEW_WORK; });
+
+  var common = el('div', 'row3');
+  fld(common, '再許諾', 'sub', pickOf(['可（許諾者の事前の書面承諾を要する）', '可（承諾不要）', '不可']));
+  fld(common, '報告の周期', 'cycle', pickOf(['四半期', '半期', '年', '月']));
+  fld(common, '支払条件', 'pay', inputOf('text', '計算書送付後30日以内'));
+  fld(common, '地域（空なら全世界）', 'region', inputOf('text', '日本'));
+  fld(common, '言語', 'lang', inputOf('text', '日本語'));
+  card.appendChild(common);
+
+  MODELS.forEach(function (m, i) {
+    var box = el('div', 'md'); box.setAttribute('data-model', m.key);
+    var lab = el('label', 'pill'); var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = i === 0; cb.setAttribute('data-k', 'on');
+    lab.appendChild(cb); lab.appendChild(document.createTextNode(' ' + m.label)); box.appendChild(lab);
+    box.appendChild(el('span', 'hint md-hint', m.hint));
+    var body = el('div', 'row3 md-body');
+    var how = fld(body, '計算方式', 'how', pickOf(['売上×料率', '定額']));
+    var rate = fld(body, '料率（%）', 'rate', inputOf('number', '5'));
+    var flat = fld(body, '定額の許諾料（円）', 'flat', inputOf('number'));
+    var basis = fld(body, '算定の基礎', 'basis', pickOf(m.basis));
+    if (m.basis.length === 1) basis.disabled = true;
+    if (m.key === 'sublicense') fld(body, '目的（空でもよい）', 'purpose', inputOf('text', '英語版の製造販売'));
+    fld(body, '独占区分', 'excl', pickOf(['非独占', '独占']));
+    fld(body, '最低保証 MG（円）', 'mg', inputOf('number'));
+    fld(body, '前払保証 AG（円）', 'ag', inputOf('number'));
+    box.appendChild(body); card.appendChild(box);
+    var show = function () {
+      body.hidden = !cb.checked; box.classList.toggle('on', cb.checked);
+      var fixed = how.value === '定額';
+      rate.parentNode.hidden = fixed; basis.parentNode.hidden = fixed; flat.parentNode.hidden = !fixed;
+    };
+    cb.addEventListener('change', show); how.addEventListener('change', show); show();
+  });
+  $('works').appendChild(card); renumberWorks();
+}
+function renumberWorks() {
+  var cards = $('works').children;
+  Array.prototype.forEach.call(cards, function (c, i) { c.querySelector('.wk-no').textContent = '作品 ' + (i + 1); c.querySelector('.wk-del').hidden = cards.length < 2; });
+}
+/** 作品のカード → 条件の行（チェックした取引モデルごとに 1 行）。足りないものがあれば { error }。 */
+function collectWorks() {
+  var lines = [], error = '';
+  Array.prototype.forEach.call($('works').children, function (card, n) {
+    var at = '作品 ' + (n + 1) + '：', g = function (root, k) { var e = root.querySelector('[data-k="' + k + '"]'); return e ? String(e.value).trim() : ''; };
+    var sel = card.querySelector('[data-k="work"]'), id = sel.value;
+    var title = id === NEW_WORK ? (card.querySelector('.nw input').value || '').trim() : (id ? sel.selectedOptions[0].textContent : '');
+    if (!id) { error = error || at + '作品を選んでください（検索窓から選ぶか、「新しい作品として入力する」）。'; return; }
+    if (!title) { error = error || at + '新しい作品の名前を入れてください。'; return; }
+    var sub = g(card, 'sub'), used = 0;
+    MODELS.forEach(function (m) {
+      var box = card.querySelector('[data-model="' + m.key + '"]');
+      if (!box.querySelector('[data-k="on"]').checked) return;
+      used++;
+      var fixed = g(box, 'how') === '定額';
+      if (fixed && !g(box, 'flat')) { error = error || at + m.label + ' の定額の許諾料を入れてください。'; return; }
+      if (!fixed && !g(box, 'rate')) { error = error || at + m.label + ' の料率を入れてください（使わない取引モデルはチェックを外します）。'; return; }
+      var line = { '作品ID': id, '作品': title, '利用区分': m.label, '独占': g(box, 'excl'), '再許諾': sub === '不可' ? '不可' : '可',
+                   '事前承諾': sub.indexOf('承諾不要') >= 0 ? '不要' : '要', '算定方式': fixed ? '定額' : '売上×料率',
+                   '計算の基礎': fixed ? '固定額' : g(box, 'basis'), '報告の周期': g(card, 'cycle') };
+      var put = function (col, v) { if (v) line[col] = v; };
+      put(fixed ? '定額（円）' : '料率（%）', fixed ? g(box, 'flat') : g(box, 'rate'));
+      put('最低保証（円）', g(box, 'mg')); put('前払保証（円）', g(box, 'ag'));
+      put('地域', g(card, 'region')); put('言語', g(card, 'lang')); put('支払条件', g(card, 'pay'));
+      put('備考', g(box, 'purpose') ? '目的：' + g(box, 'purpose') : '');
+      lines.push(line);
+    });
+    if (!used) error = error || at + '取引モデルを 1 つ以上チェックしてください。';
+  });
+  return { lines: lines, error: error };
 }
 /**
  * 作品の欄の下に出す「新しい作品」の入力。一覧の「＋ 新しい作品として入力する」を選んだときだけ出る。
@@ -415,7 +532,7 @@ function loadMine() {
 $('tabNew').addEventListener('click', function () { show('new'); });
 $('tabMine').addEventListener('click', function () { show('mine'); });
 $('all').addEventListener('change', loadMine);
-$('doneAgain').addEventListener('click', function () { $('done').hidden = true; $('f').hidden = false; $('f').reset(); $('go').disabled = false; $('condHead').setAttribute('data-kind', ''); refresh(); });
+$('doneAgain').addEventListener('click', function () { $('done').hidden = true; $('f').hidden = false; $('f').reset(); $('go').disabled = false; $('condHead').setAttribute('data-kind', ''); $('works').innerHTML = ''; refresh(); });
 
 google.script.run.withFailureHandler(function (e) { showError(e.message); }).withSuccessHandler(function (data) {
   D = data;
@@ -435,9 +552,10 @@ google.script.run.withFailureHandler(function (e) { showError(e.message); }).wit
   $('partner').appendChild(opt('', '（一覧に無い）'));
   D.parties.forEach(function (p) { $('partner').appendChild(opt(p.id, p.name)); });
   searchable($('party'), '相手先'); searchable($('target'), '対象の契約'); searchable($('partner'), '追加する相手先');
-  ['purpose', 'party', 'target', 'baseCond', 'endMode'].forEach(function (id) { $(id).addEventListener('change', function () { if (id !== 'baseCond' && id !== 'endMode') $('condHead').setAttribute('data-kind', ''); refresh(); }); });
+  ['purpose', 'party', 'target', 'baseCond', 'endMode'].forEach(function (id) { $(id).addEventListener('change', function () { if (id === 'purpose' || id === 'target') $('condHead').setAttribute('data-kind', ''); refresh(); }); });
   $('also').addEventListener('change', refresh);
   $('addCond').addEventListener('click', addCond);
+  $('addWork').addEventListener('click', addWork);
   refresh();
 }).getFormData();
 
@@ -450,22 +568,21 @@ $('f').addEventListener('submit', function (ev) {
     if (el.closest('table') || el.closest('[hidden]')) return;
     if (el.value) fields[el.getAttribute('data-col')] = el.type === 'date' ? el.value.replace(/-/g, '/') : el.value;
   });
-  var conditions = [], missingWork = false;
-  if (has('NEW') || has('AMEND')) {
+  var conditions = [];
+  if (has('NEW')) {
+    var got = collectWorks();
+    if (got.error) { showError(got.error); window.scrollTo(0, 0); return; }
+    conditions = got.lines;
+  } else if (has('AMEND')) {
     Array.prototype.forEach.call($('conds').tBodies[0].rows, function (tr) {
       var line = {};
       tr.querySelectorAll('[data-col]').forEach(function (el) {
         var v = el.type === 'date' ? el.value.replace(/-/g, '/') : el.value;
         if (v) line[el.getAttribute('data-col')] = v;
-        if (el.getAttribute('data-col') === '作品ID' && el.selectedOptions[0]) {
-          line['作品'] = el.value === NEW_WORK ? (el.closest('td').querySelector('.nw input').value || '').trim() : el.selectedOptions[0].textContent;
-          if (el.value === NEW_WORK && !line['作品']) missingWork = true;
-        }
       });
       if (line['料率（%）'] || line['最低保証（円）'] || line['前払保証（円）']) conditions.push(line);
     });
   }
-  if (missingWork) { showError('新しい作品の名前を入れてください。'); window.scrollTo(0, 0); return; }
   $('go').disabled = true;
   google.script.run.withFailureHandler(function (e) { $('go').disabled = false; showError(e.message); }).withSuccessHandler(function (r) {
     $('f').hidden = true; $('done').hidden = false;

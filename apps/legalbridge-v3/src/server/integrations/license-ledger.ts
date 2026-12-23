@@ -241,7 +241,16 @@ export function conditionInputOf(line: ConditionLine, base: { partyId: number; a
   const usage = USAGE(line.usage);
   // 報告の周期は決済の型（期間で決まる型＋周期）に入れる。空のままだと計算書の締めが決まらず、条件の点検に残り続ける。
   const cycle = cycleOf(line.cycle);
-  const notes = [line.royaltyBase && `計算の基礎：${line.royaltyBase}`, line.cycle && !cycle && `報告の周期：${line.cycle}`, line.remarks].filter(Boolean).join("\n");
+  // 算定の基礎（フォームの選択肢）：受領額 × 料率 は入金ベース、基準価格・受領価格 × 数量 は製造・部数ベース。
+  // 画面の登録（LicenseSetForm）と同じく、再許諾・他社販売の料率の条件にだけ付ける。読めた文字は備考に重ねない。
+  const basisKnown = /^(固定額|基準価格\s*×\s*個数\s*×\s*料率)$/.test(line.royaltyBase)
+    || /受領額|入金|基準価格|受領価格|製造|部数/.test(line.royaltyBase);
+  const priceBasis = pricing === "revenue_rate" && usage !== "in_house"
+    ? (/受領額|入金/.test(line.royaltyBase) ? "receipts" as const : /基準価格|受領価格|製造|部数/.test(line.royaltyBase) ? "list" as const : null) : null;
+  // 再許諾の目的（フォームは備考に「目的：◯◯」と書く）。条件名に添う。
+  const purposeOf = usage === "sublicense" ? /^目的[:：]\s*(.+)$/m.exec(line.remarks) : null;
+  const remarks = purposeOf ? line.remarks.replace(purposeOf[0], "").trim() : line.remarks;
+  const notes = [line.royaltyBase && !basisKnown && `計算の基礎：${line.royaltyBase}`, line.cycle && !cycle && `報告の周期：${line.cycle}`, remarks].filter(Boolean).join("\n");
   return { errors, input: {
     // 名前が空なら、作品と利用区分から決まりの名前が付く（ConditionWriteService）。
     name: line.name, direction: base.direction, kind: "license", counterpartyId: base.partyId, agreementId: base.agreementId,
@@ -250,6 +259,7 @@ export function conditionInputOf(line: ConditionLine, base: { partyId: number; a
     termStart, termEnd, pricingModel: pricing, ratePpm: pricing === "revenue_rate" ? ppm(line.ratePct!) : null,
     unitAmount: pricing === "unit_rate" ? line.unitAmount : null, flatAmount: pricing === "fixed" ? line.flatAmount : null,
     mgAmount: line.mgAmount, agAmount: line.agAmount, paymentTerms: line.paymentTerms || null, notes: notes || null, usageType: usage,
+    ...(priceBasis ? { priceBasis } : {}), ...(purposeOf ? { purpose: purposeOf[1].trim() } : {}),
     ...(cycle ? { settlementMode: "term_bound" as const, settlementCycle: cycle } : {}),
     scopes: [...line.regions.map((label) => ({ scopeType: "region" as const, label, code: null })),
              ...line.languages.map((label) => ({ scopeType: "language" as const, label, code: null }))]
@@ -258,7 +268,7 @@ export function conditionInputOf(line: ConditionLine, base: { partyId: number; a
 
 /** 条件名（空のとき）。作品名と利用区分から、画面で作るときと同じ規則で付ける。 */
 const nameOf = (workTitle: string, input: ConditionInput) =>
-  conditionNameFor({ workTitle, usageType: input.usageType ?? "in_house", sublicensee: input.sublicensee ?? null, purpose: null, sublicenseKind: null })
+  conditionNameFor({ workTitle, usageType: input.usageType ?? "in_house", sublicensee: input.sublicensee ?? null, purpose: input.purpose ?? null, sublicenseKind: null })
     || workTitle || "利用許諾";
 
 // ---------------------------------------------------------------------------
