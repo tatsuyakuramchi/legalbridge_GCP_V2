@@ -84,3 +84,10 @@ test("台帳から読む：いまの満了日は合意による更新を反映�
   assert.deepEqual(r, { id: 501, templateKey: "license_amendment", label: "変更合意書" });
   assert.deepEqual([made[0].templateKey, made[0].agreementId, made[0].conditionIds, made[0].manualInputs.CURRENT_END_DATE], ["license_amendment", 30, [11], "2029-03-31"]);
 });
+
+test("当社が出す側（OUT）の契約からは作らない（当事者が逆になる）", async () => {
+  const db = { query: async (t: string) => t.includes("FROM agreements a JOIN parties")
+    ? { rows: [{ id: 40, agreement_no: "ARC-ILT-2026-0045", title: "タイ語版", kind: "standalone", status: "executed", direction: "out", party_id: 9, party_name: "Meanbook" }] } : { rows: [] } };
+  const svc = new LicenseDeskService(db as any, { createDraft: async () => ({ id: 1 }) });
+  await assert.rejects(() => svc.detail(40), /当社が出す側（OUT）/);
+});

@@ -296,3 +296,9 @@ LegalBridge の画面にあってフォームに無いもの：通貨（円だ�
 
 ひな形：変更合意書を r2 にした（`infra/v3/287_license_amendment_r2.sql`）。GAS の AMEND.html に合わせ、追加先を記載する一覧を項目（PARTNER_LIST）にした。
 個別条件書・再許諾／OEM の通知書と承諾書は、システムのひな形（`individual_license_terms_v5`・`sublicense_notice`・`sublicense_consent`）を使う（GAS の見た目のひな形は足していない）。
+
+## 契約の番号の付け直しと旧番号（2026-12-23）
+
+- `agreements.former_nos`（`infra/v3/288_agreement_former_nos.sql`）に、付け直す前の番号を残す。全体の検索・契約の一覧の絞り込み・取引先ごとの契約の検索に当たり、契約の見出しに「旧番号」と出る。作成ツール（GAS）の台帳の取り込みも、旧番号で対象の契約に当てる。
+- いまの決まりと違う番号は `infra/v3/diag/agreement-number-check.sql`（読むだけ。個別契約・覚書は「直す案」つき）。付け直しは 1 件ずつ `infra/v3/diag/renumber-agreement.sql`（既定はお試し。`write=1` で書き込む）。発行済みの紙の中の番号は替わらない。
+- 「変更・終了の書面を作る」は、当社が許諾を受ける側（IN）の契約だけ。販売先・許諾先（OUT）の契約には出さない（当事者が逆の書面になるため）。

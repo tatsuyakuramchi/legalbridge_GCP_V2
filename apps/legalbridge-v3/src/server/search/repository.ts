@@ -109,7 +109,7 @@ const SPECS: Spec[] = [
     target: "agreement",
     from: `SELECT a.id, a.agreement_no, a.title, a.status, a.kind, p.name AS party
              FROM agreements a LEFT JOIN parties p ON p.id = a.counterparty_id`,
-    hay: `concat_ws(' ', a.agreement_no, a.title, p.name)`,
+    hay: `concat_ws(' ', a.agreement_no, a.title, p.name, to_jsonb(a)->>'former_nos')`,
     code: "a.agreement_no", name: "a.title", tie: "a.updated_at DESC",
     map: (r) => ({ target: "agreement", id: Number(r.id), code: str(r.agreement_no), title: String(r.title),
       context: join(str(r.party), r.kind === "master" ? "基本契約" : r.kind === "individual" ? "個別契約" : str(r.kind), r.status) })

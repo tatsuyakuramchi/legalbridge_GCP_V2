@@ -271,6 +271,7 @@ export function AgreementsWorkspace(
             <div className="panel">
               <div className="panel-hd" style={{ gap: 8, flexWrap: "wrap" }}>
                 <h2><span className="code">{a.agreementNo ?? `#${a.id}`}</span>　{a.title}</h2>
+                {!!a.formerNos?.length && <span className="faint" title="番号を付け直す前の番号。検索に当たります">旧番号 <span className="code">{a.formerNos.join("・")}</span></span>}
                 <KindTag kind={a.kind} />
                 <DirectionTag direction={a.direction} />
                 <StatusTag kind="agreement" value={a.status} />
@@ -300,7 +301,7 @@ export function AgreementsWorkspace(
                               onClick={() => setReplaceOf({ id: a.id, agreementNo: a.agreementNo, kind: a.kind, partyId: a.counterparty.id })}>文書を差し替え</button>
                     )}
                     {/* ライセンスの変更合意書・通知書・不更新通知・解除合意書（作成ツール（GAS）の起票と同じことを、ここから）。 */}
-                    {!readOnly && ["master", "standalone", "supplement"].includes(a.kind) && a.status !== "terminated" && (a.domain === "license" || !a.domain) && (
+                    {!readOnly && ["master", "standalone", "supplement"].includes(a.kind) && a.status !== "terminated" && (a.domain === "license" || !a.domain) && a.direction !== "out" && (
                       <button className="ct-act" title="期間の延長・条件の変更・再許諾先／OEM先の追加・不更新・解除の書面を、この契約から下書きする"
                               onClick={() => setDeskOpen(true)}>変更・終了の書面を作る</button>
                     )}</span>
