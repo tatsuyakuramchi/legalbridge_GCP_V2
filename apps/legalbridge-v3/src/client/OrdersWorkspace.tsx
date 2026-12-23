@@ -285,6 +285,16 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
           )}
           <span className="faint">{order.counterparty?.name ?? "相手先 未設定"}</span>
           <span style={{ flex: 1 }} />
+          {/* 国内 ⇄ 海外向け（英文）の切り替え。どのタブからでも押せるように見出しに置く（内容タブの「発注書」と同じ）。
+              発行済みの版があるうち・外部ディレクターへの発注では出さない（サーバも断る）。 */}
+          {!locked && order.kind !== "director" && !order.revisionList.some((r) => r.status === "issued") && (
+            <button className="btn btn-sm" disabled={busy}
+              title={order.intl ? "国内の発注書（日本語）で出すように戻します"
+                : "英文の発注書（PURCHASE ORDER）で出すようにします。未定の事項・補充・変更の書面も英文になります"}
+              onClick={() => void run(() => api.patch(`/orders/${id}`, { intl: !order.intl }),
+                order.intl ? "国内の発注書にしました" : "海外向け（英文）にしました。右の「紙を見る」で英文の発注書を確かめてください")}>
+              {order.intl ? "国内の発注書に戻す" : "海外向け（英文）にする"}</button>
+          )}
           {/* 事業部（発注者の担当者）の入力ページ。担当者は LegalBridge に入れないので、署名付きリンク（30 日）を送る。 */}
           {!locked && order.state === "active" && (
             <button className="btn btn-sm" title="確定・延長・提出・校了・変更の求めを担当者が入れるページ（30 日有効）"
