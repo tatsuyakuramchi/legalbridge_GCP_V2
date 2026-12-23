@@ -11,7 +11,7 @@
  *   表の行（<tr>）に {{条件:料率（%）}} の形で書くと、その行を条件の数だけ繰り返す
  *   {{条件一覧}} … 条件の行を 1 行ずつの文にしたもの。{{条件N:料率（%）}}（N は 1 から）でも書ける
  *   {{今日}} … 作成日
- *   {{#if 見出し}} … {{/if}} … 値が空でないときだけ出す（入れ子にはできない）。変更合意書の項目の出し分けに使う
+ *   {{#if 見出し}} … {{/if}} … 値が空でないときだけ出す（入れ子にできる）。変更合意書の項目の出し分けに使う
  *     {{期間の延長あり}} {{期間の更新あり}} {{条件の変更あり}} {{相手先の追加あり}} … 変更合意書にその項目があるとき「1」
  *   {{連番}} … 出てきた順に 01, 02, …（{{#if}} で消えた見出しは数えない）
  * 値は HTML として安全な形にして入れる（< > & を文字として出す。改行は <br>）。
@@ -90,9 +90,13 @@ function escapeHtml_(v) {
  *   3. 残った {{…}} は空にする
  */
 function fillTemplate_(template, values, conds) {
-  var html = template.replace(/\{\{#if ([^}]*)\}\}([\s\S]*?)\{\{\/if\}\}/g, function (_, k, inner) {
-    var v = values[k]; return v === undefined || v === null || v === '' ? '' : inner;
-  });
+  // 入れ子に対応する：中に {{#if}} を含まない（いちばん内側の）ものから順に片付ける。
+  // 外側から当てると、外側の {{#if}} が内側の {{/if}} で閉じてしまい、章の後ろ半分が残る。
+  var html = template, before, IF = /\{\{#if ([^}]*)\}\}((?:(?!\{\{#if )[\s\S])*?)\{\{\/if\}\}/g;
+  do {
+    before = html;
+    html = html.replace(IF, function (_, k, inner) { var v = values[k]; return v === undefined || v === null || v === '' ? '' : inner; });
+  } while (html !== before);
   html = html.replace(/<tr\b[^>]*>[\s\S]*?<\/tr>/g, function (row) {
     if (row.indexOf('{{条件:') < 0) return row;
     return (conds || []).map(function (c) {
