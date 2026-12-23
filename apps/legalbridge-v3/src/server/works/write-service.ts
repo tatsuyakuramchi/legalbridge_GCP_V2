@@ -123,6 +123,22 @@ const PART_COLUMNS: Record<keyof WorkPartPatch, string> = {
 /** 原作（Core Logic）と作品の親子。関係の種類は1つに固定する。 */
 const SOURCE_RELATION = "derivative";
 
+/**
+ * 作品を 1 件、呼び出し側のトランザクションの中で登録する（作品コードを採番し、監査に残す）。
+ * 台帳の取り込み（ライセンスの作成ツールで起票された新しい作品）が、契約・条件と同じトランザクションで使う。
+ */
+export async function createWorkWithin(client: Queryable, input: { title: string; remarks?: string | null }, actor: string,
+                                       detail: Record<string, unknown> = {}): Promise<number> {
+  const title = String(input.title ?? "").trim();
+  if (!title) throw new DomainError("VALIDATION", "作品名は必須です");
+  const code = await allocateNumber(client, NUMBER);
+  const inserted = await client.query(
+    "INSERT INTO works (work_code, title, remarks) VALUES ($1, $2, $3) RETURNING id", [code, title, input.remarks ?? null]);
+  const id = Number((inserted.rows[0] as { id: number }).id);
+  await recordAudit(client, { actor, action: "work.create", targetType: "work", targetId: id, detail: { title, workCode: code, ...detail } });
+  return id;
+}
+
 export class WorkWriteService {
   constructor(private readonly database: Transactable) {}
 

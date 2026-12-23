@@ -55,6 +55,9 @@
   .ss-chip { display: inline-flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 8px 6px 14px; background: var(--tint); color: var(--accent); border-radius: 999px; font-weight: 700; max-width: 100%; }
   .ss-chip small { font-weight: 400; color: var(--sub); }
   .ss-chip button { margin: 0; padding: 0; width: 22px; height: 22px; line-height: 1; font-size: 12px; border: 0; background: #fff; flex: none; }
+  .ss-list div.new { color: var(--accent); font-weight: 700; border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }
+  .nw { margin-top: 5px; min-width: 220px; } .nw input { border-color: var(--accent); }
+  .nw-near { font-size: 12px; margin-top: 4px; color: #b4530a; } .nw-near button { margin: 2px 4px 0 0; padding: 2px 10px; font-size: 12px; }
   .ss-none { margin-top: 8px; color: var(--sub); font-size: 12px; }
 </style>
 </head>
@@ -160,6 +163,7 @@ var CHOICES = { '利用区分': ['自社製造・自社販売', '自社製造・
  * noun を渡すと「検索窓＋選択中の表示」に、渡さないと表の中用の小さい形（選んだものを窓に表示）になる。
  */
 var SEARCHABLE = [], SS_MAX = 80;
+var NEW_WORK = '新規';   // 作品ID の欄にこの文字が入る（Review.gs・LegalBridge の取り込みと同じ）
 var SS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>';
 function norm(s) { return String(s).normalize('NFKC').toLowerCase().replace(/[\u3041-\u3096]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) + 0x60); }); }
 function searchable(sel, noun) {
@@ -193,7 +197,7 @@ function searchable(sel, noun) {
     var terms = norm(q).split(/\s+/).filter(Boolean), n = 0, more = 0;
     list.innerHTML = '';
     Array.prototype.forEach.call(sel.options, function (o) {
-      if (o.value === '') return;
+      if (o.value === '' || o.value === NEW_WORK) return;
       var hay = norm(o.textContent + ' ' + o.value);
       if (!terms.every(function (t) { return hay.indexOf(t) >= 0; })) return;
       if (n >= SS_MAX) { more++; return; }
@@ -204,6 +208,13 @@ function searchable(sel, noun) {
     });
     var note = n === 0 ? '当てはまるものがありません。' : (more ? 'ほか ' + more + ' 件。文字を入れて絞り込めます。' : '');
     if (note) { var m = document.createElement('div'); m.className = 'more'; m.textContent = note; list.appendChild(m); }
+    // 作品の欄：一覧に無い作品を、その場で名前を入れて起票できる（いつも一番下に出す）。
+    var fresh = Array.prototype.filter.call(sel.options, function (o) { return o.value === NEW_WORK; })[0];
+    if (fresh) {
+      var nw = document.createElement('div'); nw.className = 'item new'; nw.textContent = '＋ 新しい作品として入力する' + (q.trim() ? '（' + q.trim() + '）' : '');
+      nw.addEventListener('mousedown', function (ev) { ev.preventDefault(); sel.setAttribute('data-typed', q.trim()); pick(NEW_WORK); });
+      nw.setAttribute('data-v', NEW_WORK); list.appendChild(nw);
+    }
     at = terms.length && n ? 0 : -1; list.hidden = false; mark();
   }
   box.addEventListener('focus', function () { box.select(); open(''); });
@@ -303,7 +314,7 @@ function addCond() {
   var tr = document.createElement('tr');
   cols.forEach(function (h) {
     var td = document.createElement('td'), el;
-    if (h === '作品ID') { el = document.createElement('select'); D.works.forEach(function (w) { el.appendChild(opt(w.id, w.title)); }); }
+    if (h === '作品ID') { el = document.createElement('select'); D.works.forEach(function (w) { el.appendChild(opt(w.id, w.title)); }); el.appendChild(opt(NEW_WORK, '＋ 新しい作品')); }
     else if (h === '条件番号') {
       el = document.createElement('select');
       var t = $('target').value;
@@ -312,10 +323,41 @@ function addCond() {
     else if (CHOICES[h]) { el = document.createElement('select'); CHOICES[h].forEach(function (v) { el.appendChild(opt(v, v)); }); }
     else { el = document.createElement('input'); if (h === '適用開始日') el.type = 'date'; if (/（%）|（円）/.test(h)) { el.type = 'number'; el.step = 'any'; } }
     el.setAttribute('data-col', h); td.appendChild(el); tr.appendChild(td);
-    if (h === '作品ID') searchable(el);
+    if (h === '作品ID') { searchable(el); newWorkBox(td, el); }
   });
   $('conds').tBodies[0].appendChild(tr);
 }
+/**
+ * 作品の欄の下に出す「新しい作品」の入力。一覧の「＋ 新しい作品として入力する」を選んだときだけ出る。
+ * 名前を入れると、似た名前の登録済みの作品を並べる（押すとその作品に切り替わる。二重に登録しないため）。
+ */
+function newWorkBox(td, sel) {
+  var box = document.createElement('div'); box.className = 'nw'; box.hidden = true;
+  var input = document.createElement('input'); input.type = 'text'; input.placeholder = '新しい作品の名前';
+  var near = document.createElement('div'); near.className = 'nw-near';
+  var note = document.createElement('div'); note.className = 'hint'; note.textContent = '法務の承認を通ります。作品は、締結のあとに LegalBridge に登録されます。';
+  box.appendChild(input); box.appendChild(near); box.appendChild(note); td.appendChild(box);
+  var suggest = function () {
+    near.innerHTML = '';
+    var key = norm(input.value).replace(/\s+/g, '');
+    if (key.length < 2) return;
+    var hits = D.works.filter(function (w) { var k = norm(w.title).replace(/\s+/g, ''); return k.indexOf(key) >= 0 || (k.length >= 2 && key.indexOf(k) >= 0); }).slice(0, 5);
+    if (!hits.length) return;
+    var lead = document.createElement('span'); lead.textContent = '登録済みに似た作品があります：'; near.appendChild(lead);
+    hits.forEach(function (w) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = w.title; b.title = 'この作品を選ぶ';
+      b.addEventListener('click', function () { sel.value = w.id; sel.dispatchEvent(new Event('change', { bubbles: true })); syncSearchable(); });
+      near.appendChild(b);
+    });
+  };
+  input.addEventListener('input', suggest);
+  sel.addEventListener('change', function () {
+    var on = sel.value === NEW_WORK;
+    box.hidden = !on;
+    if (on) { if (!input.value) input.value = sel.getAttribute('data-typed') || ''; suggest(); input.focus(); } else { input.value = ''; near.innerHTML = ''; }
+  });
+}
+
 /** サーバの関数を呼ぶ。 */
 function call(name, args, ok, ng) {
   showError('');
@@ -408,18 +450,22 @@ $('f').addEventListener('submit', function (ev) {
     if (el.closest('table') || el.closest('[hidden]')) return;
     if (el.value) fields[el.getAttribute('data-col')] = el.type === 'date' ? el.value.replace(/-/g, '/') : el.value;
   });
-  var conditions = [];
+  var conditions = [], missingWork = false;
   if (has('NEW') || has('AMEND')) {
     Array.prototype.forEach.call($('conds').tBodies[0].rows, function (tr) {
       var line = {};
       tr.querySelectorAll('[data-col]').forEach(function (el) {
         var v = el.type === 'date' ? el.value.replace(/-/g, '/') : el.value;
         if (v) line[el.getAttribute('data-col')] = v;
-        if (el.getAttribute('data-col') === '作品ID' && el.selectedOptions[0]) line['作品'] = el.selectedOptions[0].textContent;
+        if (el.getAttribute('data-col') === '作品ID' && el.selectedOptions[0]) {
+          line['作品'] = el.value === NEW_WORK ? (el.closest('td').querySelector('.nw input').value || '').trim() : el.selectedOptions[0].textContent;
+          if (el.value === NEW_WORK && !line['作品']) missingWork = true;
+        }
       });
       if (line['料率（%）'] || line['最低保証（円）'] || line['前払保証（円）']) conditions.push(line);
     });
   }
+  if (missingWork) { showError('新しい作品の名前を入れてください。'); window.scrollTo(0, 0); return; }
   $('go').disabled = true;
   google.script.run.withFailureHandler(function (e) { $('go').disabled = false; showError(e.message); }).withSuccessHandler(function (r) {
     $('f').hidden = true; $('done').hidden = false;
