@@ -87,8 +87,8 @@ function judge_(kind, record, conditions) {
     if (!base) reasons.push('対象の条件が選ばれていない');
     else {
       var needConsent = base['事前承諾'].indexOf('不要') < 0;
-      // 契約のひな形で決まる：承諾が要る条件は承諾書だけ、通知でよい条件は通知書（承諾書でもよい）。
-      if (needConsent && /_NOTICE$/.test(kind.key)) throw new Error('この条件は事前の承諾が要ります。通知書ではなく承諾書で起票してください');
+      // 起票者が変更合意書か通知書かを選ぶ。承諾が要る条件を通知書にしたときは、必ず法務の承認を通す（LegalBridge はこの判定を見て取り込む）。
+      if (needConsent && /_NOTICE$/.test(kind.key)) reasons.push('事前の承諾が要る条件に、通知書で相手先を足す（通知でよいか法務が確かめる）');
       if (base['利用区分'].indexOf('OEM') < 0 && base['再許諾'] === '不可') throw new Error('この条件は再許諾できません');
       var r = num_(record['追加する相手先の料率（%）']);
       if (r !== null && r !== num_(base['料率（%）'])) reasons.push('相手先の料率 ' + r + '% が、いまの条件（' + base['料率（%）'] + '%）と違う');

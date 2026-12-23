@@ -242,7 +242,11 @@ test("再許諾先の追加：承諾が要る条件に通知書では足せな�
     "対象の契約番号": "ARC-ILT-2026-0001", "対象の条件番号": "CL-2026-00011", "追加する相手先の取引先ID": "9", "許諾地域": "台湾", "許諾言語": "繁体字中国語",
     "追加する相手先の料率（%）": rate, "追加の開始日": "2027/02/01" })];
   const no = await new LicenseLedgerSync(db(cond(null)), reader(line("再許諾先の追加（通知書）", "通知済", "6"), []), writer()).run();
-  assert.match(no.skipped[0].reason, /事前の承諾が要ります。通知書ではなく承諾書で/);
+  assert.match(no.skipped[0].reason, /事前の承諾が要ります。通知書で足すなら法務の承認が要ります/);
+  // 法務が承認した通知書（作成ツールが範囲外にして承認を通したもの）は入れる。
+  const approved = line("再許諾先の追加（通知書）", "通知済", "6"); approved[1][LEDGER_HEADER.indexOf("範囲の判定")] = "範囲外";
+  const ok = await new LicenseLedgerSync(db(cond(null)), reader(approved, []), writer()).run();
+  assert.deepEqual(ok.skipped, []);
   // 通知でよい条件・料率は同じ：文書として記録するだけ。
   const w1 = writer();
   const d1 = db(cond("covered"));
