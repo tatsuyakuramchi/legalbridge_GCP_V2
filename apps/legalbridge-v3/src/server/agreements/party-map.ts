@@ -1871,7 +1871,7 @@ export class PartyAgreementMapService {
              LEFT JOIN documents od ON od.id = a.order_document_id
             WHERE co.status NOT IN ('superseded', 'void')
               AND ($1 = '' OR co.condition_no ILIKE $1 OR co.name ILIKE $1 OR w.title ILIKE $1 OR p.name ILIKE $1
-                   OR a.agreement_no ILIKE $1 OR od.document_no ILIKE $1)
+                   OR a.agreement_no ILIKE $1 OR to_jsonb(a)->>'former_nos' ILIKE $1 OR od.document_no ILIKE $1)
             ORDER BY (r.resolved_id = $2) DESC, co.condition_no NULLS LAST, co.id
             LIMIT $3`, [like, resolved, n]);
         return (r.rows as any[]).map((c) => {
@@ -1898,7 +1898,7 @@ export class PartyAgreementMapService {
              LEFT JOIN agreements pa ON pa.id = a.parent_id
              LEFT JOIN documents od ON od.id = a.order_document_id
             WHERE ${type === "master" ? "COALESCE(a.kind, 'master') = 'master'" : "a.kind IN ('supplement', 'standalone', 'termination')"}
-              AND ($1 = '' OR a.agreement_no ILIKE $1 OR a.title ILIKE $1 OR p.name ILIKE $1 OR od.document_no ILIKE $1
+              AND ($1 = '' OR a.agreement_no ILIKE $1 OR to_jsonb(a)->>'former_nos' ILIKE $1 OR a.title ILIKE $1 OR p.name ILIKE $1 OR od.document_no ILIKE $1
                    OR EXISTS (SELECT 1 FROM conditions c JOIN works w ON w.id = c.work_id WHERE c.agreement_id = a.id AND (w.title ILIKE $1 OR c.name ILIKE $1)))
             ORDER BY (r.resolved_id = $2) DESC, a.terminated_on IS NOT NULL, a.agreement_no NULLS LAST, a.id
             LIMIT $3`, [like, resolved, n]);

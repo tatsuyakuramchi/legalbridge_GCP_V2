@@ -98,6 +98,8 @@ export interface AgreementRow {
   autoRenewal: boolean; renewalMonths: number | null; renewalNoticeMonths: number | null;
   renewalStoppedOn: string | null; terminatedOn: string | null;
   counterpartyRefNo: string | null; sourceUrl: string | null;
+  /** 番号を付け直す前の番号（288）。検索に当たる。 */
+  formerNos: string[];
   counterparty: { id: number; name: string };
   conditionCount: number; documentCount: number; totalFlat: number;
   /** いまの終了日（更新履歴の最終行）。 */
@@ -252,7 +254,7 @@ const HEAD = `
   SELECT a.id, a.agreement_no, a.title, a.direction, a.status, a.kind, a.domain, a.parent_id,
          a.executed_on, a.effective_on, a.expires_on, a.auto_renewal, a.renewal_months,
          a.renewal_notice_months, a.renewal_stopped_on, a.terminated_on,
-         a.counterparty_ref_no, a.source_url,
+         a.counterparty_ref_no, a.source_url, to_jsonb(a)->'former_nos' AS former_nos,
          p.id AS party_id, p.name AS party_name,
          (SELECT count(*) FROM conditions c WHERE c.agreement_id = a.id)::int AS condition_count,
          (SELECT count(*) FROM documents d WHERE d.agreement_id = a.id)::int AS document_count,
@@ -273,7 +275,8 @@ export class AgreementService {
     try {
       const r = await this.database.query(
         `${HEAD}
-          WHERE ($1 = '' OR a.title ILIKE $1 OR COALESCE(a.agreement_no,'') ILIKE $1 OR p.name ILIKE $1)
+          WHERE ($1 = '' OR a.title ILIKE $1 OR COALESCE(a.agreement_no,'') ILIKE $1 OR p.name ILIKE $1
+                 OR COALESCE(to_jsonb(a)->>'former_nos', '') ILIKE $1)
             -- 発注書の個別契約（order-agreement.ts）は発注書として見せる。契約の一覧には出さない。
             AND a.order_document_id IS NULL
             AND ($2::bigint IS NULL OR a.counterparty_id = $2
@@ -1175,6 +1178,7 @@ export function mapRow(row: any, events: TermEvent[] = []): AgreementRow {
     renewalNoticeMonths: int(row.renewal_notice_months),
     renewalStoppedOn: dateStr(row.renewal_stopped_on), terminatedOn: dateStr(row.terminated_on),
     counterpartyRefNo: str(row.counterparty_ref_no), sourceUrl: str(row.source_url),
+    formerNos: Array.isArray(row.former_nos) ? row.former_nos.map(String) : [],
     counterparty: { id: Number(row.party_id), name: String(row.party_name ?? "") },
     conditionCount: Number(row.condition_count ?? 0), documentCount: Number(row.document_count ?? 0),
     totalFlat: Number(row.total_flat ?? 0),

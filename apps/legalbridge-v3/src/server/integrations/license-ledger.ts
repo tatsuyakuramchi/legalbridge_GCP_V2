@@ -341,7 +341,7 @@ export class LicenseLedgerSync {
     if (!kind) throw new Skip(`種類「${r.kindText}」が読めません`);
     const status = ledgerStatusOf(r.status);
     const existing = (await this.database.query(
-      "SELECT id, status, executed_on, source_system, source_url FROM agreements WHERE agreement_no = $1 LIMIT 1", [r.docNo])).rows[0] as Row | undefined;
+      "SELECT id, status, executed_on, source_system, source_url FROM agreements WHERE agreement_no = $1 OR to_jsonb(agreements)->'former_nos' ? $1 ORDER BY (agreement_no = $1) DESC LIMIT 1", [r.docNo])).rows[0] as Row | undefined;
     if (existing && existing.source_system !== LICENSE_SOURCE) throw new Skip("同じ番号の契約がアプリにあります（ライセンスの台帳から来たものではないので触らない）");
     if (!status) throw new Skip(existing ? `台帳では「${r.status}」です。アプリの契約は手で確かめてください` : `台帳で「${r.status}」なので取り込まない`);
     if (existing?.status === "executed" || existing?.status === "terminated") {
@@ -439,7 +439,7 @@ export class LicenseLedgerSync {
     let parentId: number | null = null;
     if (r.targetNo) {
       const m = (await this.database.query(
-        "SELECT id, kind, counterparty_id, status FROM agreements WHERE agreement_no = $1 LIMIT 1", [r.targetNo])).rows[0] as Row | undefined;
+        "SELECT id, kind, counterparty_id, status FROM agreements WHERE agreement_no = $1 OR to_jsonb(agreements)->'former_nos' ? $1 ORDER BY (agreement_no = $1) DESC LIMIT 1", [r.targetNo])).rows[0] as Row | undefined;
       if (!m) throw new Skip(`基本契約 ${r.targetNo} がアプリにありません`);
       if (m.kind !== "master") throw new Skip(`${r.targetNo} は基本契約ではありません`);
       if (Number(m.counterparty_id) !== party.id) throw new Skip(`基本契約 ${r.targetNo} の相手先が違います`);
@@ -514,7 +514,7 @@ export class LicenseLedgerSync {
     const t = (await this.database.query(
       `SELECT a.id, a.agreement_no, a.kind, a.status, a.direction, a.counterparty_id, a.parent_id, a.expires_on, a.source_system, p.name AS party_name,
               a.executed_on, a.effective_on, a.auto_renewal, a.renewal_months, a.renewal_stopped_on, a.terminated_on
-         FROM agreements a JOIN parties p ON p.id = a.counterparty_id WHERE a.agreement_no = $1 LIMIT 1`, [r.targetNo])).rows[0] as Row | undefined;
+         FROM agreements a JOIN parties p ON p.id = a.counterparty_id WHERE a.agreement_no = $1 OR to_jsonb(a)->'former_nos' ? $1 ORDER BY (a.agreement_no = $1) DESC LIMIT 1`, [r.targetNo])).rows[0] as Row | undefined;
     if (!t) throw new Skip(`対象の契約 ${r.targetNo} がアプリにありません`);
     if (!["master", "standalone", "supplement"].includes(String(t.kind))) throw new Skip(`${r.targetNo} は契約ではありません（補助の文書）`);
     if (t.source_system === LICENSE_SOURCE && !/^ARC-GLT-/.test(String(t.agreement_no))) throw new Skip(`${r.targetNo} は延長・条件変更の書面です。元の契約を選んでください`);

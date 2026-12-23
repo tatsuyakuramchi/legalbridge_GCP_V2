@@ -142,11 +142,13 @@ export class LicenseDeskService {
   /** 対象の契約と、その下のライセンスの条件（基本契約なら、その下の個別契約の条件も）。 */
   async detail(agreementId: number): Promise<DeskDetail> {
     const a = (await this.database.query(
-      `SELECT a.id, a.agreement_no, a.title, a.kind, a.status, a.executed_on, a.effective_on, a.expires_on, a.auto_renewal, a.renewal_months,
+      `SELECT a.id, a.agreement_no, a.title, a.kind, a.status, a.direction, a.executed_on, a.effective_on, a.expires_on, a.auto_renewal, a.renewal_months,
               a.renewal_stopped_on, a.terminated_on, p.id AS party_id, p.name AS party_name, p.address AS party_address, p.kind AS party_kind
          FROM agreements a JOIN parties p ON p.id = a.counterparty_id WHERE a.id = $1`, [agreementId])).rows[0] as Row | undefined;
     if (!a) throw new DomainError("NOT_FOUND", `契約 ${agreementId} が見つかりません`);
     if (!["master", "standalone", "supplement"].includes(String(a.kind))) throw bad("契約（基本契約・個別契約・単体契約）を選んでください");
+    // 書面は「相手先が許諾者、当社が許諾を受ける側」で組む。当社が出す側（OUT。販売先・許諾先）の契約からは作らない。
+    if (a.direction === "out") throw bad("この契約は当社が出す側（OUT）です。変更・終了の書面は、許諾を受ける側（IN）の契約から作ります");
     const events = ((await this.database.query(
       "SELECT kind, on_date, new_end FROM term_events WHERE target_type = 'agreement' AND target_id = $1", [agreementId])).rows as Row[])
       .map((e): TermEvent => ({ kind: e.kind, onDate: ds(e.on_date) ?? "", newEnd: ds(e.new_end) }));
@@ -156,7 +158,7 @@ export class LicenseDeskService {
     const conditions = ((await this.database.query(
       `SELECT c.id, c.condition_no, c.name, w.title AS work_title, c.usage_type, c.rate_ppm, c.mg_amount, c.ag_amount, c.sublicense_consent, c.sublicensable
          FROM conditions c LEFT JOIN agreements ca ON ca.id = c.agreement_id LEFT JOIN works w ON w.id = c.work_id
-        WHERE c.kind = 'license' AND c.status IN ('active', 'scheduled')
+        WHERE c.kind = 'license' AND c.direction = 'in' AND c.status IN ('active', 'scheduled')
           AND (c.agreement_id = $1 OR (ca.parent_id = $1 AND ca.kind IN ('supplement', 'standalone')))
         ORDER BY c.id`, [agreementId])).rows as Row[]).map((c): DeskCondition => ({
       id: Number(c.id), conditionNo: c.condition_no ?? null, name: String(c.name ?? ""), workTitle: c.work_title ?? null, usageType: c.usage_type ?? null,
