@@ -12,6 +12,7 @@ import { toMajor } from "../documents/context-repository.js";
 import { NotificationService } from "../notifications/service.js";
 import { ORDER_ALERT_KEY, readOrderAlertSettings } from "../ops/order-alert-settings.js";
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
+import { ledgerToCondition } from "./sync.js";
 import { NoPageFit, pageFitMessage, type PageFit, type PageFitChecker } from "../documents/page-fit-core.js";
 import { dailyTaskSql } from "../matters/light.js";
 import {
@@ -1137,10 +1138,17 @@ export class OrdersService {
       detail: { conditionId, key: input.key, state: input.state, ...(extending ? { extend: { from: prevDue, to: dueOn } } : {}),
                 ...(confirming ? { confirm: true } : {}) } });
     const extendedCount = Number(prev?.extended_count ?? 0) + (extending ? 1 : 0);
+    // 明細の欄に値を入れたら、条件明細にも同じ値を書く（台帳・条件明細・発注書の値をそろえる。orders/sync.ts）。
+    // 書けなかったもの（実績・支払のある条件の金額など）は理由を返して画面に出す。
+    const synced = conditionId !== null && input.state === "set" && value !== null && value !== ""
+      ? await ledgerToCondition(client, { conditionId, key: input.key, value, actor, why: `発注台帳 ${order.order_no ?? id} で直した値を反映` })
+      : null;
+    const syncNote = synced?.skipped.length ? synced.skipped.map((x) => `${x.label}：${x.reason}`).join("。") : null;
     return { key: input.key, conditionId, state: input.state, extended: extending, confirmed: confirming,
+             conditionSynced: synced?.applied.length ?? 0,
              // 延長は何回でもよい（2026-12-01 の決定）。そのたびに変更合意を書面にして受注者へメールで通知する。
-             warning: extending
-               ? `${def.label}の予定期日を延ばしました（${extendedCount} 回目）。変更合意を書面にして受注者へ通知してください（「いま発行すると」から補充を出すと、送付の下書きが通知に付きます）` : null };
+             warning: syncNote ?? (extending
+               ? `${def.label}の予定期日を延ばしました（${extendedCount} 回目）。変更合意を書面にして受注者へ通知してください（「いま発行すると」から補充を出すと、送付の下書きが通知に付きます）` : null) };
   }
 
   /** 経過を手で入れる（提出・変更の求め・協議の申出・校了の通知・記録）。 */

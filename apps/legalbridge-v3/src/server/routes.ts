@@ -190,6 +190,7 @@ import { LICENSE_LEDGER_KEY, LicenseLedgerSync, parseLicenseLedgerSettings } fro
 import { PO_LEDGER_KEY, PoLedgerSync, parsePoLedgerSettings } from "./integrations/po-ledger.js";
 import { ORDER_ALERT_KEY, parseOrderAlertSettings, withLegalCcList } from "./ops/order-alert-settings.js";
 import { LINE_FIELDS, ORDER_FIELDS } from "./orders/ledger.js";
+import { conditionColumns, conditionToLedger, schedulesToLedger } from "./orders/sync.js";
 import { PayDocsService } from "./paydocs/service.js";
 import { periodicLines, periodicLinesByCount } from "./conditions/write-service.js";
 import { payDateFromTerms } from "./conditions/payment-terms.js";
@@ -3588,8 +3589,16 @@ export function createRoutes(database: Transactable) {
           exclusivity: patch.exclusivity !== undefined ? patch.exclusivity : before.exclusivity });
         if (exclusive) throw new DomainError("VALIDATION", exclusive);
       }
-      res.json(await conditionWrites.updateEconomics(
-        Number(req.params.id), patch, actor(res), effectiveFrom ?? null, { inPlace: inPlace === true }));
+      // 条件明細で直した値は、発注台帳にも出す：その条件を明細に持つ台帳で、変わった事項の上書きを外す（orders/sync.ts）。
+      const id = Number(req.params.id);
+      const columnsBefore = await conditionColumns(database, id);
+      const result = await conditionWrites.updateEconomics(
+        id, patch, actor(res), effectiveFrom ?? null, { inPlace: inPlace === true });
+      const ledgers = await conditionToLedger(database, { before: columnsBefore, afterId: result.revisedTo ?? id, actor: actor(res) })
+        .catch(() => ({ orders: [] }));
+      res.json(ledgers.orders.length
+        ? { ...result, changed: [...result.changed, { target: "発注台帳（条件明細の値に合わせた）", rows: ledgers.orders.length }] }
+        : result);
     }));
 
   // 契約期間の更新。1本でもまとめてでも。支払が立っていれば改訂になる。
@@ -3603,7 +3612,12 @@ export function createRoutes(database: Transactable) {
       const done: Array<{ id: number; conditionNo: string | null; mode: string; from: string | null; to: string }> = [];
       const failed: Array<{ id: number; error: string }> = [];
       for (const id of input.ids) {
-        try { done.push(await conditionWrites.renewTerm(id, input.newEnd, actor(res), input.reason ?? null)); }
+        try {
+          const columnsBefore = await conditionColumns(database, id);
+          const r = await conditionWrites.renewTerm(id, input.newEnd, actor(res), input.reason ?? null);
+          done.push(r);
+          await conditionToLedger(database, { before: columnsBefore, afterId: Number(r.id) || id, actor: actor(res) }).catch(() => undefined);
+        }
         catch (e) { failed.push({ id, error: e instanceof Error ? e.message : String(e) }); }
       }
       res.json({ done, failed });
@@ -3677,14 +3691,17 @@ export function createRoutes(database: Transactable) {
     requireRole("admin", "legal"), requireWritable,
     asyncRoute(async (req, res) => {
       const { lines } = z.object({ lines: z.array(scheduleLine).max(200) }).parse(req.body ?? {});
-      res.json(await conditionSchedules.replace(
+      const saved = await conditionSchedules.replace(
         Number(req.params.id),
         lines.map((l) => ({
           ...l, label: l.label ?? null, dueOn: l.dueOn ?? null, payOn: l.payOn ?? null,
           contractForm: l.contractForm ?? null,
           serviceFrom: l.serviceFrom ?? null, serviceTo: l.serviceTo ?? null
         })),
-        actor(res)));
+        actor(res));
+      // 回の額・回数を直したら、発注台帳の単価・数量の上書きを外す（台帳は回から組み直す。orders/sync.ts）。
+      await schedulesToLedger(database, Number(req.params.id), actor(res)).catch(() => undefined);
+      res.json(saved);
     }));
 
   // 定期の明細を組み立てる。保存はせず、並びを返すだけ（画面で直してから保存する）。
