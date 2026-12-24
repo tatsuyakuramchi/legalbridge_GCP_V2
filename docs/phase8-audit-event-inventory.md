@@ -100,3 +100,19 @@ DBスキーマ、既存テーブル・列、テンプレート本文、field_sch
 - Cloud Scheduler向けの内部経路 POST /internal/jobs/daily は従来どおり DailyJob.run() を呼ぶ。定期実行の動作を変えない。
 - DailyJob.preview() が監査INSERT・PDF削除・更新系SQLを行わないことを確認するユニットテストを追加。実行環境にソース一式がなく、テスト・typecheckは未実行のため、検証待ち。
 - Cloud Scheduler自体の設定はリポジトリ内で確認できず、実環境のジョブ設定は変更・検証していない。
+
+
+## Q8-02 詳細調査結果（2026-12-24）
+
+### 追加で確認したスキーマ・アダプタ
+- `infra/v3/001_schema.sql`：`v3.audit_events.idempotency_key` は UNIQUE。監査テーブルは追記専用の共通ログとして定義される。
+- `apps/legalbridge-v3/src/server/integrations/dispatch-service.ts`：送信前SELECT → 外部send → 送信後recordAuditの順。送信後のrecordAudit例外はcatchされ、sent:trueを返す。
+- `apps/legalbridge-v3/src/server/integrations/adapters.ts`：共通DispatchAdapterはsend(request)を返すが、全providerで共通の冪等キー送信・確定失敗分類・結果照合APIを提供する契約ではない。
+- V3の確認対象に専用outbox／dispatch状態テーブルは見当たらない。
+- `notifications.sendMail` はメール送信前にmail_sent_atをclaimし、失敗時にclaimを戻す別実装。送信後の結果不明を扱う共通outboxではなく、送信処理と状態更新の間のクラッシュ／例外時の照合も別途必要。
+
+### 結論
+Q8-02の問題は監査イベントの単純な不足ではなく、外部副作用とDB永続化の間に原子性がないこと、および送信前claimが存在しないこと。現行の追記専用audit_eventsだけでは、claim・送信中・確定失敗・結果不明・照合済みの状態遷移を十分に管理できない。送信要求を管理する専用outboxと照合・手動再試行の運用設計が必要。
+
+### 今回の対応
+DB変更が未承認のため、実装変更は行わず、設計要件と受入条件を docs/phase8-cross-cutting-audit.md に追記した。既存送信の挙動を一部だけ変えて再送不能・誤った送信済み表示を作る暫定対応は避けた。
