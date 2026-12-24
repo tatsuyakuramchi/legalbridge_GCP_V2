@@ -95,6 +95,9 @@ REVOKE UPDATE, DELETE, TRUNCATE ON v3.audit_events FROM legalbridge_v3_runtime;
 REVOKE ALL ON v3.party_bank_accounts FROM legalbridge_v3_runtime;
 GRANT SELECT, INSERT, UPDATE ON v3.party_bank_accounts TO legalbridge_v3_runtime;
 
+-- 外部送信のoutboxは証跡・照合用。状態更新は許すが、行の削除は禁止。
+REVOKE DELETE, TRUNCATE ON v3.dispatch_outbox FROM legalbridge_v3_runtime;
+
 -- 一括作成の束。結果を書き戻すので UPDATE は要る。消さない。
 REVOKE DELETE, TRUNCATE ON v3.document_batches FROM legalbridge_v3_runtime;
 

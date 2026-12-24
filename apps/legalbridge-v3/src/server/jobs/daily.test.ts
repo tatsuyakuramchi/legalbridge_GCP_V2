@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FakeDatabase } from "../core/fake-db.js";
-import { DailyJob, formatBody, type DailyFinding } from "./daily.js";
+import { DispatchTestDatabase } from "../integrations/dispatch-test-db.js";
+import { DailyJob, formatBody, isLicensePeriodic, type DailyFinding } from "./daily.js";
 import { DispatchService } from "../integrations/dispatch-service.js";
 import { MemoryAdapter } from "../integrations/adapters.js";
 
@@ -13,16 +13,18 @@ const task = (days: number) => ({
   id: 2, title: "納品日確認", due_at: new Date(2026, 6, 28),
   matter_no: "MTR-1", matter_title: "制作委託", assignee: "山田", days
 });
-const payment = (days: number) => ({
+const payment = (days: number, license_terms: unknown = null) => ({
   id: 3, payment_no: "PAY-1", due_on: new Date(2026, 8, 30), amount: 300000,
-  currency: "JPY", status: "planned", party: "山田太郎", party_kind: "individual", days
+  currency: "JPY", status: "planned", party: "山田太郎", party_kind: "individual", days, license_terms
 });
+/** 時限式の許諾料の条件に割り当てた支払。 */
+const royalty = (days: number) => payment(days, [{ settlementMode: "term_bound", statementTiming: null, usageType: null }]);
 
 const build = (opts: {
   agreements?: any[]; tasks?: any[]; payments?: any[];
   scheduled?: any[]; previous?: any[];
 } = {}) =>
-  new FakeDatabase((t) => {
+  new DispatchTestDatabase((t) => {
     if (t.includes("FROM agreements a")) return opts.agreements ?? [];
     if (t.includes("FROM tasks t")) return opts.tasks ?? [];
     if (t.includes("FROM payments y")) return opts.payments ?? [];
@@ -34,6 +36,34 @@ const build = (opts: {
     }
     return undefined;
   });
+
+test("プレビューは点検結果だけを読み取り、業務更新・監査記録・PDF整理を行わない", async () => {
+  const db = build({
+    agreements: [agreement(30)], tasks: [task(-42)], payments: [royalty(5)],
+    scheduled: [{ id: 77, condition_no: "CL-2026-00042-R2", series_id: 5, effective_from: new Date(2026, 0, 1) }]
+  });
+
+  const adapter = new MemoryAdapter("gmail");
+  const dispatch = new DispatchService(db, { gmail: adapter },
+    () => ({ mode: "live", adapterConfigured: true, readOnly: false }));
+  const report = await new DailyJob(db, dispatch).preview();
+
+  assert.equal(adapter.sent.length, 0, "プレビューから通知を送らない");
+  assert.equal(report.preview, true);
+  assert.equal(report.counts.agreement_expiring, 1);
+  assert.equal(report.counts.task_overdue, 1);
+  assert.equal(report.counts.payment_due, 1);
+  assert.equal(report.notifiable, 1);
+  assert.ok(db.find("FROM agreements a"), "点検対象は読み取る");
+  assert.ok(db.find("FROM tasks t"), "タスクは読み取る");
+  assert.ok(db.find("FROM payments y"), "支払は読み取る");
+  assert.equal(db.find("INSERT INTO audit_events"), undefined, "監査イベントを追加しない");
+  assert.equal(db.find("DELETE FROM document_pdfs"), undefined, "PDFを整理しない");
+  assert.equal(db.queries.some((q) =>
+    ["INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "DROP"].includes(
+      q.text.trimStart().split(" ")[0]?.toUpperCase() ?? "")), false,
+    "プレビューはデータ変更SQLを実行しない");
+});
 
 test("満了済みと満了間近を撃ち分ける", async () => {
   const r = await new DailyJob(build({ agreements: [agreement(-10), agreement(30)] })).run();
@@ -65,7 +95,7 @@ test("何も無ければ通知しない", async () => {
 });
 
 test("ゲートが off なら洗い出すが送らない。ジョブが勝手に外へ出さない", async () => {
-  const db = build({ tasks: [task(-42)] });
+  const db = build({ payments: [royalty(-3)] });
   const adapter = new MemoryAdapter("gmail");
   const dispatch = new DispatchService(db, { gmail: adapter },
     () => ({ mode: "off", adapterConfigured: true, readOnly: false }));
@@ -78,7 +108,7 @@ test("ゲートが off なら洗い出すが送らない。ジョブが勝手に
 });
 
 test("live なら送る", async () => {
-  const db = build({ tasks: [task(-42)] });
+  const db = build({ payments: [royalty(-3)] });
   const adapter = new MemoryAdapter("gmail");
   const dispatch = new DispatchService(db, { gmail: adapter },
     () => ({ mode: "live", adapterConfigured: true, readOnly: false }));
@@ -86,11 +116,47 @@ test("live なら送る", async () => {
 
   assert.equal(r.notified, true);
   assert.equal(adapter.sent.length, 1);
-  assert.match(adapter.sent[0].subject ?? "", /要対応 1 件/);
+  assert.match(adapter.sent[0].subject ?? "", /許諾料の支払 1 件/);
+});
+
+test("通知は時限式の許諾料の支払だけ。満了・タスク・ほかの支払・イベント式は洗い出すが送らない", async () => {
+  const db = build({
+    agreements: [agreement(30)], tasks: [task(-42)],
+    payments: [payment(-3), payment(5, [{ settlementMode: "open", statementTiming: null, usageType: null }]), royalty(5)]
+  });
+  const adapter = new MemoryAdapter("gmail");
+  const dispatch = new DispatchService(db, { gmail: adapter },
+    () => ({ mode: "live", adapterConfigured: true, readOnly: false }));
+  const r = await new DailyJob(db, dispatch).run({ notifyChannel: "gmail", notifyTo: "a@x.test" });
+
+  assert.equal(r.findings.length, 5, "画面のプレビューには全部出す");
+  assert.equal(r.notifiable, 1);
+  assert.equal(adapter.sent.length, 1);
+  assert.match(adapter.sent[0].subject ?? "", /許諾料の支払 1 件/);
+  assert.doesNotMatch(adapter.sent[0].body ?? "", /満了|タスク/);
+});
+
+test("時限式でない支払だけなら送らない", async () => {
+  const db = build({ agreements: [agreement(30)], tasks: [task(-42)], payments: [payment(-3)] });
+  const adapter = new MemoryAdapter("gmail");
+  const dispatch = new DispatchService(db, { gmail: adapter },
+    () => ({ mode: "live", adapterConfigured: true, readOnly: false }));
+  const r = await new DailyJob(db, dispatch).run({ notifyChannel: "gmail", notifyTo: "a@x.test" });
+  assert.equal(r.notified, false);
+  assert.equal(adapter.sent.length, 0);
+});
+
+test("時限式の判定は計算書の台帳と同じ（型が無ければ旧の出し方 → 利用形態）", () => {
+  assert.equal(isLicensePeriodic([{ settlementMode: "term_bound" }]), true);
+  assert.equal(isLicensePeriodic([{ settlementMode: "open" }]), false);
+  assert.equal(isLicensePeriodic([{ settlementMode: null, statementTiming: "event" }]), false);
+  assert.equal(isLicensePeriodic([{ settlementMode: null, statementTiming: null, usageType: "pub_print" }]), false);
+  assert.equal(isLicensePeriodic(JSON.stringify([{ settlementMode: "fixed_count" }])), true);
+  assert.equal(isLicensePeriodic(null), false);
 });
 
 test("送り先を渡さなければ送らない", async () => {
-  const db = build({ tasks: [task(-42)] });
+  const db = build({ payments: [royalty(-3)] });
   const adapter = new MemoryAdapter("gmail");
   const dispatch = new DispatchService(db, { gmail: adapter },
     () => ({ mode: "live", adapterConfigured: true, readOnly: false }));

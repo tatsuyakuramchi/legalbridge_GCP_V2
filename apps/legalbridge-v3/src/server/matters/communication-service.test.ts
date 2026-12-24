@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FakeDatabase } from "../core/fake-db.js";
+import { DispatchTestDatabase } from "../integrations/dispatch-test-db.js";
 import { DispatchService } from "../integrations/dispatch-service.js";
 import { MemoryAdapter } from "../integrations/adapters.js";
 import { MatterCommunicationService, driveIdFromUrl, recordCommunication } from "./communication-service.js";
@@ -9,7 +9,7 @@ const live = { mode: "live" as const, adapterConfigured: true, readOnly: false }
 
 /** 案件 7。担当者未設定、依頼者は Slack の U01。スレッドはまだ無い。 */
 const build = (over: Record<string, Array<Record<string, unknown>>> = {}, mode: "live" | "off" = "live") => {
-  const db = new FakeDatabase((t) => {
+  const db = new DispatchTestDatabase((t) => {
     for (const [fragment, rows] of Object.entries(over)) if (t.includes(fragment)) return rows;
     if (t.includes("FROM matters WHERE id")) {
       return [{ id: 7, matter_no: "MTR-2026-00270", title: "挿絵", owner_staff_id: 3,
@@ -104,7 +104,7 @@ test("Drive のリンクが読めなければ残さない", async () => {
 });
 
 test("同じ外部IDは二度書かない（webhook の再送で増えない）", async () => {
-  const db = new FakeDatabase((t) => t.includes("INSERT INTO matter_communications") ? [] : undefined);
+  const db = new DispatchTestDatabase((t) => t.includes("INSERT INTO matter_communications") ? [] : undefined);
   const id = await recordCommunication(db, {
     matterId: 7, channel: "slack", direction: "in", actor: "U01", externalRef: "C1:1.0"
   });

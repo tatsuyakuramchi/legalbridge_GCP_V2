@@ -1338,7 +1338,8 @@ fresh() {
   psql_local -c "DROP SCHEMA IF EXISTS v3 CASCADE; DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;" >/dev/null
   psql_local -f "$V3/testdata/mock_public.sql" >/dev/null
   # 003（権限）は 004 で足した表も対象にするので、004 の後に当てる。
-  for f in 001_schema 002_views 010_migrate_master 020_migrate_core 030_migrate_matters 040_migrate_documents 004_amend; do
+  # 最新 main の送信照合テーブルは 003 の権限設定でも参照される。
+  for f in 001_schema 002_views 010_migrate_master 020_migrate_core 030_migrate_matters 040_migrate_documents 004_amend 292_dispatch_outbox; do
     psql_local -f "$V3/$f.sql" >/dev/null
   done
   apply_grants

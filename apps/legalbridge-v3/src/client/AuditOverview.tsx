@@ -54,6 +54,7 @@ export function AuditOverview({onGo,canReport}:{onGo:(target:NavTarget)=>void;ca
       <CheckCard title="監査記録" query={events} scope="最新200件の操作記録。これだけで全期間の監査完了とは判断できません。" onOpen={()=>onGo({view:"ops",sub:"audit"})}>
         {({events:e})=><><Metric label="取得した操作記録" n={`${e.length}件`}/><div className="faint">最新：{e[0]?auditDateTime(e[0].occurredAt):"記録なし"}</div></>}
       </CheckCard>
+      <div className="panel"><div className="panel-hd"><h2>送信照合</h2></div><div className="panel-bd stack"><span>送信中・結果不明の外部送信を確認し、二重送信を防ぐために照合します。</span>{canReport?<button className="btn" onClick={()=>onGo({view:"ops",sub:"outbox"})}>送信照合を開く</button>:<span className="faint">法務・管理者のみ</span>}</div></div>
       <div className="panel"><div className="panel-hd"><h2>監査報告</h2></div><div className="panel-bd stack"><span>期間指定で支払期日・データ品質・ジョブを集計し、既存CSVを出力します。</span>{canReport?<button className="btn" onClick={()=>onGo({view:"ops",sub:"audit-report"})}>監査レポートを開く</button>:<span className="faint">法務・管理者のみ</span>}</div></div>
     </div>
   </section>;

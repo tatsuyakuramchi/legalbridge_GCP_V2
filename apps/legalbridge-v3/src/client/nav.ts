@@ -110,7 +110,8 @@ export const NAV: NavSection[] = [
       // 取引が会社法の利益相反・会計の関連当事者に当たるかの判定と、取締役会の議案。
       { label: "関連当事者", to: { view: "rpt" } },
       { label: "監査レポート", to: ops("audit-report"), hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" },
-      { label: "監査記録", to: ops("audit"), hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" }
+      { label: "監査記録", to: ops("audit"), hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" },
+      { label: "送信照合", to: ops("outbox"), hint: "送信中・結果不明の外部送信を照合し、二重送信を防ぐ" }
     ] },
     { key: "settings", label: "管理・データ連携", tabs: [
       { label: "まとめて登録・更新", to: ops("imports"),

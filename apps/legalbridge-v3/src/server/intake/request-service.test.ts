@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeDatabase } from "../core/fake-db.js";
+import { DispatchTestDatabase } from "../integrations/dispatch-test-db.js";
 import { MemoryAdapter } from "../integrations/adapters.js";
 import { DispatchService } from "../integrations/dispatch-service.js";
 import type { IntegrationMode } from "../integrations/gate.js";
@@ -16,7 +17,7 @@ const submission: IntakeSubmission = {
 };
 
 interface Row { [k: string]: any }
-const build = (state: { row?: Row; parties?: Row[]; matter?: Row; otherLink?: Row } = {}) => new FakeDatabase((t) => {
+const build = (state: { row?: Row; parties?: Row[]; matter?: Row; otherLink?: Row } = {}) => new DispatchTestDatabase((t) => {
   if (t.includes("SELECT 1 FROM document_sequences")) return [{ x: 1 }];
   if (t.includes("UPDATE document_sequences")) return [{ current_value: 12 }];
   if (t.includes("FROM intake_requests WHERE request_no")) return [];
@@ -196,7 +197,7 @@ test("重複: 重複元の案件を引き継ぐ", async () => {
 });
 
 test("受付済みは受付箱に戻せない（案件が動いている）", async () => {
-  const d = new FakeDatabase((t) =>
+  const d = new DispatchTestDatabase((t) =>
     t.includes("SELECT state FROM intake_requests") ? [{ state: "accepted" }] : undefined);
   await assert.rejects(service(d).svc.reopen(7, "x"), /戻せません/);
 });
@@ -261,7 +262,7 @@ test("受付箱の行は、Slack の原票から依頼の内容と対象の番�
 // ---- 軽微 → デイリータスク（A-064） ----
 
 test("軽微（定型文書）で受けると、依頼をデイリーへにし、作業（tasks）を 1 行起こす", async () => {
-  const d = new FakeDatabase((t) => {
+  const d = new DispatchTestDatabase((t) => {
     if (t.includes("SELECT * FROM intake_requests WHERE id = $1 FOR UPDATE")) {
       return [open({ source_payload: { purpose: "nda" }, kind: "single" })];
     }
@@ -294,7 +295,7 @@ test("軽微（定型文書）で受けると、依頼をデイリーへにし�
 });
 
 test("軽微（検収書）は対象の番号から条件を引き当て、依頼に繋いでから作業を起こす", async () => {
-  const d = new FakeDatabase((t) => {
+  const d = new DispatchTestDatabase((t) => {
     if (t.includes("SELECT * FROM intake_requests WHERE id = $1 FOR UPDATE")) {
       return [open({ source_payload: { purpose: "inspection", targetDocNo: "ARC-PO-2026-1001" } })];
     }
@@ -314,7 +315,7 @@ test("軽微（検収書）は対象の番号から条件を引き当て、依�
 });
 
 test("支払の書類でも、番号が分からなければ条件なしで登録できる（あとで繋ぐ）", async () => {
-  const d = new FakeDatabase((t) => {
+  const d = new DispatchTestDatabase((t) => {
     if (t.includes("SELECT * FROM intake_requests WHERE id = $1 FOR UPDATE")) {
       return [open({ source_payload: { purpose: "royalty", targetDocNo: "わからない" } })];
     }

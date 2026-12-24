@@ -27,6 +27,7 @@ import { GoogleLoginCard } from "./GoogleLoginCard.js";
 import { TextSnippets } from "./TextSnippets.js";
 import { StatementModels } from "./StatementModels.js";
 import { AuditReport } from "./AuditReport.js";
+import { DispatchOutboxWorkspace } from "./DispatchOutboxWorkspace.js";
 import {AuditQualityPanel, AuditDeadlinesPanel, AuditEventsPanel,SOURCE_LABEL} from "./AuditPanels.js";
 import {useAuditQuery} from "./useAuditQuery.js";
 import {useReadOnly} from "./read-only.js";
@@ -40,7 +41,7 @@ interface Integrations {
   inbound: { mail: boolean };
 }
 export type OpsTab = "overview" | "quality" | "deadlines" | "fixes" | "leftovers" | "exports" | "imports" | "contracts" | "work-contracts" | "sending" | "snippets" | "statement-models" | "templates"
-  | "audit-report" | "audit" | "integrations" | "settings";
+  | "audit-report" | "audit" | "outbox" | "integrations" | "settings";
 
 /** 専用のフォームで編集する設定。下の一覧には生の JSON を出さない。 */
 const FORM_KEYS = new Set(["company_profile", "delivery_alert", "mail_templates", "dispatch_allowlist"]);
@@ -97,6 +98,7 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
         <button aria-selected={tab === "templates"} onClick={() => setTab("templates")}>ひな形</button>
         <button aria-selected={tab === "audit-report"} onClick={() => setTab("audit-report")}>監査レポート</button>
         <button aria-selected={tab === "audit"} onClick={() => setTab("audit")}>監査記録</button>
+        <button aria-selected={tab === "outbox"} onClick={() => setTab("outbox")}>送信照合</button>
         <button aria-selected={tab === "integrations"} onClick={() => setTab("integrations")}>外部連携</button>
         {isAdmin && <button aria-selected={tab === "settings"} onClick={() => setTab("settings")}>設定</button>}
       </div>}
@@ -174,6 +176,7 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
 
       {tab === "audit-report" && (canReport?<AuditReport/>:<div className="note">監査レポートの閲覧は法務・管理者のみです。</div>)}
       {tab === "audit" && <AuditEventsPanel onOpen={onOpenTarget} canInspect={canReport}/>}
+      {tab === "outbox" && <DispatchOutboxWorkspace canResolve={canReport} canWrite={canWrite&&!readOnly}/>}
       {tab === "settings" && !isAdmin && <div className="note">設定は管理者のみです。</div>}
 
       {tab === "integrations" && integrations && (
