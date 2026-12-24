@@ -38,7 +38,7 @@ export interface DispatchOutcome {
 export interface DispatchOutboxItem {
   id: number; channel: IntegrationChannel; targetType: string; targetId: number;
   status: "sending" | "unknown"; actor: string; recipient: string; subject: string | null;
-  attemptCount: number; createdAt: string; updatedAt: string; lastError: string | null;
+  attemptCount: number; claimedAt: string; stale: boolean; createdAt: string; updatedAt: string; lastError: string | null;
 }
 
 export class DispatchService {
@@ -301,7 +301,9 @@ export class DispatchService {
   async listUnresolved(limit = 100): Promise<DispatchOutboxItem[]> {
     const result = await this.database.query(
       `SELECT id, channel, target_type, target_id, status, actor, recipient, subject,
-              attempt_count, created_at, updated_at, last_error
+              attempt_count, claimed_at,
+              (status = 'sending' AND claimed_at < now() - interval '15 minutes') AS stale,
+              created_at, updated_at, last_error
          FROM dispatch_outbox WHERE status IN ('sending', 'unknown')
         ORDER BY created_at ASC, id ASC LIMIT $1`, [Math.min(Math.max(Math.trunc(limit), 1), 500)]);
     return result.rows.map((row) => {
@@ -310,7 +312,8 @@ export class DispatchService {
         id: Number(x.id), channel: String(x.channel) as IntegrationChannel,
         targetType: String(x.target_type), targetId: Number(x.target_id), status: x.status,
         actor: String(x.actor), recipient: String(x.recipient), subject: x.subject ?? null,
-        attemptCount: Number(x.attempt_count), createdAt: new Date(x.created_at).toISOString(),
+        attemptCount: Number(x.attempt_count), claimedAt: new Date(x.claimed_at).toISOString(),
+        stale: Boolean(x.stale), createdAt: new Date(x.created_at).toISOString(),
         updatedAt: new Date(x.updated_at).toISOString(), lastError: x.last_error ?? null
       };
     });
@@ -330,12 +333,16 @@ export class DispatchService {
       return await inTransaction(this.database, async (client) => {
         const found = await client.query(
           `SELECT id, status, idempotency_key, channel, target_type, target_id, recipient, subject,
-                  request_summary, external_id
+                  request_summary, external_id,
+                  (status = 'sending' AND claimed_at < now() - interval '15 minutes') AS stale
              FROM dispatch_outbox WHERE id = $1 FOR UPDATE`, [id]);
         const row = found.rows[0] as Record<string, any> | undefined;
         if (!row) throw new DomainError("NOT_FOUND", "送信記録が見つかりません");
         if (row.status !== "sending" && row.status !== "unknown") {
           throw new DomainError("CONFLICT", "照合できる状態ではありません");
+        }
+        if (row.status === "sending" && !row.stale) {
+          throw new DomainError("CONFLICT", "送信処理中です。claimから15分以上経過してから外部側を照合してください");
         }
         const status: OutboxState = input.resolution === "not_sent" ? "retryable" : input.resolution;
         await client.query(
