@@ -3,6 +3,7 @@ import { api, ApiError } from "./api.js";
 import type { BoardTab, BoardTask, WorkBoard } from "../server/works/board.js";
 import type { DocumentSummary } from "../server/documents/repository.js";
 import { openWorkPubLedger } from "./route.js";
+import { WORK_PANE_LABEL } from "./WorkDetailNav.js";
 
 /**
  * 作品台帳の上の帯と「この作品の作業」（発注台帳の上の帯・「この台帳の作業」にならう）。
@@ -17,11 +18,13 @@ const TONE: Record<BoardTask["tone"], { label: string; cls: string }> = {
 /** 最初に見せる作業の数。多いときは「ほか n 件」で開く。 */
 const FIRST = 6;
 
-export function WorkBoardStrip({ workId, code, title, kindLabel, status, conditionCount, tick, onOpenTab, onOpenDocument }: {
+export function WorkBoardStrip({ workId, code, title, kindLabel, status, conditionCount, tick, navigation, onOpenTab, onOpenDocument }: {
   workId: number; code: string; title: string; kindLabel: string;
   status: React.ReactNode; conditionCount: number;
   /** 作品や条件を直したら増やす（作業を取り直す）。 */
   tick?: number;
+  /** 作品の帯の直下、作業一覧より前に業務別の入口を置く。 */
+  navigation?: React.ReactNode;
   onOpenTab: (tab: BoardTab) => void;
   onOpenDocument?: (id: number) => void;
 }) {
@@ -30,7 +33,7 @@ export function WorkBoardStrip({ workId, code, title, kindLabel, status, conditi
   const [all, setAll] = useState(false);
   useEffect(() => {
     let live = true;
-    setError(null); setAll(false);
+    setError(null); setAll(false); setBoard(null);
     api.get<WorkBoard>(`/works/${workId}/board`)
       .then((b) => { if (live) setBoard(b); })
       .catch((e) => { if (live) { setBoard(null); setError(e instanceof ApiError ? e.message : String(e)); } });
@@ -60,11 +63,12 @@ export function WorkBoardStrip({ workId, code, title, kindLabel, status, conditi
           <span className="faint">条件 {conditionCount} 本</span>
         </div>
       </div>
+      {navigation}
       <div className="panel">
         <div className="panel-hd">
           <h2>この作品の作業</h2>
           <span className="faint">
-            {!board && !error ? "読み込み中…" : tasks.length ? `${tasks.length} 件。押すとその場所を開きます` : "いまやることはありません"}
+            {error ? "取得できませんでした" : !board ? "読み込み中…" : tasks.length ? `${tasks.length} 件。押すとその場所を開きます` : "いまやることはありません"}
           </span>
         </div>
         {error && <div className="panel-bd"><div className="alert">{error}</div></div>}
@@ -100,10 +104,7 @@ export function WorkBoardStrip({ workId, code, title, kindLabel, status, conditi
   );
 }
 
-export const TAB_LABEL: Record<BoardTab, string> = {
-  conditions: "条件", rights: "権利とお金の流れ", royaltyMap: "許諾料の計算書", pubLedger: "出版の台帳", paydocs: "支払文書",
-  documents: "書類", work: "作品情報"
-};
+export const TAB_LABEL: Record<BoardTab, string> = WORK_PANE_LABEL;
 
 // ---------------------------------------------------------------- 書類
 

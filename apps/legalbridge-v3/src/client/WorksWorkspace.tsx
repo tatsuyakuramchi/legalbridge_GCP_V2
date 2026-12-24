@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState, type ReactElement } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { useDocPopupClosed } from "./DocPopup.js";
 import { useKept } from "./kept.js";
 import { ListSearch, useDebounced } from "./ListTools.js";
@@ -18,7 +18,7 @@ import { WorkLedger } from "./WorkLedger.js";
 import { WorkRightsFlow } from "./WorkRightsFlow.js";
 import { PubLedger } from "./PubLedger.js";
 import { RoyaltyMap } from "./RoyaltyMap.js";
-import { pubLedgerTarget, wantsWorkMatrix, wantsWorkRoyalty, type PubLedgerFocus } from "./route.js";
+import { parseHash, pubLedgerTarget, type PubLedgerFocus } from "./route.js";
 import { WorkRightsMatrix } from "./WorkRightsMatrix.js";
 import { RightsMatrixOverview } from "./RightsMatrixOverview.js";
 import { WorkMatrixEditor } from "./WorkMatrixEditor.js";
@@ -33,6 +33,7 @@ import { DetailBack, isWideLayout } from "./DetailBack.js";
 import { WorkBoardStrip, WorkDocuments } from "./WorkBoard.js";
 import { WorkOverview, WorkTimeline } from "./WorkOverview.js";
 import { WorkCoauthorContracts } from "./WorkCoauthorContracts.js";
+import { filteredWorkRows, WorkDetailNav, workPaneFromHash, type WorkPane } from "./WorkDetailNav.js";
 
 export type { DocBack } from "./RoyaltyLedger.js";
 
@@ -197,26 +198,30 @@ export function WorksWorkspace(
   useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   // 「利用許諾計算」タブは閉じた（A-074）。報告・計算書は支払文書の「作家の報告と計算書」へ。
   // ほかの画面の「計算書を作る」から来たとき（#/works/<id>?tab=royalty）は「許諾料の計算書」を開く。
-  // 作品台帳（発注台帳にならう 1 画面）：上の帯と「この作品の作業」の下にタブ。最初は「概要」。
+  // 作品の帯の下に業務別の入口を置く。最初は「概要」。
   // 開いていたタブは作品ごとに覚える（別の画面へ飛んで戻ったとき、同じタブの続きから）。URL が指すタブが先。
-  type WorkPane = "overview" | "conditions" | "work" | "royaltyMap" | "pubLedger" | "rights" | "matrix" | "paydocs" | "ledger" | "documents" | "timeline";
   const [keptPane, setKeptPane] = useKept<WorkPane>(initialId ? `works.pane.${initialId}` : null, "overview");
-  const [urlPane, setUrlPane] = useState<WorkPane | null>(() => wantsWorkMatrix() ? "matrix" : wantsWorkRoyalty() ? "royaltyMap" : pubLedgerTarget() ? "pubLedger" : null);
+  const [urlPane, setUrlPane] = useState<WorkPane | null>(() => workPaneFromHash(typeof window === "undefined" ? "" : window.location.hash, initialId));
   const pane = urlPane ?? keptPane;
   const setPane = (next: WorkPane) => { setUrlPane(null); setKeptPane(next); };
   /** 出版の台帳で選んでおく受取人（共著者の計算書がまだの回から来たとき）。 */
   const [pubFocus, setPubFocus] = useState<PubLedgerFocus | null>(() => pubLedgerTarget()?.focus ?? null);
-  // 同じ作品のまま「出版の台帳」へ飛んだとき（作品の支払文書・作業から）。作品が変わるときは画面ごと作り直る。
+  // 同じ作品のままディープリンクでタブへ飛んだときも開く。作品が変わるときは画面ごと作り直る。
   useEffect(() => {
     const onPop = () => {
-      const t = pubLedgerTarget();
-      if (!t || (t.workId !== null && t.workId !== selected)) return;
-      setPane("pubLedger");
-      setPubFocus(t.focus);
+      const route = parseHash(window.location.hash);
+      const next = workPaneFromHash(window.location.hash);
+      if (!next || !route?.id) return;
+      // 一覧へ戻った後も initialId に対応するリンクなら、同じコンポーネントが残ることがある。
+      // 別の作品への遷移は App の再マウントに任せる。
+      if (route.id !== selected && route.id !== initialId) return;
+      if (selected !== route.id) setSelected(route.id);
+      setPane(next);
+      if (next === "pubLedger") setPubFocus(pubLedgerTarget()?.focus ?? null);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [selected]);
+  }, [selected, initialId]);
   /** 作品・条件を取り直したら増やす（「この作品の作業」を取り直す）。 */
   // 文書のポップアップを閉じたら読み直す（中で決定・送付・無効化したかもしれない）。
   useDocPopupClosed(() => setBoardTick((t) => t + 1));
@@ -233,7 +238,10 @@ export function WorksWorkspace(
       .then((r) => setPayCounts(new Map(r.works.map((w) => [w.id, w]))))
       .catch(() => setPayCounts(new Map()));
   }, [tree]);
-  const [work, setWork] = useState<WorkDetail | null>(null);
+  const [loadedWork, setWork] = useState<WorkDetail | null>(null);
+  // 切替中の別作品の情報を表示・編集させない。
+  const work = loadedWork?.id === selected ? loadedWork : null;
+  const workRequest = useRef(0);
   const [form, setForm] = useState<Record<string, string>>({});
   const [envelope, setEnvelope] = useState<RightsEnvelope | null>(null);
   const [conditions, setConditions] = useState<ConditionSummary[]>([]);
@@ -339,6 +347,7 @@ export function WorksWorkspace(
   useEffect(() => { void reloadTree(); }, [search, includeArchived]);
 
   function reloadWork() {
+    const request = ++workRequest.current;
     if (!selected) { setWork(null); return; }
     setChecked(new Set()); setEditing(null);
     return Promise.all([
@@ -347,6 +356,7 @@ export function WorksWorkspace(
       api.get<{ conditions: ConditionSummary[] }>(`/conditions?workId=${selected}&void=${includeVoid ? 1 : 0}`),
       api.get<Activity>(`/works/${selected}/activity`)
     ]).then(([w, e, c, a]) => {
+      if (request !== workRequest.current) return;
       setWork(w); setEnvelope(e.envelope); setConditions(c.conditions); setActivity(a); setBoardTick((t) => t + 1);
       setForm({
         title: w.title, titleKana: w.titleKana ?? "", kind: w.kind, status: w.status,
@@ -355,9 +365,9 @@ export function WorksWorkspace(
       void reloadCredits(w.id);
       void reloadCodes(w.id);
       setSharesFor(null);
-    }).catch(fail);
+    }).catch((e) => { if (request === workRequest.current) fail(e); });
   }
-  useEffect(() => { void reloadWork(); }, [selected, includeVoid]);
+  useEffect(() => { void reloadWork(); return () => { workRequest.current++; }; }, [selected, includeVoid]);
 
   function reloadCleanup() {
     return api.get<{ conditions: LegacyCondition[]; works: LegacyWork[] }>("/cleanup/legacy")
@@ -386,6 +396,8 @@ export function WorksWorkspace(
     const loose = roots.filter((w) => w.kind !== "source_ip");
     return { sources, loose, childrenOf };
   }, [tree]);
+
+  const filteredRows = useMemo(() => filteredWorkRows(tree.works, kindFilter), [tree, kindFilter]);
 
   const sourceOptions = useMemo(
     () => tree.works
@@ -664,13 +676,14 @@ export function WorksWorkspace(
   const renderNode = (w: TreeWork, depth = 0): ReactElement => (
     <div key={w.id}>
       <button className={`node${depth ? " child" : ""}`} aria-pressed={w.id === selected}
-              style={depth > 1 ? { marginLeft: 18 * depth } : undefined}
+              style={depth > 0 ? { marginLeft: 18 * depth, width: `calc(100% - ${18 * depth}px)` } : undefined}
               onClick={() => { setNotice(null); setError(null); setSelected(w.id); }}>
         {w.kind === "source_ip" && <span className="tag accent">原作</span>}
         {w.kind !== "source_ip" && depth === 0 && w.conditions > 0 && !tree.lineage.some((l) => l.childId === w.id) && (
           <span className="tag" title="原作が別に無く、この作品自身に条件が付いている（原作と同じ名前の自社作品）">原作を兼ねる</span>
         )}
-        <span className="grow">{w.title}{w.sourceTitle && <span className="faint">（原作 {w.sourceTitle}）</span>}</span>
+        <span className="grow work-node-name"><span>{w.title}{w.sourceTitle && <span className="faint">（原作 {w.sourceTitle}）</span>}</span>
+          {w.workCode && <span className="code faint work-node-code">{w.workCode}</span>}</span>
         {w.legacy && <span className="faint" title="V2 から移した作品">移行</span>}
         {w.mergedIntoId ? <span className="faint">統合済</span> : w.status === "archived" && <span className="faint">終了</span>}
         <PayBadge c={payCounts.get(w.id)} />
@@ -684,14 +697,14 @@ export function WorksWorkspace(
     <section className={`workspace${selected ? " picked" : ""}`}>
       <header className="workspace-head">
         <h1>作品台帳</h1>
-        <p>作品と条件（利用形態ごとに1本）をここで直す。原作は作品の「原作名」で持つ（利用許諾計算書の原著作物名に出る）。条件の中身（予定・実績・計算書）は条件明細で扱う。</p>
+        <p>作品・原作から、権利、契約、精算状況、関連文書を確認する。</p>
       </header>
 
       {error && <div className="alert" style={{ whiteSpace: "pre-wrap" }}>{error}</div>}
       {notice && <div className="note ok">{notice}</div>}
 
-      <div className="row">
-        {editable && creating === null && (<>
+      <div className="work-ledger-toolbar">
+        {editable && creating === null && (<div className="work-toolbar-group" role="group" aria-label="登録">
           <button className="btn primary btn-sm" onClick={() => setCreating("work")}>作品を登録</button>
           <button className="btn btn-sm" onClick={() => setCreating("derivative")}
                   title="シリーズのグッズ・アニメ化など。配下の書籍を原作としてまとめて付けた作品を作る（二次利用追加条件書・計算書の単位）">
@@ -701,18 +714,20 @@ export function WorksWorkspace(
                   title="作品を CSV でまとめて登録する（一括処理 › まとめて登録・更新する）">↑ 作品を一括登録</button>}
           {onOpenImport && <button className="btn btn-sm" onClick={() => onOpenImport({ kind: "license_conditions" })}
                   title="作品に紐づく利用許諾条件を CSV でまとめて登録する（一括処理 › まとめて登録・更新する）">↑ 条件を一括登録</button>}
-        </>)}
+        </div>)}
+        <div className="work-toolbar-group" role="group" aria-label="一括処理・確認">
         {editable && (
-          <button className="btn btn-sm" style={{ marginLeft: "auto" }} aria-pressed={bulkOpen} onClick={() => setBulkOpen((v) => !v)}
+          <button className="btn btn-sm" aria-pressed={bulkOpen} onClick={() => setBulkOpen((v) => !v)}
                   title="作品を探して表に置き、料率・取り分・共著者・クレジット表記・取引モデル名をまとめて直す">まとめて直す</button>
         )}
-        <button className="btn btn-sm" style={editable ? undefined : { marginLeft: "auto" }} aria-pressed={overviewOpen}
+        <button className="btn btn-sm" aria-pressed={overviewOpen}
                 onClick={() => setOverviewOpen((v) => !v)}
                 title="作品をまたいで、どの言語をどこに許諾しているかを一覧で見る">地域×言語の一覧</button>
         <button className="btn btn-sm" aria-pressed={cleanupOpen}
                 onClick={() => setCleanupOpen((v) => !v)}>
           移行データの棚卸し{cleanup ? `（条件 ${cleanup.conditions.length}・作品 ${cleanup.works.length}）` : ""}
         </button>
+        </div>
       </div>
 
       {creating === "work" && (
@@ -832,8 +847,8 @@ export function WorksWorkspace(
         {/* ---- 左：作品を選ぶ ---- */}
         <div className="panel md-list">
           <div className="panel-hd">
-            <h2>作品を選ぶ</h2>
-            <span className="faint num">{tree.works.length}</span>
+            <h2>作品一覧</h2>
+            <span className="faint num">{filteredRows.length} 件</span>
           </div>
           <div className="panel-bd stack" style={{ gap: 8 }}>
             <ListSearch value={keyword} onChange={setKeyword}
@@ -849,22 +864,18 @@ export function WorksWorkspace(
             </div>
           </div>
           <div className="ledger-tree">
-            {kindFilter !== "work" && grouped.sources.map((s) => (
-              <div key={s.id} className="group">{renderNode(s)}</div>
-            ))}
-            {kindFilter !== "source" && grouped.loose.length > 0 && (
-              <div className="group">
-                {kindFilter === "all" && grouped.sources.length > 0 && (
-                  <div className="faint" style={{ padding: "6px 8px 2px" }}>原作の付いていない作品</div>
-                )}
-                {(kindFilter === "work"
-                  ? tree.works.filter((w) => w.kind !== "source_ip")
-                  : grouped.loose).map((w) => renderNode(w))}
-              </div>
-            )}
-            {!tree.works.length && (
+            {kindFilter === "all" ? <>
+              {grouped.sources.map((w) => <div key={w.id} className="group">{renderNode(w)}</div>)}
+              {grouped.loose.length > 0 && (
+                <div className="group">
+                  {grouped.sources.length > 0 && <div className="faint" style={{ padding: "6px 8px 2px" }}>原作の付いていない作品</div>}
+                  {grouped.loose.map((w) => renderNode(w))}
+                </div>
+              )}
+            </> : filteredRows.map((w) => renderNode(w))}
+            {!filteredRows.length && (
               <div className="faint" style={{ padding: 8 }}>
-                {search.trim() ? `「${search}」に一致する作品はありません` : "作品がありません"}
+                {search.trim() ? `「${search}」に一致する作品はありません` : "表示する作品がありません"}
               </div>
             )}
           </div>
@@ -872,39 +883,22 @@ export function WorksWorkspace(
 
         {/* ---- 右：選んだ作品 ---- */}
         <div className="stack md-detail">
-          <DetailBack label="作品" count={tree.works.length} onBack={() => setSelected(undefined)} />
-          {!work && <div className="panel"><div className="panel-bd faint">左から作品を選んでください</div></div>}
+          <DetailBack label="作品" count={filteredRows.length} onBack={() => setSelected(undefined)} />
+          {!work && <div className="panel"><div className="panel-bd faint">{selected ? (error ? "作品情報を取得できませんでした" : "作品情報を読み込み中…") : "一覧から作品を選んでください"}</div></div>}
           {work && (
             <WorkBoardStrip workId={work.id} code={work.workCode ?? `#${work.id}`} title={work.title}
                             kindLabel={KIND_LABEL[work.kind] ?? work.kind}
                             status={<StatusTag kind="work" value={work.status} />}
                             conditionCount={conditions.filter((c) => c.status !== "void").length}
                             tick={boardTick}
+                            navigation={<WorkDetailNav pane={pane} hasPub={hasPub} onSelect={setPane} />}
                             onOpenTab={(tab) => setPane(tab)} onOpenDocument={onOpenDocument} />
           )}
-          {work && (
-            <div className="tabs" role="tablist" aria-label="作品の見出し">
-              {/* 流れの縮図・直近のお金・支払・書類の状況・最近の経過。 */}
-              <button role="tab" aria-selected={pane === "overview"} onClick={() => setPane("overview")}>概要</button>
-              {/* 条件（利用形態ごとに 1 本）と許諾できる上限。 */}
-              <button role="tab" aria-selected={pane === "conditions"} onClick={() => setPane("conditions")}>条件</button>
-              {/* 作者（IN）・作品の系譜・許諾先（OUT）とその対応、直近のお金（docs/navigation.md §5）。通知書・承諾書もここから。 */}
-              <button role="tab" aria-selected={pane === "rights"} onClick={() => setPane("rights")}>権利とお金の流れ</button>
-              <button role="tab" aria-selected={pane === "royaltyMap"} onClick={() => setPane("royaltyMap")}>許諾料の計算書</button>
-              {/* 出版（紙・電子）の作者の条件の一括の回・報告 → 計算書 → 支払（画面を移らない。PubLedger.tsx）。 */}
-              {hasPub && <button role="tab" aria-selected={pane === "pubLedger"} onClick={() => setPane("pubLedger")}>出版の台帳</button>}
-              <button role="tab" aria-selected={pane === "paydocs"} onClick={() => setPane("paydocs")}>支払文書</button>
-              {/* この作品の条件を載せた文書を、種類ごとに決定・送付・署名の段階つきで。 */}
-              <button role="tab" aria-selected={pane === "documents"} onClick={() => setPane("documents")}>書類</button>
-              {/* この作品・条件・文書・支払・計算書で起きたこと（監査記録から）。 */}
-              <button role="tab" aria-selected={pane === "timeline"} onClick={() => setPane("timeline")}>経過</button>
-              {/* 許諾地域 × 許諾言語。どこを誰に出したか・空き・独占のぶつかりを表で。 */}
-              <button role="tab" aria-selected={pane === "matrix"} onClick={() => setPane("matrix")}>地域×言語</button>
-              {/* 案件の「条件ごと」と同じ表を、作品 1 点で（案件をまたいで）。条件・実績・発注書・検収書・支払を 1 行で直す。 */}
-              <button role="tab" aria-selected={pane === "ledger"} onClick={() => setPane("ledger")}>条件ごと</button>
-              {/* 題名・種別・クレジット・製品・CID・原作・パート・つながり。 */}
-              <button role="tab" aria-selected={pane === "work"} onClick={() => setPane("work")}>作品情報</button>
-            </div>
+          {work && pane === "pubLedger" && !hasPub && (
+            <div className="panel"><div className="panel-bd stack">
+              <span>この作品には有効な出版許諾条件がないため、出版の台帳は表示できません。</span>
+              <div><button className="btn btn-sm" onClick={() => setPane("conditions")}>利用・契約条件を確認</button></div>
+            </div></div>
           )}
           {work && pane === "documents" && hasPub && (
             /* 共著の作品なら、共著者 1 人ずつの契約書（共著用の出版許諾契約書）をここから作る。 */
