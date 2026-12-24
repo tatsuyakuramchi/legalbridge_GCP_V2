@@ -2050,10 +2050,11 @@ export function createRoutes(database: Transactable) {
     asyncRoute(async (req, res) => {
       res.json(await dailyJob.run(jobSchema.parse(req.body ?? {})));
     }));
-  // 洗い出しだけ見る（通知しない）。画面から今の状態を確かめるのに使う。
-  router.get("/jobs/daily/preview", asyncRoute(async (_req, res) => {
-    res.json(await dailyJob.run());
-  }));
+  // 読み取り専用のプレビュー。実際の更新・監査・通知は POST /jobs/daily または内部ジョブだけで行う。
+  router.get("/jobs/daily/preview", requireRole("admin", "legal"),
+    asyncRoute(async (_req, res) => {
+      res.json(await dailyJob.preview());
+    }));
 
   // 納期アラート。定期実行は /internal/jobs/delivery-alert（Cloud Scheduler、平日朝）。
   router.post("/jobs/delivery-alert", requireRole("admin"),
