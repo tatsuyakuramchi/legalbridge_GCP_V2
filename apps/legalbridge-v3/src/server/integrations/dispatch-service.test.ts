@@ -156,7 +156,7 @@ test("送信エラーはunknownにして再送を止める", async () => {
 });
 
 test("送信結果のDB確定に失敗してもclaimをunknownにし、自動再送しない", async () => {
-  const { adapter, service, state, db } = build();
+  const { service, state, db } = build();
   const original = db.query.bind(db);
   db.query = async (text, params = []) => {
     if (text.includes("INSERT INTO audit_events") && params[1] === "gmail.send") {
@@ -288,7 +288,6 @@ test("署名依頼は署名者・確認者の並びも冪等キーに入れる",
 });
 
 test("CloudSignの下書きはdraftとして状態を確定する", async () => {
-  const { service, state } = build();
   const cloud = new MemoryAdapter("cloudsign");
   const cloudService = new DispatchService(
     new FakeDatabase((text, params) => {
@@ -303,5 +302,4 @@ test("CloudSignの下書きはdraftとして状態を確定する", async () => 
   const result = await cloudService.dispatch({ ...request, channel: "cloudsign" });
   assert.equal(result.draft, true);
   assert.equal(result.sent, true);
-  assert.ok(state.row === null);
 });
