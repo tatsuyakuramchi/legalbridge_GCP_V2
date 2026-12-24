@@ -356,10 +356,10 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
               onAcceptCandidate={(cid, body) => run(() => api.post(`/orders/${id}/mail-candidates/${cid}/accept`, body), "提出として記録しました")}
               onDismissCandidate={(cid, reason) => run(() => api.post(`/orders/${id}/mail-candidates/${cid}/dismiss`, { reason }), "候補を見送りました")}
               onAdd={(body) => run(async () => {
-                const r = await api.post<{ receipt?: { receiptOn: string; payOn: string | null; amount: number } | null; warning?: string | null }>(
+                const r = await api.post<{ receipt?: { conditionId?: number; receiptOn: string; payOn: string | null; amount: number } | null; warning?: string | null }>(
                   `/orders/${id}/events`, body);
                 if (r.receipt && !r.warning) {
-                  return { warning: `受領にしました（受領日 ${r.receipt.receiptOn}・支払期日 ${r.receipt.payOn ?? "未定"}・¥ ${r.receipt.amount.toLocaleString("ja-JP")}）。検収・支払のタブで検収書を作れます` };
+                  return { warning: `受領にしました（受領日 ${r.receipt.receiptOn}・支払期日 ${r.receipt.payOn ?? "未定"}・${minorText(r.receipt.amount, lineCurrency(order, r.receipt.conditionId))}）。検収・支払のタブで検収書を作れます` };
                 }
                 return r;
               }, "経過を記録しました")}
@@ -927,6 +927,13 @@ const yenText = (raw: string, currency = "JPY") => (raw && Number.isFinite(Numbe
   ? `${currency === "JPY" ? "¥" : currency} ${Number(raw).toLocaleString("ja-JP")}` : raw);
 
 /** 保留中の値の見え方（表のセルに出す文字）。 */
+/** 受領の額（予定・実績に書いた最小通貨単位の額。EUR ならセント）の見え方。表示の単位に戻して通貨を付ける。 */
+const minorText = (amount: unknown, currency = "JPY") =>
+  yenText(String(Number(amount ?? 0) / (["JPY", "KRW", "VND"].includes(currency) ? 1 : 100)), currency);
+/** 品目（条件）の通貨。台帳に無い条件は円として出す。 */
+const lineCurrency = (order: OrderDetail | null | undefined, conditionId: number | null | undefined) =>
+  order?.lines.find((l) => l.conditionId === conditionId)?.currency ?? "JPY";
+
 function pendingText(p: PendingCell, seedText: string, currency = "JPY"): string {
   if (p.state === "open") return "";
   if (p.state === "blank") return "（空のまま）";
@@ -1413,7 +1420,7 @@ function EventsTab({ order, locked, busy, onAdd, onVoid, onDeem, onAcceptCandida
               <td>{e.occurredOn}</td>
               <td>{e.label}</td>
               <td>{lineName(e.conditionId)}</td>
-              <td className="faint">{eventText(e)}</td>
+              <td className="faint">{eventText(e, order)}</td>
               <td className="faint">{e.actor}</td>
               <td>{!locked && e.status === "active" && e.type !== "issue" && (
                 <button className="btn btn-sm" disabled={busy} onClick={() => {
@@ -1429,10 +1436,10 @@ function EventsTab({ order, locked, busy, onAdd, onVoid, onDeem, onAcceptCandida
   );
 }
 
-function eventText(e: OrderDetail["events"][number]): string {
+function eventText(e: OrderDetail["events"][number], order?: OrderDetail): string {
   const d = e.detail as Record<string, unknown>;
   if ((e.type === "final_notice" || e.type === "deemed_receipt") && d.receiptOn) {
-    return `受領日 ${String(d.receiptOn)}・支払期日 ${String(d.payOn ?? "未定")}・¥ ${Number(d.amount ?? 0).toLocaleString("ja-JP")}${d.note ? `（${String(d.note)}）` : ""}`;
+    return `受領日 ${String(d.receiptOn)}・支払期日 ${String(d.payOn ?? "未定")}・${minorText(d.amount, lineCurrency(order, e.conditionId))}${d.note ? `（${String(d.note)}）` : ""}`;
   }
   if (e.type === "issue") return `${String(d.documentNo ?? "")}（第${String(d.revisionNo ?? "")}版）`;
   if (e.type === "extend") return `予定日 ${String(d.from ?? "")} → ${String(d.to ?? "")}`;
@@ -1507,7 +1514,7 @@ function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links
                   : <span className="faint">まだ（経過で校了の通知を記録）</span>}</td>
                 <td>{String(d.receiptOn ?? "") || <span className="faint">—</span>}</td>
                 <td>{String(d.payOn ?? "") || <span className="faint">—</span>}</td>
-                <td className="num">{d.amount !== undefined ? `¥ ${Number(d.amount).toLocaleString("ja-JP")}` : ""}</td>
+                <td className="num">{d.amount !== undefined ? minorText(d.amount, l.currency) : ""}</td>
               </tr>
             );
           })}
