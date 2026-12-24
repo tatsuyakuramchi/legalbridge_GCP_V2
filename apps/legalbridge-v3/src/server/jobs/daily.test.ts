@@ -43,8 +43,12 @@ test("プレビューは点検結果だけを読み取り、業務更新・監�
     scheduled: [{ id: 77, condition_no: "CL-2026-00042-R2", series_id: 5, effective_from: new Date(2026, 0, 1) }]
   });
 
-  const report = await new DailyJob(db).preview();
+  const adapter = new MemoryAdapter("gmail");
+  const dispatch = new DispatchService(db, { gmail: adapter },
+    () => ({ mode: "live", adapterConfigured: true, readOnly: false }));
+  const report = await new DailyJob(db, dispatch).preview();
 
+  assert.equal(adapter.sent.length, 0, "プレビューから通知を送らない");
   assert.equal(report.preview, true);
   assert.equal(report.counts.agreement_expiring, 1);
   assert.equal(report.counts.task_overdue, 1);
