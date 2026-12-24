@@ -156,7 +156,7 @@ test("送信エラーはunknownにして再送を止める", async () => {
 });
 
 test("送信結果のDB確定に失敗してもclaimをunknownにし、自動再送しない", async () => {
-  const { service, state, db } = build();
+  const { adapter, service, state, db } = build();
   const original = db.query.bind(db);
   db.query = async (text, params = []) => {
     if (text.includes("INSERT INTO audit_events") && params[1] === "gmail.send") {
