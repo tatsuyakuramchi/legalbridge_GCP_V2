@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { inTransaction, type Transactable, type Queryable } from "../core/db.js";
+import { inTransaction, type Transactable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { evaluateGate, type GateResult, type GateSettings, type IntegrationChannel } from "./gate.js";
