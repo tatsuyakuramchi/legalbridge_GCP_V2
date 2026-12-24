@@ -8,6 +8,7 @@ import { recordAudit } from "../core/audit.js";
 import { prunePdfs } from "../documents/pdf-store.js";
 import type { DispatchService } from "../integrations/dispatch-service.js";
 import { applySettlement, type SettleReport } from "../matters/settlement-service.js";
+import { timingOf } from "../royalty/ledger-service.js";
 
 /**
  * 日次の点検。
@@ -20,6 +21,11 @@ import { applySettlement, type SettleReport } from "../matters/settlement-servic
  * 何を送るはずだったかを記録する。ジョブが勝手に外へ出すことはない。
  *
  * 冪等。同じ日に二度動かしても通知は重複しない（送信の冪等キーが弾く）。
+ *
+ * 洗い出し（画面のプレビュー・監査記録）はすべての種類を出すが、通知するのは
+ * 時限式の許諾料の支払（期日 7 日前と超過）だけ。契約の満了・タスクの超過・
+ * そのほかの支払は通知しない（2026-12 のアラートの整理。納期は納期アラート、
+ * 暫定版の期日は発注台帳のアラートが受け持つ）。
  */
 
 export interface DailyFinding {
@@ -41,6 +47,8 @@ export interface DailyReport {
   applied: Array<{ conditionId: number; conditionNo: string | null;
                    effectiveFrom: string | null; supersededId: number | null }>;
   counts: Record<string, number>;
+  /** 通知の対象にした件数（時限式の許諾料の支払だけ）。 */
+  notifiable: number;
   /** データ品質の点検の結果。上げた数と、直ったので閉じた数。 */
   quality: { opened: number; resolved: number };
   /** 台帳から完了にした案件（支払完了・継続）と、未了に戻した案件。 */
@@ -98,17 +106,19 @@ export class DailyJob {
       const report: DailyReport = {
         runOn: dateStr(new Date()) ?? "",
         findings, counts: countBy(findings), applied, quality, notified: false,
+        notifiable: findings.filter(isNotifiable).length,
         settled: settled ?? undefined
       };
 
-      if (findings.length && this.dispatch && options.notifyChannel && options.notifyTo) {
+      const notify = findings.filter(isNotifiable);
+      if (notify.length && this.dispatch && options.notifyChannel && options.notifyTo) {
         const outcome = await this.dispatch.dispatch({
           channel: options.notifyChannel as any,
           targetType: "job", targetId: 0, actor: "system",
           request: {
             recipient: options.notifyTo,
-            subject: `【LegalBridge】要対応 ${findings.length} 件（${report.runOn}）`,
-            body: formatBody(findings, report.runOn)
+            subject: `【LegalBridge】許諾料の支払 ${notify.length} 件（${report.runOn}）`,
+            body: formatBody(notify, report.runOn)
           }
         });
         report.notified = outcome.sent;
@@ -237,10 +247,16 @@ export class DailyJob {
           AND (t.due_at AT TIME ZONE 'Asia/Tokyo')::date < current_date
         ORDER BY t.due_at`);
 
+    // 割り当てた許諾料の条件の出し方（時限式かどうかは royalty/ledger-service.ts の timingOf で決める）。
     const payments = await client.query(
       `SELECT y.id, y.payment_no, y.due_on, y.amount, y.currency, y.status,
               p.name AS party, p.kind AS party_kind,
-              (y.due_on - current_date) AS days
+              (y.due_on - current_date) AS days,
+              (SELECT json_agg(json_build_object('settlementMode', c.settlement_mode,
+                                                 'statementTiming', c.statement_timing,
+                                                 'usageType', c.usage_type))
+                 FROM payment_allocations pa JOIN conditions c ON c.id = pa.condition_id
+                WHERE pa.payment_id = y.id AND c.kind = 'license') AS license_terms
          FROM payments y JOIN parties p ON p.id = y.party_id
         WHERE y.status IN ('planned', 'approved') AND y.due_on IS NOT NULL
           AND y.due_on <= current_date + 7
@@ -277,12 +293,29 @@ export class DailyJob {
         title: `${y.party} への支払`,
         dueOn: dateStr(y.due_on), days,
         detail: { amount: Number(y.amount), currency: y.currency,
-                  partyKind: y.party_kind, status: y.status }
+                  partyKind: y.party_kind, status: y.status,
+                  licensePeriodic: isLicensePeriodic(y.license_terms) }
       });
     }
 
     return findings;
   }
+}
+
+/** 許諾料の条件に割り当てた支払で、その条件が時限式か（1 つでも時限式なら true）。 */
+export function isLicensePeriodic(terms: unknown): boolean {
+  const list = typeof terms === "string" ? safeJson(terms) : terms;
+  if (!Array.isArray(list)) return false;
+  return list.some((t: any) => timingOf(t?.statementTiming, t?.usageType, t?.settlementMode) === "periodic");
+}
+
+function safeJson(text: string): unknown {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+/** 通知するか。時限式の許諾料の支払（間近・超過）だけ。 */
+export function isNotifiable(f: DailyFinding): boolean {
+  return (f.kind === "payment_due" || f.kind === "payment_overdue") && f.detail.licensePeriodic === true;
 }
 
 function countBy(findings: DailyFinding[]): Record<string, number> {
