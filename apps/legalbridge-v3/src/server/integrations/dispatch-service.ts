@@ -130,8 +130,9 @@ export class DispatchService {
       recipient: people, body: input.request.body
     });
     const fingerprint = this.fingerprint(input);
-    // 既存キーの意味を保ったまま、件名・写し・添付の差も新規送信では区別する。
-    const key = createHash("sha256").update(`dispatch-v2 ${legacyKey} ${fingerprint}`).digest("hex");
+    // 既存キーを維持する。本文以外（件名・写し・添付）が変わった場合も、
+    // 結果不明の送信を別キーで迂回できないようfingerprint不一致として止める。
+    const key = legacyKey;
     const claim = await this.claim(input, { key, legacyKey, fingerprint });
 
     if (!claim.claimed) {
@@ -219,8 +220,8 @@ export class DispatchService {
     return inTransaction(this.database, async (client) => {
       const legacy = await client.query(
         `SELECT detail FROM audit_events
-          WHERE idempotency_key = ANY($1::text[])
-          ORDER BY occurred_at DESC LIMIT 1`, [[keys.legacyKey, keys.key]]);
+          WHERE idempotency_key = $1
+          ORDER BY occurred_at DESC LIMIT 1`, [keys.legacyKey]);
       if (legacy.rows[0]) {
         const detail = (legacy.rows[0] as { detail?: Record<string, unknown> }).detail ?? {};
         return { claimed: false as const, row: {
@@ -274,7 +275,7 @@ export class DispatchService {
         `UPDATE dispatch_outbox
             SET status = 'unknown', last_error = $2, updated_at = now()
           WHERE id = $1 AND status = 'sending'`,
-        [id, ((error as Error)?.message ?? String(error)).slice(0, 500)]);
+        [id, `送信結果不明（${error instanceof Error ? error.name : "UnknownError"}）`]);
     } catch (recordError) {
       // DB自体が停止している場合はsendingのまま残す。sendingも再送禁止状態。
       console.error("dispatch unknown state could not be persisted", {
@@ -325,7 +326,9 @@ export class DispatchService {
         const status: OutboxState = input.resolution === "not_sent" ? "retryable" : input.resolution;
         await client.query(
           `UPDATE dispatch_outbox
-              SET status = $2, external_id = $3, completed_at = CASE WHEN $2 = 'retryable' THEN NULL ELSE now() END,
+              SET status = $2, external_id = $3,
+                  thread_ref = CASE WHEN $2 = 'retryable' THEN NULL ELSE thread_ref END,
+                  completed_at = CASE WHEN $2 = 'retryable' THEN NULL ELSE now() END,
                   updated_at = now(), resolved_at = now(), resolved_by = $4,
                   resolution = $5, resolution_reason = $6, last_error = NULL
             WHERE id = $1`,
