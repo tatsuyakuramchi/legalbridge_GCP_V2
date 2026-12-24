@@ -98,7 +98,9 @@ test("表でまとめて保存：1 つのトランザクションで当て、通
   ], null, "a");
   assert.equal(r.count, 2);
   assert.equal(ok.db.all("INSERT INTO order_fields").length, 2);
-  assert.equal(ok.db.all("FOR UPDATE").length, 1, "台帳のロックは 1 回");
+  assert.equal(ok.db.all("FROM orders WHERE id = $1 FOR UPDATE").length, 1, "台帳のロックは 1 回");
+  // 値を入れた明細の欄は、条件明細にも書きにいく（orders/sync.ts。未定にした欄は書かない）。
+  assert.equal(ok.db.all("FROM conditions c WHERE c.id = $1 FOR UPDATE OF c").length, 1);
   assert.ok(ok.db.find("BEGIN") && ok.db.find("COMMIT"));
   await assert.rejects(ok.s.setFields(1, [], null, "a"), /直した事項がありません/);
 });

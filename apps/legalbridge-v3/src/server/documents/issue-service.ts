@@ -3,6 +3,7 @@ import { feeAmendmentNumber, isFeeAmendmentTemplate } from "./fee-amendment.js";
 import { swapStoreEventConditions } from "../store-events/swap.js";
 import { contractTypeMismatch, isRoyaltyStatementKey, SERVICE_COMPLETION_KEY } from "./settlement-docs.js";
 import { inTransaction, int, str, type Queryable, type Transactable } from "../core/db.js";
+import { correctionToLedger } from "../orders/sync.js";
 import { applyWriteBack, type WriteBackResult } from "./write-back.js";
 import { isAutoInLieuTerms } from "../conditions/royalty-in-lieu.js";
 import { MULTI_TERMS_TEMPLATE_KEY, alignMasterNumber, closeRepaperedAgreements, ensureAgreementForTerms, ensureWorkAgreements } from "../agreements/auto.js";
@@ -210,8 +211,8 @@ export class DocumentIssueService {
       const template = await this.repository.templateSource(this.database, { templateKey: input.templateKey });
       // 番号は発行のときにしか決まらない。プレビューで空にすると必須の未入力に
       // 数えられ、発行ボタンが永久に押せなくなる。何が入るかを書いておく。
-      const manual = { ...(input.documentId ? await serverHeldInputs(this.database, input.documentId, input.manualInputs ?? {}) : {}),
-                       ...(input.manualInputs ?? {}) };
+      const manual = { ...(input.manualInputs ?? {}),
+                       ...(input.documentId ? await serverHeldInputs(this.database, input.documentId, input.manualInputs ?? {}) : {}) };
       const ownerStaffId = int((manual as Record<string, unknown>)._ownerStaffId);
       // 下書きを開き直したとき、繋がっている依頼（デイリータスク）は文書から引く。
       if (!input.matterId && !input.requestId && input.documentId) {
@@ -407,7 +408,7 @@ export class DocumentIssueService {
           const kept = await serverHeldInputs(client, documentId, input.manualInputs);
           await client.query(
             "UPDATE documents SET manual_inputs = $2::jsonb WHERE id = $1",
-            [documentId, JSON.stringify({ ...kept, ...input.manualInputs })]);
+            [documentId, JSON.stringify({ ...input.manualInputs, ...kept })]);
         }
 
         // 基本契約（発注書の準拠契約）。条件に契約が付いていないときや、別の
@@ -734,8 +735,10 @@ export class DocumentIssueService {
         const supersedes = int(row.supersedes_id);
         // 1 通にまとめたとき（merge-docs.ts）に一緒に退かせた文書。その合意を下で終了にするかを見る。
         const merged: number[] = [];
+        // 台帳の版の訂正版なら、直した値を台帳と条件明細にも書く（結果は書き戻しの結果に載せる）。
+        let ledgerSync: Awaited<ReturnType<typeof correctionToLedger>> & { orderId: number } | null = null;
         if (supersedes) {
-          await this.supersede(client, supersedes, documentId, documentNo,
+          ledgerSync = await this.supersede(client, supersedes, documentId, documentNo,
             str(row.supersede_reason), actor);
         }
         // 複数の計算書を 1 枚にまとめるとき、2枚目以降も同じ理由で退かせる。
@@ -918,6 +921,10 @@ export class DocumentIssueService {
           manual: (manual as Record<string, unknown>) ?? {}, context: context as Record<string, unknown>,
           values: frozen as Record<string, unknown>, conditionIds, agreementId: int(row.agreement_id), actor
         });
+        if (ledgerSync && (ledgerSync.changes.length || ledgerSync.skipped.length)) {
+          writeBack.ledger = { orderId: ledgerSync.orderId, changes: ledgerSync.changes };
+          (writeBack.skipped ??= []).push(...ledgerSync.skipped);
+        }
 
         await recordAudit(client, {
           actor, action: "document.issue", targetType: "document", targetId: documentId,
@@ -1435,20 +1442,21 @@ export class DocumentIssueService {
   private async supersede(
     client: Queryable, oldId: number, newId: number,
     newDocumentNo: string, reason: string | null, actor: string
-  ) {
+  ): Promise<(Awaited<ReturnType<typeof correctionToLedger>> & { orderId: number }) | null> {
     const old = await client.query(
       "SELECT id, document_no, status FROM documents WHERE id = $1 FOR UPDATE", [oldId]);
     const row = old.rows[0] as { document_no: string | null; status: string } | undefined;
     if (!row) throw new DomainError("NOT_FOUND", `差し替える元の文書 ${oldId} が見つかりません`);
     // 元がすでに無効・差し替え済みなら、退かせるものが無い。訂正版は普通に出す。
-    if (row.status !== "issued") return;
+    if (row.status !== "issued") return null;
 
+    let ledgerSync: (Awaited<ReturnType<typeof correctionToLedger>> & { orderId: number }) | null = null;
     const moved = await client.query(
       `UPDATE condition_events SET document_id = $2 WHERE document_id = $1 RETURNING id`,
       [oldId, newId]);
     await client.query("UPDATE documents SET status = 'superseded' WHERE id = $1", [oldId]);
     // 発注台帳の版の訂正版：台帳の版（どの台帳の第何版か・発行した時点の写し）を引き継ぐ。引き継がないと、台帳から見て
-    // 生きている版が無くなり、次の発行が当初の発注に戻る。写しは元のまま（訂正版で直すのは紙の文言。台帳の値は変わらない）。
+    // 生きている版が無くなり、次の発行が当初の発注に戻る。訂正版で直した値は、このあと台帳の欄・条件明細・写しに当てる。
     const carried = await client.query(
       `UPDATE documents n SET order_id = o.order_id, revision_no = o.revision_no, revision_kind = o.revision_kind,
                               order_snapshot = o.order_snapshot
@@ -1459,6 +1467,10 @@ export class DocumentIssueService {
     if (carried.rows.length) {
       await client.query(`UPDATE agreements SET order_document_id = $2, updated_at = now()
           WHERE order_document_id = $1 AND NOT EXISTS (SELECT 1 FROM agreements x WHERE x.order_document_id = $2)`, [oldId, newId]);
+      // 訂正版で直した値（単価・数量・納期・仕様・発注全体の欄など）を、台帳の欄と条件明細にも書く。写しにも当てるので、
+      // 台帳から見て「前回の版から変わったところ」にはならない（3 か所の値がそろう。orders/sync.ts）。
+      const orderId = Number((carried.rows[0] as { order_id: number }).order_id);
+      ledgerSync = { orderId, ...(await correctionToLedger(client, { orderId, oldDocumentId: oldId, newDocumentId: newId, newDocumentNo, actor })) };
     }
     // 店舗イベント審判の訂正版：下書きで作った新しい条件明細を有効に、元の条件明細を無効にする（控えのある文書だけ）。
     await swapStoreEventConditions(client, newId, newDocumentNo, row.document_no, actor);
@@ -1475,6 +1487,7 @@ export class DocumentIssueService {
         movedEventIds: (moved.rows as Array<{ id: number }>).map((e) => Number(e.id))
       }
     });
+    return ledgerSync;
   }
 
   /**
@@ -1710,14 +1723,19 @@ const SERVER_HELD_INPUTS = ["_amend"];
  * フォームが送り直さないと紙から未定の事項や印が消えるので、下書きに残っているものを引き継ぐ。
  */
 const LEDGER_HELD_INPUTS = ["items", "notice_contacts"];
+/** 文書のフォームが自分で持つ、_ で始まる値（フォームで変えられる）。 */
+const FORM_OWNED_INPUTS = new Set(["_eventIds", "_ownerStaffId", "_parentPoNo", "_inLieuCovers", "_termsNo", "_refNoMode", "_showRevision",
+                                   "_payeePartyId", "_partyId", "_supersedesExtra"]);
 async function serverHeldInputs(q: Queryable, documentId: number, incoming: Record<string, unknown>): Promise<Record<string, unknown>> {
   const row = (await q.query("SELECT manual_inputs FROM documents WHERE id = $1", [documentId])).rows[0] as
     { manual_inputs?: Record<string, unknown> | null } | undefined;
   const stored = row?.manual_inputs ?? {};
-  const names = stored._orderLedger === true
-    ? [...SERVER_HELD_INPUTS, ...LEDGER_HELD_INPUTS, ...Object.keys(stored).filter((k) => k.startsWith("_"))]
-    : SERVER_HELD_INPUTS;
   const out: Record<string, unknown> = {};
-  for (const k of new Set(names)) if (incoming[k] === undefined && stored[k] !== undefined) out[k] = stored[k];
+  const missing = stored._orderLedger === true ? [...SERVER_HELD_INPUTS, ...LEDGER_HELD_INPUTS] : SERVER_HELD_INPUTS;
+  for (const k of missing) if (incoming[k] === undefined && stored[k] !== undefined) out[k] = stored[k];
+  // 台帳の印・未定の事項・補充や変更の書面の中身は、フォームが文字にして送り直しても（_orderLedger が "true" になる）下書きの値のまま。
+  if (stored._orderLedger === true) {
+    for (const k of Object.keys(stored)) if (k.startsWith("_") && !FORM_OWNED_INPUTS.has(k)) out[k] = stored[k];
+  }
   return out;
 }

@@ -2784,6 +2784,8 @@ interface WriteBack {
   paidKept: Array<{ paymentId: number; paymentNo: string | null; dueOn: string | null }>;
   contact: { partyId: number; action: "updated" | "added"; name: string | null } | null;
   agreement?: { agreementId: number; agreementNo: string | null; changes: Array<{ label: string; from: string | null; to: string | null }> } | null;
+  /** 発注台帳の版の訂正版で直した値を、台帳（と条件明細）に反映したもの。 */
+  ledger?: { orderId: number; changes: Array<{ conditionId: number | null; label: string; from: string; to: string }> } | null;
 }
 
 /** 文書で直した支払日・通知先を、条件明細・支払・取引先に反映した結果。何も無ければ出さない。 */
@@ -2797,6 +2799,7 @@ function WriteBackNote({ w }: { w: WriteBack }) {
   for (const c of w.agreement?.changes ?? []) {
     lines.push(`契約 ${w.agreement!.agreementNo ?? `#${w.agreement!.agreementId}`} の${c.label} ${c.from ?? "（空）"} → ${c.to ?? "（空）"}`);
   }
+  for (const c of w.ledger?.changes ?? []) lines.push(`発注台帳${c.conditionId === null ? "" : "・条件明細"}の${c.label} ${c.from || "（空）"} → ${c.to || "（空）"}`);
   if (!lines.length && !w.paidKept.length && !(w.skipped ?? []).length) return null;
   return (
     <div className="stack" style={{ gap: 2 }}>

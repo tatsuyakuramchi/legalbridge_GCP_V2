@@ -268,6 +268,8 @@ export interface WriteBackResult {
   /** 支払済みで動かさなかった支払。 */
   paidKept: Array<{ paymentId: number; paymentNo: string | null; dueOn: string | null }>;
   contact: { partyId: number; action: "updated" | "added"; name: string | null } | null;
+  /** 発注台帳の版の訂正版で直した値を、台帳（と条件明細）に反映したもの（orders/sync.ts）。 */
+  ledger?: { orderId: number; changes: Array<{ conditionId: number | null; key: string; label: string; from: string; to: string }> } | null;
   /** 基本契約書の契約期間を契約の記録に反映したもの。 */
   agreement?: { agreementId: number; agreementNo: string | null; changes: Array<{ label: string; from: string | null; to: string | null }> } | null;
 }
