@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useKept } from "./kept.js";
 import { ListCount, ListLimit, ListSearch, useDebounced } from "./ListTools.js";
 import { PARTY_KIND_LABEL, StatusTag } from "./labels.js";
@@ -7,6 +7,8 @@ import { Relations, type EntityKind } from "./Relations.js";
 import { CreateForm, flag, int, text } from "./CreateForm.js";
 import { PartyMerge } from "./PartyMerge.js";
 import { PartyBankAccount } from "./PartyBankAccount.js";
+import { PartyBusinessPanel, PARTY_PANES, type PartyPane } from "./PartyBusinessPanel.js";
+import { useReadOnly } from "./read-only.js";
 import { DetailBack, isWideLayout } from "./DetailBack.js";
 
 interface Party {
@@ -40,19 +42,30 @@ interface Staff {
 const ROLE_LABEL: Record<string, string> = { primary: "主担当", signer: "署名者", billing: "請求先" };
 
 export function PartiesWorkspace(
-  { initialId, onOpen, onSelectId }: {
+  { initialId, onOpen, onSelectId, canWrite = true, onRegisterAgreement }: {
+    canWrite?: boolean; onRegisterAgreement?: (id: number, name: string) => void;
     initialId?: number;
     /** 選んだ行を親へ知らせる（URL に写す）。 */
     onSelectId?: (id: number | undefined) => void;
     onOpen?: (kind: EntityKind, id: number) => void;
   } = {}
 ) {
-  const [tab, setTab] = useKept<"parties" | "staff" | "merge">("parties.tab", "parties");
+  const readOnly = useReadOnly();
+  const writable = canWrite && !readOnly;
+  const [pane, setPane] = useKept<PartyPane>("parties.detailPane", "contracts");
+  const [keptTab, setTab] = useKept<"parties" | "staff" | "merge">("parties.tab", "parties");
+  const tab = !writable && keptTab === "merge" ? "parties" : keptTab;
+  useEffect(() => { if (initialId) setTab("parties"); }, [initialId]);
   const [parties, setParties] = useState<Party[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [selected, setSelected] = useState<number | undefined>(initialId);
   useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [detail, setDetail] = useState<PartyDetail | null>(null);
+  const [loadedDetail, setDetail] = useState<PartyDetail | null>(null);
+  const detail = loadedDetail?.id === selected ? loadedDetail : null;
+  const [detailVersion, setDetailVersion] = useState(0);
+  const [detailError,setDetailError] = useState<string|null>(null);
+  const [listLoading,setListLoading] = useState(true);
+  const listSeq = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   /** 取引先を直しているか。詳細の中で欄に切り替える。 */
@@ -66,30 +79,31 @@ export function PartiesWorkspace(
   const noMail = staff.filter((s) => s.status === "active" && !s.email);
 
   function reload(select?: number) {
+    const seq = ++listSeq.current;
     const q = query.trim();
+    setListLoading(true); setError(null);
+    if (select) { setSelected(select); setDetailVersion(v=>v+1); }
     Promise.all([
       api.get<{ parties: Party[] }>(`/parties${q ? `?q=${encodeURIComponent(q)}` : ""}`),
       api.get<{ staff: Staff[] }>("/staff")
     ]).then(([p, s]) => {
+      if (seq !== listSeq.current) return;
       setParties(p.parties); setStaff(s.staff);
-      // 絞り込みなしの件数は、絞っていないときの結果をそのまま覚えておく。
-      if (!q) setTotal(p.parties.length);
-      if (select) setSelected(select);
-      else if (!selected && isWideLayout() && p.parties[0]) setSelected(p.parties[0].id);
-    }).catch((e: ApiError) => setError(e.message));
+      if (!q) setTotal(p.parties.length < 200 ? p.parties.length : null);
+      setSelected(prev => prev ?? (isWideLayout() ? p.parties[0]?.id : undefined));
+    }).catch((e: ApiError) => { if (seq === listSeq.current) setError(e.message); })
+      .finally(() => { if (seq === listSeq.current) setListLoading(false); });
   }
-  useEffect(() => { reload(); }, [query]);
-
+  useEffect(() => { reload(); return () => { listSeq.current++; }; }, [query]);
   useEffect(() => {
-    if (!selected) return;
-    // 別の取引先へ移ったら編集は閉じる。開いたまま持ち越すと、直したつもりの
-    // 内容が別の相手先に入る。
-    setEditing(false);
-    api.get<PartyDetail>(`/parties/${selected}`).then(setDetail)
-      .catch((e: ApiError) => setError(e.message));
-  }, [selected]);
+    let active = true;
+    setEditing(false); setDetail(null); setDetailError(null);
+    if (selected) api.get<PartyDetail>(`/parties/${selected}`).then(d => { if(active) setDetail(d); })
+      .catch((e: ApiError) => { if(active) setDetailError(e.message); });
+    return () => { active = false; };
+  }, [selected, detailVersion]);
 
-  const shown = parties.filter((p) => kindFilter === "all" || p.kind === kindFilter);
+  const shown = listLoading || error ? [] : parties.filter((p) => kindFilter === "all" || p.kind === kindFilter);
 
   return (
     <section className={`workspace${selected ? " picked" : ""}`}>
@@ -98,18 +112,18 @@ export function PartiesWorkspace(
         <p>屋号・ペンネーム・旧称は別名として1件にまとめる。統合しても参照は付け替えず、統合先を辿って解決する。</p>
       </header>
 
-      {error && <div className="alert">{error}</div>}
+      {error && <div className="alert">{error} <button className="btn btn-sm" onClick={()=>reload()}>再取得</button></div>}
 
       <div className="tabs">
         <button aria-selected={tab === "parties"} onClick={() => setTab("parties")}>取引先 {parties.length}</button>
         <button aria-selected={tab === "staff"} onClick={() => setTab("staff")}>担当者 {staff.length}</button>
-        <button aria-selected={tab === "merge"} onClick={() => setTab("merge")}>名寄せ</button>
-        {tab === "parties" && !creating && (
+        {writable && <button aria-selected={tab === "merge"} onClick={() => setTab("merge")}>名寄せ</button>}
+        {tab === "parties" && writable && !creating && (
           <button className="btn primary btn-sm" onClick={() => setCreating(true)}>取引先を登録</button>
         )}
       </div>
 
-      {creating && (
+      {writable && creating && (
         <CreateForm
           title="取引先の登録"
           path="/parties"
@@ -181,10 +195,10 @@ export function PartiesWorkspace(
             <span className="faint">
               検収書の【ご連絡先】と発注書の担当欄に、この部署・氏名・メール・電話が出ます
             </span>
-            <button className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={() => setAddingStaff((v) => !v)}>
-              {addingStaff ? "追加をやめる" : "＋ 担当者を追加"}</button>
+            {writable && <button className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={() => setAddingStaff((v) => !v)}>
+              {addingStaff ? "追加をやめる" : "＋ 担当者を追加"}</button>}
           </div>
-          {addingStaff && <StaffAdd onDone={() => { setAddingStaff(false); reload(); }} onCancel={() => setAddingStaff(false)} />}
+          {writable && addingStaff && <StaffAdd onDone={() => { setAddingStaff(false); reload(); }} onCancel={() => setAddingStaff(false)} />}
           {/* メールの空欄は、検収書が「5営業日以内に下記へ異議を」と書いている
               その連絡先が無いということ。件数で見えるようにする。 */}
           {noMail.length > 0 && (
@@ -206,7 +220,7 @@ export function PartiesWorkspace(
               </tr></thead>
               <tbody>
                 {staff.map((s) => (
-                  <StaffRow key={s.id} row={s} onSaved={reload} />
+                  <StaffRow key={s.id} row={s} onSaved={reload} writable={writable} />
                 ))}
                 {!staff.length && <tr><td colSpan={9} className="faint">担当者がいません</td></tr>}
               </tbody>
@@ -252,7 +266,7 @@ export function PartiesWorkspace(
                   ))}
                   {!shown.length && (
                     <tr><td colSpan={5} className="faint">
-                      {query.trim() ? `「${query}」に一致する取引先はありません` : "取引先がありません"}
+                      {listLoading ? "読み込み中…" : error ? "一覧を取得できませんでした" : query.trim() ? `「${query}」に一致する取引先はありません` : "取引先がありません"}
                     </td></tr>
                   )}
                 </tbody>
@@ -263,22 +277,31 @@ export function PartiesWorkspace(
 
           <div className="stack md-detail">
             <DetailBack label="取引先" count={shown.length} onBack={() => setSelected(undefined)} />
+            {selected && !detail && <div className="panel panel-bd">{detailError ? <div className="alert">{detailError} <button className="btn btn-sm" onClick={()=>setDetailVersion(v=>v+1)}>再取得</button></div> : <span className="faint" role="status">読み込み中…</span>}</div>}
             {detail && (
               <>
                 <div className="panel">
-                  <div className="panel-hd">
-                    <h2 className="code">{detail.partyCode ?? `#${detail.id}`}</h2>
-                    <span>{detail.name}</span>
+                  <div className="panel-hd" style={{flexWrap:"wrap"}}>
+                    <h2>{detail.name}</h2>
+                    <span className="code faint">{detail.partyCode ?? `#${detail.id}`}</span>
                     <span className="tag">{PARTY_KIND_LABEL[detail.kind] ?? detail.kind}</span>
-                    {detail.status !== "active" && <StatusTag kind="party" value={detail.status} />}
-                    {/* 登録はできても直せず、名前の誤りも住所の欠けも直す手が
-                        無かった。書類の宛名・頭書きはここから出る。 */}
-                    {detail.status !== "merged" && !editing && (
-                      <button className="btn btn-sm" style={{ marginLeft: "auto" }}
-                              onClick={() => setEditing(true)}>直す</button>
+                    <StatusTag kind="party" value={detail.status} />
+                    {writable && detail.status !== "merged" && onRegisterAgreement && <button className="btn primary btn-sm" onClick={()=>onRegisterAgreement(detail.id,detail.name)}>契約を登録</button>}
+                  </div>
+                  {detail.status === "merged" ? <div className="panel-bd note">統合元の記録です。{detail.mergedIntoId && <button className="linky" onClick={()=>setSelected(detail.mergedIntoId!)}>統合先へ（#{detail.mergedIntoId}）</button>}</div> :
+                    <div className="panel-bd tabs" style={{flexWrap:"wrap"}}>
+                      {PARTY_PANES.map(([key,label])=><button key={key} aria-selected={pane===key} onClick={()=>{setPane(key);setEditing(false);}}>{label}</button>)}
+                    </div>}
+                </div>
+                {pane !== "profile" && detail.status !== "merged" ? <PartyBusinessPanel key={`${detail.id}:${pane}`} partyId={detail.id} pane={pane} onOpen={onOpen}/> : <>
+                <div className="panel">
+                  <div className="panel-hd">
+                    <h2>基本情報</h2>
+                    {writable && detail.status !== "merged" && !editing && (
+                      <button className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={() => setEditing(true)}>直す</button>
                     )}
                   </div>
-                  {editing ? (
+                  {writable && editing && detail.status !== "merged" ? (
                     <PartyEdit party={detail}
                       onDone={() => { setEditing(false); reload(detail.id); }}
                       onCancel={() => setEditing(false)} />
@@ -318,8 +341,8 @@ export function PartiesWorkspace(
                         </span>
                         {/* 口座番号と名義はここには出さない。直すときだけ、
                             権限を絞った経路で取りに行く。 */}
-                        <PartyBankAccount partyId={detail.id} partyName={detail.name}
-                          onSaved={() => reload(detail.id)} />
+                        {writable && detail.status !== "merged" && <PartyBankAccount partyId={detail.id} partyName={detail.name}
+                          onSaved={() => reload(detail.id)} />}
                       </dd>
                     </dl>
                   </div>
@@ -328,7 +351,7 @@ export function PartiesWorkspace(
 
                 {/* 連絡先。書く口（PUT /parties/:id/contacts）はあったのに、
                     画面は見るだけだった。書類の宛先はここから出る。 */}
-                <PartyContacts party={detail} onSaved={() => reload(detail.id)} />
+                <PartyContacts key={detail.id} party={detail} writable={writable && detail.status !== "merged"} onSaved={() => reload(detail.id)} />
 
                 <div className="panel">
                   <div className="panel-hd"><h2>参照している実体</h2><span className="faint">名寄せの影響範囲</span></div>
@@ -337,7 +360,7 @@ export function PartiesWorkspace(
                       <dt>条件</dt><dd>{detail.references.conditions}件
                         {(detail.references.conditionsViaMerge ?? 0) > 0 && <span className="faint">（うち {detail.references.conditionsViaMerge} 件は、ここへ統合した相手先の条件）</span>}</dd>
                       <dt>支払</dt><dd>{detail.references.payments}件</dd>
-                      <dt>合意</dt><dd>{detail.references.documents}件</dd>
+                      <dt>契約参照</dt><dd>{detail.references.documents}件</dd>
                       <dt>案件</dt><dd>{detail.references.matters}件</dd>
                     </dl>
                     <div className="faint" style={{ marginTop: 9 }}>
@@ -348,7 +371,8 @@ export function PartiesWorkspace(
                 </div>
 
                 {/* 相手先からも契約と条件明細へ辿れるようにする。 */}
-                <Relations kind="party" id={detail.id} onOpen={onOpen} />
+                <Relations key={detail.id} kind="party" id={detail.id} onOpen={onOpen} />
+                </>}
               </>
             )}
           </div>
@@ -411,7 +435,7 @@ function StaffAdd({ onDone, onCancel }: { onDone: () => void; onCancel: () => vo
  * 「5営業日以内に下記へご連絡ください」と書いてあるのに宛先の無い紙になる。
  * 移行で入れたきり直す経路が無かったので、一覧から直せるようにした。
  */
-function StaffRow({ row, onSaved }: { row: Staff; onSaved: () => void }) {
+function StaffRow({ row, onSaved, writable }: { row: Staff; onSaved: () => void; writable:boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(row);
   const [busy, setBusy] = useState(false);
@@ -434,7 +458,7 @@ function StaffRow({ row, onSaved }: { row: Staff; onSaved: () => void }) {
     finally { setBusy(false); }
   }
 
-  if (!editing) {
+  if (!editing || !writable) {
     return (
       <tr>
         <td className="code">{row.staffCode ?? `#${row.id}`}</td>
@@ -449,7 +473,7 @@ function StaffRow({ row, onSaved }: { row: Staff; onSaved: () => void }) {
         {/* 海外版の発注書の From に出る。空なら日本語のまま出る。 */}
         <td className="faint">{[row.nameEn, row.departmentEn].filter(Boolean).join(" ／ ") || "—"}</td>
         <td><StatusTag kind="staff" value={row.status} /></td>
-        <td><button className="btn btn-sm" onClick={start}>直す</button></td>
+        <td>{writable && <button className="btn btn-sm" onClick={start}>直す</button>}</td>
       </tr>
     );
   }
@@ -707,7 +731,7 @@ const EMPTY_DRAFT: ContactDraft = { name: "", email: "", phone: "", department: 
  * ここには代理（マネージャー・事務所）だけを足す。
  */
 function PartyContacts(
-  { party, onSaved }: { party: PartyDetail; onSaved: () => void }
+  { party, onSaved, writable }: { party: PartyDetail; onSaved: () => void; writable:boolean }
 ) {
   /** "new" は追加中、数字は直している行の id。 */
   const [editing, setEditing] = useState<"new" | number | null>(null);
@@ -734,7 +758,7 @@ function PartyContacts(
   }
 
   async function save() {
-    if (editing === null) return;
+    if (!writable || editing === null) return;
     setBusy(true); setError(null);
     try {
       if (editing === "new") await api.post(`/parties/${party.id}/contacts`, v);
@@ -746,7 +770,7 @@ function PartyContacts(
   }
 
   async function remove(c: PartyDetail["contacts"][number]) {
-    if (!window.confirm(`${c.name ?? c.email ?? "この連絡先"} を消しますか？`)) return;
+    if (!writable || !window.confirm(`${c.name ?? c.email ?? "この連絡先"} を消しますか？`)) return;
     setBusy(true); setError(null);
     try {
       await api.del(`/parties/${party.id}/contacts/${c.id}`);
@@ -795,7 +819,7 @@ function PartyContacts(
         <span className="faint">
           {individual ? "本人が窓口。マネージャー・事務所などがいれば足す" : "1 人 1 行。役割の印で書類のどこに出るかが決まる"}
         </span>
-        {editing === null && (
+        {writable && editing === null && (
           <button className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={startNew}>人を足す</button>
         )}
       </div>
@@ -817,7 +841,7 @@ function PartyContacts(
             {CONTACT_ROLES.map((r) => `${r.label}＝${r.hint}`).join("　／　")}
           </div>
         )}
-        {party.contacts.map((c) => editing === c.id ? <div key={c.id}>{editor}</div> : (
+        {party.contacts.map((c) => writable && editing === c.id ? <div key={c.id}>{editor}</div> : (
           <div key={c.id} className="graph-row">
             <div>
               <div className="row">
@@ -831,13 +855,13 @@ function PartyContacts(
                 {c.phone && <>{" ／ "}{c.phone}</>}
               </div>
             </div>
-            <div className="acts">
+            {writable && <div className="acts">
               <button className="btn btn-sm" disabled={busy} onClick={() => startEdit(c)}>直す</button>
               <button className="btn btn-sm" disabled={busy} onClick={() => void remove(c)}>消す</button>
-            </div>
+            </div>}
           </div>
         ))}
-        {editing === "new" && editor}
+        {writable && editing === "new" && editor}
       </div>
     </div>
   );

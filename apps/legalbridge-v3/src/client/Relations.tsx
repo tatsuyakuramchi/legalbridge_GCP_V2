@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
+import { useReadOnly } from "./read-only.js";
 import { useDebounced } from "./ListTools.js";
 
 /**
@@ -44,6 +45,7 @@ export function Relations(
     onChanged?: () => void;
   }
 ) {
+  const readOnly=useReadOnly();
   const [relations, setRelations] = useState<RelationView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -64,13 +66,14 @@ export function Relations(
   }
 
   useEffect(() => {
-    if (!open) { setHits([]); return; }
+    if (readOnly || !open) { setHits([]); return; }
     api.get<{ candidates: LinkItem[] }>(
       `/links/${kind}/${id}/${open}/candidates?q=${encodeURIComponent(search.trim())}`)
       .then((r) => setHits(r.candidates)).catch(() => setHits([]));
-  }, [open, search, kind, id]);
+  }, [open, search, kind, id, readOnly]);
 
   async function attach(relation: string, targetId: number) {
+    if(readOnly) return;
     setBusy(true); setError(null);
     try {
       await api.post(`/links/${kind}/${id}/${relation}`, { targetId });
@@ -81,7 +84,7 @@ export function Relations(
   }
 
   async function detach(relation: string, item: LinkItem) {
-    if (!window.confirm(`${item.code ?? item.label} を外します。相手のデータは消えません。`)) return;
+    if (readOnly || !window.confirm(`${item.code ?? item.label} を外します。相手のデータは消えません。`)) return;
     setBusy(true); setError(null);
     try {
       await api.del(`/links/${kind}/${id}/${relation}/${item.id}`);
@@ -108,7 +111,7 @@ export function Relations(
             <div className="row">
               <b>{r.label}</b>
               <span className="faint">{r.items.length ? `${r.items.length} 件` : "なし"}</span>
-              {r.editable && (
+              {!readOnly && r.editable && (
                 <button className="btn btn-sm" style={{ marginLeft: "auto" }} disabled={busy}
                         onClick={() => { setOpen(open === r.relation ? null : r.relation); setKeyword(""); }}>
                   {open === r.relation ? "やめる"
@@ -130,7 +133,7 @@ export function Relations(
                         <button className="btn btn-sm"
                                 onClick={() => onOpen(item.kind, item.id)}>開く</button>
                       )}
-                      {r.editable && (
+                      {!readOnly && r.editable && (
                         <button className="btn btn-sm" disabled={busy}
                                 onClick={() => void detach(r.relation, item)}>外す</button>
                       )}
@@ -142,7 +145,7 @@ export function Relations(
               <div className="faint">繋がっていません。</div>
             )}
 
-            {open === r.relation && (
+            {!readOnly && open === r.relation && (
               <div className="stack" style={{ gap: 4 }}>
                 <input value={keyword} autoFocus placeholder={`${r.label}を番号・名前で探す`}
                        onChange={(e) => setKeyword(e.target.value)} />

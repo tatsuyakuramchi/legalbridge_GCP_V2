@@ -9,7 +9,8 @@ import { Successions } from "./Successions.js";
 import { SearchSelect, searchParties } from "./SearchSelect.js";
 import { TermHistoryTable } from "./TermHistory.js";
 import { ConditionEntryForm } from "./ConditionEntryForm.js";
-import { useReadOnly } from "./read-only.js";
+import { AGREEMENT_REVIEW, agreementMatches, todayTokyo, type AgreementReview } from "./PartyReview.js";
+import { ReadOnlyContext, useReadOnly } from "./read-only.js";
 import { LinkViewButton } from "./DocPeek.js";
 import { AgreementDocsDialog } from "./DocVoid.js";
 import { ReplaceDocDialog, type ReplaceTarget } from "./DocReplace.js";
@@ -95,7 +96,8 @@ export interface CreatePreset {
 }
 
 export function AgreementsWorkspace(
-  { initialId, onOpen, createPreset, onCreated, onCompose, onComposeContract, onSelectId }: {
+  { initialId, onOpen, createPreset, onCreated, onCompose, onComposeContract, onSelectId, canWrite = true }: {
+    canWrite?: boolean;
     initialId?: number; onOpen?: (kind: EntityKind, id: number) => void;
     /** 巻き直した新契約の契約書を、ひな形で作りに行く（文書の画面。相手先と契約を入れた状態で）。 */
     onComposeContract?: (agreement: { id: number; label: string }, partyId: number, templateKey: string) => void;
@@ -115,13 +117,21 @@ export function AgreementsWorkspace(
     onCompose?: (conditionIds: number[], agreement: { id: number; label: string }, templateKey: string | null) => void;
   }
 ) {
-  const readOnly = useReadOnly();
+  const systemReadOnly = useReadOnly();
+  const readOnly = systemReadOnly || !canWrite;
   const [rows, setRows] = useState<AgreementRow[]>([]);
+  const [kindFilter,setKindFilter] = useKept<AgreementKind|"all">("agreements.kindFilter","all");
+  const [review,setReview] = useKept<AgreementReview>("agreements.review","all");
+  const [listLoading,setListLoading] = useState(true);
+  const [listError,setListError] = useState<string|null>(null);
+  const [detailError,setDetailError] = useState<string|null>(null);
   const [keyword, setKeyword] = useKept("agreements.keyword", "");
   const search = useDebounced(keyword);
   const [selected, setSelected] = useState<number | undefined>(initialId);
   useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [detail, setDetail] = useState<Detail | null>(null);
+  const [loadedDetail, setDetail] = useState<Detail | null>(null);
+  const detail = loadedDetail?.agreement.id === selected ? loadedDetail : null;
+  const selectedRef = useRef(selected); selectedRef.current = selected;
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
@@ -146,21 +156,30 @@ export function AgreementsWorkspace(
   const [deskOpen, setDeskOpen] = useState(false);
 
   useEffect(() => {
+    let active=true;
+    setListLoading(true); setListError(null); setRows([]);
     api.get<{ agreements: AgreementRow[] }>(
       `/agreements${search.trim() ? `?q=${encodeURIComponent(search.trim())}` : ""}`)
-      .then((r) => setRows(r.agreements))
-      .catch((e: ApiError) => setError(e.message));
+      .then(r=>{if(active)setRows(r.agreements);})
+      .catch((e:ApiError)=>{if(active)setListError(e.message);})
+      .finally(()=>{if(active)setListLoading(false);});
+    return ()=>{active=false;};
   }, [search, version]);
 
+  useEffect(()=>{
+    setTerminating(false); setRepapering(false); setTermsRepaper(null); setDocsOpen(false); setReplaceOf(null); setDeskOpen(false);
+  },[selected]);
   useEffect(() => {
-    if (!selected) { setDetail(null); return; }
-    setTerminating(false);
+    let active=true;
+    setDetail(null); setDetailError(null);
     setAddingCondition(nextCondition.current); nextCondition.current = false;
-    api.get<Detail>(`/agreements/${selected}`)
-      .then(setDetail).catch((e: ApiError) => setError(e.message));
+    if (selected) api.get<Detail>(`/agreements/${selected}`)
+      .then(r=>{if(active)setDetail(r);}).catch((e:ApiError)=>{if(active)setDetailError(e.message);});
+    return ()=>{active=false;};
   }, [selected, version]);
 
   async function act(path: string, body: Record<string, unknown>, done: string) {
+    if(readOnly) return;
     setError(null);
     try {
       await api.post(path, body);
@@ -173,15 +192,17 @@ export function AgreementsWorkspace(
     setError(null);
     try {
       const parent = (await api.get<Detail>(`/agreements/${parentId}`)).agreement;
+      if (selectedRef.current !== holderId) return;
       setTermsRepaper({ id: parent.id, agreementNo: parent.agreementNo, title: parent.title, kind: parent.kind, domain: parent.domain,
                         partyId: parent.counterparty.id, terms: { holderId, holderNo } });
     } catch (e) { setError((e as ApiError).message); }
   }
 
   const a = detail?.agreement ?? null;
+  const shown = rows.filter(r=>(kindFilter==="all"||r.kind===kindFilter)&&agreementMatches(r,review,todayTokyo()));
 
   return (
-    <section className="workspace">
+    <ReadOnlyContext.Provider value={readOnly}><section className="workspace">
       <header className="workspace-head">
         <h1>契約</h1>
         <p>
@@ -204,7 +225,7 @@ export function AgreementsWorkspace(
         </span>
       </div>
 
-      {creating && (
+      {creating && !readOnly && (
         <AgreementCreate preset={creating}
           onDone={(id, no, thenConditions, _file, problem) => {
             // 取引から来たなら、登録したら取引へ戻って続きから。
@@ -226,16 +247,27 @@ export function AgreementsWorkspace(
             <ListSearch value={keyword} onChange={setKeyword}
               placeholder="契約番号・件名・相手先" label="契約を絞り込む" />
           </div>
-          <ListCount shown={rows.length} keyword={search} onClear={() => setKeyword("")} />
-          <div className="tablewrap">
+          <ListCount shown={shown.length} keyword={search} onClear={() => {setKeyword("");setKindFilter("all");setReview("all");}}>
+            <span className="faint">取得 {rows.length} 件</span>
+          </ListCount>
+          <div className="panel-bd row" style={{flexWrap:"wrap"}}>
+            {Object.entries({all:"全種類",...KIND_LABEL}).map(([k,l])=><button key={k} className="chip" aria-pressed={kindFilter===k} onClick={()=>setKindFilter(k as AgreementKind|"all")}>{l}</button>)}
+            <label className="row">期間・締結の点検 <select value={review} onChange={e=>setReview(e.target.value as AgreementReview)}>{AGREEMENT_REVIEW.map(r=><option key={r.key} value={r.key}>{r.label}</option>)}</select></label>
+          </div>
+          {rows.length>=300 && <div className="panel-bd"><div className="note warn">取得上限300件に達しました。絞り込みは取得範囲内です。番号・件名・相手先で検索すると対象を絞れます。</div></div>}
+          {review!=="all" && <div className="panel-bd faint">記録された終了日・状態の点検です。更新通知期限や法的効力は判定しません。</div>}
+          {listError && <div className="panel-bd alert">{listError} <button className="btn btn-sm" onClick={bump}>再取得</button></div>}
+          <div className="tablewrap" style={{maxHeight:380,overflow:"auto"}}>
             <table>
               <thead><tr>
                 <th>契約番号</th><th>種類</th><th>件名</th><th>相手先</th>
                 <th className="num">条件明細</th><th>期間</th><th>状態</th>
               </tr></thead>
               <tbody>
-                {rows.map((r) => (
+                {shown.map((r) => (
                   <tr key={r.id} className={r.id === selected ? "sel" : undefined}
+                      tabIndex={0} aria-selected={r.id===selected}
+                      onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setSelected(r.id);setCreating(null);}}}
                       onClick={() => { setSelected(r.id); setCreating(null); }} style={{ cursor: "pointer" }}>
                     <td className="code">
                       {r.parentId
@@ -250,15 +282,15 @@ export function AgreementsWorkspace(
                     <td className="faint">
                       {r.kind === "termination"
                         ? `解除日 ${r.terminatedOn ?? "—"}`
-                        : <>{r.effectiveOn ?? r.executedOn ?? "—"} 〜 {r.currentEnd ?? "期限なし"}
+                        : <>{r.effectiveOn ?? r.executedOn ?? "—"} 〜 {r.currentEnd ?? "終了日記録なし"}
                             {r.renewals > 0 && <span className="faint">（更新 {r.renewals}）</span>}</>}
                     </td>
                     <td><StatusTag kind="agreement" value={r.status} /></td>
                   </tr>
                 ))}
-                {!rows.length && (
+                {!shown.length && (
                   <tr><td colSpan={7} className="faint">
-                    {search.trim() ? `「${search}」に一致する契約はありません` : "契約がありません"}
+                    {listLoading ? "読み込み中…" : listError ? "一覧を取得できませんでした" : "対象の契約がありません"}
                   </td></tr>
                 )}
               </tbody>
@@ -266,6 +298,7 @@ export function AgreementsWorkspace(
           </div>
         </div>}
 
+        {selected && !a && <div className="panel panel-bd">{detailError ? <div className="alert">{detailError} <button className="btn btn-sm" onClick={bump}>再取得</button></div> : <span className="faint" role="status">読み込み中…</span>}</div>}
         {detail && a && (
           <>
             <div className="panel">
@@ -275,12 +308,12 @@ export function AgreementsWorkspace(
                 <KindTag kind={a.kind} />
                 <DirectionTag direction={a.direction} />
                 <StatusTag kind="agreement" value={a.status} />
-                <span className="faint" style={{ marginLeft: "auto" }}>{a.counterparty.name}</span>
+                <span className="faint" style={{ marginLeft: "auto" }}>{onOpen ? <button className="linky" onClick={()=>onOpen("party",a.counterparty.id)}>{a.counterparty.name}</button> : a.counterparty.name}</span>
               </div>
               <div className="panel-bd stack">
                 <div className="row" style={{ flexWrap: "wrap", gap: 16 }}>
                   <span><span className="faint">締結 </span>{a.executedOn ?? "—"}</span>
-                  <span><span className="faint">有効 </span>{a.effectiveOn ?? "—"} 〜 <b>{a.currentEnd ?? "期限なし"}</b></span>
+                  <span><span className="faint">有効 </span>{a.effectiveOn ?? "—"} 〜 <b>{a.currentEnd ?? "終了日記録なし"}</b></span>
                   <span><span className="faint">自動更新 </span>
                     {a.autoRenewal
                       ? `あり（${a.renewalMonths ? `${a.renewalMonths}か月ごと` : "当初と同じ長さ"}${a.renewalNoticeMonths ? `・${a.renewalNoticeMonths}か月前通知` : ""}）`
@@ -545,7 +578,7 @@ export function AgreementsWorkspace(
           </>
         )}
       </div>
-    </section>
+    </section></ReadOnlyContext.Provider>
   );
 }
 
@@ -955,7 +988,7 @@ function TerminatePanel({ agreement, conditions, onCancel, onDone }: {
                 {plan.lines.map((l) => (
                   <tr key={l.conditionId}>
                     <td><span className="code">{l.conditionNo ?? `#${l.conditionId}`}</span> {l.name}</td>
-                    <td className="code">{l.currentEnd ?? "期限なし"}</td>
+                    <td className="code">{l.currentEnd ?? "終了日記録なし"}</td>
                     <td className="code"><b>{l.newEnd}</b></td>
                     <td className="num">{l.schedulesToRemove ? <b>{l.schedulesToRemove} 回</b> : "—"}</td>
                     <td className="num">実績 {l.events}／未払 {l.unpaidPayments}</td>

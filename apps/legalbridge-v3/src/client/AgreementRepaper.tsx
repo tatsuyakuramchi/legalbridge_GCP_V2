@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { Modal } from "./Modal.js";
 import { DOMAIN_OPTIONS } from "./agreement-domains.js";
+import { useReadOnly } from "./read-only.js";
 import { useMapLinks } from "./mapLinks.js";
 import type { AlignResult, ForwardCarry, RepaperLinks, RepaperResult, StalePaper, TermsRepaperPlan, TermsRepaperResult } from "../server/agreements/service.js";
 
@@ -626,6 +627,7 @@ export function RepaperLinksNote({ agreementId, version = 0, onOpen, onChanged, 
   onChanged?: (message: string) => void;
   onComposeTerms?: (conditionIds: number[]) => void;
 }) {
+  const readOnly = useReadOnly();
   const mapLinks = useMapLinks();
   const onComposeTerms = composeTermsProp ?? mapLinks.composeTerms;
   const [links, setLinks] = useState<RepaperLinks | null>(null);
@@ -651,7 +653,7 @@ export function RepaperLinksNote({ agreementId, version = 0, onOpen, onChanged, 
   const papers = links.papers ?? [];
   const ended = (on: string) => on > todayStr() ? `旧契約は ${on} で終了の予定` : `旧契約は ${on} で終了`;
   async function align() {
-    if (!links?.align) return;
+    if (readOnly || !links?.align) return;
     if (!window.confirm(`この契約の下にある条件明細 ${links.align.count} 本を、${links.align.on} からの改訂にします。\n`
       + `・${links.align.on} からの版を予約します（開始日 ${links.align.on}。終了日はこの契約の有効期間の終了）\n`
       + "・いまの版は旧契約へ戻します（適用日までの計算は変わりません）\nよろしいですか？")) return;
@@ -665,6 +667,7 @@ export function RepaperLinksNote({ agreementId, version = 0, onOpen, onChanged, 
   }
   /** いまの版のまま決定していた条件書の訂正版を、適用日からの版で起こす（下書き。決定は文書の画面で）。 */
   async function revise(paper: StalePaper) {
+    if (readOnly) return;
     setBusy(true); setError(null);
     try {
       const r = await api.post<{ id: number }>(`/documents/${paper.id}/reissue`,
@@ -683,8 +686,8 @@ export function RepaperLinksNote({ agreementId, version = 0, onOpen, onChanged, 
       {links.align && !aligned && (
         <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <span>適用日は {links.align.on}（先の日付）ですが、いま有効な条件明細 {links.align.count} 本がこの契約の下に載っています。</span>
-          <button className="btn" disabled={busy} onClick={() => void align()}>
-            {busy ? "予約しています…" : `条件明細を ${links.align.on} からの改訂にする`}</button>
+          {!readOnly && <button className="btn" disabled={busy} onClick={() => void align()}>
+            {busy ? "予約しています…" : `条件明細を ${links.align.on} からの改訂にする`}</button>}
         </div>
       )}
       {aligned && (
@@ -692,7 +695,7 @@ export function RepaperLinksNote({ agreementId, version = 0, onOpen, onChanged, 
           <ul style={{ margin: 0, paddingLeft: 18 }}>
             <ForwardSummary forward={aligned.forward} />
           </ul>
-          {onComposeTerms && aligned.conditionIds.length > 0 && papers.length === 0 && (
+          {!readOnly && onComposeTerms && aligned.conditionIds.length > 0 && papers.length === 0 && (
             <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
               <button className="btn primary" onClick={() => onComposeTerms(aligned.conditionIds)}>
                 条件書を作る（作業テーブルへ・{aligned.on} からの版 {aligned.conditionIds.length} 本）</button>
@@ -714,8 +717,8 @@ export function RepaperLinksNote({ agreementId, version = 0, onOpen, onChanged, 
             ) : (
               <>
                 <span>条件書 <span className="code">{paper.documentNo ?? `#${paper.id}`}</span> は、いまの版（{paper.on} より前の開始日）のまま決定しています。</span>
-                <button className="btn primary" disabled={busy} onClick={() => void revise(paper)}>
-                  訂正版を作る（{paper.on} からの版 {paper.conditionIds.length} 本）</button>
+                {!readOnly && <button className="btn primary" disabled={busy} onClick={() => void revise(paper)}>
+                  訂正版を作る（{paper.on} からの版 {paper.conditionIds.length} 本）</button>}
               </>
             )}
             <small className="faint">許諾開始日が {paper.on} の条件書になります。決定すると、元の条件書は「訂正済み」になります</small>
