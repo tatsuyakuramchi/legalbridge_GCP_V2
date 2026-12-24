@@ -18,7 +18,7 @@ import { WorkLedger } from "./WorkLedger.js";
 import { WorkRightsFlow } from "./WorkRightsFlow.js";
 import { PubLedger } from "./PubLedger.js";
 import { RoyaltyMap } from "./RoyaltyMap.js";
-import { parseHash, pubLedgerTarget, type PubLedgerFocus } from "./route.js";
+import { parseHash, pubLedgerTarget, workMatrixTarget, type PubLedgerFocus, type WorkMatrixFocus } from "./route.js";
 import { WorkRightsMatrix } from "./WorkRightsMatrix.js";
 import { RightsMatrixOverview } from "./RightsMatrixOverview.js";
 import { WorkMatrixEditor } from "./WorkMatrixEditor.js";
@@ -205,6 +205,7 @@ export function WorksWorkspace(
   const pane = urlPane ?? keptPane;
   const setPane = (next: WorkPane) => { setUrlPane(null); setKeptPane(next); };
   /** 出版の台帳で選んでおく受取人（共著者の計算書がまだの回から来たとき）。 */
+  const [matrixTarget, setMatrixTarget] = useState<{ workId: number; focus: WorkMatrixFocus } | null>(() => workMatrixTarget());
   const [pubFocus, setPubFocus] = useState<PubLedgerFocus | null>(() => pubLedgerTarget()?.focus ?? null);
   // 同じ作品のままディープリンクでタブへ飛んだときも開く。作品が変わるときは画面ごと作り直る。
   useEffect(() => {
@@ -218,6 +219,7 @@ export function WorksWorkspace(
       if (selected !== route.id) setSelected(route.id);
       setPane(next);
       if (next === "pubLedger") setPubFocus(pubLedgerTarget()?.focus ?? null);
+      if (next === "matrix") setMatrixTarget(workMatrixTarget());
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -744,7 +746,8 @@ export function WorksWorkspace(
       )}
       {overviewOpen && (
         <RightsMatrixOverview onClose={() => setOverviewOpen(false)}
-          onOpenWork={(id) => { setSelected(id); setPane("matrix"); setOverviewOpen(false); }} />
+          onOpenWork={(id, focus) => { setMatrixTarget(focus ? { workId: id, focus } : null); setSelected(id); setPane("matrix"); setOverviewOpen(false); }}
+          onOpenFlow={(id) => { setSelected(id); setPane("rights"); setOverviewOpen(false); }} />
       )}
 
       {cleanupOpen && (
@@ -938,7 +941,9 @@ export function WorksWorkspace(
                             onChanged={() => { void reloadWork(); void reloadTree(); }} />
           )}
           {work && pane === "matrix" && (
-            <WorkRightsMatrix workId={work.id} onOpenCondition={onOpenCondition} onOpenWork={(id) => setSelected(id)} />
+            <WorkRightsMatrix key={`${work.id}:${JSON.stringify(matrixTarget?.workId === work.id ? matrixTarget.focus : null)}`}
+              workId={work.id} focus={matrixTarget?.workId === work.id ? matrixTarget.focus : undefined}
+              onOpenCondition={onOpenCondition} onOpenWork={(id) => setSelected(id)} onOpenFlow={() => setPane("rights")} />
           )}
           {work && pane === "paydocs" && (
             <div className="stack">

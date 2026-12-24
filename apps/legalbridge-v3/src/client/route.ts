@@ -109,8 +109,35 @@ export const wantsWorkRoyalty = (): boolean =>
 
 /** 作品横断の権利マッピングから、個別作品の地域×言語マトリクスへ。 */
 export const WORK_MATRIX_TAB = "matrix";
-export function openWorkMatrix(workId: number): void {
-  pushHash(formatHash({ view: "works", id: workId, params: { tab: WORK_MATRIX_TAB } }));
+export const WORK_RIGHTS_TAB = "rights";
+/** 横断マップから引き継ぐ表示位置。判定や許諾データそのものは変更しない。 */
+export interface WorkMatrixFocus {
+  region?: string | null; language?: string | null; partyId?: number | null; includeEnded?: boolean;
+}
+export function workMatrixRoute(workId: number, focus?: WorkMatrixFocus): Route {
+  const params: Record<string, string> = { tab: WORK_MATRIX_TAB };
+  if (focus?.region) params.region = focus.region;
+  if (focus?.language) params.language = focus.language;
+  if (focus?.partyId && Number.isSafeInteger(focus.partyId) && focus.partyId > 0) params.party = String(focus.partyId);
+  if (focus?.includeEnded) params.ended = "1";
+  return { view: "works", id: workId, params };
+}
+export function openWorkMatrix(workId: number, focus?: WorkMatrixFocus): void {
+  pushHash(formatHash(workMatrixRoute(workId, focus)));
+}
+export function openWorkRights(workId: number): void {
+  pushHash(formatHash({ view: "works", id: workId, params: { tab: WORK_RIGHTS_TAB } }));
+}
+export function workMatrixTarget(hash = typeof window === "undefined" ? "" : window.location.hash):
+  { workId: number; focus: WorkMatrixFocus } | null {
+  const r = parseHash(hash);
+  if (r?.view !== "works" || r.params.tab !== WORK_MATRIX_TAB || !r.id || !Number.isSafeInteger(r.id) || r.id < 1) return null;
+  const party = Number(r.params.party);
+  return { workId: r.id, focus: {
+    region: r.params.region || null, language: r.params.language || null,
+    partyId: Number.isSafeInteger(party) && party > 0 ? party : null,
+    includeEnded: r.params.ended === "1"
+  } };
 }
 export function wantsWorkMatrix(hash = typeof window === "undefined" ? "" : window.location.hash): boolean {
   const route = parseHash(hash);
