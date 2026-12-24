@@ -1,0 +1,91 @@
+# Phase 1〜8 のローカル検証専用。既存の予備系・本番には接続しない。
+# 必ず -p legalbridge-phase8 --env-file .env.phase8 -f docker-compose.phase8.yml を指定。
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PHASE8_DB_PASSWORD:?PHASE8_DB_PASSWORD is required}
+      POSTGRES_DB: legalbridge
+      V3_RUNTIME_PASSWORD: ${PHASE8_RUNTIME_PASSWORD:?PHASE8_RUNTIME_PASSWORD is required}
+      TZ: Asia/Tokyo
+    volumes:
+      - phase8_pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d legalbridge"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  prepare:
+    image: postgres:17-alpine
+    user: "0:0"
+    entrypoint: ["sh", "-c", "mkdir -p /data/files && chown -R 1000:1000 /data"]
+    volumes:
+      - phase8_data:/data
+
+  app:
+    build:
+      context: ../..
+      dockerfile: Dockerfile.v3
+    depends_on:
+      db:
+        condition: service_healthy
+      prepare:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${PHASE8_PORT:-18080}:8080"
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: legalbridge
+      DB_SCHEMA: v3
+      DB_USER: legalbridge_v3_runtime
+      DB_PASSWORD: ${PHASE8_RUNTIME_PASSWORD}
+      DB_POOL_MAX: "5"
+      READ_ONLY: ${PHASE8_READ_ONLY:-true}
+      NUMBER_BAND: backup
+      AUTH_MODE: disabled
+      LOCAL_USER_EMAIL: phase8@local
+      LOCAL_USER_ROLE: ${PHASE8_USER_ROLE:-admin}
+      SITE_LABEL: "Phase 8 ローカル検証"
+      DATA_STAMP_PATH: /data/SYNC_STAMP
+      DRIVE_STORAGE: local
+      LOCAL_FILES_DIR: /data/files
+      CHROMIUM_PATH: /usr/bin/chromium-browser
+      SLACK_MODE: "off"
+      BACKLOG_MODE: "off"
+      GMAIL_MODE: "off"
+      CLOUDSIGN_MODE: "off"
+      CLOUDSIGN_AUTO_SEND: "false"
+      TZ: Asia/Tokyo
+    volumes:
+      - phase8_data:/data
+
+  ops:
+    build: ./ops
+    profiles: ["ops"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${PHASE8_DB_PASSWORD}
+      PGDATABASE: legalbridge
+      TZ: Asia/Tokyo
+    volumes:
+      - ./bin/ops.sh:/usr/local/bin/ops:ro
+      - ../v3:/v3:ro
+      - ./sql:/local-sql:ro
+      - phase8_dumps:/dumps
+      - phase8_data:/data
+    entrypoint: ["bash", "/usr/local/bin/ops"]
+
+volumes:
+  phase8_pgdata:
+  phase8_data:
+  phase8_dumps:

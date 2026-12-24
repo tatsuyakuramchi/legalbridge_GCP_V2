@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import {useAuditQuery} from "./useAuditQuery.js";
+import {auditReportPath} from "./AuditReview.js";
 import { CsvBar } from "./CsvBar.js";
-import { api, ApiError, money } from "./api.js";
+import { money } from "./api.js";
 
 type PayKind = "outsourcing" | "license" | "other" | "unallocated";
 type Verdict = "ok" | "over_limit" | "unset";
@@ -18,12 +20,12 @@ interface Report {
   };
   departments: Array<{ month: string; department: string; matters: number; outsourcing: number; purchaseOrders: number }>;
   intake: Array<{ month: string; department: string; requests: number; accepted: number }>;
-  dueVerdicts: Array<{ partyKind: string; payKind: PayKind; verdict: Verdict; count: number; amount: number; maxDays: number | null }>;
+  dueVerdicts: Array<{ partyKind: string; payKind: PayKind; verdict: Verdict; count: number; amount: number; currency:string; maxDays: number | null }>;
   dueExceptions: Array<{
-    paymentNo: string | null; party: string; partyKind: string; payKind: PayKind; amount: number;
+    paymentNo: string | null; party: string; partyKind: string; payKind: PayKind; amount: number; currency:string;
     basisReceivedOn: string | null; dueOn: string | null; days: number | null; status: string;
   }>;
-  outsourcingWithoutPo: Array<{ paymentNo: string | null; party: string; amount: number; createdOn: string | null; conditions: string }>;
+  outsourcingWithoutPo: Array<{ paymentNo: string | null; party: string; amount: number; currency:string; createdOn: string | null; conditions: string }>;
   unattributedMatters: Array<{ matterNo: string | null; title: string; kind: string; owner: string | null; counterparties: string; createdOn: string | null }>;
   quality: Array<{ ruleCode: string; severity: string; open: number; resolved: number; ignored: number; lastDetected: string | null }>;
   jobs: Array<{ action: string; runs: number; days: number; lastRun: string | null }>;
@@ -33,7 +35,7 @@ const PAY_KIND: Record<PayKind, string> = {
   outsourcing: "業務委託", license: "印税・許諾料", other: "その他（経費・手数料）", unallocated: "割当なし"
 };
 const VERDICT: Record<Verdict, { text: string; tone: string }> = {
-  ok: { text: "適合", tone: "ok" },
+  ok: { text: "基準内", tone: "ok" },
   over_limit: { text: "期日超過", tone: "out" },
   unset: { text: "期日未設定", tone: "out" }
 };
@@ -69,7 +71,7 @@ export function summarySentence(r: Report): string {
       : "期間内に業務委託の支払は無い。",
     `期日経過の未払は${s.overduePayments}件。`
   ];
-  if (r.outsourcingWithoutPo.length) parts.push(`発注書に紐付かない業務委託の支払が${r.outsourcingWithoutPo.length}件あり、確認中。`);
+  if (r.outsourcingWithoutPo.length) parts.push(`発注書に紐付かない業務委託の支払が${r.outsourcingWithoutPo.length}件あり、確認が必要。`);
   if (s.unattributedMatters) parts.push(`依頼者未入力の案件が${s.unattributedMatters}件ある。`);
   return parts.join("");
 }
@@ -78,20 +80,16 @@ export function AuditReport() {
   const today = iso(new Date());
   const [since, setSince] = useState(iso(new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)));
   const [until, setUntil] = useState(today);
-  const [report, setReport] = useState<Report | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  const query = () => `since=${since}&until=${until}`;
-
-  async function load() {
-    setBusy(true); setError(null); setCopied(false);
-    try { setReport(await api.get<Report>(`/monitoring/audit-report?${query()}`)); }
-    catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
-    finally { setBusy(false); }
-  }
-  useEffect(() => { void load(); }, []);
+  const requested=auditReportPath(since,until,today);
+  const [applied,setApplied]=useState<string|null>(()=>requested);
+  const [version,setVersion]=useState(0);
+  const [copied,setCopied]=useState(false);
+  const result=useAuditQuery<Report>(applied,version);
+  const busy=result.status==="loading";
+  const report=result.status==="ready"&&requested===applied?result.data:null;
+  const error=result.status==="error"&&requested===applied?result.error:null;
+  function load(){if(!requested)return;setApplied(requested);setVersion(v=>v+1);setCopied(false);}
+  const query=()=>report?`since=${report.period.since}&until=${report.period.until}`:"";
 
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); setCopied(true); }
@@ -106,20 +104,23 @@ export function AuditReport() {
       <div className="panel">
         <div className="panel-hd">
           <h2>監査レポート</h2>
-          <span className="faint">取適法（業務委託の支払期日）の遵守状況と、システムの使われ方</span>
+          <span className="faint">業務委託の支払期日基準とシステム利用状況（法適用の個別判断は別途必要）</span>
         </div>
         <div className="panel-bd stack">
           <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
             <span className="faint">期間</span>
-            <input className="inline-input" type="date" value={since} onChange={(e) => setSince(e.target.value)} />
+            <input className="inline-input" type="date" value={since} onChange={(e) => {setSince(e.target.value);setCopied(false);}} />
             <span className="faint">〜</span>
-            <input className="inline-input" type="date" value={until} max={today} onChange={(e) => setUntil(e.target.value)} />
-            <button className="btn primary" disabled={busy} onClick={() => void load()}>
+            <input className="inline-input" type="date" value={until} max={today} onChange={(e) => {setUntil(e.target.value);setCopied(false);}} />
+            <button className="btn primary" disabled={busy||!requested} onClick={load}>
               {busy ? "集計中…" : "集計する"}
             </button>
             <span className="faint">日本時間の日付。両端を含む</span>
           </div>
-          {error && <div className="alert">{error}</div>}
+          {error && <div className="alert">集計に失敗しました：{error}</div>}
+          {!requested&&<div className="note warn">開始日と終了日を確認してください（終了日は今日まで）。</div>}
+          {requested&&requested!==applied&&<div className="note warn">期間を変更しました。「集計する」を押すと表示とCSVが更新されます。</div>}
+          {report&&<div className="faint">集計期間：{report.period.since}〜{report.period.until}。CSVはこの期間で再集計します（通貨別・金額は最小通貨単位）。</div>}
           <CsvBar exports={[
             ["summary", "要約"], ["departments", "依頼部署別の案件"], ["intake", "依頼部署別の依頼"],
             ["dueVerdicts", "支払期日の判定"], ["dueExceptions", "期日超過・未設定の支払"],
@@ -127,7 +128,7 @@ export function AuditReport() {
             ["quality", "データ品質"], ["jobs", "定期ジョブ"]
           ].map(([key, label]) => ({
             value: key!, label: label!,
-            href: `/api/v3/monitoring/audit-report/${key}.csv?${query()}`
+            href: report?`/api/v3/monitoring/audit-report/${key}.csv?${query()}`:undefined, disabled:report?undefined:"最新の期間で集計してから出力してください"
           }))} />
         </div>
       </div>
@@ -185,7 +186,7 @@ export function AuditReport() {
             <div className="panel-hd"><h2>支払期日の判定</h2><span className="faint">自社が支払う側・0円の移行控えは除く</span></div>
             <div className="tablewrap">
               <table>
-                <thead><tr><th>種類</th><th>区分</th><th>判定</th><th className="num">件数</th><th className="num">税抜</th><th className="num">最長日数</th></tr></thead>
+                <thead><tr><th>種類</th><th>区分</th><th>判定</th><th className="num">件数</th><th className="num">税抜・通貨</th><th className="num">最長日数</th></tr></thead>
                 <tbody>
                   {report.dueVerdicts.map((v, i) => (
                     <tr key={i}>
@@ -193,7 +194,7 @@ export function AuditReport() {
                       <td>{v.partyKind === "individual" ? "個人" : "法人"}</td>
                       <td><span className={`tag ${v.payKind === "outsourcing" ? VERDICT[v.verdict].tone : ""}`}>{VERDICT[v.verdict].text}</span></td>
                       <td className="num">{v.count}</td>
-                      <td className="num">{money(v.amount)}</td>
+                      <td className="num">{v.currency?money(v.amount,v.currency):`${v.amount}（通貨未取得）`}</td>
                       <td className="num">{v.maxDays ?? "—"}</td>
                     </tr>
                   ))}
@@ -214,7 +215,7 @@ export function AuditReport() {
               <div className="panel-hd"><h2>期日超過・期日未設定の支払</h2><span className="faint">業務委託を先に</span></div>
               <div className="tablewrap">
                 <table>
-                  <thead><tr><th>支払番号</th><th>相手先</th><th>区分</th><th>種類</th><th className="num">税抜</th><th>受領日</th><th>期日</th><th className="num">日数</th></tr></thead>
+                  <thead><tr><th>支払番号</th><th>相手先</th><th>区分</th><th>種類</th><th className="num">税抜・通貨</th><th>受領日</th><th>期日</th><th className="num">日数</th></tr></thead>
                   <tbody>
                     {report.dueExceptions.map((p, i) => (
                       <tr key={i}>
@@ -222,7 +223,7 @@ export function AuditReport() {
                         <td>{p.party}</td>
                         <td>{p.partyKind === "individual" ? "個人" : "法人"}</td>
                         <td>{PAY_KIND[p.payKind]}</td>
-                        <td className="num">{money(p.amount)}</td>
+                        <td className="num">{p.currency?money(p.amount,p.currency):`${p.amount}（通貨未取得）`}</td>
                         <td className="code">{p.basisReceivedOn ?? "—"}</td>
                         <td className="code">{p.dueOn ?? "—"}</td>
                         <td className="num">{p.days ?? "—"}</td>
@@ -238,13 +239,13 @@ export function AuditReport() {
             <div className="panel-hd"><h2>発注書の無い業務委託の支払</h2><span className="faint">取引条件を書面で明示したかを確かめる</span></div>
             <div className="tablewrap">
               <table>
-                <thead><tr><th>支払番号</th><th>相手先</th><th className="num">税抜</th><th>登録日</th><th>条件</th></tr></thead>
+                <thead><tr><th>支払番号</th><th>相手先</th><th className="num">税抜・通貨</th><th>登録日</th><th>条件</th></tr></thead>
                 <tbody>
                   {report.outsourcingWithoutPo.map((p, i) => (
                     <tr key={i}>
                       <td className="code">{p.paymentNo ?? "—"}</td>
                       <td>{p.party}</td>
-                      <td className="num">{money(p.amount)}</td>
+                      <td className="num">{p.currency?money(p.amount,p.currency):`${p.amount}（通貨未取得）`}</td>
                       <td className="code">{p.createdOn ?? "—"}</td>
                       <td className="code faint">{p.conditions || "—"}</td>
                     </tr>

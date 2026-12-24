@@ -27,15 +27,11 @@ import { GoogleLoginCard } from "./GoogleLoginCard.js";
 import { TextSnippets } from "./TextSnippets.js";
 import { StatementModels } from "./StatementModels.js";
 import { AuditReport } from "./AuditReport.js";
+import {AuditQualityPanel, AuditDeadlinesPanel, AuditEventsPanel,SOURCE_LABEL} from "./AuditPanels.js";
+import {useAuditQuery} from "./useAuditQuery.js";
+import {useReadOnly} from "./read-only.js";
+import type {AuditDeadline as Deadline, AuditTarget} from "./AuditReview.js";
 
-interface Issue {
-  id: number; ruleCode: string; targetType: string; targetId: number;
-  severity: string; status: string; detectedAt: string; detail: Record<string, unknown>;
-}
-interface AuditEvent {
-  id: number; occurredAt: string; actor: string; action: string;
-  targetType: string; targetId: number | null; detail: Record<string, unknown>;
-}
 interface Setting { key: string; value: unknown; updatedAt: string | null }
 interface Integrations {
   drive: { documents: boolean; matterFolders: boolean };
@@ -43,42 +39,14 @@ interface Integrations {
   allowlist: string[];
   inbound: { mail: boolean };
 }
-interface Deadline { source: string; refId: number; refNo: string | null; title: string; dueOn: string; status: string; overdue: boolean }
-
-const RULE_LABEL: Record<string, string> = {
-  MAIL_SENDER_UNRESOLVED: "メールの差出人が取引先に当たらない",
-  INTAKE_PARTY_UNRESOLVED: "Slack の依頼の相手先が取引先に当たらない",
-  BACKLOG_CLOSED_MATTER_OPEN: "Backlog の課題は完了だが案件が開いたまま",
-  BACKLOG_OPEN_MATTER_CLOSED: "案件は閉じたが Backlog の課題が動いている",
-  PAYMENT_UNALLOCATED: "条件に割り当てられていない支払",
-  PAYMENT_DUE_OVER_LIMIT: "支払期日が受領日+60日を超えている",
-  CONDITION_NO_WORK: "作品に紐づかない条件",
-  PARTY_BANK_INCOMPLETE: "振込先が欠けている取引先",
-  MIGRATION_CONDITION_NO_PARTY: "相手先が未特定の条件（受け皿に紐付け済み）",
-  MIGRATION_AGREEMENT_NO_PARTY: "主取引先が未特定の契約（受け皿に紐付け済み）",
-  MIGRATION_PAYMENT_NO_PARTY: "相手先が未特定の支払（受け皿に紐付け済み）",
-  PAYMENT_EMPTY_STUB: "中身の無い支払。移行元で削除するのが正しい",
-  AGREEMENT_TERM_INVERTED: "契約期間が逆転している（矛盾する側を落として取り込み）",
-  CONDITION_TERM_INVERTED: "条件期間が逆転している（矛盾する側を落として取り込み）",
-  CONDITION_PRICING_RECLASSIFIED: "価格方式の宣言と実データが食い違う",
-  WORK_SOURCE_IP_MERGED: "原作IPを同コードの作品へ統合",
-  WORK_PART_NO_RENUMBERED: "パート番号が重複・欠落していたため振り直し",
-  WORK_PART_ORPHAN_IN_USE: "移行元から消えたが条件から参照されているパート",
-  SCHEDULE_ORPHAN_IN_USE: "移行元から消えたが実績から参照されている予定",
-  DOCUMENT_NO_SOURCE: "テンプレートも保管先も無い発行済み文書",
-  WORK_PART_MISFILED: "素材が別の作品の下にある（名前が別の作品を名乗っている）"
-};
-const SOURCE_LABEL: Record<string, string> = {
-  matter: "案件", agreement: "契約満了", payment: "支払", schedule: "予定", task: "タスク"
-};
-
-export type OpsTab = "quality" | "deadlines" | "fixes" | "leftovers" | "exports" | "imports" | "contracts" | "work-contracts" | "sending" | "snippets" | "statement-models" | "templates"
+export type OpsTab = "overview" | "quality" | "deadlines" | "fixes" | "leftovers" | "exports" | "imports" | "contracts" | "work-contracts" | "sending" | "snippets" | "statement-models" | "templates"
   | "audit-report" | "audit" | "integrations" | "settings";
 
 /** 専用のフォームで編集する設定。下の一覧には生の JSON を出さない。 */
 const FORM_KEYS = new Set(["company_profile", "delivery_alert", "mail_templates", "dispatch_allowlist"]);
 
-export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, onOpenDocument, onOpenDraft, onCompose, onRemakeStatement }: {
+export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, onOpenDocument, onOpenDraft, onCompose, onRemakeStatement, onOpenTarget, canWrite=false, canReport=false, isAdmin=false }: {
+  canWrite?: boolean; canReport?: boolean; isAdmin?:boolean; onOpenTarget?: (kind:AuditTarget,id:number)=>void;
   initialTab?: OpsTab; onTabChange?: (tab: OpsTab) => void;
   /** 文書をこの画面の上に開く（作品ごとの契約の確認から）。 */
   onOpenDocument?: (id: number) => void; onOpenDraft?: (id: number) => void;
@@ -95,36 +63,13 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
 } = {}) {
   const [tab, setTabState] = useState<OpsTab>(initialTab ?? "quality");
   const setTab = (t: OpsTab) => { setTabState(t); onTabChange?.(t); };
-  const [issues, setIssues] = useState<Issue[]>([]);
-  const [events, setEvents] = useState<AuditEvent[]>([]);
-  const [settings, setSettings] = useState<Setting[] | null>(null);
-  const [deadlines, setDeadlines] = useState<Deadline[]>([]);
-  const [integrations, setIntegrations] = useState<Integrations | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => { void reload(); }, []);
-  async function reload() {
-    try {
-      const [i, e, d, g] = await Promise.all([
-        api.get<{ issues: Issue[] }>("/quality-issues"),
-        api.get<{ events: AuditEvent[] }>("/audit-events"),
-        api.get<{ deadlines: Deadline[] }>("/deadlines"),
-        api.get<Integrations>("/integrations")
-      ]);
-      setIssues(i.issues); setEvents(e.events); setDeadlines(d.deadlines); setIntegrations(g);
-      // 設定は管理者だけ。権限が無ければタブごと出さない。
-      try { setSettings((await api.get<{ settings: Setting[] }>("/settings")).settings); }
-      catch { setSettings(null); }
-    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
-  }
-
-  async function resolve(id: number, mode: "resolved" | "ignored") {
-    setError(null);
-    try { await api.post(`/quality-issues/${id}/resolve`, { mode }); await reload(); }
-    catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
-  }
-
-  const today = new Date().toISOString().slice(0, 10);
+  const readOnly = useReadOnly();
+  const [version,setVersion]=useState(0);
+  const settingQuery=useAuditQuery<{settings:Setting[]}>(tab==="settings"&&isAdmin?"/settings":null,version);
+  const integrationQuery=useAuditQuery<Integrations>(tab==="settings"||tab==="integrations"?"/integrations":null,version);
+  const settings=settingQuery.status==="ready"?settingQuery.data.settings:null;
+  const integrations=integrationQuery.status==="ready"?integrationQuery.data:null;
+  const reload=()=>setVersion(v=>v+1);
 
   return (
     <section className="workspace">
@@ -133,11 +78,13 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
         <p>{embedded ? embedded.hint ?? "" : "整合の点検・期限・監査記録・設定。監査記録は追記専用の1本にまとめてあるので、送付も無効化も同じ形で残る。"}</p>
       </header>
 
-      {error && <div className="alert">{error}</div>}
+      {settingQuery.status==="error" && <div className="alert">設定の取得に失敗：{settingQuery.error} <button className="btn btn-sm" onClick={reload}>再取得</button></div>}
+      {integrationQuery.status==="error" && <div className="alert">連携情報の取得に失敗：{integrationQuery.error} <button className="btn btn-sm" onClick={reload}>再取得</button></div>}
+      {(settingQuery.status==="loading"||integrationQuery.status==="loading")&&<div className="faint">確認中…</div>}
 
       {!embedded && <div className="tabs">
-        <button aria-selected={tab === "quality"} onClick={() => setTab("quality")}>データ品質 {issues.length}</button>
-        <button aria-selected={tab === "deadlines"} onClick={() => setTab("deadlines")}>期限 {deadlines.length}</button>
+        <button aria-selected={tab === "quality"} onClick={() => setTab("quality")}>データ品質</button>
+        <button aria-selected={tab === "deadlines"} onClick={() => setTab("deadlines")}>期限</button>
         <button aria-selected={tab === "fixes"} onClick={() => setTab("fixes")}>一括修正<FixesBadge /></button>
         <button aria-selected={tab === "leftovers"} onClick={() => setTab("leftovers")}>片づけ</button>
         <button aria-selected={tab === "exports"} onClick={() => setTab("exports")}>出力</button>
@@ -151,65 +98,11 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
         <button aria-selected={tab === "audit-report"} onClick={() => setTab("audit-report")}>監査レポート</button>
         <button aria-selected={tab === "audit"} onClick={() => setTab("audit")}>監査記録</button>
         <button aria-selected={tab === "integrations"} onClick={() => setTab("integrations")}>外部連携</button>
-        {settings && <button aria-selected={tab === "settings"} onClick={() => setTab("settings")}>設定</button>}
+        {isAdmin && <button aria-selected={tab === "settings"} onClick={() => setTab("settings")}>設定</button>}
       </div>}
 
-      {tab === "quality" && (
-        <div className="panel">
-          <div className="panel-hd"><h2>未解決の不整合</h2><span className="faint">重大度順</span></div>
-          <div className="tablewrap">
-            <table>
-              <thead><tr><th>ルール</th><th>対象</th><th>内容</th><th>重大度</th><th></th></tr></thead>
-              <tbody>
-                {issues.map((i) => (
-                  <tr key={i.id}>
-                    <td className="code">{i.ruleCode}</td>
-                    <td className="code">{i.targetType} {i.targetId}</td>
-                    <td>{RULE_LABEL[i.ruleCode] ?? "—"}
-                        {i.detail.overBy ? <div className="faint">超過 {String(i.detail.overBy)}日</div> : null}
-                        {/* 何が足りないのかまで出す。ルール名だけでは直しに行けない。 */}
-                        {Array.isArray(i.detail.missing) && (
-                          <div className="faint">
-                            {i.detail.partyName ? `${String(i.detail.partyName)}：` : ""}
-                            {(i.detail.missing as unknown[]).map(String).join("・")} が空
-                          </div>
-                        )}</td>
-                    <td><span className={`tag ${i.severity === "high" ? "out" : ""}`}>{i.severity}</span></td>
-                    <td className="row">
-                      <button className="btn btn-sm" onClick={() => resolve(i.id, "resolved")}>解決</button>
-                      <button className="btn btn-sm" onClick={() => resolve(i.id, "ignored")}>対象外</button>
-                    </td>
-                  </tr>
-                ))}
-                {!issues.length && <tr><td colSpan={5} className="faint">未解決の不整合はありません</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {tab === "deadlines" && (
-        <div className="panel">
-          <div className="panel-hd"><h2>期限</h2><span className="faint">案件・契約満了・支払・予定を1本に</span></div>
-          <div className="tablewrap">
-            <table>
-              <thead><tr><th>期日</th><th>種別</th><th>参照</th><th>内容</th><th>状態</th></tr></thead>
-              <tbody>
-                {deadlines.map((d) => (
-                  <tr key={`${d.source}-${d.refId}`}>
-                    <td className="code">{d.dueOn}
-                        {d.dueOn < today && <span className="tag out" style={{ marginLeft: 5 }}>超過</span>}</td>
-                    <td>{SOURCE_LABEL[d.source] ?? d.source}</td>
-                    <td className="code">{d.refNo ?? `#${d.refId}`}</td>
-                    <td>{d.title}</td><td><StatusTag kind="matter" value={d.status} /></td>
-                  </tr>
-                ))}
-                {!deadlines.length && <tr><td colSpan={5} className="faint">期限がありません</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {tab === "quality" && <AuditQualityPanel canWrite={canWrite&&!readOnly} onOpen={onOpenTarget}/>}
+      {tab === "deadlines" && <AuditDeadlinesPanel onOpen={onOpenTarget}/>}
 
       {tab === "exports" && (
         <div className="stack">
@@ -279,29 +172,9 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
       {tab === "statement-models" && <StatementModels />}
       {tab === "templates" && <TemplateCatalog />}
 
-      {tab === "audit-report" && <AuditReport />}
-
-      {tab === "audit" && (
-        <div className="panel">
-          <div className="panel-hd"><h2>監査記録</h2><span className="faint">追記専用</span></div>
-          <div className="tablewrap">
-            <table>
-              <thead><tr><th>日時</th><th>操作</th><th>対象</th><th>実行者</th></tr></thead>
-              <tbody>
-                {events.map((e) => (
-                  <tr key={e.id}>
-                    <td className="code">{e.occurredAt.slice(0, 16).replace("T", " ")}</td>
-                    <td className="code">{e.action}</td>
-                    <td className="code faint">{e.targetType}{e.targetId ? ` ${e.targetId}` : ""}</td>
-                    <td>{e.actor}</td>
-                  </tr>
-                ))}
-                {!events.length && <tr><td colSpan={4} className="faint">記録がありません</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {tab === "audit-report" && (canReport?<AuditReport/>:<div className="note">監査レポートの閲覧は法務・管理者のみです。</div>)}
+      {tab === "audit" && <AuditEventsPanel onOpen={onOpenTarget} canInspect={canReport}/>}
+      {tab === "settings" && !isAdmin && <div className="note">設定は管理者のみです。</div>}
 
       {tab === "integrations" && integrations && (
         <div className="stack">

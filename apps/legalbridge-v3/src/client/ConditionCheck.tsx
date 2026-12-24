@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import {useAuditQuery} from "./useAuditQuery.js";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import { DocOverlapPanels, DuplicateConditionPanels, type CheckCondition, type OverlapGroup } from "./ConditionUnify.js";
@@ -41,28 +42,28 @@ const CARDS: Array<{ key: Card; label: string; sub: string }> = [
   { key: "sources", label: "原作の整理", sub: "原作は作品の原作名に。作品が 1 つの原作は畳む" }
 ];
 
-export function ConditionCheck({ onOpenCondition, onOpenWork, onOpenDocument }: {
+export function ConditionCheck({ onOpenCondition, onOpenWork, onOpenDocument, canWrite=false }: {
+  canWrite?:boolean;
   onOpenCondition: (id: number) => void; onOpenWork?: (id: number) => void; onOpenDocument?: (id: number) => void;
 }) {
-  const readOnly = useReadOnly();
-  const [data, setData] = useState<ConditionCheckData | null>(null);
+  const readOnly = useReadOnly()||!canWrite;
   const [card, setCard] = useState<Card>("duplicates");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
   const [pick, setPick] = useState<Record<number, "periodic" | "event">>({});
-  const [works, setWorks] = useState<WorkStructure | null>(null);
   const [workKeep, setWorkKeep] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    api.get<ConditionCheckData>("/conditions-check").then(setData).catch((e: ApiError) => setError(e.message));
-    api.get<WorkStructure>("/works-check").then(setWorks).catch((e: ApiError) => setError(e.message));
-  }, [version]);
+  const conditionQuery=useAuditQuery<ConditionCheckData>("/conditions-check",version);
+  const workQuery=useAuditQuery<WorkStructure>("/works-check",version);
+  const data=conditionQuery.status==="ready"?conditionQuery.data:null;
+  const works=workQuery.status==="ready"?workQuery.data:null;
   const count = (k: Card) => k === "workDups" ? works?.duplicates.length ?? 0
     : k === "sources" ? works?.sources.length ?? 0
     : !data ? 0 : k === "duplicates" ? data.duplicates.length : (data[k] ?? []).length;
   /** 作品の重複をまとめる：残す側以外を残す側へ統合する（条件・刊行物・CID・系譜などを移す）。 */
   async function mergeWorks(g: WorkStructure["duplicates"][number]) {
+    if(readOnly||busy||!works)return;
     const keepId = workKeep[g.key] ?? g.keepId;
     const kept = g.works.find((w) => w.id === keepId)!;
     const drops = g.works.filter((w) => w.id !== keepId);
@@ -75,6 +76,7 @@ export function ConditionCheck({ onOpenCondition, onOpenWork, onOpenDocument }: 
     } catch (e) { setError((e as ApiError).message); setVersion((v) => v + 1); } finally { setBusy(false); }
   }
   async function foldSource(s: WorkStructure["sources"][number]) {
+    if(readOnly||busy||!works)return;
     const child = s.children[0];
     if (!window.confirm(`原作「${s.work.title}」を作品「${child.title}」に畳みます。作品の原作名が「${child.sourceTitle || s.work.title}」になり、原作の条件・刊行物は作品へ移ります。よろしいですか？`)) return;
     setBusy(true); setError(null);
@@ -85,6 +87,7 @@ export function ConditionCheck({ onOpenCondition, onOpenWork, onOpenDocument }: 
     } catch (e) { setError((e as ApiError).message); } finally { setBusy(false); }
   }
   async function copySource(s: WorkStructure["sources"][number]) {
+    if(readOnly||busy||!works)return;
     setBusy(true); setError(null);
     try {
       const r = await api.post<{ updated: number }>(`/works/${s.work.id}/copy-source-title`, {});
@@ -98,6 +101,7 @@ export function ConditionCheck({ onOpenCondition, onOpenWork, onOpenDocument }: 
     <button className="linky code" onClick={() => onOpenCondition(c.id)}>{c.conditionNo ?? `#${c.id}`}</button>
   );
   async function decide(c: CheckCondition) {
+    if(readOnly||busy||!data)return;
     const timing = pick[c.id] ?? c.timing;
     setError(null);
     try {
@@ -122,6 +126,9 @@ export function ConditionCheck({ onOpenCondition, onOpenWork, onOpenDocument }: 
         <p>入金の突き合わせ・計算書・回号を狂わせる条件を洗い出します。条件番号を押すと条件明細が開きます。</p>
       </header>
       {error && <div className="alert">{error}</div>}
+      {conditionQuery.status==="error"&&<div className="alert">条件の取得失敗：{conditionQuery.error}</div>}
+      {workQuery.status==="error"&&<div className="alert">作品の取得失敗：{workQuery.error}</div>}
+      <button className="btn" disabled={busy} onClick={()=>setVersion(v=>v+1)}>再取得</button>
       {notice && <div className="note ok">{notice}</div>}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 10, marginBottom: 12 }}>
         {CARDS.map((c) => (

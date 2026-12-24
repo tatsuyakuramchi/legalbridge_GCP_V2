@@ -99,6 +99,7 @@ export const NAV: NavSection[] = [
   ] },
   { section: "管理", hubs: [
     { key: "audit", label: "点検・監視", tabs: [
+      { label: "横断点検", to: ops("overview"), hint: "期限・権利・金額・データ品質・監査記録を横断確認" },
       { label: "期限", to: ops("deadlines"), hint: "取適法・債権・契約チェック・作品運用と、近づく期限" },
       { label: "フロー監視", to: { view: "flows" } },
       { label: "データ品質", to: ops("quality"),
