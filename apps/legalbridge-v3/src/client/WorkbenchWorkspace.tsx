@@ -1,3 +1,4 @@
+import { workbenchConditionKey } from "./DocumentReview.js";
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
@@ -139,7 +140,8 @@ const searchAllDocuments = async (q: string): Promise<SearchOption[]> => {
 };
 
 export function WorkbenchWorkspace(
-  { state, onState, onCompose, onOpenDraft, onOpenDocument, onOpenTask, onOpenMatter, onOpenCondition, onOpenDeals }: {
+  { state, onState, onCompose, onOpenDraft, onOpenDocument, onOpenTask, onOpenMatter, onOpenCondition, onOpenDeals, canWrite = true }: {
+    canWrite?: boolean;
     /** null なら入口（相手先を選ぶ）。 */
     state: WorkbenchState | null;
     onState: (next: WorkbenchState | null) => void;
@@ -157,7 +159,9 @@ export function WorkbenchWorkspace(
     onOpenDeals?: () => void;
   }
 ) {
-  const readOnly = useReadOnly();
+  const systemReadOnly = useReadOnly();
+  const readOnly = systemReadOnly || !canWrite;
+  if(readOnly) return <div className="panel panel-bd note">閲覧専用です。文書の作成・登録は法務担当者または管理者が行います。</div>;
   // 入口から選んだときも、同じ入口の途中の状態があれば続きから。
   if (!state) return <EntryPicker onPick={(entry) => onState(loadWorkbenchState(entry) ?? newWorkbenchState(entry))} />;
   if (state.entry.kind === "bulk") {
@@ -213,10 +217,10 @@ const STEP_LABEL: Record<WorkbenchState["step"], string> = { pick: "①要る文
 export const workbenchProgressLabel = (s: WorkbenchState) =>
   s.step === "work" ? `${STEP_LABEL.work} ${Math.min(Object.keys(s.results).length + 1, Math.max(s.units.length, 1))} / ${s.units.length}` : STEP_LABEL[s.step];
 
-const entryKey = (e: WorkbenchEntry) =>
+export const entryKey = (e: WorkbenchEntry) =>
   e.kind === "task" ? `t${e.taskId}` : e.kind === "matter" ? `m${e.matterId}`
     : e.kind === "round" ? `r${e.conditionId}-${e.scheduleId ?? 0}-${e.eventId ?? 0}`
-    : e.kind === "conditions" ? `c${e.conditionIds.join(".")}-${e.matterId ?? 0}-${e.templateKey ?? ""}`
+    : e.kind === "conditions" ? workbenchConditionKey(e)
     : e.kind === "bulk" ? `b${e.mode}-${e.matterId ?? 0}${e.reviseDocumentId ? `-r${e.reviseDocumentId}` : ""}`
     : e.kind === "document" ? `d${e.documentId}-${e.mode}`
     : `p${e.partyId}-${(e.workIds ?? []).join(".")}`;
@@ -346,6 +350,8 @@ function Workbench(
 
   const e = state.entry;
   useEffect(() => {
+    let live=true;
+    setPlan(null);setAgreements([]);
     const q = new URLSearchParams();
     if (e.kind === "task") q.set("taskId", String(e.taskId));
     if (e.kind === "matter") q.set("matterId", String(e.matterId));
@@ -368,6 +374,7 @@ function Workbench(
     setError(null);
     api.get<WorkbenchPlan>(`/workbench/plan?${q}`)
       .then((p) => {
+        if(!live)return;
         setPlan(p);
         const label = [p.ctx.title, p.ctx.partyName ? `相手先：${p.ctx.partyName}` : null].filter(Boolean).join("　");
         // 既定の用意の仕方は、候補の「suggested」。人が選び直した分は残す。
@@ -395,10 +402,11 @@ function Workbench(
           onState({ ...state, modes, templateKeys: keys, extras, units, label });
         }
         if (p.ctx.partyId) {
-          api.get<{ agreements: typeof agreements }>(`/agreements?partyId=${p.ctx.partyId}`).then((a) => setAgreements(a.agreements)).catch(() => undefined);
+          api.get<{ agreements: typeof agreements }>(`/agreements?partyId=${p.ctx.partyId}`).then((a) => {if(live)setAgreements(a.agreements);}).catch(() => undefined);
         }
       })
-      .catch((x: ApiError) => setError(x.message));
+      .catch((x: ApiError) => {if(live)setError(x.message);});
+    return ()=>{live=false;};
   }, [entryKey(e), state.pattern, reload]);
   useEffect(() => {
     api.get<{ templates: typeof templates }>("/document-templates").then((r) => setTemplates(r.templates)).catch(() => undefined);
@@ -588,7 +596,7 @@ function Workbench(
           <button className="linky" title="いまの作業テーブルを閉じて、相手先から別の文書を始める" onClick={() => onState(null)}>別の作業を始める</button>
         </div>
       </div>
-      {error && <div className="alert">{error}</div>}
+      {error && <div className="alert">{error} {!plan && <button className="btn btn-sm" onClick={()=>setReload(n=>n+1)}>再取得</button>}</div>}
       {!plan && !error && <div className="faint">読み込み中…</div>}
 
       {plan && state.step === "pick" && (

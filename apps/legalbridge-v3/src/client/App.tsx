@@ -23,7 +23,7 @@ import { MapLinksContext, type MapLinks } from "./mapLinks.js";
 import type { SettlementSource } from "./OrderSettlement.js";
 import { IntakeWorkspace } from "./IntakeWorkspace.js";
 import { type TaskCtx } from "./DailyTasksWorkspace.js";
-import { WorkbenchWorkspace, WORKBENCH_STEPS, newWorkbenchState, loadWorkbenchState, type BulkMode, type WorkbenchEntry, type WorkbenchState } from "./WorkbenchWorkspace.js";
+import { WorkbenchWorkspace, entryKey, WORKBENCH_STEPS, newWorkbenchState, loadWorkbenchState, type BulkMode, type WorkbenchEntry, type WorkbenchState } from "./WorkbenchWorkspace.js";
 import { DealsWorkspace } from "./DealsWorkspace.js";
 import { OrdersWorkspace, type OrderRef } from "./OrdersWorkspace.js";
 import { NotificationBell } from "./NotificationBell.js";
@@ -49,16 +49,7 @@ interface Me {
   };
 }
 
-const sameEntry = (a: WorkbenchEntry, b: WorkbenchEntry) =>
-  a.kind === b.kind && (a.kind === "task" ? a.taskId === (b as typeof a).taskId
-    : a.kind === "matter" ? a.matterId === (b as typeof a).matterId
-    : a.kind === "round" ? a.conditionId === (b as typeof a).conditionId && a.scheduleId === (b as typeof a).scheduleId && a.eventId === (b as typeof a).eventId
-    : a.kind === "conditions" ? a.conditionIds.join(",") === (b as typeof a).conditionIds.join(",") && (a.templateKey ?? null) === ((b as typeof a).templateKey ?? null)
-    // 訂正版の元（店舗イベント審判）も見る。見ないと、別の発注書から入っても前に開いた発注書の訂正版が続く。
-    : a.kind === "bulk" ? a.mode === (b as typeof a).mode && (a.matterId ?? null) === ((b as typeof a).matterId ?? null)
-        && (a.reviseDocumentId ?? null) === ((b as typeof a).reviseDocumentId ?? null)
-    : a.kind === "document" ? a.documentId === (b as typeof a).documentId && a.mode === (b as typeof a).mode
-    : a.partyId === (b as typeof a).partyId);
+const sameEntry = (a: WorkbenchEntry, b: WorkbenchEntry) => entryKey(a) === entryKey(b);
 
 export function App() {
   // 最初の画面は URL から決める。home を先に出すと、ホームの盤面と集計（重い）が走ったあとに
@@ -386,7 +377,7 @@ export function App() {
     // 文書を作るのは作業テーブル。条件明細・作品・契約・案件・工程表の「文書を作る」は、
     // 流れの帯（契約・条件明細・作業テーブル）も訂正・台帳の戻り先も無ければ、作業テーブルの
     // ①（要る文書を決める）に条件を渡して開く。文書の画面に直接入るのは、流れの途中か訂正だけ。
-    if (!flow && !revise && !back) {
+    if (!flow && !revise && !back && !partyId && !agreementId && !payeePartyId) {
       startWorkbench({ kind: "conditions", conditionIds, eventIds, matterId, requestId: requestId ?? (matterId ? null : taskCtx?.requestId ?? null),
                        templateKey });
       return;
@@ -478,7 +469,8 @@ export function App() {
     agreement: (id) => openEntity("agreement", id),
     composeContract: (agreement, partyId, templateKey) =>
       startCompose([], [], null, templateKey, null, null, null, agreementFlow(agreement), partyId, agreement.id),
-    composeForParty: (partyId, templateKey) => startCompose([], [], null, templateKey, null, null, null, null, partyId, null),
+    composeForParty: (partyId, templateKey) => startCompose([], [], null, templateKey, null, null, null,
+      {title:"取引先から文書を作る",steps:["取引先","文書を作る","送る"],step:1,back:{label:"取引先",go:()=>openEntity("party",partyId)}},partyId,null),
     // 流れの帯を付けないので、作業テーブルの①（要る文書を決める）に条件を渡して開く。
     composeTerms: (conditionIds, templateKey) => startCompose(conditionIds, [], null, templateKey ?? null),
     remakeStatement: (a) => startCompose(a.conditionIds, a.eventIds, null, a.templateKey, null,
@@ -807,7 +799,7 @@ export function App() {
             onOpenRequest={(id) => { setFocus({ view: "intake", id }); setView("intake"); }} />
         )}
         {view === "workbench" && (
-          <WorkbenchWorkspace state={workbench} onState={setWorkbench}
+          <WorkbenchWorkspace state={workbench} onState={setWorkbench} canWrite={me?.user?.role === "admin" || me?.user?.role === "legal"}
             onOpenDeals={() => { setFocus(null); setView("paydocs"); }}
             onCompose={(unit, a) => startCompose(a.conditionIds, a.eventIds, a.matterId, a.templateKey || null, null, null, a.requestId,
                                                  workbenchFlow(unit.key, unit.label), a.partyId)}
@@ -891,12 +883,12 @@ export function App() {
         )}
         {view === "parties" && (
           <PartiesWorkspace key={`p${focusFor("parties") ?? 0}`} initialId={focusFor("parties")}
-            onOpen={openEntity} onSelectId={pickFor("parties")} onRegisterAgreement={startAgreement}
+            onOpen={openEntity} onSelectId={pickFor("parties")} onRegisterAgreement={startAgreement} onComposeParty={partyId=>startWorkbench({kind:"party",partyId})}
             canWrite={me?.user?.role === "admin" || me?.user?.role === "legal"} />
         )}
         {view === "documents" && (
           <DocumentsWorkspace
-            key={compose ? `c${compose.bulk ? "bulk" : ""}${compose.settled ? "settled" : ""}${compose.matterId ?? ""}${compose.conditionIds.join("-")}r${compose.supersedesId ?? ""}p${compose.partyId ?? ""}t${compose.conditionIds.length ? "" : compose.templateKey ?? ""}`
+            key={compose ? `c${compose.bulk ? "bulk" : ""}${compose.settled ? "settled" : ""}${compose.matterId ?? ""}${compose.conditionIds.join("-")}r${compose.supersedesId ?? ""}p${compose.partyId ?? ""}a${compose.agreementId ?? ""}e${compose.eventIds.join(".")}q${compose.requestId??""}t${compose.templateKey??""}`
                           : openDocument ? `d${openDocument.id}` : "docs"}
             start={compose ?? undefined} openDocumentId={openDocument?.id}
             openNonce={openDocument?.nonce} openAsDraft={openDocument?.edit} openStep={docStep}
@@ -909,6 +901,7 @@ export function App() {
             onOpenWorkbenchFor={(documentId, mode) => startWorkbench({ kind: "document", documentId, mode })}
             // 発注書から検収書：支払文書の「発注書から検収書」を、この発注書を選んだ状態で開く。
             onSettleFromOrder={(documentId) => settleFrom({ kind: "order", id: documentId })}
+            onOpenOrderLedger={(conditionIds,matterId)=>openOrderLedgerFor(conditionIds,matterId,null)}
             onOpen={openEntity} />
         )}
         {view === "agreements" && (

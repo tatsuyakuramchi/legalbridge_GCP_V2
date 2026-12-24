@@ -42,7 +42,8 @@ interface Staff {
 const ROLE_LABEL: Record<string, string> = { primary: "主担当", signer: "署名者", billing: "請求先" };
 
 export function PartiesWorkspace(
-  { initialId, onOpen, onSelectId, canWrite = true, onRegisterAgreement }: {
+  { initialId, onOpen, onSelectId, canWrite = true, onRegisterAgreement, onComposeParty }: {
+    onComposeParty?: (partyId:number) => void;
     canWrite?: boolean; onRegisterAgreement?: (id: number, name: string) => void;
     initialId?: number;
     /** 選んだ行を親へ知らせる（URL に写す）。 */
@@ -286,6 +287,7 @@ export function PartiesWorkspace(
                     <span className="code faint">{detail.partyCode ?? `#${detail.id}`}</span>
                     <span className="tag">{PARTY_KIND_LABEL[detail.kind] ?? detail.kind}</span>
                     <StatusTag kind="party" value={detail.status} />
+                    {writable && detail.status !== "merged" && onComposeParty && <button className="btn btn-sm" onClick={()=>onComposeParty(detail.id)}>文書を作る</button>}
                     {writable && detail.status !== "merged" && onRegisterAgreement && <button className="btn primary btn-sm" onClick={()=>onRegisterAgreement(detail.id,detail.name)}>契約を登録</button>}
                   </div>
                   {detail.status === "merged" ? <div className="panel-bd note">統合元の記録です。{detail.mergedIntoId && <button className="linky" onClick={()=>setSelected(detail.mergedIntoId!)}>統合先へ（#{detail.mergedIntoId}）</button>}</div> :

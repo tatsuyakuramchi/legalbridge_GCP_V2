@@ -81,7 +81,7 @@ const byNo = (versions: DocumentRow[], id: number) =>
  * 個別条件書・発注書・検収書・計算書で引用するとき 当社／相手方／両方 を選べる。
  * 相手方の番号は相手方の文書が届いてから分かるので、決定済みの文書にもあとから控えられる。
  */
-function CounterpartyNo({ doc, busy, onChanged }: { doc: DocumentRow; busy: boolean; onChanged: () => void }) {
+function CounterpartyNo({ doc, busy, onChanged, readOnly }: { doc: DocumentRow; busy: boolean; onChanged: () => void; readOnly:boolean }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(doc.counterpartyDocNo ?? "");
   const [saving, setSaving] = useState(false);
@@ -95,15 +95,15 @@ function CounterpartyNo({ doc, busy, onChanged }: { doc: DocumentRow; busy: bool
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
     finally { setSaving(false); }
   }
-  if (!editing) {
+  if (!editing || readOnly) {
     return (
       <span className="row" style={{ gap: 4, alignItems: "center" }} title="相手方が付けた文書番号の控え。引用するとき 当社番号／相手方番号／両方 を選べます">
         {doc.counterpartyDocNo
           ? <span className="faint">相手方番号 <b className="code">{doc.counterpartyDocNo}</b></span>
           : <span className="faint">相手方番号なし</span>}
-        <button type="button" className="linky" disabled={busy} onClick={() => { setValue(doc.counterpartyDocNo ?? ""); setEditing(true); }}>
+        {!readOnly && <button type="button" className="linky" disabled={busy} onClick={() => { setValue(doc.counterpartyDocNo ?? ""); setEditing(true); }}>
           {doc.counterpartyDocNo ? "直す" : "控える"}
-        </button>
+        </button>}
       </span>
     );
   }
@@ -121,7 +121,8 @@ function CounterpartyNo({ doc, busy, onChanged }: { doc: DocumentRow; busy: bool
 export function DocumentDetail(
   { doc, versions, templates, integrations, busy, onOpen, onChanged, onLinkCondition, openConditions,
     onEditDraft, onIssueDraft, onReissue, onReissueJudge, onDerive, onVoid, onStore, onPayment, onSettleFromOrder,
-    isAdmin, onSelect, openStep }: {
+    isAdmin, onSelect, openStep, readOnly = false }: {
+    readOnly?: boolean;
     /** 決定した発注書から検収書・役務提供完了通知書を作る（支払文書 →「発注書から検収書」へ）。 */
     onSettleFromOrder?: (id: number) => void;
     /** 送る流れで最初に開く段（URL から）。あれば「送る」も開く。 */
@@ -163,7 +164,7 @@ export function DocumentDetail(
     : DOCUMENT_STATE_NOTE[doc.phase] ?? { headline: doc.status, detail: "" };
   // 連携が全部 off（予備系）でも「送る」は出す。送信の口が無くても、相手の確認と
   // CloudSign の状態は手で記録できるので、閉じてしまうと段が進められない。
-  const canSend = doc.status === "issued";
+  const canSend = !readOnly && doc.status === "issued";
   // 「送る」を開いているか。決定済みなら既定で開く（次にやることがこれ）。
   const [sending, setSending] = useState(doc.phase === "decided" || Boolean(openStep));
   // この版を直している最中の下書き。あるあいだは、もう1枚作らせない
@@ -188,11 +189,11 @@ export function DocumentDetail(
           <StatusTag kind="document" value={doc.phase} />
           {doc.imported && <span className="tag">取込</span>}
           {doc.imported && doc.status === "draft" && <span className="tag warn">番号のみ・ファイル待ち</span>}
-          <CounterpartyNo doc={doc} busy={busy} onChanged={onChanged} />
+          <CounterpartyNo doc={doc} busy={busy} onChanged={onChanged} readOnly={readOnly}/>
         </div>
         <div className="panel-bd stack">
           {/* 役割（何のための文書か。終了・清算…）。docs/document-roles.md */}
-          <DocumentRolesPanel key={doc.id} documentId={doc.id} editable={doc.status !== "void"} onChanged={onChanged} />
+          <DocumentRolesPanel key={doc.id} documentId={doc.id} editable={!readOnly && doc.status !== "void"} onChanged={onChanged} />
           <div className={`state ${doc.phase}`}>
             <span className="mark" />
             <span className="txt">
@@ -211,7 +212,7 @@ export function DocumentDetail(
           </div>
 
           {/* 番号を先に取った文書。本文に番号を書き込んだファイルを付けると決定済みになる。 */}
-          {doc.imported && doc.status === "draft" && (
+          {!readOnly && doc.imported && doc.status === "draft" && (
             <div className="note stack" style={{ gap: 6 }}>
               <span>
                 番号 <b className="code">{doc.documentNo}</b> は取ってありますが、まだファイルがありません。
@@ -227,12 +228,12 @@ export function DocumentDetail(
 
           {/* 状態ごとに、できることだけを出す。 */}
           <div className="row">
-            {doc.status === "draft" && !doc.imported && (<>
+            {!readOnly && doc.status === "draft" && !doc.imported && (<>
               <button className="btn primary" disabled={busy}
                       onClick={() => onEditDraft(doc.id)}>中身を直す</button>
               <button className="btn" disabled={busy}
                       onClick={() => onIssueDraft(doc.id)}>
-                {doc.supersedesId ? "訂正版として決定する" : "決定する"}
+                {doc.supersedesId ? "訂正版の内容を確認" : "内容を確認して決定"}
               </button>
               <button className="btn" disabled={busy}
                       onClick={() => onVoid(doc.id, doc.documentNo)}>破棄する</button>
@@ -248,7 +249,7 @@ export function DocumentDetail(
                 ? <a className="btn" href={doc.storageUrl} target="_blank" rel="noreferrer">
                     {doc.imported ? "ファイル" : "Drive で開く"}
                   </a>
-                : !doc.imported && integrations?.drive.documents
+                : !readOnly && !doc.imported && integrations?.drive.documents
                   ? <button className="btn" disabled={busy}
                             onClick={() => onStore(doc.id)}>Drive に保存</button>
                   : null}
@@ -256,14 +257,14 @@ export function DocumentDetail(
                 <button className={doc.phase === "decided" ? "btn primary" : "btn"} disabled={busy}
                         aria-pressed={sending} onClick={() => setSending((v) => !v)}>送る</button>
               )}
-              {!doc.imported && (pending
+              {!doc.imported && (!readOnly || pending) && (pending
                 ? <button className="btn"
                           onClick={() => onSelect(pending.id)}>訂正版の下書きを開く</button>
                 : <button className="btn" disabled={busy}
                           onClick={() => onReissue(doc.id, doc.documentNo)}>訂正版を作る</button>
               )}
               {/* 審判の発注書は 店舗・開催日 から組み直すほうが早い。手で作った発注書もここから直せる。 */}
-              {!doc.imported && !pending && onReissueJudge && doc.templateKey === "purchase_order" && doc.status === "issued" && (
+              {!readOnly && !doc.imported && !pending && onReissueJudge && doc.templateKey === "purchase_order" && doc.status === "issued" && (
                 <button className="btn" disabled={busy} title="店舗・取引先・開催日から明細を組み直して訂正版を作る"
                         onClick={() => onReissueJudge(doc.id)}>訂正版を作る（店舗イベント審判）</button>
               )}
@@ -284,10 +285,10 @@ export function DocumentDetail(
                         </span>
                       ))}
                     </span>
-                  : <button className="btn" disabled={busy}
-                            onClick={() => void onPayment(doc.id)}>支払を立てる</button>
+                  : !readOnly ? <button className="btn" disabled={busy}
+                            onClick={() => void onPayment(doc.id)}>支払を立てる</button> : <span className="faint">支払記録なし</span>
               )}
-              {onSettleFromOrder && !doc.imported
+              {!readOnly && onSettleFromOrder && !doc.imported
                 && (doc.templateKey === "purchase_order" || doc.templateKey === "intl_purchase_order") && (
                 <button className="btn primary" disabled={busy}
                         title="この発注書に結んだ条件だけで検収書・役務提供完了通知書を作る。実費・手数料はかかった額を入れる"
@@ -295,12 +296,12 @@ export function DocumentDetail(
                   この発注書から検収書を作る
                 </button>
               )}
-              <button className="btn" disabled={busy} title="この文書を下敷きに、次の書類（発注書のあとの検収書など）を作業テーブルで作る。この文書は残る"
+              {!readOnly && <><button className="btn" disabled={busy} title="この文書を下敷きに、次の書類（発注書のあとの検収書など）を作業テーブルで作る。この文書は残る"
                       onClick={() => onDerive(doc.id)}>
                 下敷きに次を作る
               </button>
               <button className="btn" disabled={busy}
-                      onClick={() => onVoid(doc.id, doc.documentNo)}>無効にする</button>
+                      onClick={() => onVoid(doc.id, doc.documentNo)}>無効にする</button></>}
             </>)}
 
             {doc.status === "superseded" && (<>
@@ -316,7 +317,7 @@ export function DocumentDetail(
             )}
           </div>
 
-          {doc.status === "issued" && !doc.imported && (
+          {!readOnly && doc.status === "issued" && !doc.imported && (
             <div className="faint">
               {pending
                 ? "この版を直している下書きがあります。まだ有効なのはこの版で、"
@@ -334,9 +335,9 @@ export function DocumentDetail(
             <div className="note warn">
               条件明細が繋がっていません。この書類がどの取引から出たものかが辿れません。
               {" "}
-              <button className="linky" onClick={onLinkCondition}>
+              {!readOnly && <button className="linky" onClick={onLinkCondition}>
                 下の「つながり」で繋ぐ
-              </button>
+              </button>}
             </div>
           )}
 
@@ -350,7 +351,7 @@ export function DocumentDetail(
         </div>
       </div>
 
-      {sending && doc.status === "issued" && (
+      {!readOnly && sending && doc.status === "issued" && (
         <DocumentSend documentId={doc.id} documentNo={doc.documentNo} templateLabel={doc.templateLabel}
                       matterId={doc.matterId} channels={integrations?.channels ?? []}
                       isAdmin={isAdmin ?? true} onChanged={onChanged} onClose={() => setSending(false)}
@@ -393,13 +394,13 @@ export function DocumentDetail(
       */}
       {(doc.status === "issued" || doc.status === "superseded") && (
         <DocumentEvents documentId={doc.id} documentNo={doc.documentNo}
-                        conditions={doc.conditions} onChanged={onChanged} />
+                        conditions={doc.conditions} onChanged={onChanged} readOnly={readOnly} />
       )}
 
       {/* 画集（対象著作物明細方式）：別紙の版（改訂明細の作成・受領の記録・別紙だけの PDF）。 */}
       {(doc.templateKey === "pub_collected_terms_v5" || doc.templateKey === "pub_collected_license")
         && doc.status !== "draft" && doc.status !== "void" && (
-        <CollectedListPanel documentId={doc.id} canEdit={doc.status === "issued" && isAdmin !== false} />
+        <CollectedListPanel documentId={doc.id} canEdit={!readOnly && doc.status === "issued" && isAdmin !== false} />
       )}
 
       <LegacyLinks documentId={doc.id} onOpen={onOpen} />
