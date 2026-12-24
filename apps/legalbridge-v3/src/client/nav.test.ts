@@ -5,12 +5,12 @@ import { ALL_HUBS, NAV, NAV_VIEWS, activeHub, activeTab, visibleTabs } from "./n
 test("メニューは作業の流れの順：受ける／台帳／作る・払う／管理（docs/v3-navigation-reorg.md）", () => {
   assert.deepEqual(NAV.map((s) => s.section), ["受ける", "台帳", "作る・払う", "管理"]);
   assert.deepEqual(ALL_HUBS.map((h) => h.label),
-    ["ホーム", "案件台帳", "作品台帳", "発注台帳", "取引先・契約", "文書", "お金", "点検・監視", "設定・手入れ"]);
+    ["ホーム", "案件台帳", "作品台帳", "発注台帳", "取引先・契約", "文書", "支払・金銭管理", "点検・監視", "管理・データ連携"]);
 });
 
 test("今ある画面はすべてどこかの項目から開ける（古い URL・ほかの画面からの飛び先が生きる。旧 回の一覧は App が支払文書へ、旧 デイリータスクは案件台帳へ転送）", () => {
   for (const v of ["home", "desk", "intake", "matters", "workbench", "paydocs", "deals", "agreements", "agreement-map",
-                   "conditions", "works", "parties", "documents", "ringi", "rpt", "closing", "money", "drift", "flows", "ops", "condition-check", "orders"]) {
+                   "conditions", "works", "rights-overview", "parties", "documents", "ringi", "rpt", "closing", "money", "drift", "flows", "ops", "condition-check", "orders"]) {
     assert.ok(NAV_VIEWS.has(v), v);
   }
   const opsTabs = ALL_HUBS.flatMap((h) => h.tabs).filter((t) => t.to.view === "ops").map((t) => t.to.sub).sort();
@@ -26,7 +26,7 @@ test("同じタブは 2 回並べない", () => {
 
 test("光らせる項目：画面ごとに、その作業の項目", () => {
   const hubOf: Record<string, string> = {
-    home: "home", intake: "home", matters: "matters", works: "works", orders: "orders",
+    home: "home", intake: "home", matters: "matters", works: "works", "rights-overview": "works", orders: "orders",
     desk: "parties", parties: "parties", agreements: "parties", "agreement-map": "parties", conditions: "parties", ringi: "parties",
     workbench: "docs", documents: "docs", closing: "money", paydocs: "money", deals: "money", money: "money",
     flows: "audit", "condition-check": "audit", drift: "audit", rpt: "audit"

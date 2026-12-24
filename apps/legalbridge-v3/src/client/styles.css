@@ -58,6 +58,30 @@ button,input,select{font:inherit;color:inherit}
 .workspace-head h1{margin:0;font-size:21px;letter-spacing:.03em}
 .workspace-head p{margin:4px 0 0;color:var(--muted);font-size:12px;max-width:62ch}
 
+/* ホームの業務マップ：実データの取得は DeskHome の既存処理に任せ、ここは画面への入口だけ。 */
+.home-launchpad{display:grid;gap:18px;min-width:0}
+.home-launchpad section{min-width:0}
+.home-launchpad h2{margin:0 0 8px;font-size:12px;font-weight:700;color:var(--muted)}
+.home-primary-grid,.home-workflow-grid,.home-data-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+.home-primary-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}
+.home-link{width:100%;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  text-align:left;cursor:pointer;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.home-link:hover{border-color:var(--accent);background:var(--accent-soft)}
+.home-primary-grid .home-link{border-top:3px solid var(--accent);padding:20px;min-height:100px}
+.home-link-body{display:flex;flex-direction:column;gap:3px;min-width:0}
+.home-link-body strong{font-size:14px;color:var(--ink);overflow-wrap:anywhere}
+.home-primary-grid .home-link-body strong{font-size:19px;letter-spacing:.01em}
+.home-link-body>span{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+.home-link-arrow{flex:none;font-size:18px;color:var(--accent)}
+.home-data-grid .home-link{padding:10px 12px}
+.home-today-head,.desk-workspace-head{flex-wrap:wrap}
+.desk-workspace-head h2,.desk-workspace-head .btn{white-space:nowrap}
+@media(max-width:760px){
+  .home-launchpad{gap:12px}
+  .home-primary-grid .home-link{min-height:74px;padding:12px 14px}
+  .home-primary-grid .home-link-body strong{font-size:16px}
+}
+
 /* ── 一覧と詳細 ───────────────────────────────────────────────────────
    ウィンドウを半分（960px 前後）にして使うので、既定は「1画面に1つ」。
    一覧で選ぶと一覧を畳み、詳細を全幅で出す。並べたままだと詳細が一覧の

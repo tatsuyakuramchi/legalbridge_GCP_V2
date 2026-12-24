@@ -13,6 +13,7 @@ import { DocumentsWorkspace } from "./DocumentsWorkspace.js";
 import { ClosingWorkspace } from "./ClosingWorkspace.js";
 import { MoneyWorkspace } from "./MoneyWorkspace.js";
 import { WorksWorkspace, type DocBack } from "./WorksWorkspace.js";
+import { RightsMatrixOverview } from "./RightsMatrixOverview.js";
 import { PartiesWorkspace } from "./PartiesWorkspace.js";
 import { FlowMonitorWorkspace } from "./FlowMonitorWorkspace.js";
 import { DriftWorkspace } from "./DriftWorkspace.js";
@@ -31,7 +32,7 @@ import type { PayDocTile } from "../server/paydocs/rows.js";
 import { RingiWorkspace } from "./RingiWorkspace.js";
 import { RptWorkspace } from "./RptWorkspace.js";
 import type { DocFlow } from "./FlowBar.js";
-import { DEPTH_EVENT, formatHash, parseHash, pushRoute, routeDepth, routePath, type Route } from "./route.js";
+import { DEPTH_EVENT, formatHash, openWorkMatrix, parseHash, pushRoute, routeDepth, routePath, type Route } from "./route.js";
 import { DocPopup, DOC_POPUP_CLOSED } from "./DocPopup.js";
 import type { ImportPreset } from "./BulkRegister.js";
 import { ConditionCheck } from "./ConditionCheck.js";
@@ -39,7 +40,7 @@ import { NAV, NAV_VIEWS, activeHub, activeTab, visibleTabs, type NavHub, type Na
 
 type View = NavView;
 interface Me {
-  user?: { email: string; role: string };
+  user?: { email: string; role: "admin" | "legal" | "requester" };
   readOnly: boolean;
   site?: {
     label: string; dataAsOf: string | null;
@@ -719,6 +720,12 @@ export function App() {
         )}
         {view === "home" && (
           <DeskHome
+            homeRole={me?.user?.role}
+            onNavigate={(to) => {
+              // All shortcuts use the same navigation/reset path as the left rail.
+              setLastHub(activeHub(to.view, to.sub, null)?.key ?? null);
+              go(to);
+            }}
             onOpenItem={openTodayItem}
             onOpen={openEntity}
             onOpenCondition={openCondition}
@@ -862,6 +869,12 @@ export function App() {
                                onCreated={({ conditionIds, templateKey }) =>
                                  startCompose(conditionIds, [], null, templateKey, null, null, null, conditionFlow(conditionIds[0]))}
                                onSelectId={pickFor("conditions")} />
+        )}
+        {view === "rights-overview" && (
+          <section className="workspace">
+            <header className="workspace-head"><h1>権利処理マッピング</h1></header>
+            <RightsMatrixOverview onOpenWork={openWorkMatrix} />
+          </section>
         )}
         {view === "works" && (
           <WorksWorkspace key={`w${focusFor("works") ?? 0}`} onOpenImport={openImport}

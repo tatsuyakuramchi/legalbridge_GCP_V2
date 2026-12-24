@@ -18,7 +18,7 @@ import { WorkLedger } from "./WorkLedger.js";
 import { WorkRightsFlow } from "./WorkRightsFlow.js";
 import { PubLedger } from "./PubLedger.js";
 import { RoyaltyMap } from "./RoyaltyMap.js";
-import { pubLedgerTarget, wantsWorkRoyalty, type PubLedgerFocus } from "./route.js";
+import { pubLedgerTarget, wantsWorkMatrix, wantsWorkRoyalty, type PubLedgerFocus } from "./route.js";
 import { WorkRightsMatrix } from "./WorkRightsMatrix.js";
 import { RightsMatrixOverview } from "./RightsMatrixOverview.js";
 import { WorkMatrixEditor } from "./WorkMatrixEditor.js";
@@ -201,7 +201,7 @@ export function WorksWorkspace(
   // 開いていたタブは作品ごとに覚える（別の画面へ飛んで戻ったとき、同じタブの続きから）。URL が指すタブが先。
   type WorkPane = "overview" | "conditions" | "work" | "royaltyMap" | "pubLedger" | "rights" | "matrix" | "paydocs" | "ledger" | "documents" | "timeline";
   const [keptPane, setKeptPane] = useKept<WorkPane>(initialId ? `works.pane.${initialId}` : null, "overview");
-  const [urlPane, setUrlPane] = useState<WorkPane | null>(() => wantsWorkRoyalty() ? "royaltyMap" : pubLedgerTarget() ? "pubLedger" : null);
+  const [urlPane, setUrlPane] = useState<WorkPane | null>(() => wantsWorkMatrix() ? "matrix" : wantsWorkRoyalty() ? "royaltyMap" : pubLedgerTarget() ? "pubLedger" : null);
   const pane = urlPane ?? keptPane;
   const setPane = (next: WorkPane) => { setUrlPane(null); setKeptPane(next); };
   /** 出版の台帳で選んでおく受取人（共著者の計算書がまだの回から来たとき）。 */

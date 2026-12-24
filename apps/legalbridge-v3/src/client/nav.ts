@@ -14,7 +14,7 @@
  */
 
 export type NavView = "home" | "desk" | "intake" | "matters" | "workbench" | "paydocs" | "deals" | "agreements"
-  | "agreement-map" | "conditions" | "works" | "parties" | "documents" | "ringi" | "rpt" | "closing" | "money" | "drift"
+  | "agreement-map" | "conditions" | "works" | "rights-overview" | "parties" | "documents" | "ringi" | "rpt" | "closing" | "money" | "drift"
   | "flows" | "ops" | "condition-check" | "orders";
 
 /**
@@ -42,9 +42,9 @@ const ops = (sub: string) => ({ view: "ops" as const, sub });
 
 export const NAV: NavSection[] = [
   { section: "受ける", hubs: [
-    // 今日やること（受付箱・自分の作業・期限）を 1 本にした受信箱と、依頼の振り分け。
+    // 業務マップと今日やること、依頼の振り分け。
     { key: "home", label: "ホーム", tabs: [
-      { label: "今日やること", to: { view: "home" } },
+      { label: "業務マップ", to: { view: "home" } },
       { label: "受付箱", to: { view: "intake" } }
     ] },
     // 依頼から完了まで追う一覧（docs/v3-matter-task-unification.md）。中身は台帳で進める。
@@ -55,21 +55,22 @@ export const NAV: NavSection[] = [
   ] },
   { section: "台帳", hubs: [
     { key: "works", label: "作品台帳", hint: "作品ごとの権利・条件・許諾料", tabs: [
-      { label: "作品台帳", to: { view: "works" } }
+      { label: "作品台帳", to: { view: "works" } },
+      { label: "権利処理マッピング", to: { view: "rights-overview" } }
     ] },
     // 仕様を固めながら進める業務委託の発注（docs/v3-outsourcing-orders.md）。欄と未定事項を積み、いつでも発行する。
     { key: "orders", label: "発注台帳", hint: "業務委託の発注と発注書の版", tabs: [
       { label: "発注台帳", to: { view: "orders" } },
       { label: "発注書を CSV で", to: { view: "workbench", sub: "orders" } }
     ] },
-    { key: "parties", label: "取引先・契約", hint: "相手先と、契約・条件明細", tabs: [
+    { key: "parties", label: "取引先・契約", hint: "相手先と、契約・利用条件・取引条件", tabs: [
       // 取引先のツリー（基本契約・単体契約と工程表）。
       { label: "取引先ごと", to: { view: "desk" } },
       { label: "取引先", to: { view: "parties" } },
       { label: "契約", to: { view: "agreements" } },
       // 取引先ごとの基本契約の木。画面によって基本契約の見え方が違う原因（ずれ）を直す。
       { label: "取引先⇔基本契約", to: { view: "agreement-map" } },
-      { label: "条件明細", to: { view: "conditions" } },
+      { label: "取引条件の詳細", to: { view: "conditions" } },
       // 稟議（R-）と取締役会決議（B-）。文書・契約に繋いで /法務検索 で引ける。
       { label: "稟議", to: { view: "ringi" } }
     ] }
@@ -86,7 +87,7 @@ export const NAV: NavSection[] = [
       // 出せる文書のひな形の一覧とサンプル PDF（client/TemplateCatalog.tsx）。
       { label: "ひな形", to: ops("templates"), hint: "このシステムから出せる文書のひな形の一覧と、ひな形ごとのサンプル PDF" }
     ] },
-    { key: "money", label: "お金", hint: "締め・支払文書・入金・残高", tabs: [
+    { key: "money", label: "支払・金銭管理", hint: "締め・支払文書・入金・残高", tabs: [
       // 入金・報告・製造から、計算書・検収書を出して払うまで（A-074 の支払文書を中心に）。
       { label: "今月の締め", to: { view: "closing" } },
       { label: "支払文書", to: { view: "paydocs" } },
@@ -110,7 +111,7 @@ export const NAV: NavSection[] = [
       { label: "監査レポート", to: ops("audit-report"), hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" },
       { label: "監査記録", to: ops("audit"), hint: "監査記録は追記専用の 1 本。送付も無効化も同じ形で残る" }
     ] },
-    { key: "settings", label: "設定・手入れ", tabs: [
+    { key: "settings", label: "管理・データ連携", tabs: [
       { label: "まとめて登録・更新", to: ops("imports"),
         hint: "取引先・作品・契約・条件明細を CSV で入れる・直す。取り込む前に試して、結果を確かめてから反映します" },
       { label: "一括修正", to: ops("fixes"),
