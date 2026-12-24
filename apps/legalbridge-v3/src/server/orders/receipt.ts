@@ -1,4 +1,5 @@
 import { type Queryable, dateStr, int, str } from "../core/db.js";
+import { toMajor } from "../documents/context-repository.js";
 import { DomainError } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { ConditionEventService } from "../conditions/event-service.js";
@@ -75,20 +76,23 @@ export async function recordReceipt(client: Queryable, events: ConditionEventSer
       `未定の事項（${open.map((f) => lineFieldOf(f.key)?.label ?? f.key).join("・")}）が残る品目は受領にできません。先に確定してください（補充）`);
   }
   const cR = await client.query(
-    `SELECT c.id, c.name, c.contract_form, c.quantity, c.unit_amount, c.flat_amount, p.kind AS party_kind
+    `SELECT c.id, c.name, c.contract_form, c.quantity, c.unit_amount, c.flat_amount, c.currency, p.kind AS party_kind
        FROM conditions c LEFT JOIN parties p ON p.id = c.counterparty_id WHERE c.id = $1`, [conditionId]);
   const c = cR.rows[0] as Row | undefined;
   if (!c) throw new DomainError("NOT_FOUND", `条件 ${conditionId} が見つかりません`);
   const qty = Number(c.quantity ?? 1) || 1;
-  const unit = c.unit_amount !== null && c.unit_amount !== undefined ? Number(c.unit_amount) : null;
-  const flat = c.flat_amount !== null && c.flat_amount !== undefined ? Number(c.flat_amount) : null;
+  // 条件の額は最小通貨単位（EUR なら セント）、台帳の単価は表示の単位（EUR 1,200）。表示の単位にそろえて重ね、
+  // 予定・実績に書く額は最小通貨単位に戻す（外貨で、台帳の単価を入れた品目の受領が 1/100 の額になっていた）。
+  const perMajor = Math.round(1 / (toMajor(1, String(c.currency ?? "JPY")) ?? 1));
+  const unit = c.unit_amount !== null && c.unit_amount !== undefined ? Number(c.unit_amount) / perMajor : null;
+  const flat = c.flat_amount !== null && c.flat_amount !== undefined ? Number(c.flat_amount) / perMajor : null;
   const [line] = overlayLines([{
     condition_id: conditionId, item_name: c.name, quantity: qty,
     unit_price: unit ?? (flat !== null ? flat / qty : 0),
     amount_ex_tax: flat ?? (unit ?? 0) * qty,
     payment_terms: str(c.contract_form) ?? ""
   }], fields);
-  const amount = Math.round(Number(line.amount_ex_tax) || 0);
+  const amount = Math.round((Number(line.amount_ex_tax) || 0) * perMajor);
   const payDayField = fields.find((f) => f.conditionId === null && f.key === "PAYMENT_DAY" && f.state === "set");
   const payDay = str(payDayField?.value) ?? defaultPayDay(c.party_kind);
   const payRule = payRuleOf(payDay);

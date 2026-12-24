@@ -8,6 +8,7 @@ import { currentYearInTokyo, formatDocumentNumber, nextSequence, normalizePrefix
 import type { DocumentIssueService, DraftInput, IssuedDocument } from "../documents/issue-service.js";
 import { ConditionEventService } from "../conditions/event-service.js";
 import { contractFormJa } from "../conditions/contract-form.js";
+import { toMajor } from "../documents/context-repository.js";
 import { NotificationService } from "../notifications/service.js";
 import { ORDER_ALERT_KEY, readOrderAlertSettings } from "../ops/order-alert-settings.js";
 import { deemedCandidates, recordReceipt, type ReceiptResult } from "./receipt.js";
@@ -166,6 +167,8 @@ export interface OrderOutlook {
   reason: string | null;
   /** 明細の行（台帳を重ねたもの）。画面の「明細」タブが紙と同じ値を出すのに使う。 */
   lines: Array<Record<string, unknown>>;
+  /** 明細の額の通貨（先頭の条件の通貨。紙の通貨コードと同じ）。 */
+  currency: string;
   html: string | null;
   /** 紙に自動で入る特約（初版の利用許諾料の発注）。台帳の「本件業務の特約」はこの後に続く。無ければ空。 */
   autoSpecialTerms: string;
@@ -1474,7 +1477,8 @@ export class OrdersService {
     // （請負・準委任）で持つ（英語にするのは紙に出すときだけ。同じ品目を「契約形態が変わった」と数えない）。
     if (order.intl) for (const seed of seeds) if (seed.payment_terms) seed.payment_terms = contractFormJa(seed.payment_terms);
     // 英文の補充・変更の書面は単価に通貨コードを付ける（USD 1,200）。明細の条件の通貨（先頭の条件。紙の通貨コードと同じ決め方）。
-    const currency = order.intl && conditionIds.length
+    // 画面の明細の表も、この通貨で額を出す（国内の台帳でも外貨の条件はありうる）。
+    const currency = conditionIds.length
       ? str(((await this.database.query(
           "SELECT to_jsonb(c) ->> 'currency' AS currency FROM conditions c WHERE c.id = $1", [conditionIds[0]])).rows[0] as Row | undefined)?.currency) ?? "JPY"
       : "JPY";
@@ -1484,7 +1488,7 @@ export class OrdersService {
     if (conditionIds.length) {
       const rounds = await this.database.query(
         // 回は条件の版をまたいで数える（改訂すると、実績の付いた回は旧版に、残りの回は新しい版に分かれる）。
-        `SELECT c.id AS condition_id, count(*)::int AS n, min(s.planned_amount) AS lo, max(s.planned_amount) AS hi, sum(s.planned_amount) AS total
+        `SELECT c.id AS condition_id, max(c.currency) AS currency, count(*)::int AS n, min(s.planned_amount) AS lo, max(s.planned_amount) AS hi, sum(s.planned_amount) AS total
            FROM conditions c
            JOIN conditions x ON COALESCE(x.series_id, x.id) = COALESCE(c.series_id, c.id) AND x.status <> 'void'
            JOIN condition_schedules s ON s.condition_id = x.id AND s.trigger_kind = 'periodic'
@@ -1496,7 +1500,10 @@ export class OrdersService {
         if (!x || Number(x.n) < 1 || Number(x.lo) !== Number(x.hi) || !(Number(x.lo) > 0)) continue;
         if (String(seed.period_unit ?? "") === "day") continue;
         // _rounds：数量は回数（予定の回から数えたもの）。発行のときに条件明細の数量・金額へ書き戻さない（documents/write-back.ts）。
-        Object.assign(seed, { calc_method: "SUBSCRIPTION", unit_price: Number(x.lo), quantity: Number(x.n), amount_ex_tax: Number(x.total), _rounds: true });
+        // 回の額は最小通貨単位（EUR なら セント）。明細のほかの額と同じ、表示の単位に戻す（外貨で 100 倍に出ていた）。
+        const cur = String(x.currency ?? "JPY");
+        Object.assign(seed, { calc_method: "SUBSCRIPTION", unit_price: toMajor(Number(x.lo), cur), quantity: Number(x.n),
+                              amount_ex_tax: toMajor(Number(x.total), cur), _rounds: true });
       }
     }
     const lines = overlayLines(seeds, fields);
@@ -1541,7 +1548,7 @@ export class OrdersService {
         : paper.kind === "supplement" ? "補充" : "変更";
     }
     const draft: DraftInput = { ...base, manualInputs: { ...inputs, items: marked } };
-    return { order, fields, lines: marked, cur, cls, draft, nextRevisionNo, paper, autoKind };
+    return { order, fields, lines: marked, cur, cls, draft, nextRevisionNo, paper, autoKind, currency };
   }
 
   /** いま発行すると（§5 の右の欄）。種別・止めている欄・紙のプレビュー。 */
@@ -1551,7 +1558,7 @@ export class OrdersService {
       const auto = first.cls.kind;
       const chosen = validPaperKind(auto, paperKind);
       // 自動のままなら組み直さない（明細の種を引くので重い）。
-      const { order, fields, lines, cls, draft, nextRevisionNo, paper } = chosen === "auto" ? first : await this.compose(id, {},
+      const { order, fields, lines, cls, draft, nextRevisionNo, paper, currency } = chosen === "auto" ? first : await this.compose(id, {},
         chosen === "supplement" && auto === "split" ? { supplementOnly: true } : { paperKind: chosen });
       const blockers = blockersOf(order.style, lines, fields);
       // 1 ページ目が収まらなければ、詰めて組み直す（行間・余白だけ。字の大きさと署名欄は変えない）。
@@ -1566,7 +1573,7 @@ export class OrdersService {
         kind: cls.kind, kindLabel: chosen === "supplement" && auto === "split" ? "補充（変更にあたる事項は今回は出さない）" : KIND_LABEL[cls.kind],
         autoKind: auto, paperKind: chosen, paperChoices: paperChoicesFor(auto), blockers, missing,
         openCount: cls.openCount, marks: cls.marks, changes: cls.changes,
-        canIssue: reason === null, reason, lines,
+        canIssue: reason === null, reason, lines, currency,
         needsChangeInput: cls.kind === "change" || cls.kind === "split", changeCategories: CHANGE_CATEGORIES, paper,
         html: preview?.html ?? null,
         autoSpecialTerms: autoSpecialTermsOf(preview?.binding.values?.SPECIAL_TERMS, draft.manualInputs?._orderSpecialTerms),

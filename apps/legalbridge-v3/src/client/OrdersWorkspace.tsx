@@ -922,10 +922,12 @@ const cellKey = (conditionId: number, key: string) => `${conditionId}:${key}`;
 /** 原則と違うときだけ入れる欄。ふだんは列を畳む。 */
 const PRINCIPLE_KEYS: LineKey[] = ["recv", "place", "insp", "pay"];
 const COL_WIDTH: Partial<Record<LineKey, number>> = { form: 86, rights: 86, price: 110, qty: 96, due: 150, hand: 170, spec: 260 };
-const yenText = (raw: string) => (raw && Number.isFinite(Number(raw)) ? `¥ ${Number(raw).toLocaleString("ja-JP")}` : raw);
+/** 額の見え方。円は「¥ 1,200」、外貨は通貨コードを付ける（EUR 1,200）。 */
+const yenText = (raw: string, currency = "JPY") => (raw && Number.isFinite(Number(raw))
+  ? `${currency === "JPY" ? "¥" : currency} ${Number(raw).toLocaleString("ja-JP")}` : raw);
 
 /** 保留中の値の見え方（表のセルに出す文字）。 */
-function pendingText(p: PendingCell, seedText: string): string {
+function pendingText(p: PendingCell, seedText: string, currency = "JPY"): string {
   if (p.state === "open") return "";
   if (p.state === "blank") return "（空のまま）";
   const v = p.value;
@@ -934,7 +936,7 @@ function pendingText(p: PendingCell, seedText: string): string {
     const q = v as { quantity?: number; unit?: string };
     return [q.quantity, q.unit].filter((x) => x !== undefined && x !== "").join(" ");
   }
-  if (p.key === "price") return yenText(String(v));
+  if (p.key === "price") return yenText(String(v), currency);
   return String(v);
 }
 
@@ -1094,7 +1096,7 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
                       const f = fieldOf(order, line.conditionId, def.key);
                       const p = pending.get(cellKey(line.conditionId, def.key));
                       const raw = row ? lineText(row, def.key) : "";
-                      const savedText = def.key === "price" ? yenText(raw) : raw;
+                      const savedText = def.key === "price" ? yenText(raw, outlook?.currency) : raw;
                       const fromLedger = f?.state === "set" && f.value !== null && f.value !== "";
                       const open = f?.state === "open";
                       const isEditing = cell?.conditionId === line.conditionId && cell.key === def.key;
@@ -1119,7 +1121,7 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
                               {p && <span className="mx-old">{open ? `未定（${f!.dueOn}）` : savedText || "（空）"}</span>}
                               {p ? (p.state === "open"
                                     ? <OpenBadge reason={p.reason ?? ""} due={p.dueOn ?? ""} />
-                                    : pendingText(p, raw) || <span className="faint">（空）</span>)
+                                    : pendingText(p, raw, outlook?.currency) || <span className="faint">（空）</span>)
                                 : open ? <OpenBadge reason={f!.reason ?? ""} due={f!.dueOn ?? ""} extended={f!.extendedCount} />
                                 : savedText ? <>{savedText}{!fromLedger && <span className="faint" style={{ fontSize: 10.5, marginLeft: 4 }}>条件</span>}</>
                                 : <span className="faint">（空）</span>}
@@ -1131,7 +1133,7 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
                       );
                     })}
                     <td className="num">{amountOpen ? <span className="faint">単価で算定</span>
-                      : row ? yenText(String(row.amount_ex_tax ?? "")) : ""}</td>
+                      : row ? yenText(String(row.amount_ex_tax ?? ""), outlook?.currency) : ""}</td>
                     {!locked && <td style={{ whiteSpace: "nowrap" }}><button className="btn btn-sm" disabled={busy || pending.size > 0}
                       title={pending.size ? "保存してから外してください" : "明細から外す"}
                       onClick={() => { if (confirm(`No.${i + 1} ${line.name} を明細から外しますか？`)) void onRemove(line.conditionId); }}>外す</button></td>}
