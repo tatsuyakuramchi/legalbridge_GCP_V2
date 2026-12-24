@@ -55,7 +55,9 @@ test("プレビューは点検結果だけを読み取り、業務更新・監�
   assert.ok(db.find("FROM payments y"), "支払は読み取る");
   assert.equal(db.find("INSERT INTO audit_events"), undefined, "監査イベントを追加しない");
   assert.equal(db.find("DELETE FROM document_pdfs"), undefined, "PDFを整理しない");
-  assert.equal(db.queries.some((q) => /^\\s*(INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP)\\b/i.test(q.text)), false,
+  assert.equal(db.queries.some((q) =>
+    ["INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "DROP"].includes(
+      q.text.trimStart().split(" ")[0]?.toUpperCase() ?? "")), false,
     "プレビューはデータ変更SQLを実行しない");
 });
 
