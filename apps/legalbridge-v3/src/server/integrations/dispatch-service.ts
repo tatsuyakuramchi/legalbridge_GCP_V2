@@ -137,10 +137,11 @@ export class DispatchService {
     if (!claim.claimed) {
       const existing = claim.row;
       return {
-        channel: input.channel, sent: false, gate, duplicated: true,
+        channel: input.channel, sent: false, gate,
+        ...(existing && (existing.status === "sent" || existing.status === "draft") ? { duplicated: true } : {}),
         ...(existing?.external_id ? { externalId: String(existing.external_id) } : {}),
         ...(existing?.thread_ref ? { threadRef: String(existing.thread_ref) } : {}),
-        ...(existing ? { outboxId: Number(existing.id) } : {}),
+        ...(existing && Number(existing.id) > 0 ? { outboxId: Number(existing.id) } : {}),
         ...(existing && (existing.status === "unknown" || existing.status === "sending")
           ? { outcomeUnknown: true, warnings: ["送信結果の照合が必要です。外部サービス側を確認するまで再送しないでください。"] }
           : {})
