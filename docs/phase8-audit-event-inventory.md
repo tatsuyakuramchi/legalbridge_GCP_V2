@@ -89,4 +89,14 @@ routes.ts の GET /jobs/daily/preview は「洗い出しだけ見る（通知し
 
 ## 安全境界
 
-DBスキーマ、既存テーブル・列、テンプレート本文、field_schema、Handlebars変数、Backlog設定、本番設定は変更しない。今回の棚卸しではアプリケーションコードの挙動を変更しない。アプリケーションコード、DBスキーマ、外部連携設定、Cloud Scheduler、認証・認可設定、本番DB、外部サービスへの実送信、デプロイは変更していない。
+DBスキーマ、既存テーブル・列、テンプレート本文、field_schema、Handlebars変数、Backlog設定、本番設定は変更しない。Q8-04対応では、DailyJob.preview と GET /jobs/daily/preview のアプリケーションコードを変更した。DBスキーマ、テンプレート本文、field_schema、Backlog設定、Cloud Scheduler設定、本番DB、外部サービスへの実送信、デプロイは変更していない。
+
+
+## Q8-04 実装状況（2026-12-24）
+
+- DailyJob.preview() を追加。DailyJob.run() の更新系処理を通らず、collect() の参照クエリだけで点検結果を返す。
+- GET /jobs/daily/preview は preview() を呼び、admin / legal ロールを必須にした。アプリ全体の authenticate ミドルウェアも適用される。
+- 画面側の App.tsx、OpsWorkspace.tsx、AuditReport.tsx、FlowMonitorWorkspace.tsx では当該GETの呼出しを確認できなかった。利用中の画面呼出しを置き換える変更はしていない。
+- Cloud Scheduler向けの内部経路 POST /internal/jobs/daily は従来どおり DailyJob.run() を呼ぶ。定期実行の動作を変えない。
+- DailyJob.preview() が監査INSERT・PDF削除・更新系SQLを行わないことを確認するユニットテストを追加。実行環境にソース一式がなく、テスト・typecheckは未実行のため、検証待ち。
+- Cloud Scheduler自体の設定はリポジトリ内で確認できず、実環境のジョブ設定は変更・検証していない。
