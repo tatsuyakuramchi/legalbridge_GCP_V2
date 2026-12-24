@@ -27,7 +27,7 @@ import {
 import { SUT_USES_FIELD, isSecondaryUseTemplate, secondaryUsePatch, secondaryUseWarnings } from "./secondary-use.js";
 import { CW_WORKS_FIELD, collectedPatch, collectedWarnings, isPubCollectedTemplate } from "./pub-collected.js";
 import { coauthorContext, coauthorPatch, coauthorWarnings, isPubCoauthorTemplate } from "./coauthor-license.js";
-import { buildIntlPoSheet } from "./intl-po-sheet.js";
+import { buildIntlPoSheet, withRecurringPayText } from "./intl-po-sheet.js";
 import { intlLicenseLineFields, intlLicensePatch, intlLicenseSeeds, intlLicenseWarnings, isIntlLicenseTemplate } from "./intl-license.js";
 import { isSublicenseNoticeTemplate, sublicenseNoticePatch, sublicenseNoticeWarnings } from "./sublicense-notice.js";
 import { feeAmendmentPatch, feeAmendmentWarnings, isFeeAmendmentTemplate } from "./fee-amendment.js";
@@ -1611,7 +1611,9 @@ function orderBlock(templateKey: string, context0: Ctx, manual: Record<string, u
   const lang: "ja" | "en" = intl ? "en" : "ja";
   // 役務提供の行には提供期間の文（period_text）を足す。本文の明細がそれを差す。
   const items = withPeriodText(intl
-    ? rawItems.map((r) => (r.payment_terms ? { ...r, payment_terms: contractFormEn(r.payment_terms) } : r))
+    ? withRecurringPayText(
+        rawItems.map((r) => (r.payment_terms ? { ...r, payment_terms: contractFormEn(r.payment_terms) } : r)),
+        new Map(((context.conditions ?? []) as Ctx[]).map((c) => [Number(c.id), String(c.paymentTerms ?? "")])))
     : rawItems, lang);
   const period = orderPeriodSummary(items, lang);
   const otherFees = rows(manual.other_fees);

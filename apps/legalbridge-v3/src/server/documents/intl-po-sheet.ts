@@ -19,6 +19,24 @@ const MARK_EN: Record<string, string> = { conf: "Now fixed", ext: "Date extended
 /** 明細の表に欄が無いもの（値があれば品目の下に出す）。 */
 const EXTRA: LineKey[] = ["recv", "place", "insp", "pay", "hand"];
 
+const PAY_FALLBACK_EN = "within sixty (60) days after receipt of the deliverables or completion of the services";
+
+/**
+ * 定期払いの行の「Payment date」。支払日（billing_day）が無い行に、台帳の支払期日 → 条件明細の支払条件 → 約款の定め
+ * （受領から 60 日以内）の順で文を入れる。発注台帳から出す行は予定の回から組まないので billing_day を持たず、
+ * 紙に「Payment date: not set」と出ていた（2026-12-24）。支払日の入っている行はそのまま。
+ */
+export function withRecurringPayText(items: Row[], termsByCondition: Map<number, string>): Row[] {
+  return items.map((row) => {
+    if (str(row.calc_method) !== "SUBSCRIPTION" || str(row.billing_day)) return row;
+    const rule = str(row.payment_rule);
+    const text = rule || str(termsByCondition.get(Number(row.condition_id)));
+    // 見出しが Payment date なので、頭の「Payment」「Payment is due」は重ねない。
+    const phrase = text.replace(/^payment\s+(?:is\s+)?(?:due\s+)?(?=(?:by|within|on|upon|in|at|no later)\b)/i, "");
+    return { ...row, billing_day: phrase || PAY_FALLBACK_EN, ...(rule ? { pay_in_line: true } : {}) };
+  });
+}
+
 export interface IntlSheetRow {
   label: string; value: string;
   open: { reason: string; due: string } | null;
@@ -62,6 +80,8 @@ export function buildIntlPoSheet(allItems: Row[], opts: IntlPoSheetOptions) {
       const old = mark ? (mark === "ext" ? dateEn(m.old) : displayTextEn(def.key, str(m.old), currency)) : "";
       const value = open ? "" : displayTextEn(def.key, lineText(row, def.key), currency);
       if (open) opens.push({ label, ...open });
+      // 支払期日を「Payment date」に出した定期払いの行では、同じ文を品目の下に重ねない（変更の印があれば出す）。
+      if (def.key === "pay" && row.pay_in_line && !open && !mark) continue;
       if (open || mark || (EXTRA.includes(def.key) && value)) {
         rows.push({ label, value, open, mark, mark_label: mark ? MARK_EN[mark] : "", old });
       }
