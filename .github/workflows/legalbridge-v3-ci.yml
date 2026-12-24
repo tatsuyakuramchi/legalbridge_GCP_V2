@@ -1,6 +1,14 @@
 name: LegalBridge V3 CI
 
 on:
+  push:
+    branches:
+      - "codex/**"
+    paths:
+      - "apps/legalbridge-v3/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/legalbridge-v3-ci.yml"
   pull_request:
     branches:
       - main
