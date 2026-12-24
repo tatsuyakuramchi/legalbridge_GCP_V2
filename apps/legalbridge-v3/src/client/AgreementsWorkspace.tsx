@@ -128,6 +128,8 @@ export function AgreementsWorkspace(
   const [keyword, setKeyword] = useKept("agreements.keyword", "");
   const search = useDebounced(keyword);
   const [selected, setSelected] = useState<number | undefined>(initialId);
+  const [composePicked,setComposePicked] = useState<number[]>([]);
+  useEffect(()=>setComposePicked([]),[selected]);
   useEffect(() => { onSelectId?.(selected); }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loadedDetail, setDetail] = useState<Detail | null>(null);
   const detail = loadedDetail?.agreement.id === selected ? loadedDetail : null;
@@ -199,6 +201,7 @@ export function AgreementsWorkspace(
   }
 
   const a = detail?.agreement ?? null;
+  const composeIds=detail?.conditions.filter(c=>composePicked.includes(c.id)&&c.status!=="void"&&c.status!=="superseded").map(c=>c.id)??[];
   const shown = rows.filter(r=>(kindFilter==="all"||r.kind===kindFilter)&&agreementMatches(r,review,todayTokyo()));
 
   return (
@@ -525,17 +528,19 @@ export function AgreementsWorkspace(
             <div className="panel">
               <div className="panel-hd">
                 <h2>条件明細</h2>
-                <span className="faint">この契約の中身。金額と料率はここが持ちます（契約そのものは持ちません）</span>
+                <span className="faint">この契約の条件・金額・料率</span>
+                {!readOnly && onCompose && <button className="btn btn-sm primary" disabled={!composeIds.length} onClick={()=>onCompose(composeIds,{id:a.id,label:a.agreementNo??a.title},null)}>選択 {composeIds.length} 件で文書を作る</button>}
               </div>
               <div className="tablewrap">
                 <table>
                   <thead><tr>
-                    <th>番号</th><th>作品</th><th>名称</th><th>種類</th><th>条件</th>
+                    {!readOnly&&onCompose&&<th>選択</th>}<th>番号</th><th>作品</th><th>名称</th><th>種類</th><th>条件</th>
                     <th>期間</th><th>状態</th><th></th>
                   </tr></thead>
                   <tbody>
                     {detail.conditions.map((line) => (
                       <tr key={line.id}>
+                        {!readOnly && onCompose && <td><input type="checkbox" aria-label={`文書に載せる ${line.conditionNo??line.name}`} checked={composePicked.includes(line.id)} disabled={line.status==="void"||line.status==="superseded"} onChange={e=>setComposePicked(prev=>e.target.checked?[...new Set([...prev,line.id])]:prev.filter(id=>id!==line.id))}/></td>}
                         <td className="code">{line.conditionNo ?? `#${line.id}`}</td>
                         <td>{line.work ? <>{line.work.title}{line.work.part && <span className="faint" style={{ marginLeft: 4 }}>{line.work.part}</span>}</>
                                        : <span className="faint">作品なし</span>}</td>
@@ -548,7 +553,7 @@ export function AgreementsWorkspace(
                       </tr>
                     ))}
                     {!detail.conditions.length && (
-                      <tr><td colSpan={8} className="faint">
+                      <tr><td colSpan={!readOnly&&onCompose?9:8} className="faint">
                         {a.kind === "document"
                           ? "文書だけの契約です。条件明細は持ちません"
                           : "この契約にはまだ条件明細がありません。上の「条件明細を登録する」から登録できます"}

@@ -24,7 +24,8 @@ const EVENT_LABEL: Record<string, string> = {
 };
 
 export function DocumentEvents(
-  { documentId, documentNo, conditions, currency = "JPY", onChanged }: {
+  { documentId, documentNo, conditions, currency = "JPY", onChanged, readOnly = false }: {
+    readOnly?: boolean;
     documentId: number;
     documentNo: string | null;
     /** この文書に繋がっている条件明細。実績はこの条件のものから選ぶ。 */
@@ -57,6 +58,7 @@ export function DocumentEvents(
   const taken = rows.filter((e) => e.documentId !== null && e.documentId !== documentId);
 
   async function link() {
+    if(readOnly)return;
     const byCondition = new Map<number, number[]>();
     for (const e of free.filter((x) => picked.has(x.id))) {
       byCondition.set(e.conditionId, [...(byCondition.get(e.conditionId) ?? []), e.id]);
@@ -77,6 +79,7 @@ export function DocumentEvents(
   }
 
   async function unlink(row: EventRow & { conditionId: number }) {
+    if(readOnly)return;
     if (!window.confirm(
       `${row.occurredOn ?? ""} の実績を ${documentNo ?? "この文書"} から外します。`
       + "\n決定した文書そのものは変わりません。")) return;
@@ -114,8 +117,8 @@ export function DocumentEvents(
               {mine.map((e) => (
                 <div key={e.id} className="pick">
                   <span>{line(e)}</span>
-                  <button className="btn btn-sm" style={{ marginLeft: "auto" }}
-                          disabled={busy} onClick={() => void unlink(e)}>外す</button>
+                  {!readOnly && <button className="btn btn-sm" style={{ marginLeft: "auto" }}
+                          disabled={busy} onClick={() => void unlink(e)}>外す</button>}
                 </div>
               ))}
             </div>
@@ -124,7 +127,7 @@ export function DocumentEvents(
             <div className="faint">この文書に結びついている実績はまだありません。</div>
           )}
 
-          {free.length > 0 && (
+          {!readOnly && free.length > 0 && (
             <div className="stack" style={{ gap: 6 }}>
               <div className="row">
                 <b>まだどの文書にも結びついていない実績</b>

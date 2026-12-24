@@ -1,3 +1,5 @@
+import { documentReviewKey, isCurrentReview, mayDecideDocument } from "./DocumentReview.js";
+import { ReadOnlyContext, useReadOnly } from "./read-only.js";
 import { DocPeek } from "./DocPeek.js";
 import { useKept } from "./kept.js";
 import { FALLBACK_ROLES, RoleBadges } from "./DocumentRoles.js";
@@ -270,7 +272,7 @@ const NO_DEFAULT_FIELDS = new Set(["基本契約名", "基本契約番号"]);
 export const isPubTermsKey = (templateKey: string): boolean => /^pub_(license_terms|collected|coauthor_license)/.test(templateKey);
 
 export function DocumentsWorkspace(
-  { start, openDocumentId, openNonce, openAsDraft, openStep, onSelectDocument, onOpen, onBack, flow, popup, onOpenWorkbench, onOpenWorkbenchFor, onSettleFromOrder }: {
+  { start, openDocumentId, openNonce, openAsDraft, openStep, onSelectDocument, onOpen, onBack, flow, popup, onOpenWorkbench, onOpenWorkbenchFor, onSettleFromOrder, onOpenOrderLedger }: {
     start?: { conditionIds: number[]; eventIds: number[]; matterId?: number | null;
               /** デイリータスクから来たとき、その元の依頼。作った文書を依頼に繋ぐ。 */
               requestId?: number | null;
@@ -322,10 +324,13 @@ export function DocumentsWorkspace(
     onOpenWorkbenchFor?: (documentId: number, mode: "revise" | "derive") => void;
     /** 決定した発注書から検収書を作る（支払文書の「発注書から検収書」へ）。 */
     onSettleFromOrder?: (documentId: number) => void;
+    /** 国内発注書は発注台帳で作る。テンプレートを後から選ぶ入口も同じ導線にする。 */
+    onOpenOrderLedger?: (conditionIds: number[], matterId: number | null) => Promise<void>;
     /** 開く文書を、詳細ではなく「直す」状態（フォーム）で開く（作業テーブルで作った訂正版・下敷きの下書き）。 */
     openAsDraft?: boolean;
   } = {}
 ) {
+  const systemReadOnly = useReadOnly();
   const [templates, setTemplates] = useState<TemplateRow[]>([]);
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
   // ポップアップは一覧を出さないので、一覧の検索の言葉は使わない・覚えない。
@@ -334,7 +339,7 @@ export function DocumentsWorkspace(
   const [conditions, setConditions] = useState<ConditionSummary[]>([]);
   /** 支払済み・完了扱いの条件も候補に出すか。既定は出さない。 */
   const [showSettled, setShowSettled] = useState(false);
-  const [templateKey, setTemplateKey] = useState("");
+  const [templateKey, setTemplateKey] = useState(start?.templateKey ?? "");
   // 条件の画面から来たときは、その条件と実績を選んだ状態で開く。
   const [picked, setPicked] = useState<number[]>(start?.conditionIds ?? []);
   // 対象著作物を表で直したときの、台帳（条件明細・作品のクレジット）の保留中の変更。下書き保存・決定で当てる。
@@ -354,12 +359,18 @@ export function DocumentsWorkspace(
    * 手入力を送ると、埋まった項目は missing から消える。それを入力欄の元に
    * すると、打ち終わった欄が画面から消える。残数は画面の値で数えれば足りる。
    */
-  const [spec, setSpec] = useState<PreviewResponse | null>(null);
+  const [specResult, setSpec] = useState<PreviewResponse | null>(null);
   /** spec がどのひな形のものか。ひな形を変えた直後は前のひな形の項目が残る。 */
   const [specKey, setSpecKey] = useState("");
+  const spec = specKey===templateKey ? specResult : null;
+  const [specContext, setSpecContext] = useState("");
+  const [specFailure,setSpecFailure] = useState<{key:string;message:string}|null>(null);
+  const [previewFailure,setPreviewFailure] = useState<{key:string;message:string}|null>(null);
+  const [previewAttempt,setPreviewAttempt] = useState(0);
+  const [renderKeyResult,setRenderKeyResult] = useState("");
   /** プレビューの本文。入力欄とは別に持つ。打つたびに作り直しても打鍵を邪魔しない。 */
   // warnings：打った値で取り直した注意。行を足した・欄を直したあとの状態で出す（spec の注意は、ひな形と条件を選んだ時点のもの）。
-  const [rendered, setRendered] = useState<{ html: string; templateLabel: string; warnings?: PreviewResponse["warnings"]; pageFit?: PreviewResponse["pageFit"]; fields?: FormField[] } | null>(null);
+  const [renderedResult, setRendered] = useState<PreviewResponse | null>(null);
   /** 直している下書き。作り直した文書はここに載せて、直してから発行する。 */
   const [draft, setDraft] = useState<{ id: number; no: string | null } | null>(null);
   /** 開いている下書きの案件。条件の候補をこの案件のぶんに絞る。 */
@@ -455,10 +466,14 @@ export function DocumentsWorkspace(
   const [integrations, setIntegrations] = useState<Integrations | null>(null);
   const [me, setMe] = useState<{ user?: { email: string; role: string } } | null>(null);
   useEffect(() => { api.get<{ user?: { email: string; role: string } }>("/me").then(setMe).catch(() => setMe(null)); }, []);
+  const writable = !systemReadOnly && (me?.user?.role === "admin" || me?.user?.role === "legal");
   const [stored, setStored] = useState<string | null>(null);
   // 呼び出した条件の実績。検収書はここの日付と金額を候補に出す。
   const [events, setEvents] = useState<EventRow[]>([]);
   const [eventsError, setEventsError] = useState<string | null>(null);
+  const [eventsFor,setEventsFor] = useState("");
+  const eventsSelection = picked.join(",");
+  const eventsReady = !picked.length || (eventsFor === eventsSelection && !eventsError);
   const [pickedEvents, setPickedEvents] = useState<number[]>(start?.eventIds ?? []);
   const [condSearch, setCondSearch] = useState("");
   // 候補から選んだ欄。手で打った欄だけを「前回の値」として覚える。
@@ -517,10 +532,10 @@ export function DocumentsWorkspace(
   useEffect(() => {
     if (!openDocumentId) return;
     setSelected(openDocumentId);
-    if (openAsDraft) void openDraft(openDocumentId);
+    if (openAsDraft && writable) void openDraft(openDocumentId);
     // openNonce も見る。一覧へ戻ってから同じ文書を開き直すと ID が変わらず、
     // ここが走らないので一覧のままになっていた。
-  }, [openDocumentId, openNonce]);
+  }, [openDocumentId, openNonce, writable]);
 
   // 別の文書に移ったら、前の文書で開いた欄は閉じる。
   useEffect(() => { setLinkConditions(false); }, [selected]);
@@ -577,11 +592,9 @@ export function DocumentsWorkspace(
       // この関数が持つ古い templateKey ではなく、いまの値を見て空のときだけ入れる。
       // 以前は訂正版の下書きを開いた直後にここが走り、発注書の下書きなのにひな形が
       // 一覧の先頭（支払通知書）に替わっていた（下書きはひな形を変えられないので直せない）。
-      const wanted = start?.templateKey
-        && t.templates.some((x) => x.templateKey === start.templateKey)
-        ? start.templateKey : null;
-      const fallback = wanted ?? t.templates[0]?.templateKey ?? "";
-      if (fallback) setTemplateKey((cur) => cur || fallback);
+      const wanted = start?.templateKey ?? null;
+      if (wanted && !t.templates.some(x=>x.templateKey===wanted)) setError("指定されたひな形が見つかりません。作成対象を選び直してください。");
+      if (wanted) setTemplateKey(cur=>cur||wanted);
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
   }
 
@@ -591,7 +604,8 @@ export function DocumentsWorkspace(
    * 条件の画面から実績を指定して来たときは、その選択を消さない。
    */
   useEffect(() => {
-    if (!picked.length) { setEvents([]); setPickedEvents([]); setEventsError(null); return; }
+    if (!picked.length) { setEvents([]); setPickedEvents([]); setEventsError(null); setEventsFor(""); return; }
+    setEventsFor(""); setEventsError(null);
     let live = true;
     const failed: string[] = [];
     Promise.all(picked.map((id) =>
@@ -612,10 +626,12 @@ export function DocumentsWorkspace(
         const all = lists.flat();
         setEventsError(failed.length ? `実績を読めませんでした（${failed.join("／")}）` : null);
         setEvents(all);
-        setPickedEvents((prev) => prev.filter((id) => all.some((e) => e.id === id)));
+        setEventsFor(eventsSelection);
+        // 取得失敗を「選択された実績が消えた」と誤認しない。
+        if (!failed.length) setPickedEvents((prev) => prev.filter((id) => all.some((e) => e.id === id)));
       });
     return () => { live = false; };
-  }, [picked.join(","), conditions.length]);
+  }, [picked.join(","), conditions.length, previewAttempt]);
 
   /**
    * 版の連鎖。参照は新→旧（supersedes_id）の一方向しか無いので、
@@ -750,7 +766,7 @@ export function DocumentsWorkspace(
   const isLicenseTerms = specFresh
     && (spec?.lines ?? []).some((l) => l.name === "v3_conds");
   const [stmtPeriod, setStmtPeriod] = useState("");
-  const [stmt, setStmt] = useState<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; settledWarnings?: string[];
+  const [stmtResult, setStmt] = useState<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; settledWarnings?: string[];
                                      shares?: StatementShares[] } | null>(null);
   /**
    * 共著の取り分（A-068）。選んだ条件に取り分があるとき、この計算書の受取人。
@@ -951,7 +967,8 @@ export function DocumentsWorkspace(
     && picked.every((id) => conditions.find((c) => c.id === id)?.counterparty?.id === payeePartyId);
   // 基本契約の選択肢は、この相手先の契約だけ。他社の契約が並ぶと選び間違える。
   useEffect(() => {
-    if (!partyId) { setRefs(null); return; }
+    setRefs(null);
+    if (!partyId) return;
     let live = true;
     // 選んだ条件も渡す。検収書の発注番号に、条件につながっている発注書（取り込んだものも）を出す。
     const ids = [...picked].sort((a, b) => a - b).join(",");
@@ -965,6 +982,13 @@ export function DocumentsWorkspace(
     const found = picked.map((id) => conditions.find((c) => c.id === id)?.agreement).filter(Boolean);
     return found[0] ?? null;
   })();
+  const statementRequest = {
+    entries: stmtEntries.map((e) => ({...e, period: stmtPeriod.trim() || null, payeePartyId})),
+    supersedesId: reviseCtx?.ids[0] ?? null, supersedesExtraIds: reviseCtx?.ids.slice(1) ?? [], manualInputs: inputs
+  };
+  const statementKey = documentReviewKey(statementRequest, ledgerTick);
+  const [stmtResultKey,setStmtResultKey] = useState("");
+  const stmt = stmtResultKey === statementKey && eventsReady ? stmtResult : null;
   /**
    * 本文に渡す値。計算書だけ、手入力に試算の行を足す。
    *
@@ -995,18 +1019,24 @@ export function DocumentsWorkspace(
   }), [templateKey, picked, pickedEvents, previewInputs, matterId, agreementId, requestId, reviseCtx]);
 
   // 打つたびに問い合わせない。少し待ってからプレビューを取り直す。
-  const manualJson = useDebounced(JSON.stringify(previewInputs), 600);
 
+
+  const [defaultsFor,setDefaultsFor] = useState("");
+  const [defaultsError,setDefaultsError] = useState<string|null>(null);
+  const defaultsKey=JSON.stringify([templateKey,start?.supersedesId??null]);
+  const defaultsReady=Boolean(draft)||defaultsFor===defaultsKey;
   // ひな形を変えたら、前回そのひな形で入れた値を読み込む。
   // 検収者部署・氏名のように毎回同じものを打ち直さずに済む。
   useEffect(() => {
     if (!templateKey) return;
     // 下書きを開いたときは、その下書きの手入力が正。既定で上書きしない。
     if (draft) return;
+    let live = true;
+    setDefaultsFor("");setDefaultsError(null);
     setManual({}); setLines({}); setPickedFields(new Set());
     const defaults = api.get<{ defaults: Record<string, string> }>(`/document-defaults/${templateKey}`)
       .then((r) => r.defaults ?? {}).catch(() => ({} as Record<string, string>));
-    if (!reviseCtx) { void defaults.then(setManual); return; }
+    if (!reviseCtx) { void defaults.then(values=>{if(live){setManual(cur=>({...values,...cur}));setDefaultsFor(defaultsKey);}}); return ()=>{live=false;}; }
     // 訂正版は元の文書で人が入れた値を引き継ぐ（支払期日・備考・行の見出し・担当者など）。
     // 引き継がないと、元の紙に入れた支払期日が消え、訂正版の支払が「発生日＋60日」で
     // 立っていた（元 10/20 → 訂正版 12/01）。計算で作る値は決定のときに作り直すので持ってこない。
@@ -1015,17 +1045,21 @@ export function DocumentsWorkspace(
       api.get<{ templateKey: string | null; manualInputs: Record<string, unknown> }>(`/documents/${reviseCtx.ids[0]}`)
         .catch(() => null)
     ]).then(([base, prev]) => {
+      if(!live) return;
+      if(!prev){setDefaultsError("訂正元の入力情報を取得できません。元の文書へ戻り、再度開いてください。");return;}
       const carried = prev && prev.templateKey === templateKey ? carryOverInputs(prev.manualInputs ?? {}) : null;
-      setManual({ ...base, ...(carried?.values ?? {}) });
+      setManual(cur=>({ ...base, ...(carried?.values ?? {}), ...cur }));
       if (carried) {
-        setLines(carried.arrays);
+        setLines(cur=>({...carried.arrays,...cur}));
         if (carried.ownerStaffId) setOwnerStaffId(carried.ownerStaffId);
         if (carried.parentPoNo) setParentPoNo(carried.parentPoNo);
         setRefNoMode(carried.refNoMode);
         if (carried.termsNo) setTermsNo(carried.termsNo);
       }
+      setDefaultsFor(defaultsKey);
     });
-  }, [templateKey]);
+    return ()=>{live=false;};
+  }, [templateKey, draft?.id, defaultsKey]);
 
   // ひな形か条件を変えたら、何が要るかを取り直す。押してから足りないと
   // 言われるのでは遅い。
@@ -1047,57 +1081,57 @@ export function DocumentsWorkspace(
     // 相手先なしで組まれ、プレビューには出ている受注者・許諾者の名称が「未入力」になっていた。
     ...(!picked.length && startPartyId ? { _partyId: startPartyId } : {})
   });
+  const specRequest = {templateKey,conditionIds:picked,eventIds:pickedEvents,manualInputs:JSON.parse(chosenJson),
+    agreementId,matterId,requestId,documentId:draft?.id??null,supersedesId:reviseCtx?.ids[0]??null};
+  const specRequestKey = documentReviewKey(specRequest,ledgerTick);
+  const previewRequest = {...body,documentId:draft?.id??null};
+  const previewRequestKey = documentReviewKey(previewRequest,ledgerTick);
+  const rendered = renderedResult && renderKeyResult===previewRequestKey ? renderedResult : null;
+  const specCurrent = specFresh && specContext===specRequestKey && spec !== null;
+  const specError = isCurrentReview(specFailure,specRequestKey) ? specFailure.message : null;
+  const previewError = isCurrentReview(previewFailure,previewRequestKey) ? previewFailure.message : null;
   useEffect(() => {
-    if (!templateKey) { setSpec(null); setRendered(null); return; }
-    let live = true;
-    api.post<PreviewResponse>("/documents/preview",
-      { templateKey, conditionIds: picked, eventIds: pickedEvents, manualInputs: JSON.parse(chosenJson), agreementId, matterId, requestId, documentId: draft?.id ?? null,
-        // 訂正版：出版の条件書の一覧の番号を訂正元から引き継ぐのに使う。
-        supersedesId: reviseCtx?.ids[0] ?? null })
-      .then((r) => { if (live) { setSpec(r); setSpecKey(templateKey); } })
-      .catch(() => undefined);
-    return () => { live = false; };
-  }, [templateKey, picked.join(","), pickedEvents.join(","), agreementId, matterId, requestId, draft?.id, chosenJson, ledgerTick, reviseCtx?.ids[0]]);
+    if (!templateKey) { setSpec(null); setSpecKey(""); setSpecContext(""); return; }
+    if (!writable || !(composing||draft)) return;
+    let live=true;
+    setSpecFailure(null);
+    api.post<PreviewResponse>("/documents/preview",{...specRequest, manualInputs: JSON.parse(chosenJson)})
+      .then(r=>{if(live){setSpec(r);setSpecKey(templateKey);setSpecContext(specRequestKey);}})
+      .catch(e=>{if(live){setSpecContext("");setSpecFailure({key:specRequestKey,message:e.message??String(e)});}});
+    return ()=>{live=false;};
+  },[writable,composing,Boolean(draft),specRequestKey,previewAttempt]);
 
-  // 本文は打った値で作り直す。iframe の中身が変わるだけで、入力欄には触らない。
-  useEffect(() => {
-    if (!templateKey) return;
-    let live = true;
-    api.post<PreviewResponse>("/documents/preview",
-      { templateKey, conditionIds: picked, eventIds: pickedEvents,
-        manualInputs: JSON.parse(manualJson), agreementId, matterId, requestId, documentId: draft?.id ?? null,
-        supersedesId: reviseCtx?.ids[0] ?? null })
-      .then((r) => { if (live) setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings, pageFit: r.pageFit, fields: r.fields }); })
-      .catch(() => undefined);
-    return () => { live = false; };
-  }, [templateKey, picked.join(","), pickedEvents.join(","), manualJson, matterId, requestId, ledgerTick]);
+  // 入力が変わった瞬間に前の本文を非表示。成功した同じ要求の本文だけを点検・決定に使う。
+  useEffect(()=>{
+    if(!writable || !(composing||draft) || !templateKey) return;
+    let live=true;
+    setRenderKeyResult(""); setPreviewFailure(null); setPreviewedAt(null);
+    const timer=window.setTimeout(()=>{
+      api.post<PreviewResponse>("/documents/preview",previewRequest)
+        .then(r=>{if(live){setRendered(r);setRenderKeyResult(previewRequestKey);setPreviewedAt(new Date().toLocaleTimeString("ja-JP"));}})
+        .catch(e=>{if(live){setRendered(null);setPreviewFailure({key:previewRequestKey,message:e.message??String(e)});}});
+    },500);
+    return ()=>{live=false;window.clearTimeout(timer);};
+  },[writable,composing,Boolean(draft),previewRequestKey,previewAttempt]);
 
-  async function runPreview() {
-    setError(null); setIssued(null); setBusy(true); setPreviewedAt(null);
-    setWorking({ action: "preview", what: "プレビューを作り直しています" });
-    try {
-      const r = await api.post<PreviewResponse>("/documents/preview", body);
-      setRendered({ html: r.html, templateLabel: r.templateLabel, warnings: r.warnings, pageFit: r.pageFit, fields: r.fields });
-      setPreviewedAt(new Date().toLocaleTimeString("ja-JP"));
-    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
-    finally { setBusy(false); setWorking(null); }
+  function runPreview() {
+    // 同じ要求の再取得でも、それまでの成功結果を決定に使わせない。
+    setError(null);setRenderKeyResult("");setSpecContext("");setStmtResultKey("");setPreviewedAt(null);
+    setPreviewAttempt(n=>n+1);
   }
 
-  // 計算書の試算。選び直すたびに引き直す。保存しない。
-  useEffect(() => {
-    if (!isStatement || !stmtEntries.length) { setStmt(null); setStmtError(null); return; }
-    let live = true;
-    api.post<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; shares?: StatementShares[]; settledWarnings?: string[] }>("/statement-documents/preview", {
-      entries: stmtEntries.map((e) => ({ ...e, period: stmtPeriod.trim() || null, payeePartyId })),
-      supersedesId: reviseCtx?.ids[0] ?? null, supersedesExtraIds: reviseCtx?.ids.slice(1) ?? [],
-      // 直した見出し（製品名・対象契約）を試算にも効かせる。ここを渡さないと、
-      // 画面で直したのに試算と紙で違う文字が出る。
-      manualInputs: inputs
-    })
-      .then((r) => { if (live) { setStmt(r); setStmtError(null); } })
-      .catch((e: ApiError) => { if (live) { setStmt(null); setStmtError(e.message); } });
-    return () => { live = false; };
-  }, [isStatement, stmtKey, stmtPeriod, payeePartyId, JSON.stringify(lines.rs_line_labels ?? null), reviseCtx?.ids.join(",")]);
+  // 計算書の試算も同じ入力・実績で返ったものだけを本文に重ねる。
+  useEffect(()=>{
+    if(!writable || !(composing||draft) || !isStatement || !stmtEntries.length || !eventsReady){setStmt(null);setStmtError(null);setStmtResultKey("");return;}
+    let live=true;
+    setStmtResultKey("");setStmtError(null);
+    const timer=window.setTimeout(()=>{
+      api.post<{ lines: StatementLine[]; totals: StatementTotals; stageNotes?: string; shares?: StatementShares[]; settledWarnings?: string[] }>("/statement-documents/preview",statementRequest)
+        .then(r=>{if(live){setStmt(r);setStmtResultKey(statementKey);setStmtError(null);}})
+        .catch(e=>{if(live){setStmt(null);setStmtError(e.message??String(e));}});
+    },350);
+    return ()=>{live=false;window.clearTimeout(timer);};
+  },[writable,composing,Boolean(draft),isStatement,statementKey,eventsReady,previewAttempt]);
 
   /**
    * 最後に保存した中身。これと違えば「保存していない変更がある」。
@@ -1110,7 +1144,7 @@ export function DocumentsWorkspace(
    * 下書きを開いているときは保存した中身との比較で見る。
    */
   const [touched, setTouched] = useState(false);
-  const snapshot = () => JSON.stringify({ templateKey, picked, pickedEvents, inputs, ledgerPending });
+  const snapshot = () => JSON.stringify({ templateKey, picked, pickedEvents, inputs:inputsWithPayee, agreementId, ledgerPending });
   const dirty = (composing || draft) && Boolean(templateKey)
     && (draft || savedAt ? snapshot() !== savedAt : touched);
 
@@ -1150,7 +1184,7 @@ export function DocumentsWorkspace(
   }
 
   async function saveDraft(): Promise<number | null> {
-    if (!templateKey) return null;
+    if (!writable || busy || (!draft && templateKey==="purchase_order") || !templateKey || !specCurrent || !defaultsReady || !eventsReady || isStatement) return null;
     setError(null); setIssued(null); setStored(null); setBusy(true); setPreviewedAt(null);
     setWorking({ action: "save", what: "下書きを保存しています" });
     try {
@@ -1167,7 +1201,7 @@ export function DocumentsWorkspace(
         id = r.id;
         setDraft({ id, no: null });
       }
-      setSavedAt(JSON.stringify({ templateKey, picked: committed.conditionIds, pickedEvents, inputs: { ...inputs, ...(committed.inputs.pub_titles ? { pub_titles: committed.inputs.pub_titles } : {}) }, ledgerPending: null }));
+      setSavedAt(JSON.stringify({ templateKey, picked: committed.conditionIds, pickedEvents, inputs: committed.inputs, agreementId, ledgerPending: null }));
       setStored(`下書き #${id} を保存しました。一覧の「下書き」から開き直せます`);
       await reload();
       setSelected(id);
@@ -1189,6 +1223,7 @@ export function DocumentsWorkspace(
 
   // 下書きを作ってから発行する。採番は発行時にだけ進む。
   async function issue() {
+    if (!ready) return;
     setError(null); setStored(null); setBusy(true); setPreviewedAt(null);
     setWorking({ action: "issue", what: draft ? "直して決定しています" : "決定しています",
                  hint: "番号を振り、文書を作って保存しています" });
@@ -1301,33 +1336,14 @@ export function DocumentsWorkspace(
    * いつもの発行を通す。
    */
   async function issueDraft(id: number) {
+    if (!writable || busy) return;
     if (draft?.id === id) { await issue(); return; }
-    setError(null); setIssued(null); setBusy(true);
-    setWorking({ action: "issue", what: "下書きを決定しています", hint: "番号を振り、文書を作って保存しています" });
-    try {
-      // 実績はサーバが持っているものを使う。画面で選び直していない下書きを
-      // 空の実績で発行すると、前の版が結んでいた実績が宙に浮く。
-      const d = await api.get<{ eventIds: number[]; manualInputs: Record<string, unknown> }>(`/documents/${id}`);
-      // 前の版から引き継いだ実績が無ければ、下書きに控えた選択を使う。
-      const saved = Array.isArray(d.manualInputs?._eventIds)
-        ? (d.manualInputs._eventIds as unknown[]).map(Number).filter((n) => Number.isFinite(n)) : [];
-      const r = await api.post<{ id: number; documentNo: string }>(
-        `/documents/${id}/issue`, { eventIds: d.eventIds?.length ? d.eventIds : saved });
-      setIssued({ id: r.id, documentNo: r.documentNo });
-      await reload();
-      setSelected(id);
-      flow?.onIssued?.(id);
-    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
-    finally { setBusy(false); setWorking(null); }
+    // 一覧からの決定も同じプレビュー・点検を通す。
+    await openDraft(id);
   }
 
-  /**
-   * この書類から支払を立てる。
-   *
-   * 当社の支払は検収書か利用許諾計算書から起きる。経理提出用の一覧は支払から
-   * 作られるので、ここを通らないと経理に出ない。二重に立てようとするとサーバが断る。
-   */
   async function createPayment(id: number) {
+    if (!writable || busy) return;
     setError(null); setStored(null); setBusy(true);
     try {
       const r = await api.post<{ paymentId: number; amount: number; dueOn: string | null }>(
@@ -1345,6 +1361,7 @@ export function DocumentsWorkspace(
    * 外に出したファイルは取り消せないので、そこも伝える。
    */
   async function voidDocument(id: number, no: string | null) {
+    if (!writable || busy) return;
     const reason = window.prompt(
       `${no ?? "この文書"} を無効にします。理由を書いてください。\n` +
       "記録は残ります。すでに送付・保存したファイルは取り消せません。");
@@ -1365,6 +1382,7 @@ export function DocumentsWorkspace(
    * 下書きのまま捨てても、前の版が生きているので穴が開かない。
    */
   async function reissue(id: number, no: string | null) {
+    if (!writable || busy) return;
     const reason = window.prompt(
       `${no ?? "この文書"} の訂正版を作ります。訂正の理由を書いてください。\n` +
       "条件も実績も引き継いだ下書きができます。" +
@@ -1383,6 +1401,7 @@ export function DocumentsWorkspace(
   /** 変更合意書の明細を直すフォームを開いている下書き。 */
   const [amendEdit, setAmendEdit] = useState<number | null>(null);
   async function openDraft(id: number) {
+    if (!writable) return;
     setError(null); setIssued(null); setBusy(true);
     try {
       const d = await api.get<{
@@ -1459,7 +1478,15 @@ export function DocumentsWorkspace(
       setLines(arrays);
       setPickedFields(new Set());
       setSavedAt(JSON.stringify({ templateKey: d.templateKey, picked: d.conditions.map((c) => c.id),
-                                  pickedEvents: events, inputs: { ...values, ...arrays } }));
+                                  pickedEvents: events, inputs: { ...values, ...arrays,
+        ...(Number(d.manualInputs?._ownerStaffId) > 0 ? { _ownerStaffId: Number(d.manualInputs._ownerStaffId) } : {}),
+        ...(d.manualInputs?._parentPoNo ? { _parentPoNo: String(d.manualInputs._parentPoNo) } : {}),
+        ...(Array.isArray(d.manualInputs?._inLieuCovers) ? { _inLieuCovers: d.manualInputs._inLieuCovers.map(Number).filter(Number.isFinite) } : {}),
+        ...(d.manualInputs?._termsNo ? { _termsNo: String(d.manualInputs._termsNo) } : {}),
+        ...(refNoModeOf(d.manualInputs?._refNoMode) !== "ours" ? { _refNoMode: refNoModeOf(d.manualInputs?._refNoMode) } : {}),
+        ...(d.supersedesId ? { _showRevision: String(d.manualInputs?._showRevision ?? "1") === "0" ? "0" : "1" } : {}),
+        ...(Number(d.manualInputs?._payeePartyId) > 0 ? { _payeePartyId: Number(d.manualInputs._payeePartyId) } : {})
+      }, agreementId: d.agreementId ?? null, ledgerPending: null }));
       form.current?.scrollIntoView({ block: "start", behavior: "smooth" });
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
     finally { setBusy(false); }
@@ -1479,6 +1506,7 @@ export function DocumentsWorkspace(
   }
 
   async function store(id: number) {
+    if (!writable || busy) return;
     setError(null); setStored(null); setBusy(true);
     try {
       const result = await api.post<{ storageUrl: string; mode: string }>(`/documents/${id}/store`);
@@ -1492,15 +1520,8 @@ export function DocumentsWorkspace(
 
   // 未入力は画面の入力値で数える。項目の一覧は手入力を空にして取っているので、
   // spec.missing はひな形が要求する項目の一覧であって、残数ではない。
-  // 画集（対象著作物明細方式）は対象著作物が 1 行以上ないと決定できない（サーバの requireCollectedWorks と同じ）。
-  // 「収録作品の確定」を別途協議にしていれば空でよい。
-  const worksMissing = templateKey.startsWith("pub_collected_")
-    && String(manual["収録作品の確定"] ?? "") !== "別途協議（改訂明細で定める）"
-    && String(manual["収録作品の確定"] ?? "") !== "別途協議（改訂リストで定める）" // 以前の値（保存済みの下書き）
-    && String(manual["収録作品の確定"] ?? "") !== "別紙なし（要目の一覧で特定）"
-    && !(lines.cw_works ?? []).some((r) => String((r as Record<string, unknown>).title ?? "").trim());
-  const remaining = (spec?.fields ?? [])
-    .filter((f) => f.required && f.source === "manual" && !String(manual[f.name] ?? "").trim()).length + (worksMissing ? 1 : 0);
+  const missingLabels = rendered?.missing?.map(f=>f.label) ?? [];
+  const remaining = rendered ? missingLabels.length : null;
   // 作成中（新規・下書きを直している）か。作成中は下の一覧を畳む。
   const composeMode = composing || Boolean(draft);
   /**
@@ -1516,13 +1537,16 @@ export function DocumentsWorkspace(
    */
   const stepsRef = useRef<HTMLDivElement | null>(null);
   const [step, setStep] = useState<"pick" | "fill">(() =>
-    start && (start.conditionIds?.length || start.supersedesId || start.partyId || start.agreementId) ? "fill" : "pick");
+    start?.templateKey && (start.conditionIds?.length || start.supersedesId || start.partyId || start.agreementId) ? "fill" : "pick");
   const listShown = !composeMode || listWhileComposing;
   /** 流れの帯に出す進み具合。開いている文書が決定済みなら「送る」、送付済みなら「済」。 */
   const flowPhase: FlowPhase = current?.phase === "sent" ? "sent" : current?.status === "issued" ? "issued" : "compose";
   // 計算書は試算が返って初めて出せる。金額の無い紙を出させない。
-  const ready = Boolean(templateKey) && spec !== null && specFresh && remaining === 0
-    && (!isStatement || stmt !== null);
+  const newDomesticOrder = templateKey === "purchase_order" && !draft;
+  const canAdvance = Boolean(templateKey) && !busy && (!newDomesticOrder || (Boolean(onOpenOrderLedger) && picked.length > 0));
+  const ready = mayDecideDocument({writable,busy,templateAvailable:!newDomesticOrder && Boolean(templateKey)&&(Boolean(draft)||templates.some(t=>t.templateKey===templateKey)),
+    specCurrent:specCurrent&&defaultsReady,previewCurrent:rendered!==null,missing:remaining??1,statement:isStatement,calculationCurrent:stmt!==null,eventsReady});
+
 
   /** 明細の行の編集欄（ひな形が持つ表の分だけ）。二次利用追加条件書は入力欄より先、それ以外は後に出す。 */
   // 二次利用追加条件書は、表の行に無い利用の欄（再許諾・自社・定額の支払時期）を出さない。表と同じことを二度聞かない。
@@ -1572,9 +1596,33 @@ export function DocumentsWorkspace(
   const templateLabel = templates.find((t) => t.templateKey === templateKey)?.label ?? templateKey;
   const addresseeName = (isPubTerms ? pubDocPartyName : null)
     ?? (partyId ? conditions.find((c) => c.counterparty?.id === partyId)?.counterparty?.name ?? null : null);
+  const [contextParty,setContextParty] = useState<{id:number;name:string}|null>(null);
+  const [contextAgreement,setContextAgreement] = useState<{id:number;agreementNo:string|null;title:string}|null>(null);
+  useEffect(()=>{
+    let live=true;
+    setContextParty(null);
+    if(partyId)api.get<{id:number;name:string}>(`/parties/${partyId}`).then(r=>{if(live)setContextParty(r);}).catch(()=>undefined);
+    return ()=>{live=false;};
+  },[partyId]);
+  useEffect(()=>{
+    let live=true;
+    setContextAgreement(null);
+    if(agreementId)api.get<{agreement:{id:number;agreementNo:string|null;title:string}}>(`/agreements/${agreementId}`).then(r=>{if(live)setContextAgreement(r.agreement);}).catch(()=>undefined);
+    return ()=>{live=false;};
+  },[agreementId]);
+  const sourcePartyName=addresseeName ?? (contextParty?.id===partyId?contextParty?.name:null);
+  const sourceAgreement=agreementId ? (contextAgreement?.id===agreementId ? [contextAgreement.agreementNo,contextAgreement.title].filter(Boolean).join(" ") : `#${agreementId}`) : conditionAgreement?.agreementNo??null;
   // 段を移ったら段の見出しへ戻す（① の長い一覧の下で押しても、② の頭から見える）。
   const toSteps = () => requestAnimationFrame(() => stepsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
-  const goFill = () => { setStep("fill"); setComposePane("form"); toSteps(); };
+  const goFill = () => {
+    if(!canAdvance || !writable)return;
+    if(newDomesticOrder && onOpenOrderLedger) {
+      setBusy(true);
+      void onOpenOrderLedger(picked,matterId).finally(()=>setBusy(false));
+      return;
+    }
+    setStep("fill"); setComposePane("form"); toSteps();
+  };
   const goPick = () => { setStep("pick"); toSteps(); };
   /** 段の見出し（押して行き来できる）。 */
   const composeSteps = linesFirst ? null : (
@@ -1583,7 +1631,7 @@ export function DocumentsWorkspace(
               onClick={goPick}>① 載せるものを選ぶ{picked.length ? `（条件 ${picked.length} 本）` : ""}</button>
       <span className="faint" aria-hidden="true">→</span>
       <button type="button" role="tab" className="chip" aria-selected={composeStep === "fill"} aria-pressed={composeStep === "fill"}
-              onClick={goFill}>② 中身を入れて決定</button>
+              disabled={!canAdvance} onClick={goFill}>{newDomesticOrder ? "② 発注台帳へ" : "② 中身を入れて決定"}</button>
     </div>
   );
   /** ② の頭：① で選んだもののまとめと、戻る口。 */
@@ -1592,10 +1640,12 @@ export function DocumentsWorkspace(
       <div className="stack" style={{ gap: 2 }}>
         <b>{templateLabel}</b>
         <span className="faint">
-          {addresseeName ? `宛先：${addresseeName}${isPubTerms && payeePartyId ? "（受取人宛て）" : ""}　` : ""}
+          {sourcePartyName ? `宛先：${sourcePartyName}${isPubTerms && payeePartyId ? "（受取人宛て）" : ""}　` : partyId ? `宛先：#${partyId}　` : ""}
+          {sourceAgreement && `契約：${sourceAgreement}　`}
           {picked.length ? `条件 ${picked.length} 本（作品 ${pickedWorks}）` : "条件明細なし"}
           {pickedEvents.length ? `・実績 ${pickedEvents.length} 件` : ""}
         </span>
+        {picked.length>0 && <details><summary className="faint">引き継いだ条件を確認</summary>{picked.map(id=>{const c=conditions.find(x=>x.id===id);return <div key={id} className="faint">{c ? `${c.conditionNo??"#"+id}　${c.name}${c.work?"／"+c.work.title:""}` : `条件 #${id}（情報未取得）`}</div>;})}</details>}
       </div>
       <button type="button" className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={goPick}>載せるものを選び直す</button>
     </div>
@@ -1603,16 +1653,16 @@ export function DocumentsWorkspace(
   /** ① の下：次へ。 */
   const pickFooter = (
     <div className="compose-actions">
-      <button type="button" className="btn primary" onClick={goFill}>
-        {picked.length
+      <button type="button" className="btn primary" disabled={!canAdvance} onClick={goFill}>
+        {newDomesticOrder ? "次へ：発注台帳で作成" : picked.length
           ? `次へ：中身を入れる（条件 ${picked.length} 本${pickedEvents.length ? `・実績 ${pickedEvents.length} 件` : ""}）`
           : "次へ：条件明細なしで中身を入れる"}
       </button>
-      {!picked.length && <span className="faint">基本契約書など、条件明細を載せない文書はこのまま進めます</span>}
+      {!picked.length && <span className="faint">{newDomesticOrder ? "発注に載せる条件明細を選んでください" : "基本契約書など、条件明細を載せない文書はこのまま進めます"}</span>}
     </div>
   );
   return (
-    <section className={`workspace${selected === null ? "" : " picked"}${solo ? " fullwidth" : ""}`}>
+    <ReadOnlyContext.Provider value={!writable}><section className={`workspace${selected === null ? "" : " picked"}${solo ? " fullwidth" : ""}`}>
       <header className="workspace-head">
         {flow && <FlowBar flow={flow} phase={flowPhase} onBack={() => { if (confirmDiscard()) flow.back.go(); }} />}
         {onBack && (
@@ -1713,7 +1763,7 @@ export function DocumentsWorkspace(
       )}
 
       <div className="stack">
-        {!solo && !composing && !draft && !bulk && (
+        {writable && !solo && !composing && !draft && !bulk && (
           <div className="row">
             <button className="btn primary" onClick={() => (onOpenWorkbench ? onOpenWorkbench() : (setStep("pick"), setComposing(true)))}
                     title="文書を作る・登録する・繋ぐのは作業テーブルで">
@@ -1738,7 +1788,7 @@ export function DocumentsWorkspace(
             </span>
           </div>
         )}
-        {!solo && !composing && !draft && !bulk && !settled && (
+        {writable && !solo && !composing && !draft && !bulk && !settled && (
           <DocumentImport matterId={start?.matterId ?? undefined}
                           onDone={() => void reload()} onOpenDocument={(id) => setSelected(id)} />
         )}
@@ -1757,7 +1807,8 @@ export function DocumentsWorkspace(
             onCreated={() => { void reload(); }} />
         )}
 
-        {(composing || draft) && (
+        {!writable && (composing||draft) && <div className="note">閲覧専用、または文書作成権限を確認中です。保存・決定はできません。</div>}
+        {writable && (composing || draft) && (
         <>
         {/* 並べられない幅のときだけ出る切り替え。広い画面では CSS で消える。 */}
         {composeStep === "fill" && <div className="compose-switch">
@@ -1809,7 +1860,8 @@ export function DocumentsWorkspace(
                     選ばせない。ひな形を変えたいなら作り直しではなく新規で作る。 */}
                 <select value={templateKey} disabled={Boolean(draft)}
                         onChange={(e) => setTemplateKey(e.target.value)}>
-                  {templates.map((t) => (
+                  <option value="">ひな形を選択してください</option>
+                  {templates.filter(t=>t.templateKey!=="purchase_order"||Boolean(onOpenOrderLedger)||Boolean(draft)).map((t) => (
                     <option key={t.templateKey} value={t.templateKey}>{t.label}</option>
                   ))}
                 </select>
@@ -1820,7 +1872,7 @@ export function DocumentsWorkspace(
                 )}
               </label>
               )}
-              {composeStep === "fill" && !linesFirst && pickSummary}
+              {composeStep === "fill" && (linesFirst ? <div className="pick-summary"><b>{templateLabel}</b><span className="faint">{sourcePartyName? `宛先：${sourcePartyName}` : partyId ? `宛先：#${partyId}` : "宛先を本文で確認"}{sourceAgreement ? `　契約：${sourceAgreement}` : ""}</span></div> : pickSummary)}
 
               {/* 本文の当社担当者（【ご連絡先】・検収者）。ふつうは案件か作業の担当が自動で入る。
                   担当が替わった計算書の訂正版など、自動で決まらないときはここで選ぶ。 */}
@@ -2395,29 +2447,21 @@ export function DocumentsWorkspace(
                     </div>
                   </div>
                 )}
-                {spec && (
+                {(!specCurrent || !rendered || !eventsReady || !defaultsReady) && <div className="note" role="status">最新の情報で点検・プレビューを取得しています。取得が完了するまで決定できません。</div>}
+                {defaultsError && <div className="alert">{defaultsError}</div>}
+                {specError && <div className="alert">入力項目を取得できません：{specError}</div>}
+                {previewError && <div className="alert">プレビューを取得できません：{previewError}</div>}
+                {eventsError && <div className="alert">{eventsError}</div>}
+                {rendered && (
                   <div className="check-list">
-                    <div className={remaining === 0 ? "ok" : "ng"}>
-                      {remaining === 0 ? "✓ 必須の入力は揃っています" : `✕ 未入力 ${remaining} 件：`}
-                      {remaining > 0 && (
-                        <span className="faint">
-                          {" "}{spec.fields.filter((f) => f.required && f.source === "manual"
-                              && !String(manual[f.name] ?? "").trim()).map((f) => f.label)
-                              .concat(worksMissing ? ["対象著作物"] : []).join("・")}
-                        </span>
-                      )}
-                    </div>
-                    <div className="faint">
-                      自動 {spec.fields.filter((f) => f.source !== "manual").length} 項目を条件・相手先・案件から、
-                      手入力 {spec.fields.filter((f) => f.source === "manual").length} 項目を人が入れます
-                      {picked.length ? `。条件明細 ${picked.length} 件` : "。条件明細なし"}
-                      {pickedEvents.length ? `、実績 ${pickedEvents.length} 件` : ""}
-                    </div>
+                    <div className={remaining===0?"ok":"ng"}>{remaining===0?"✓ 必須の入力は揃っています":`✕ 未入力・不足 ${remaining} 件`}</div>
+                    {missingLabels.length>0&&<ul>{missingLabels.map((label,i)=><li key={i}>{label}</li>)}</ul>}
+                    <div className="faint">条件明細 {picked.length} 件・実績 {pickedEvents.length} 件。現在の入力をサーバで点検した結果です。</div>
                   </div>
                 )}
               {/* 宣言されていない差し込みの空欄。振込先の欠けはここにしか出ない
                   （必須項目の未入力は上の一覧に出る）。発行は止めない。 */}
-              {(rendered?.warnings ?? spec?.warnings ?? []).map((w, i) => (
+              {(rendered?.warnings ?? []).map((w, i) => (
                 <div key={`${w.kind}:${i}`} className="note warn">{w.message}</div>
               ))}
               {/* 発注書（r7）の 1 ページ目に収まるか。収まらなければ署名欄が押し出される（発注台帳では発行を止める）。 */}
@@ -2429,11 +2473,11 @@ export function DocumentsWorkspace(
                   {/* 計算書は 試算 → 発行 → 確定 が1本。下書きで止めると、金額の
                       決まっていない紙が残り、あとから発行しても計算書が結ばれない。 */}
                   <button className="btn" onClick={() => void saveDraft()}
-                          disabled={busy || !templateKey || !dirty || isStatement}
+                          disabled={busy || newDomesticOrder || !templateKey || !specCurrent || !defaultsReady || !eventsReady || (Boolean(draft) && !dirty) || isStatement}
                           title={isStatement ? "計算書は下書きにできません（試算した金額のまま出します）" : undefined}>
                     {working?.action === "save" ? "保存しています…" : draft ? "下書きを保存" : "下書きとして保存"}
                   </button>
-                  <button className="btn primary" onClick={issue} disabled={busy || !ready} aria-busy={working?.action === "issue"}>
+                  <button className="btn primary" onClick={issue} disabled={!ready} aria-busy={working?.action === "issue"}>
                     {working?.action === "issue" ? "決定しています…" : draft ? "直して決定する" : "決定する"}
                   </button>
                   <button className="btn" onClick={runPreview} disabled={busy || !templateKey}>
@@ -2455,12 +2499,12 @@ export function DocumentsWorkspace(
               </div>
             </div>
 
-            {rendered && (
+            {rendered ? (
               <div className="panel">
                 <div className="panel-hd"><h2>プレビュー</h2><span className="faint">{rendered.templateLabel}</span></div>
                 <iframe className="preview" title="文書プレビュー" srcDoc={rendered.html} />
               </div>
-            )}
+            ) : <div className="panel panel-bd faint" role="status">{previewError ? "プレビューを再取得してください。" : "最新の文書プレビューを準備中です。"}</div>}
           </aside>
           )}
         </div>
@@ -2535,7 +2579,7 @@ export function DocumentsWorkspace(
               )}
             </div>
             <ListCount shown={documents.length} keyword={search} onClear={() => setKeyword("")} />
-            {(() => {
+            {writable && (() => {
               // 選んだ文書を 1 通で送る。相手先が揃っていないと送れない（A社への便りに B社の書類が付く）。
               const chosen = documents.filter((d) => pickedDocs.has(d.id));
               const partiesOf = [...new Set(chosen.map((d) => d.counterparty ?? "（相手先なし）"))];
@@ -2553,7 +2597,7 @@ export function DocumentsWorkspace(
                   {sendingPicked && chosen.length > 0 && (
                     <SendMany title={`${partiesOf[0]} へ ${chosen.length} 件を 1 通で送る`}
                       documents={chosen.map((d) => ({ id: d.id, documentNo: d.documentNo, counterparty: d.counterparty, imported: d.imported, storageUrl: d.storageUrl }))}
-                      channels={integrations?.channels ?? []} isAdmin={me?.user?.role === "admin" || me?.user === undefined}
+                      channels={integrations?.channels ?? []} isAdmin={me?.user?.role === "admin"}
                       onDone={() => { setSendingPicked(false); setPickedDocs(new Set()); void reload(); }}
                       onClose={() => setSendingPicked(false)} />
                   )}
@@ -2580,7 +2624,7 @@ export function DocumentsWorkspace(
                               }
                             }}>
                           <td onClick={(e) => e.stopPropagation()}>
-                            {d.status === "issued" && (
+                            {writable && d.status === "issued" && (
                               <input type="checkbox" checked={pickedDocs.has(d.id)} aria-label={`${d.documentNo ?? d.id} を選ぶ`}
                                 onChange={() => setPickedDocs((prev) => {
                                   const next = new Set(prev);
@@ -2670,7 +2714,7 @@ export function DocumentsWorkspace(
             <DocumentDetail
               onPayment={createPayment}
               onSettleFromOrder={onSettleFromOrder}
-              doc={current} versions={chainOf(current)} templates={templates}
+              doc={current} versions={chainOf(current)} templates={templates} readOnly={!writable}
               integrations={integrations} busy={busy}
               onOpen={onOpen} onChanged={() => void reload()}
               onEditDraft={(id) => void openDraft(id)}
@@ -2680,7 +2724,7 @@ export function DocumentsWorkspace(
               onDerive={(id) => (onOpenWorkbenchFor ? onOpenWorkbenchFor(id, "derive") : setError("下敷きにして次を作るのは作業テーブルからです"))}
               onVoid={(id, no) => void voidDocument(id, no)}
               onStore={(id) => void store(id)}
-              isAdmin={me?.user?.role === "admin" || me?.user === undefined}
+              isAdmin={me?.user?.role === "admin"}
               onLinkCondition={() => setLinkConditions(true)}
               openConditions={linkConditions}
               openStep={current.id === openDocumentId ? openStep ?? null : null}
@@ -2690,7 +2734,7 @@ export function DocumentsWorkspace(
         </div>
 
       </div>
-    </section>
+    </section></ReadOnlyContext.Provider>
   );
 }
 
