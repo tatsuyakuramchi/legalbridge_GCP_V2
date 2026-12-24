@@ -189,6 +189,18 @@ test("照合で未送信と確認した場合だけretryableにし、同一内�
   assert.equal(adapter.sent.length, 0);
 });
 
+test("送信中のclaimは15分経過前に手動解消できない", async () => {
+  const { service, state } = build();
+  state.row = {
+    id: 1, status: "sending", idempotency_key: "key", request_fingerprint: "fingerprint",
+    channel: "gmail", target_type: "document", target_id: 6, actor: "kuramochi",
+    recipient: "acct@example.test", subject: "送付"
+  };
+  await assert.rejects(() => service.resolveOutbox(1, {
+    resolution: "not_sent", reason: "外部履歴を見たが送信中のためまだ解消しない"
+  }, "legal-user"), (error: Error & { code?: string }) => error.code === "CONFLICT");
+});
+
 test("送信済みの照合には外部IDを必須とし、監査記録を残す", async () => {
   const { adapter, service, state, db } = build();
   adapter.send = async () => { throw new Error("timeout"); };
