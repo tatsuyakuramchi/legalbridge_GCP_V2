@@ -1550,7 +1550,7 @@ function RevisionsTab({ order, onOpenDocument, locked, busy, onVoid }: {
   onVoid: (documentId: number, documentNo: string, reason: string) => Promise<void>;
 }) {
   const KIND: Record<string, string> = { initial: "第1版", supplement: "補充", change: "変更" };
-  const STATUS: Record<string, string> = { issued: "発行済み", void: "無効", draft: "下書き" };
+  const STATUS: Record<string, string> = { issued: "発行済み", void: "無効", draft: "下書き", superseded: "訂正版に差し替え済み" };
   const [voiding, setVoiding] = useState<number | null>(null);
   const [reason, setReason] = useState("");
   // 無効にできるのは、いちばん新しい生きている版だけ（途中の版を消すと、後の版の差分の元がずれる）。

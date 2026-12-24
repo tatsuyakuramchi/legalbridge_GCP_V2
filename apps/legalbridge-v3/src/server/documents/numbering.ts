@@ -124,10 +124,11 @@ export function showRevisionOf(manual: Record<string, unknown> | null | undefine
  * 紙・メールに出す番号。枝番は出さない。改訂の印を見せるときだけ「（改訂 n）」を添える。
  * 1 版目（枝番なし）はそのまま。
  */
-export function printedDocumentNumber(documentNo: string, showRevision: boolean): string {
+export function printedDocumentNumber(documentNo: string, showRevision: boolean, lang: "ja" | "en" = "ja"): string {
   const rev = revisionOf(documentNo);
   const base = baseDocumentNumber(documentNo);
-  return rev > 1 && showRevision ? `${base}（改訂${rev}）` : base;
+  // 英文の紙（海外向けのひな形）は「(Rev. n)」。
+  return rev > 1 && showRevision ? (lang === "en" ? `${base} (Rev. ${rev})` : `${base}（改訂${rev}）`) : base;
 }
 
 /**

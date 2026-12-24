@@ -234,7 +234,8 @@ export class OrdersService {
               (SELECT count(*) FROM order_lines l WHERE l.order_id = o.id)::int AS line_count,
               (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open')::int AS open_count,
               (SELECT min(f.due_on) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open') AS next_due,
-              (SELECT count(*) FROM documents d WHERE d.order_id = o.id AND d.status <> 'void')::int AS revisions
+              -- 版の数。訂正版（差し替え済みの元の版と同じ版の番号）は 1 版に数える。
+              (SELECT count(DISTINCT d.revision_no) FROM documents d WHERE d.order_id = o.id AND d.status <> 'void')::int AS revisions
          FROM orders o
          LEFT JOIN parties p ON p.id = o.counterparty_id
         WHERE ($1::text IS NULL OR ($1 = 'open' AND o.state IN ('drafting', 'active')) OR o.state = $1)
@@ -349,7 +350,8 @@ export class OrdersService {
               (SELECT count(*) FROM order_lines l WHERE l.order_id = o.id)::int AS line_count,
               (SELECT count(*) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open')::int AS open_count,
               (SELECT min(f.due_on) FROM order_fields f WHERE f.order_id = o.id AND f.state = 'open') AS next_due,
-              (SELECT count(*) FROM documents d WHERE d.order_id = o.id AND d.status <> 'void')::int AS revisions
+              -- 版の数。訂正版（差し替え済みの元の版と同じ版の番号）は 1 版に数える。
+              (SELECT count(DISTINCT d.revision_no) FROM documents d WHERE d.order_id = o.id AND d.status <> 'void')::int AS revisions
          FROM orders o LEFT JOIN parties p ON p.id = o.counterparty_id
          LEFT JOIN staff s ON s.id = o.contact_staff_id
          LEFT JOIN matters m ON m.id = o.matter_id
