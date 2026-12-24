@@ -110,14 +110,15 @@ test("旧audit_eventsの送信記録も互換照合し、過去の外部IDを返
 test("同一内容の並行要求は1件だけclaimし、2件目を送信中として止める", async () => {
   const { adapter, service, state } = build();
   let release!: (value: { externalId: string }) => void;
-  adapter.send = async () => new Promise((resolve) => { release = resolve; });
+  let sendCalls = 0;
+  adapter.send = async () => { sendCalls += 1; return new Promise((resolve) => { release = resolve; }); };
   const first = service.dispatch(request);
   await new Promise((resolve) => setImmediate(resolve));
   const second = await service.dispatch(request);
   assert.equal(second.sent, false);
   assert.equal(second.duplicated, true);
   assert.equal(second.outcomeUnknown, true);
-  assert.equal(adapter.sent.length, 0);
+  assert.equal(sendCalls, 1);
   assert.equal(state.row?.status, "sending");
   release({ externalId: "gmail-concurrent" });
   const completed = await first;
@@ -140,7 +141,7 @@ test("送信結果のDB確定に失敗してもclaimをunknownにし、自動再
   const { adapter, service, state, db } = build();
   const original = db.query.bind(db);
   db.query = async (text, params = []) => {
-    if (text.includes("INSERT INTO audit_events") && text.includes("gmail.send")) {
+    if (text.includes("INSERT INTO audit_events") && params[1] === "gmail.send") {
       throw new Error("audit storage unavailable");
     }
     return original(text, params);
@@ -182,7 +183,7 @@ test("送信済みの照合には外部IDを必須とし、監査記録を残す
   }, "legal-user");
   assert.equal(result.status, "sent");
   assert.equal(state.row?.status, "sent");
-  assert.ok(db.find("dispatch.reconciled"));
+  assert.ok(db.all("INSERT INTO audit_events").some((q) => q.params[1] === "dispatch.reconciled"));
 });
 
 test("冪等キーは対象と宛先と本文で決まる", () => {
