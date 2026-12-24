@@ -244,20 +244,36 @@ test("外部IDの無い受信は受け付けない", async () => {
 
 test("署名依頼は署名者・確認者の並びも冪等キーに入れる", async () => {
   const keys: string[] = [];
+  const rows = new Map<string, Record<string, any>>();
+  const adapter = new MemoryAdapter("gmail");
   const db = new FakeDatabase((text, params) => {
+    if (text.includes("SELECT id, status, external_id, thread_ref, request_fingerprint")) {
+      const row = rows.get(String(params[0]));
+      return row ? [row] : [];
+    }
     if (text.includes("SELECT detail FROM audit_events")) {
       keys.push(String(params[0]));
       return [];
     }
-    if (text.includes("INSERT INTO dispatch_outbox")) return [{ id: keys.length }];
-    if (text.includes("SELECT id, status, external_id, thread_ref, request_fingerprint")) {
-      return [{ id: keys.length, status: "sending", request_fingerprint: params[0] }];
+    if (text.includes("INSERT INTO dispatch_outbox")) {
+      const key = String(params[0]);
+      if (rows.has(key)) return [];
+      rows.set(key, {
+        id: rows.size + 1, status: "sending", idempotency_key: key,
+        request_fingerprint: params[1], channel: params[2], target_type: params[3],
+        target_id: params[4], actor: params[5], recipient: params[6], subject: params[7]
+      });
+      return [{ id: rows.size }];
     }
-    if (text.includes("UPDATE dispatch_outbox")) return [{ id: 1 }];
+    if (text.includes("UPDATE dispatch_outbox")) {
+      const row = [...rows.values()].find((x) => x.id === Number(params[0]));
+      if (row && text.includes("SET status = $2")) row.status = params[1];
+      return [{ id: Number(params[0]) }];
+    }
     if (text.includes("INSERT INTO audit_events")) return [{ id: 1 }];
     return undefined;
   });
-  const service = new DispatchService(db, { gmail: new MemoryAdapter("gmail") }, () => live);
+  const service = new DispatchService(db, { gmail: adapter }, () => live);
   const sign = (participants: string[], reportees: string[] = []) => service.dispatch({
     ...request, request: { recipient: participants[0]!, subject: "署名", body: "署名をお願いします。",
       participants: participants.map((email) => ({ email })), reportees: reportees.map((email) => ({ email })) }
@@ -265,8 +281,10 @@ test("署名依頼は署名者・確認者の並びも冪等キーに入れる",
   await sign(["a@x.test"]);
   await sign(["a@x.test", "b@x.test"]);
   await sign(["a@x.test", "b@x.test"], ["cc@x.test"]);
-  await sign(["a@x.test", "b@x.test"], ["cc@x.test"]);
-  assert.equal(new Set(keys).size, 3);
+  const again = await sign(["a@x.test", "b@x.test"], ["cc@x.test"]);
+  assert.equal(new Set(keys).size, 3, "署名者・確認者が変われば別キー、同じなら同じキー");
+  assert.equal(again.duplicated, true);
+  assert.equal(adapter.sent.length, 3);
 });
 
 test("CloudSignの下書きはdraftとして状態を確定する", async () => {
