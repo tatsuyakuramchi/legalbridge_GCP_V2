@@ -1,44 +1,46 @@
 import { createHash } from "node:crypto";
-import { inTransaction, type Transactable } from "../core/db.js";
+import { inTransaction, type Transactable, type Queryable } from "../core/db.js";
 import { DomainError, translate } from "../core/errors.js";
 import { recordAudit } from "../core/audit.js";
 import { evaluateGate, type GateResult, type GateSettings, type IntegrationChannel } from "./gate.js";
 import { attachmentsOf, everyRecipient } from "./adapters.js";
-import type { DispatchAdapter, DispatchRequest } from "./adapters.js";
+import type { DispatchAdapter, DispatchRequest, DispatchReceipt } from "./adapters.js";
 import { applyInbound } from "./inbound-handlers.js";
 
 const CHANNEL_LABEL: Record<IntegrationChannel, string> = {
   slack: "Slack", gmail: "メール（Gmail）", cloudsign: "CloudSign", backlog: "Backlog"
 };
 
+type OutboxState = "sending" | "sent" | "draft" | "unknown" | "retryable";
+type OutboxRow = {
+  id: number; status: OutboxState; external_id?: string | null; thread_ref?: string | null;
+  request_fingerprint: string; idempotency_key: string; channel: IntegrationChannel;
+  target_type: string; target_id: number; actor: string; recipient: string;
+  subject?: string | null; request_summary?: Record<string, unknown>;
+};
+
 export interface DispatchOutcome {
   channel: IntegrationChannel;
-  /** 送ったか。ゲートで止まった場合は false。 */
+  /** 外部側に届いたことが確認できたか。ゲート停止・重複・結果不明は false。 */
   sent: boolean;
   gate: GateResult;
   externalId?: string;
   threadRef?: string | null;
-  /** 検証モードで返す「何が送られるか」。 */
   preview?: { recipient: string; subject: string | null; bodyPreview: string; attachment: string | null };
-  /** 冪等キーで重複と判定した場合。 */
   duplicated?: boolean;
-  /** 相手にはまだ届いていない（CloudSign に下書きを作っただけ）。 */
+  /** 送信中または受理有無が不明。照合が終わるまで再送しない。 */
+  outcomeUnknown?: boolean;
+  outboxId?: number;
   draft?: boolean;
-  /** 送れたが確かめておくこと。 */
   warnings?: string[];
 }
 
-/**
- * 外部送信の唯一の入口。
- *
- * V2 は Slack / Gmail / CloudSign が別々に「ゲート → 送信 → 台帳へ記録」を
- * 実装していて、冪等キーの持ち方も台帳も別だった。V3 はここ1本に集約し、
- * 記録は audit_events の idempotency_key で一意にする。
- *
- * 送信そのものはトランザクションに入れられない（外部への副作用は巻き戻せない）。
- * そこで「冪等キーで重複を弾く → 送信 → 記録」の順にし、記録に失敗しても
- * 外部IDがログに残るようにしている。
- */
+export interface DispatchOutboxItem {
+  id: number; channel: IntegrationChannel; targetType: string; targetId: number;
+  status: "sending" | "unknown"; actor: string; recipient: string; subject: string | null;
+  attemptCount: number; createdAt: string; updatedAt: string; lastError: string | null;
+}
+
 export class DispatchService {
   constructor(
     private readonly database: Transactable,
@@ -46,7 +48,7 @@ export class DispatchService {
     private readonly settings: (channel: IntegrationChannel) => GateSettings | Promise<GateSettings>
   ) {}
 
-  /** 同じ意味の送信を二度しないためのキー。チャネル・対象・宛先・内容から作る。 */
+  /** 旧V3の冪等キー。既存audit_eventsとの互換照合に残す。 */
   static idempotencyKey(parts: {
     channel: string; targetType: string; targetId: number | string; recipient: string; body: string;
   }): string {
@@ -55,36 +57,62 @@ export class DispatchService {
       .digest("hex");
   }
 
+  private fingerprint(input: {
+    channel: IntegrationChannel; targetType: string; targetId: number; request: DispatchRequest;
+  }): string {
+    const request = input.request;
+    const files = attachmentsOf(request).map((file) => ({
+      filename: file.filename, mimeType: file.mimeType,
+      sha256: createHash("sha256").update(file.data).digest("hex"), bytes: file.data.length
+    }));
+    const canonical = {
+      channel: input.channel, targetType: input.targetType, targetId: input.targetId,
+      recipient: request.recipient.trim().toLowerCase(),
+      cc: (request.cc ?? []).map((x) => x.trim().toLowerCase()).sort(),
+      bcc: (request.bcc ?? []).map((x) => x.trim().toLowerCase()).sort(),
+      subject: request.subject ?? null, body: request.body,
+      participants: (request.participants ?? []).map((x) => ({
+        email: x.email.trim().toLowerCase(), name: x.name ?? null,
+        organization: x.organization ?? null, order: x.order ?? null
+      })),
+      reportees: (request.reportees ?? []).map((x) => ({
+        email: x.email.trim().toLowerCase(), name: x.name ?? null
+      })).sort((a, b) => a.email.localeCompare(b.email)),
+      threadRef: request.threadRef ?? null, files
+    };
+    return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+  }
+
+  private summary(request: DispatchRequest, fingerprint: string): Record<string, unknown> {
+    return {
+      recipients: everyRecipient(request), subject: request.subject ?? null,
+      bodyFingerprint: createHash("sha256").update(request.body).digest("hex"),
+      attachments: attachmentsOf(request).map((f) => ({ filename: f.filename, mimeType: f.mimeType, bytes: f.data.length })),
+      fingerprint
+    };
+  }
+
   async dispatch(input: {
-    channel: IntegrationChannel;
-    targetType: string;
-    targetId: number;
-    request: DispatchRequest;
-    actor: string;
+    channel: IntegrationChannel; targetType: string; targetId: number;
+    request: DispatchRequest; actor: string;
   }): Promise<DispatchOutcome> {
     const adapter = this.adapters[input.channel];
     const settings = await this.settings(input.channel);
     const files = attachmentsOf(input.request);
     const gate = evaluateGate(
       {
-        channel: input.channel,
-        recipient: input.request.recipient,
-        // cc・bcc・CloudSign の参加者も外へ届く。許可リストは全員を見る。
-        recipients: everyRecipient(input.request),
-        hasContent: Boolean(input.request.body || files.length)
+        channel: input.channel, recipient: input.request.recipient,
+        recipients: everyRecipient(input.request), hasContent: Boolean(input.request.body || files.length)
       },
       { ...settings, adapterConfigured: settings.adapterConfigured && Boolean(adapter?.configured) }
     );
-
     const preview = {
-      recipient: input.request.recipient,
-      subject: input.request.subject ?? null,
+      recipient: input.request.recipient, subject: input.request.subject ?? null,
       bodyPreview: input.request.body.slice(0, 500),
       attachment: files.map((f) => f.filename).join("、") || null
     };
 
     if (!gate.allowed) {
-      // 止めた事実も残す。あとから「なぜ送られていないのか」を追えるようにする。
       await this.record(input, {
         action: `${input.channel}.blocked`,
         detail: { blockers: gate.blockers, reasons: gate.reasons, recipient: input.request.recipient }
@@ -92,99 +120,252 @@ export class DispatchService {
       return { channel: input.channel, sent: false, gate, ...(gate.previewable ? { preview } : {}) };
     }
 
-    // 署名者・確認者を持つ送信（CloudSign）は、その並びもキーに入れる。先頭の署名者だけで
-    // 見ていたので、署名者や CC を足して作り直すと「同じものを送った」として何も作らなかった。
     const people = input.request.participants?.length || input.request.reportees?.length
       ? [input.request.recipient,
          (input.request.participants ?? []).map((p) => p.email.toLowerCase()).join(","),
          (input.request.reportees ?? []).map((r) => r.email.toLowerCase()).sort().join(",")].join("|")
       : input.request.recipient;
-    const key = DispatchService.idempotencyKey({
+    const legacyKey = DispatchService.idempotencyKey({
       channel: input.channel, targetType: input.targetType, targetId: input.targetId,
       recipient: people, body: input.request.body
     });
-    const existing = await this.database.query(
-      "SELECT detail FROM audit_events WHERE idempotency_key = $1", [key]);
-    if (existing.rows[0]) {
-      const detail = (existing.rows[0] as { detail?: Record<string, unknown> }).detail ?? {};
+    const fingerprint = this.fingerprint(input);
+    // 既存キーの意味を保ったまま、件名・写し・添付の差も新規送信では区別する。
+    const key = createHash("sha256").update(`dispatch-v2 ${legacyKey} ${fingerprint}`).digest("hex");
+    const claim = await this.claim(input, { key, legacyKey, fingerprint });
+
+    if (!claim.claimed) {
+      const existing = claim.row;
       return {
         channel: input.channel, sent: false, gate, duplicated: true,
-        externalId: detail.externalId ? String(detail.externalId) : undefined
+        ...(existing?.external_id ? { externalId: String(existing.external_id) } : {}),
+        ...(existing?.thread_ref ? { threadRef: String(existing.thread_ref) } : {}),
+        ...(existing ? { outboxId: Number(existing.id) } : {}),
+        ...(existing && (existing.status === "unknown" || existing.status === "sending")
+          ? { outcomeUnknown: true, warnings: ["送信結果の照合が必要です。外部サービス側を確認するまで再送しないでください。"] }
+          : {})
       };
     }
 
-    // 外へ送る段の失敗（認証・署名・宛先の拒否など）は、理由をそのまま画面へ返す。
-    // 投げっぱなしにすると「サーバ内部でエラー」になり、何を直せばよいか分からない。
-    let receipt: Awaited<ReturnType<DispatchAdapter["send"]>>;
+    let receipt: DispatchReceipt;
     try {
       receipt = await adapter!.send(input.request);
     } catch (error) {
+      await this.markUnknown(claim.id, error);
       if (error instanceof DomainError) throw error;
       const message = (error as Error)?.message ?? String(error);
-      console.error("dispatch send failed", { channel: input.channel, targetType: input.targetType,
-                                              targetId: input.targetId, message });
-      throw new DomainError("UNAVAILABLE", `${CHANNEL_LABEL[input.channel]}で送れませんでした：${message}`);
+      console.error("dispatch send failed", {
+        channel: input.channel, targetType: input.targetType, targetId: input.targetId, message
+      });
+      throw new DomainError("UNAVAILABLE", `${CHANNEL_LABEL[input.channel]}で送れませんでした。送信結果が不明なため、外部側の確認が必要です。`);
     }
 
     try {
-      await this.record(input, {
-        // 下書きで止めたものは .send にしない。.send は「相手に届いた」の記録で、
-        // 文書の「送信済み」と CloudSign の状態はそこから引いている。
-        action: receipt.draft ? `${input.channel}.draft` : `${input.channel}.send`,
-        idempotencyKey: key,
-        detail: {
-          recipient: input.request.recipient, subject: input.request.subject ?? null,
-          externalId: receipt.externalId, threadRef: receipt.threadRef ?? null,
-          ...(receipt.draft ? { draft: true } : {}),
-          attachment: files.map((f) => f.filename).join("、") || null,
-          // 誰に届いたかを記録に残す。あとから「この1通は誰に行ったか」を辿る。
-          cc: input.request.cc ?? [], bcc: input.request.bcc ?? [],
-          ...(input.request.participants?.length ? { participants: input.request.participants.map((p) => p.email) } : {}),
-          ...(input.request.reportees?.length ? { reportees: input.request.reportees.map((r) => r.email) } : {}),
-          ...(receipt.warnings?.length ? { warnings: receipt.warnings } : {})
-        }
+      await inTransaction(this.database, async (client) => {
+        const status = receipt.draft ? "draft" : "sent";
+        const updated = await client.query(
+          `UPDATE dispatch_outbox
+              SET status = $2, external_id = $3, thread_ref = $4,
+                  completed_at = now(), updated_at = now(), last_error = NULL
+            WHERE id = $1 AND status = 'sending'
+            RETURNING id`,
+          [claim.id, status, receipt.externalId, receipt.threadRef ?? null]);
+        if (!updated.rows[0]) throw new DomainError("CONFLICT", "送信記録の状態が変わっています。外部側の照合が必要です。");
+        await recordAudit(client, {
+          actor: input.actor, action: receipt.draft ? `${input.channel}.draft` : `${input.channel}.send`,
+          targetType: input.targetType, targetId: input.targetId, idempotencyKey: key,
+          detail: {
+            recipient: input.request.recipient, subject: input.request.subject ?? null,
+            externalId: receipt.externalId, threadRef: receipt.threadRef ?? null,
+            ...(receipt.draft ? { draft: true } : {}),
+            attachment: files.map((f) => f.filename).join("、") || null,
+            cc: input.request.cc ?? [], bcc: input.request.bcc ?? [],
+            ...(input.request.participants?.length ? { participants: input.request.participants.map((p) => p.email) } : {}),
+            ...(input.request.reportees?.length ? { reportees: input.request.reportees.map((r) => r.email) } : {}),
+            ...(receipt.warnings?.length ? { warnings: receipt.warnings } : {}),
+            outboxId: claim.id
+          }
+        });
       });
     } catch (error) {
-      // 送信は済んでいるので失敗にはしない。記録できなかったことをログに残す。
-      console.error("dispatch record failed", {
-        channel: input.channel, externalId: receipt.externalId,
+      // 外部送信は成功している。完了更新と監査INSERTがrollbackしても、claim行は残る。
+      // 別トランザクションでunknownへ進め、以後の自動再送を止める。
+      await this.markUnknown(claim.id, error);
+      console.error("dispatch completion record failed", {
+        channel: input.channel, outboxId: claim.id, externalId: receipt.externalId,
         message: (error as Error)?.message
       });
+      return {
+        channel: input.channel, sent: true, gate, externalId: receipt.externalId,
+        threadRef: receipt.threadRef ?? null, outboxId: claim.id,
+        ...(receipt.draft ? { draft: true } : {}),
+        warnings: [...(receipt.warnings ?? []), "外部送信は成功しましたが、送信記録の確定に失敗しました。照合が必要です。"]
+      };
     }
 
     return {
-      channel: input.channel, sent: true, gate,
-      externalId: receipt.externalId, threadRef: receipt.threadRef ?? null,
+      channel: input.channel, sent: true, gate, externalId: receipt.externalId,
+      threadRef: receipt.threadRef ?? null, outboxId: claim.id,
       ...(receipt.draft ? { draft: true } : {}),
       ...(receipt.warnings?.length ? { warnings: receipt.warnings } : {})
     };
   }
 
+  private async claim(
+    input: { channel: IntegrationChannel; targetType: string; targetId: number; request: DispatchRequest; actor: string },
+    keys: { key: string; legacyKey: string; fingerprint: string }
+  ): Promise<{ claimed: true; id: number } | { claimed: false; row: OutboxRow | null }> {
+    return inTransaction(this.database, async (client) => {
+      const legacy = await client.query(
+        `SELECT detail FROM audit_events
+          WHERE idempotency_key = ANY($1::text[])
+          ORDER BY occurred_at DESC LIMIT 1`, [[keys.legacyKey, keys.key]]);
+      if (legacy.rows[0]) {
+        const detail = (legacy.rows[0] as { detail?: Record<string, unknown> }).detail ?? {};
+        return { claimed: false as const, row: {
+          id: 0, status: "sent", external_id: detail.externalId ? String(detail.externalId) : null,
+          thread_ref: detail.threadRef ? String(detail.threadRef) : null,
+          request_fingerprint: keys.fingerprint, idempotency_key: keys.key,
+          channel: input.channel, target_type: input.targetType, target_id: input.targetId,
+          actor: input.actor, recipient: input.request.recipient
+        } };
+      }
+
+      const inserted = await client.query(
+        `INSERT INTO dispatch_outbox
+          (idempotency_key, request_fingerprint, channel, target_type, target_id, actor,
+           recipient, subject, request_summary, status, attempt_count, claimed_at, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, 'sending', 1, now(), now(), now())
+         ON CONFLICT (idempotency_key) DO NOTHING
+         RETURNING id`,
+        [keys.key, keys.fingerprint, input.channel, input.targetType, input.targetId, input.actor,
+         input.request.recipient, input.request.subject ?? null,
+         JSON.stringify(this.summary(input.request, keys.fingerprint))]);
+      if (inserted.rows[0]) return { claimed: true as const, id: Number(inserted.rows[0].id) };
+
+      const found = await client.query(
+        `SELECT id, status, external_id, thread_ref, request_fingerprint, idempotency_key,
+                channel, target_type, target_id, actor, recipient, subject, request_summary
+           FROM dispatch_outbox WHERE idempotency_key = $1 FOR UPDATE`, [keys.key]);
+      const row = found.rows[0] as OutboxRow | undefined;
+      if (!row) throw new DomainError("UNAVAILABLE", "送信予約の状態を確認できません。再送せず管理者に確認してください。");
+      if (row.request_fingerprint !== keys.fingerprint) {
+        throw new DomainError("CONFLICT", "同じ送信キーに異なる内容が指定されています。送信内容を確認してください。");
+      }
+      if (row.status === "retryable") {
+        const retried = await client.query(
+          `UPDATE dispatch_outbox
+              SET status = 'sending', attempt_count = attempt_count + 1,
+                  claimed_at = now(), completed_at = NULL, updated_at = now(), last_error = NULL,
+                  resolved_at = NULL, resolved_by = NULL, resolution = NULL, resolution_reason = NULL
+            WHERE id = $1 AND status = 'retryable'
+            RETURNING id`, [row.id]);
+        if (retried.rows[0]) return { claimed: true as const, id: Number(row.id) };
+        throw new DomainError("CONFLICT", "送信予約を再取得できませんでした。");
+      }
+      return { claimed: false as const, row };
+    });
+  }
+
+  private async markUnknown(id: number, error: unknown): Promise<void> {
+    try {
+      await this.database.query(
+        `UPDATE dispatch_outbox
+            SET status = 'unknown', last_error = $2, updated_at = now()
+          WHERE id = $1 AND status = 'sending'`,
+        [id, ((error as Error)?.message ?? String(error)).slice(0, 500)]);
+    } catch (recordError) {
+      // DB自体が停止している場合はsendingのまま残す。sendingも再送禁止状態。
+      console.error("dispatch unknown state could not be persisted", {
+        outboxId: id, message: (recordError as Error)?.message
+      });
+    }
+  }
+
+  async listUnresolved(limit = 100): Promise<DispatchOutboxItem[]> {
+    const result = await this.database.query(
+      `SELECT id, channel, target_type, target_id, status, actor, recipient, subject,
+              attempt_count, created_at, updated_at, last_error
+         FROM dispatch_outbox WHERE status IN ('sending', 'unknown')
+        ORDER BY created_at ASC, id ASC LIMIT $1`, [Math.min(Math.max(Math.trunc(limit), 1), 500)]);
+    return result.rows.map((row) => {
+      const x = row as Record<string, any>;
+      return {
+        id: Number(x.id), channel: String(x.channel) as IntegrationChannel,
+        targetType: String(x.target_type), targetId: Number(x.target_id), status: x.status,
+        actor: String(x.actor), recipient: String(x.recipient), subject: x.subject ?? null,
+        attemptCount: Number(x.attempt_count), createdAt: new Date(x.created_at).toISOString(),
+        updatedAt: new Date(x.updated_at).toISOString(), lastError: x.last_error ?? null
+      };
+    });
+  }
+
+  /** 外部サービス側を人が確認した後だけ unknown/sending を解消する。 */
+  async resolveOutbox(
+    id: number,
+    input: { resolution: "sent" | "draft" | "not_sent"; externalId?: string | null; reason: string },
+    actor: string
+  ): Promise<{ id: number; status: OutboxState }> {
+    if (!input.reason.trim()) throw new DomainError("VALIDATION", "照合理由を入力してください");
+    if (input.resolution !== "not_sent" && !String(input.externalId ?? "").trim()) {
+      throw new DomainError("VALIDATION", "送信済み・下書きの照合には外部IDが必要です");
+    }
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const found = await client.query(
+          `SELECT id, status, idempotency_key, channel, target_type, target_id, recipient, subject,
+                  request_summary, external_id
+             FROM dispatch_outbox WHERE id = $1 FOR UPDATE`, [id]);
+        const row = found.rows[0] as Record<string, any> | undefined;
+        if (!row) throw new DomainError("NOT_FOUND", "送信記録が見つかりません");
+        if (row.status !== "sending" && row.status !== "unknown") {
+          throw new DomainError("CONFLICT", "照合できる状態ではありません");
+        }
+        const status: OutboxState = input.resolution === "not_sent" ? "retryable" : input.resolution;
+        await client.query(
+          `UPDATE dispatch_outbox
+              SET status = $2, external_id = $3, completed_at = CASE WHEN $2 = 'retryable' THEN NULL ELSE now() END,
+                  updated_at = now(), resolved_at = now(), resolved_by = $4,
+                  resolution = $5, resolution_reason = $6, last_error = NULL
+            WHERE id = $1`,
+          [id, status, input.externalId ?? null, actor, input.resolution, input.reason.trim()]);
+        if (input.resolution === "sent" || input.resolution === "draft") {
+          await recordAudit(client, {
+            actor, action: input.resolution === "draft" ? `${row.channel}.draft` : `${row.channel}.send`,
+            targetType: row.target_type, targetId: Number(row.target_id),
+            idempotencyKey: String(row.idempotency_key),
+            detail: {
+              recipient: row.recipient, subject: row.subject ?? null, externalId: input.externalId,
+              reconciled: true, reconciliationReason: input.reason.trim(), outboxId: id
+            }
+          });
+        }
+        await recordAudit(client, {
+          actor, action: "dispatch.reconciled", targetType: "dispatch_outbox", targetId: id,
+          detail: { channel: row.channel, resolution: input.resolution,
+                    externalId: input.externalId ?? null, reason: input.reason.trim() }
+        });
+        return { id, status };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
   /** 外部からの受信。同じイベントを二度処理しないよう冪等キーで弾く。 */
   async receiveWebhook(input: {
     source: string; externalId: string; payload: Record<string, unknown>;
-  }): Promise<{ accepted: boolean; duplicated: boolean;
-               applied?: boolean; detail?: Record<string, unknown> }> {
+  }): Promise<{ accepted: boolean; duplicated: boolean; applied?: boolean; detail?: Record<string, unknown> }> {
     if (!String(input.externalId ?? "").trim()) {
       throw new DomainError("VALIDATION", "外部IDの無い受信は受け付けられません");
     }
-    const key = createHash("sha256")
-      .update(`webhook ${input.source} ${input.externalId}`).digest("hex");
+    const key = createHash("sha256").update(`webhook ${input.source} ${input.externalId}`).digest("hex");
     try {
       return await inTransaction(this.database, async (client) => {
         const inserted = await client.query(
           `INSERT INTO audit_events (actor, action, target_type, idempotency_key, detail)
            VALUES ('system', $1, 'webhook', $2, $3::jsonb)
-           ON CONFLICT (idempotency_key) DO NOTHING
-           RETURNING id`,
-          [`${input.source}.receive`, key, JSON.stringify({
-            externalId: input.externalId, payload: input.payload
-          })]);
-        if (inserted.rows.length === 0) {
-          // 同じ出来事を二度反映しない。記録だけで戻る。
-          return { accepted: true, duplicated: true };
-        }
-        // 受け取っただけでは業務は動かない。ここで反映する。
+           ON CONFLICT (idempotency_key) DO NOTHING RETURNING id`,
+          [`${input.source}.receive`, key, JSON.stringify({ externalId: input.externalId, payload: input.payload })]);
+        if (inserted.rows.length === 0) return { accepted: true, duplicated: true };
         const result = await applyInbound(client, input);
         return { accepted: true, duplicated: false, applied: result.applied, detail: result.detail };
       });
@@ -197,12 +378,8 @@ export class DispatchService {
   ) {
     await inTransaction(this.database, async (client) => {
       await recordAudit(client, {
-        actor: input.actor,
-        action: entry.action,
-        targetType: input.targetType,
-        targetId: input.targetId,
-        idempotencyKey: entry.idempotencyKey ?? null,
-        detail: entry.detail
+        actor: input.actor, action: entry.action, targetType: input.targetType,
+        targetId: input.targetId, idempotencyKey: entry.idempotencyKey ?? null, detail: entry.detail
       });
     });
   }
