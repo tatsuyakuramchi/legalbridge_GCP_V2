@@ -78,6 +78,7 @@ export interface CloseTarget {
   party: { id: number; name: string } | null;
   /** この回で起こすこと。すでに済んでいる手は入らない。 */
   willRecordEvent: boolean;
+  currency: string;
   amount: number | null;
   /** 予定の額。締める前に直したときに比べられるように。 */
   plannedAmount: number | null;
@@ -89,7 +90,7 @@ export interface CloseTarget {
   dueLabel: string;
 }
 
-export interface CloseSkip { scheduleId: number; conditionName: string; seq: number | null;
+export interface CloseSkip { scheduleId: number; conditionName: string; seq: number | null; currency?: string;
                              reason: Refusal; label: string }
 
 /**
@@ -125,6 +126,7 @@ export interface CloseDocPlan {
   /** その文書に載る回。締め日のいちばん遅い日を決定日にする。 */
   scheduleIds: number[];
   issuedOn: string | null;
+  currency: string;
   amount: number;
   willCreatePayment: boolean;
 }
@@ -324,7 +326,7 @@ export class ClosingCloseService {
         const refusal = refuse(row);
         if (refusal) {
           skipped.push({ scheduleId: row.scheduleId ?? 0, conditionName: row.conditionName,
-                         seq: row.seq, reason: refusal, label: REFUSAL_LABEL[refusal] });
+                         seq: row.seq, currency: row.currency, reason: refusal, label: REFUSAL_LABEL[refusal] });
           continue;
         }
         targets.push({
@@ -332,7 +334,7 @@ export class ClosingCloseService {
           conditionId: row.conditionId,
           conditionName: row.conditionName,
           seq: row.seq, label: row.label, closingOn: row.closingOn, party: row.party,
-          willRecordEvent: row.step === "event",
+          willRecordEvent: row.step === "event", currency: row.currency,
           amount: amountOf(row, overrides),
           plannedAmount: row.plannedAmount,
           overridden: row.step === "event" && !!overrides[row.scheduleId!]?.amount,
@@ -371,7 +373,7 @@ export class ClosingCloseService {
         return {
           conditionId: head.conditionId, conditionName: head.conditionName,
           conditionIds: [...conditions.keys()], conditionNames: [...conditions.values()],
-          party: head.party,
+          party: head.party, currency: head.currency,
           templateKey: documentFor(head).templateKey,
           documentLabel: head.documentLabel,
           scheduleIds: list.map((r) => r.scheduleId!),
@@ -392,7 +394,7 @@ export class ClosingCloseService {
         documents.push({
           conditionId: head.conditionId, conditionName: head.conditionName,
           conditionIds: [...conditions.keys()], conditionNames: [...conditions.values()],
-          party: plan.party,
+          party: plan.party, currency: head.currency,
           templateKey: documentFor(head).templateKey,
           documentLabel: plan.payeePartyId ? `${head.documentLabel}（受取人 ${plan.party?.name ?? ""}）` : head.documentLabel,
           scheduleIds: plan.rows.map((r) => r.scheduleId!),

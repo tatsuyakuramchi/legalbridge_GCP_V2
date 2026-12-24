@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { useReadOnly } from "./read-only.js";
+import { pushHash } from "./route.js";
 import { api, ApiError, money, rate } from "./api.js";
 import { SearchSelect, searchParties, type SearchOption } from "./SearchSelect.js";
 import { PRICING_MODEL_LABEL } from "./labels.js";
@@ -27,12 +29,16 @@ import {
 
 type Tab = "month" | "find" | "strays";
 
-export function ClosingWorkspace({ onOpenCondition, onOpenDocument, onRecord }: {
+export function ClosingWorkspace({ canWrite = false, onOpenCondition, onOpenDocument, onRecord }: {
+  canWrite?: boolean;
   onOpenCondition: (id: number) => void;
   onOpenDocument: (id: number) => void;
   /** その回の実績を入れに行く（条件明細の画面の実績フォームへ）。 */
   onRecord: (conditionId: number, scheduleId: number) => void;
 }) {
+  const readOnly = useReadOnly();
+  const writable = canWrite && !readOnly;
+  const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>("month");
   const [month, setMonth] = useState(thisMonth());
   const [view, setView] = useState<MonthView | null>(null);
@@ -45,46 +51,59 @@ export function ClosingWorkspace({ onOpenCondition, onOpenDocument, onRecord }: 
   /** 進み具合のバーで選んだ段。その段の回だけ表に出す。 */
   const [step, setStep] = useState<FlowStep | null>(null);
 
-  const refresh = useCallback(() => setVersion((n) => n + 1), []);
+  const refresh = useCallback(() => { setLoading(true); setVersion((n) => n + 1); }, []);
 
   useEffect(() => {
     if (tab !== "month") return;
-    setError(null);
+    let active = true;
+    setLoading(true); setError(null);
     api.get<MonthView>(`/closing?month=${month}`)
-      .then((v) => { setView(v); setSelected(new Set()); })
-      .catch((e: ApiError) => setError(e.message));
+      .then((v) => { if (active) { setView(v); if (!flowing && !closing) setSelected(new Set()); } })
+      .catch((e: ApiError) => { if (active) { setError(e.message); } })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [tab, month, version]);
+
+  const ready = !loading && !error && view?.month === month;
+  const running = flowing || closing;
 
   return (
     <section className="workspace">
       <header className="workspace-head">
-        <h1>まとめて締める（一括）</h1>
+        <h1>締め・精算（一括）</h1>
         <p>
           予定どおりの回をまとめて締める画面です（ふだんの確認・送付・受領は「支払文書」で）。回ごとに「① 実績 → ② 検収書 → ③ 送る → ④ 支払」の順に進み、
-          上の帯で各段に何件残っているかが分かります。行の「次にやること」を押せば、その手へ進みます。
+          上の帯で各段に何件残っているかが分かります。「締め処理済」は実際の支払・入金済みではありません。
           ほかの画面で作った検収書も、実績に結びついていればここに反映されます。
         </p>
       </header>
 
-      {error && <div className="alert">{error}</div>}
+      <div className="money-workflow">
+        <button className="btn btn-sm" onClick={() => pushHash("#/paydocs")}>支払文書を確認</button>
+        <button className="btn btn-sm" onClick={() => pushHash("#/money")}>支払・入金・残高を確認</button>
+        <button className="btn btn-sm" onClick={() => pushHash("#/deals")}>取引・入金の起点</button>
+      </div>
+      {!writable && <div className="note">参照モード：締め・支払の登録はできません。</div>}
+      {error && <div className="alert">{error} <button className="btn btn-sm" onClick={refresh}>再取得</button></div>}
 
       <div className="tabs">
-        <button aria-selected={tab === "month"} onClick={() => setTab("month")}>月で見る</button>
-        <button aria-selected={tab === "find"} onClick={() => setTab("find")}>支払文書をつくる</button>
-        <button aria-selected={tab === "strays"} onClick={() => setTab("strays")}>こぼれたもの</button>
+        <button aria-selected={tab === "month"} disabled={running} onClick={() => setTab("month")}>月で見る</button>
+        <button aria-selected={tab === "find"} disabled={running || !writable} onClick={() => setTab("find")}>支払文書をつくる</button>
+        <button aria-selected={tab === "strays"} disabled={running} onClick={() => setTab("strays")}>こぼれたもの</button>
       </div>
 
       {tab === "month" && (
         <div className="stack">
           <div className="list-tools">
-            <button className="btn btn-sm" onClick={() => setMonth(shiftMonth(month, -1))}>‹</button>
+            <button className="btn btn-sm" disabled={running} onClick={() => { setLoading(true); setSelected(new Set()); setMonth(shiftMonth(month, -1)); }}>‹</button>
             <strong>{monthLabel(month)}</strong>
-            <button className="btn btn-sm" onClick={() => setMonth(shiftMonth(month, 1))}>›</button>
-            <button className="btn btn-sm" onClick={() => setMonth(thisMonth())}>今月</button>
+            <button className="btn btn-sm" disabled={running} onClick={() => { setLoading(true); setSelected(new Set()); setMonth(shiftMonth(month, 1)); }}>›</button>
+            <button className="btn btn-sm" disabled={running || month === thisMonth()} onClick={() => { setLoading(true); setSelected(new Set()); setMonth(thisMonth()); }}>今月</button>
           </div>
 
-          {view && <StepBar rows={view.rows} active={step} onPick={setStep} />}
-          {view && step && !flowing && !closing && (
+          {loading && <p className="faint" role="status">対象月の締めを取得中…</p>}
+          {ready && view && <StepBar rows={view.rows} active={step} onPick={(next) => { if (!running) { setStep(next); setSelected(new Set()); } }} />}
+          {ready && writable && view && step && !flowing && !closing && (
             <StepHint step={step} rows={view.rows.filter((r) => flowStepsOf(r).includes(step))}
               onBulk={(ids, how) => {
                 setSelected(new Set(ids));
@@ -92,18 +111,18 @@ export function ClosingWorkspace({ onOpenCondition, onOpenDocument, onRecord }: 
               }} />
           )}
 
-          {flowing && view
+          {writable && flowing && view
             ? <ClosingFlow rows={view.rows.filter((r) => r.scheduleId !== null && selected.has(r.scheduleId))}
                 onOpenDocument={onOpenDocument} onRan={refresh}
                 onDone={() => { setFlowing(false); setSelected(new Set()); }}
-                onCancel={() => setFlowing(false)} />
-            : closing
+                onCancel={() => { setFlowing(false); setSelected(new Set()); }} />
+            : writable && closing
             ? <ClosingRun scheduleIds={[...selected]} onRan={refresh}
                 onOpenDocument={onOpenDocument}
                 // 締め終わったら次の段（③ 送る）を見せる。② の段のままだと空の表になる。
-                onDone={() => { setClosing(false); if (step === "document" || step === "payment") setStep("send"); }}
-                onCancel={() => setClosing(false)} />
-            : selected.size > 0 && (
+                onDone={() => { setClosing(false); setSelected(new Set()); if (step === "document" || step === "payment") setStep("send"); }}
+                onCancel={() => { setClosing(false); setSelected(new Set()); }} />
+            : ready && writable && selected.size > 0 && (
               <div className="bulkbar">
                 <strong>{selected.size} 行</strong>を選択中
                 <button className="btn btn-sm primary" onClick={() => setFlowing(true)}>通しで進める（実績 → 文書 → 送信 → 支払）</button>
@@ -112,12 +131,12 @@ export function ClosingWorkspace({ onOpenCondition, onOpenDocument, onRecord }: 
               </div>
             )}
 
-          {view && (
+          {ready && view && !running && (
             <ClosingRows rows={step ? view.rows.filter((r) => flowStepsOf(r).includes(step)) : view.rows}
-              selected={selected} onSelect={setSelected}
+              selected={writable ? selected : undefined} onSelect={writable ? setSelected : undefined}
               onOpenCondition={onOpenCondition} onOpenDocument={onOpenDocument}
-              onRecord={onRecord}
-              onNext={(row, action) => {
+              onRecord={writable ? onRecord : undefined}
+              onNext={writable ? (row, action) => {
                 if (action === "send") { onOpenDocument(row.documentId!); return; }
                 if (row.scheduleId === null) return;
                 // 実績はこの画面の中で入れる（条件の画面へ行き来しない）。
@@ -134,20 +153,20 @@ export function ClosingWorkspace({ onOpenCondition, onOpenDocument, onRecord }: 
                   .map((r) => r.scheduleId!);
                 setSelected(new Set(row.party ? same : [row.scheduleId]));
                 setClosing(true);
-              }}
+              } : undefined}
               empty={step ? "この段に残っている回はありません。上の帯で次の段を選んでください。" : `${monthLabel(month)}に締め日が来る回はありません。予定がまだ無いものは「支払文書をつくる」から探せます。`} />
           )}
         </div>
       )}
 
-      {tab === "find" && (
+      {tab === "find" && writable && (
         <FindPanel onOpenCondition={onOpenCondition} onOpenDocument={onOpenDocument}
           onRecord={onRecord} />
       )}
 
       {tab === "strays" && (
         <StraysPanel onOpenCondition={onOpenCondition} onOpenDocument={onOpenDocument}
-          onRecord={onRecord} />
+          onRecord={writable ? onRecord : undefined} />
       )}
     </section>
   );
@@ -459,7 +478,7 @@ const searchMatters = async (q: string): Promise<SearchOption[]> => {
 function StraysPanel({ onOpenCondition, onOpenDocument, onRecord }: {
   onOpenCondition: (id: number) => void;
   onOpenDocument: (id: number) => void;
-  onRecord: (conditionId: number, scheduleId: number) => void;
+  onRecord?: (conditionId: number, scheduleId: number) => void;
 }) {
   const [strays, setStrays] = useState<StrayView | null>(null);
   const [gaps, setGaps] = useState<RoyaltyGap[] | null>(null);
@@ -468,20 +487,24 @@ function StraysPanel({ onOpenCondition, onOpenDocument, onRecord }: {
   const [version, setVersion] = useState(0);
 
   useEffect(() => {
-    setError(null);
+    let active = true;
+    setError(null); setStrays(null); setGaps(null);
     Promise.all([
       api.get<StrayView>("/closing/strays"),
       api.get<{ rows: RoyaltyGap[] }>("/closing/royalty-gaps")
-    ]).then(([s, g]) => { setStrays(s); setGaps(g.rows); })
-      .catch((e: ApiError) => setError(e.message));
+    ]).then(([s, g]) => { if (active) { setStrays(s); setGaps(g.rows); } })
+      .catch((e: ApiError) => { if (active) setError(e.message); });
+    return () => { active = false; };
   }, [version]);
 
-  if (building) {
+  if (building && onRecord) {
     return <ClosingSchedule gap={building}
       onDone={() => { setBuilding(null); setVersion((n) => n + 1); }}
       onCancel={() => setBuilding(null)} />;
   }
 
+  if (error) return <div className="alert">{error} <button className="btn btn-sm" onClick={() => setVersion(n => n+1)}>再取得</button></div>;
+  if (!strays || !gaps) return <p className="faint" role="status">締め対象外の回を取得中…</p>;
   const ready = (gaps ?? []).filter((g) => g.schedulable);
   const blocked = (gaps ?? []).filter((g) => !g.schedulable);
 
@@ -529,7 +552,7 @@ function StraysPanel({ onOpenCondition, onOpenDocument, onRecord }: {
             まとめて並びます。1本ずつ、人が見て並べます。
           </p>
           <GapTable rows={ready} title={`契約期間あり → その場で並べられる（${ready.length}）`}
-            onBuild={setBuilding} onOpenCondition={onOpenCondition} />
+            onBuild={onRecord ? setBuilding : undefined} onOpenCondition={onOpenCondition} />
           <GapTable rows={blocked} title={`契約期間が空 → 条件を先に直す（${blocked.length}）`}
             onOpenCondition={onOpenCondition} />
         </div>

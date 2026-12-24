@@ -392,3 +392,13 @@ test("まとめて締めるで担当者を選べば、計算書の担当（_owne
     .useStatements(none as any).run([100], "tester");
   assert.equal(none.issued[0].manualInputs, undefined);
 });
+
+test("締め試算は文書と回に通貨を明示する（相手先が同じでも通貨の異なる文書は別）", async () => {
+  const service = new ClosingCloseService(db([
+    raw(), raw({schedule_id:200,condition_id:8,currency:"USD",planned_amount:12345})
+  ]), now);
+  const v = await service.preview([100,200], {bundle:"party"});
+  assert.equal(v.documents.length,2);
+  assert.deepEqual(v.documents.map(d => [d.currency,d.amount]).sort(), [["JPY",35000],["USD",12345]]);
+  assert.deepEqual(v.targets.map(t => t.currency).sort(),["JPY","USD"]);
+});

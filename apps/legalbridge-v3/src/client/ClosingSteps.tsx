@@ -13,8 +13,8 @@ export const FLOW_STEPS: Array<{ key: FlowStep; no: string; label: string; hint:
   { key: "event", no: "①", label: "実績", hint: "実績（料率は売上報告）を入れる回" },
   { key: "document", no: "②", label: "検収書", hint: "実績はあるが、検収書・計算書をまだ出していない回" },
   { key: "send", no: "③", label: "送る", hint: "出した検収書・計算書をまだ送っていない回" },
-  { key: "payment", no: "④", label: "支払", hint: "文書はあるが、支払をまだ立てていない回" },
-  { key: "done", no: "✓", label: "済", hint: "支払まで立ち、文書も送ってある回" }
+  { key: "payment", no: "④", label: "支払登録", hint: "文書はあるが、支払をまだ立てていない回" },
+  { key: "done", no: "✓", label: "締め処理済", hint: "支払まで立ち、文書も送ってある回（実際の支払済みとは別）" }
 ];
 
 /** 締め日がまだ来ていないか。サーバの notYet と同じ線。 */

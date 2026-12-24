@@ -41,7 +41,7 @@ export interface PayDocsList {
 }
 
 const CONDITION_SQL = `
-  SELECT c.id, c.status, c.condition_no, c.name, c.kind, c.pricing_model, c.usage_type, c.direction,
+  SELECT c.id, c.status, c.condition_no, c.name, c.kind, c.pricing_model, c.usage_type, c.direction, c.currency,
          c.time_settlement, c.contract_form, c.statement_timing, c.settlement_mode, c.report_due_days,
          p.id AS party_id, p.name AS party_name, w.id AS work_id, w.title AS work_title
     FROM conditions c
@@ -77,7 +77,7 @@ export class PayDocsService {
       ORDER BY c.id`, args);
     const conditions: PdCondition[] = (cr.rows as any[]).map((c) => ({
       id: Number(c.id), conditionNo: str(c.condition_no), name: String(c.name ?? ""), kind: String(c.kind),
-      pricingModel: str(c.pricing_model), usageType: str(c.usage_type), direction: c.direction === "out" ? "out" : "in",
+      currency: str(c.currency), pricingModel: str(c.pricing_model), usageType: str(c.usage_type), direction: c.direction === "out" ? "out" : "in",
       timeSettlement: c.time_settlement === true, contractForm: str(c.contract_form), statementTiming: str(c.statement_timing),
       settlementMode: str(c.settlement_mode), reportDueDays: int(c.report_due_days),
       party: c.party_id ? { id: Number(c.party_id), name: String(c.party_name ?? "") } : null,

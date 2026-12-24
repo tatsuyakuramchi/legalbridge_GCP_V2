@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError, money } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import type { CloseBundle, CloseOverrides, ClosePreview, CloseResult } from "./closing-types.js";
+import { pushHash } from "./route.js";
 import { OwnerStaffPicker } from "./OwnerStaffPicker.js";
 
 /**
@@ -55,17 +56,21 @@ export function ClosingRun({ scheduleIds, onRan, onResult, onDone, onCancel, onO
     // 締め終わったあとは引き直さない。結果を出したときに親が表を引き直して
     // 選択を空にするので、ここで追いかけると「選んでください」で結果が消える。
     if (result || !scheduleIds.length) return;
-    setBusy(true); setError(null);
+    let active = true;
+    setBusy(true); setError(null); setPreview(null);
     api.post<ClosePreview>("/closing/preview", body())
       .then((p) => {
+        if (!active) return;
         setPreview(p);
         if (bundle === null) setBundle(sharesParty(p) ? "party" : "condition");
       })
-      .catch((e: ApiError) => setError(e.message))
-      .finally(() => setBusy(false));
+      .catch((e: ApiError) => { if (active) setError(e.message); })
+      .finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
   }, [scheduleIds.join(","), result, bundle, JSON.stringify(applied)]);
 
   const run = () => {
+    if (readOnly || busy || !preview) return;
     setBusy(true); setError(null);
     api.post<CloseResult>("/closing/run", body())
       // 結果を出したあと、下の表も引き直す。「締めました」の下に締める前の
@@ -89,6 +94,8 @@ export function ClosingRun({ scheduleIds, onRan, onResult, onDone, onCancel, onO
   }
 
   const p = preview;
+  const docTotals = new Map<string, number>();
+  for (const d of p.documents) if (d.currency) docTotals.set(d.currency, (docTotals.get(d.currency) ?? 0) + d.amount);
   return (
     <div className="panel">
       <div className="panel-hd">
@@ -108,7 +115,9 @@ export function ClosingRun({ scheduleIds, onRan, onResult, onDone, onCancel, onO
           <Tile label="決済文書を出す" value={`${p.summary.documents} 枚`}
             sub={p.numbers.map((n) => `${n.label} ${n.from}${n.count > 1 ? `〜${n.to}` : ""}`).join(" / ") || "—"} />
           <Tile label="支払を立てる" value={`${p.summary.payments} 件`} sub="立てるまで。支払済みにはしません" />
-          <Tile label="合計（税抜）" value={money(p.summary.total)} sub="" />
+          {p.documents.length > 0 && p.documents.every(d => d.currency)
+            ? [...docTotals].map(([currency, amount]) => <Tile key={currency} label={`新規文書の試算（${currency}）`} value={money(amount,currency)} sub="税抜・新規文書分のみ（確定・支払実績とは別）" />)
+            : <Tile label="新規文書の試算" value="—" sub={p.documents.length ? "通貨が揃わないため合計しません" : "新規文書なし"} />}
         </div>
 
         {sharesParty(p) && (
@@ -167,7 +176,7 @@ export function ClosingRun({ scheduleIds, onRan, onResult, onDone, onCancel, onO
                     <td>{d.documentLabel}</td>
                     <td className="code">{d.issuedOn ?? "—"}</td>
                     <td className="num">{d.scheduleIds.length}</td>
-                    <td className="num">{money(d.amount)}</td>
+                    <td className="num">{d.currency ? money(d.amount,d.currency) : `${d.amount}（通貨不明・最小単位）`}</td>
                   </tr>
                 ))}
               </tbody>
@@ -252,7 +261,7 @@ function RunResult({ result, onDone, onOpenDocument }: {
                           </div>))
                       : (o.documentNo ?? "—")}
                   </td>
-                  <td className="code">{o.paymentNo ?? "—"}</td>
+                  <td className="code">{o.paymentId ? <button className="linky" onClick={() => pushHash(`#/money/${o.paymentId}`)}>{o.paymentNo ?? `#${o.paymentId}`}</button> : "—"}</td>
                   <td>
                     {o.ok
                       ? <span className="tag ok">済</span>
@@ -360,8 +369,8 @@ function AmountFixes({ preview, overrides, busy, onChange, onApply }: {
 
   const rows = [
     ...recording.map((t) => ({ id: t.scheduleId, name: t.conditionName, seq: t.seq, label: t.label,
-                               planned: t.plannedAmount })),
-    ...noPlan.map((s) => ({ id: s.scheduleId, name: s.conditionName, seq: s.seq, label: null, planned: null }))
+                               planned: t.plannedAmount, currency: t.currency })),
+    ...noPlan.map((s) => ({ id: s.scheduleId, name: s.conditionName, seq: s.seq, label: null, planned: null, currency: s.currency }))
   ];
   return (
     <div className="note stack">
@@ -380,10 +389,11 @@ function AmountFixes({ preview, overrides, busy, onChange, onApply }: {
                 <tr key={r.id}>
                   <td>{r.name}</td>
                   <td>{r.seq ? `第${r.seq}回` : "—"}{r.label ? <div className="faint">{r.label}</div> : null}</td>
-                  <td className="num">{r.planned ? money(r.planned) : "—"}</td>
+                  <td className="num">{r.planned == null ? "—" : r.currency ? money(r.planned,r.currency) : `${r.planned}（通貨不明）`}</td>
                   <td>
                     <input type="number" min={1} style={{ width: 120 }}
-                      placeholder={r.planned ? String(r.planned) : "額"}
+                      placeholder={r.planned != null ? String(r.planned) : "額"}
+                      aria-label={`${r.name} 記録する額（${r.currency ?? "通貨不明"} 最小単位）`}
                       value={o.amount ?? ""}
                       onChange={(e) => set(r.id, { amount: e.target.value ? Number(e.target.value) : null })} />
                   </td>

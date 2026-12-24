@@ -213,3 +213,9 @@ test("共著の取り分：受取人の計算書がそろうまで文書は決�
   assert.equal(done[0].doc.state, "done");
   assert.deepEqual(done[0].doc.documents.map((d) => d.id).sort(), [100, 101]);
 });
+
+test("支払文書: 条件の通貨を金額とともに返し、計算方式や額を変更しない", () => {
+  const [r] = buildPayDocRows(base({ conditions: [cond({currency:"USD"})], schedules:[sched(1,"2026-06-30",{plannedAmount:12345})] }));
+  assert.equal(r.condition.currency,"USD");
+  assert.equal(r.amount,12345);
+});
