@@ -154,7 +154,9 @@ export class DispatchService {
       receipt = await adapter!.send(input.request);
     } catch (error) {
       await this.markUnknown(claim.id, error);
-      if (error instanceof DomainError) throw error;
+      if (error instanceof DomainError) {
+        throw new DomainError(error.code, `${error.message}。外部サービス側で受理されていないことを確認するまで再送しないでください。`);
+      }
       const message = (error as Error)?.message ?? String(error);
       console.error("dispatch send failed", {
         channel: input.channel, targetType: input.targetType, targetId: input.targetId, message
