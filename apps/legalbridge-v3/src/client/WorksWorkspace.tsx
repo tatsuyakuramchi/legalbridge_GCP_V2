@@ -18,7 +18,7 @@ import { WorkLedger } from "./WorkLedger.js";
 import { WorkRightsFlow } from "./WorkRightsFlow.js";
 import { PubLedger } from "./PubLedger.js";
 import { RoyaltyMap } from "./RoyaltyMap.js";
-import { pubLedgerTarget, type PubLedgerFocus } from "./route.js";
+import { parseHash, pubLedgerTarget, type PubLedgerFocus } from "./route.js";
 import { WorkRightsMatrix } from "./WorkRightsMatrix.js";
 import { RightsMatrixOverview } from "./RightsMatrixOverview.js";
 import { WorkMatrixEditor } from "./WorkMatrixEditor.js";
@@ -201,7 +201,7 @@ export function WorksWorkspace(
   // 作品の帯の下に業務別の入口を置く。最初は「概要」。
   // 開いていたタブは作品ごとに覚える（別の画面へ飛んで戻ったとき、同じタブの続きから）。URL が指すタブが先。
   const [keptPane, setKeptPane] = useKept<WorkPane>(initialId ? `works.pane.${initialId}` : null, "overview");
-  const [urlPane, setUrlPane] = useState<WorkPane | null>(() => workPaneFromHash(window.location.hash, initialId));
+  const [urlPane, setUrlPane] = useState<WorkPane | null>(() => workPaneFromHash(typeof window === "undefined" ? "" : window.location.hash, initialId));
   const pane = urlPane ?? keptPane;
   const setPane = (next: WorkPane) => { setUrlPane(null); setKeptPane(next); };
   /** 出版の台帳で選んでおく受取人（共著者の計算書がまだの回から来たとき）。 */
@@ -209,14 +209,19 @@ export function WorksWorkspace(
   // 同じ作品のままディープリンクでタブへ飛んだときも開く。作品が変わるときは画面ごと作り直る。
   useEffect(() => {
     const onPop = () => {
-      const next = workPaneFromHash(window.location.hash, selected);
-      if (!next || selected === undefined) return;
+      const route = parseHash(window.location.hash);
+      const next = workPaneFromHash(window.location.hash);
+      if (!next || !route?.id) return;
+      // 一覧へ戻った後も initialId に対応するリンクなら、同じコンポーネントが残ることがある。
+      // 別の作品への遷移は App の再マウントに任せる。
+      if (route.id !== selected && route.id !== initialId) return;
+      if (selected !== route.id) setSelected(route.id);
       setPane(next);
       if (next === "pubLedger") setPubFocus(pubLedgerTarget()?.focus ?? null);
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [selected]);
+  }, [selected, initialId]);
   /** 作品・条件を取り直したら増やす（「この作品の作業」を取り直す）。 */
   // 文書のポップアップを閉じたら読み直す（中で決定・送付・無効化したかもしれない）。
   useDocPopupClosed(() => setBoardTick((t) => t + 1));
