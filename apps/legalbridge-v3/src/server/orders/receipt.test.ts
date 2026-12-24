@@ -36,8 +36,8 @@ const db = (over: Partial<Record<string, Array<Record<string, unknown>>>> = {}) 
   if (t.includes("FROM order_fields")) return pick("fields", [
     { condition_id: null, field_key: "PAYMENT_DAY", state: "set", value: "20日" },
     { condition_id: 8, field_key: "qty", state: "set", value: { quantity: 12, unit: "点" } }]);
-  if (t.includes("FROM conditions c LEFT JOIN parties p")) return [{ id: 8, name: "カード絵柄", contract_form: "請負",
-    quantity: 10, unit_amount: 30000, flat_amount: null, party_kind: "corporate" }];
+  if (t.includes("FROM conditions c LEFT JOIN parties p")) return pick("cond", [{ id: 8, name: "カード絵柄", contract_form: "請負",
+    quantity: 10, unit_amount: 30000, flat_amount: null, party_kind: "corporate" }]);
   if (t.includes("WHERE s.id = $1 AND s.condition_id = $2")) {
     return [{ id: 55, seq: 1, label: "受領", trigger_kind: "on_delivery", planned_amount: 360000, due_on: "2027-02-28",
               contract_form: null, service_from: null, service_to: null }];
@@ -86,4 +86,21 @@ test("受領にできない：明細に無い・受領済み・未定の欄が�
 test("発注台帳の文書は予定の回から明細を組まない（受領の回に化けない）", () => {
   assert.equal(chosenRefs({ _orderLedger: true }).orderLedger, true);
   assert.equal("orderLedger" in chosenRefs({}), false);
+});
+
+test("受領（外貨）：条件の額は最小通貨単位、台帳の単価は表示の単位。そろえて計算し、予定・実績には最小通貨単位で書く", async () => {
+  const eur = { id: 8, name: "Card illustrations", contract_form: "請負", quantity: 10, unit_amount: 30000, flat_amount: null,
+                currency: "EUR", party_kind: "corporate" };
+  // 台帳は数量だけ（12 点）：EUR 300.00 × 12 ＝ EUR 3,600.00 ＝ 360000 セント。
+  const seedPrice = db({ cond: [eur] });
+  assert.equal((await recordReceipt(seedPrice, new ConditionEventService(seedPrice),
+    { orderId: 1, conditionId: 8, receiptOn: "2027-02-28", actor: "a" })).amount, 360000);
+  // 台帳で単価を EUR 350 に直した：350 × 12 ＝ EUR 4,200.00 ＝ 420000 セント（以前は 4200 と書いていた）。
+  const ledgerPrice = db({ cond: [eur], fields: [
+    { condition_id: 8, field_key: "qty", state: "set", value: { quantity: 12, unit: "pcs" } },
+    { condition_id: 8, field_key: "price", state: "set", value: 350 }] });
+  const r = await recordReceipt(ledgerPrice, new ConditionEventService(ledgerPrice),
+    { orderId: 1, conditionId: 8, receiptOn: "2027-02-28", actor: "a" });
+  assert.equal(r.amount, 420000);
+  assert.equal(ledgerPrice.find("INSERT INTO condition_schedules")!.params[1], 420000);
 });
