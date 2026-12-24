@@ -246,6 +246,8 @@ export function ConditionEdit(
   /** 金額の欄は、直接編集で計算方式を変えたときはその方式に合わせて出す。 */
   const pm = inPlace ? v.pricingModel : detail.pricingModel;
   const readOnly = detail.status === "void" || detail.status === "superseded";
+  /** 定期払い（定期課金）の業務委託など。②の欄を「役務提供期間」として出す。 */
+  const periodic = pm === "subscription" && detail.kind !== "license";
 
   /** 金額・期間・作品・独占性。PATCH /conditions/:id。 */
   function buildPatch() {
@@ -825,13 +827,19 @@ export function ConditionEdit(
           )}
           {kindNow === "license"
             ? <div className="form-section"><b>② 利用許諾期間</b><small>許諾の開始・終了。発注書の利用許諾条件の「期間」と条件書の許諾期間に出ます。終了日があると自動更新の欄が出ます</small></div>
+            // 定期払いは「いつからいつまで役務を提供するか」が主で、納期は成果物があるときだけ。欄の名前と説明をそれに合わせる
+            // （「開始・終了」と「納期」が並ぶだけだと、どれが発注書の期間になるのか迷う）。
+            : periodic
+            ? <div className="form-section"><b>② 役務提供期間</b><small>定期払いは、いつからいつまで役務を提供するか（開始・終了）を入れます。発注書の役務提供期間に出ます。納期は成果物を納める日があるときだけ。終了日があると自動更新の欄が出ます</small></div>
             : <div className="form-section"><b>② 期間・納期</b><small>契約期間（開始・終了）と納期は別。終了日があると自動更新の欄が出ます</small></div>}
-          {field("termStart", kindNow === "license" ? "許諾開始" : "開始", { type: "date" })}
-          {field("termEnd", kindNow === "license" ? "許諾終了" : "終了", { type: "date", hint: kindNow === "license" ? "空欄は期間の定めなし" : "空欄は期限なし" })}
+          {field("termStart", kindNow === "license" ? "許諾開始" : periodic ? "役務提供の開始" : "開始", { type: "date" })}
+          {field("termEnd", kindNow === "license" ? "許諾終了" : periodic ? "役務提供の終了" : "終了",
+            { type: "date", hint: kindNow === "license" ? "空欄は期間の定めなし" : "空欄は期限なし" })}
           {/* 納期は契約期間の終了日とは別。許諾の終了日は許諾がいつまで有効かで、
               納期ではない。発注書の「納期」はこちらを先に見る。 */}
-          {field("deliveryDue", "納期", { type: "date",
-            hint: "いつまでに納めてもらうか。契約期間の終了日とは別" })}
+          {field("deliveryDue", periodic ? "納期（成果物があるとき）" : "納期", { type: "date",
+            hint: periodic ? "成果物を納める日があるときだけ入れます。役務の提供だけなら空のままでかまいません（期間は上の開始・終了）"
+              : "いつまでに納めてもらうか。契約期間の終了日とは別" })}
           {/*
             自動更新（A-039）。更新した回数は持たず、終了日・単位・基準日から
             数える。止めたい日が来たら「更新を止めた日」を入れる。
