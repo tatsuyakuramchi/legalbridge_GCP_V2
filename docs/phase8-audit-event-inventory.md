@@ -116,3 +116,16 @@ Q8-02の問題は監査イベントの単純な不足ではなく、外部副作
 
 ### 今回の対応
 DB変更が未承認のため、実装変更は行わず、設計要件と受入条件を docs/phase8-cross-cutting-audit.md に追記した。既存送信の挙動を一部だけ変えて再送不能・誤った送信済み表示を作る暫定対応は避けた。
+
+
+## Q8-02 実装反映（2026-12-24）
+
+- `infra/v3/292_dispatch_outbox.sql` を追加し、`catchup_schema.sql` に組み込んだ。ランタイム権限は `003_grants.sql` でDELETE/TRUNCATEを禁止。
+- DispatchServiceは送信前に一意なoutbox行をINSERTしてclaimする。既存audit_eventsの冪等キーとの互換照合も維持。
+- 送信成功時はoutbox状態更新と `gmail.send` 等の監査イベントを同一トランザクションで確定する。
+- 送信例外や送信後のDB確定失敗は `unknown` にし、自動再送しない。DB停止で状態更新できなければ `sending` が残るが、こちらも再送を止める。
+- admin/legal向けのGET `/dispatch/outbox/unresolved` と、外部側照合後のPOST `/dispatch/outbox/:id/resolve` を追加。未送信確認後の `retryable` だけ、同一fingerprintの再試行を許す。
+- outboxには本文・添付バイナリを保存せず、照合用の宛先・件名・本文ハッシュ・添付メタデータ・fingerprintを保存する。
+- 外部API自体の冪等キー対応は未確認・未実装。providerの明確な拒否分類も共通化していないため、送信例外は保守的にunknownとする。
+- 並行要求、結果不明、監査確定失敗、手動照合・再試行、本文非保存のテストを追加。実行・typecheckは未実施。
+- DBマイグレーションは作成・catchupへの組込みまで。実DB適用・Cloud Build・Cloud Run・外部実送信なし。
