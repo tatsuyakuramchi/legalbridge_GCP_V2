@@ -76,6 +76,8 @@ export interface OrderLine {
   name: string;
   kind: string | null;
   status: string | null;
+  /** 条件の通貨。受領の額（最小通貨単位）を画面に出すときに使う。 */
+  currency: string;
 }
 
 export interface OrderEvent {
@@ -356,7 +358,7 @@ export class OrdersService {
     if (!row) throw new DomainError("NOT_FOUND", `発注台帳 ${id} が見つかりません`);
     const [lines, fields, events, revisions] = await Promise.all([
       this.database.query(
-        `SELECT l.condition_id, l.line_no, c.condition_no, c.name, c.kind, c.status
+        `SELECT l.condition_id, l.line_no, c.condition_no, c.name, c.kind, c.status, c.currency
            FROM order_lines l JOIN conditions c ON c.id = l.condition_id
           WHERE l.order_id = $1 ORDER BY l.line_no, l.condition_id`, [id]),
       this.fieldRows(this.database, id),
@@ -377,7 +379,7 @@ export class OrdersService {
       lines: lines.rows.map((l) => ({
         conditionId: Number((l as Row).condition_id), lineNo: Number((l as Row).line_no),
         conditionNo: str((l as Row).condition_no), name: String((l as Row).name ?? ""),
-        kind: str((l as Row).kind), status: str((l as Row).status)
+        kind: str((l as Row).kind), status: str((l as Row).status), currency: String((l as Row).currency ?? "JPY")
       })),
       fields,
       events: events.rows.map((e) => {
