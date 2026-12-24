@@ -7509,6 +7509,22 @@ export function createRoutes(database: Transactable) {
     }));
 
   // ---- 外部送信 ----
+  // 結果不明・送信中の記録は admin / legal が外部側を照合してから解消する。
+  router.get("/dispatch/outbox/unresolved", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const limit = z.coerce.number().int().positive().max(500).optional().parse(req.query.limit);
+    res.json({ items: await dispatch.listUnresolved(limit ?? 100) });
+  }));
+  router.post("/dispatch/outbox/:id/resolve", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const input = z.object({
+        resolution: z.enum(["sent", "draft", "not_sent"]),
+        externalId: z.string().trim().max(300).nullable().optional(),
+        reason: z.string().trim().min(5).max(500)
+      }).parse(req.body ?? {});
+      res.json(await dispatch.resolveOutbox(
+        z.coerce.number().int().positive().parse(req.params.id), input, actor(res)
+      ));
+    }));
   // ---- 送る：内容確認のメール → 相手の確認 → CloudSign → 締結 ----
   /**
    * 送るメールの下書き（宛先・件名・本文）。文面は設定（mail_templates）から取る。
