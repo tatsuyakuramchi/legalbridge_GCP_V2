@@ -107,6 +107,24 @@ test("旧audit_eventsの送信記録も互換照合し、過去の外部IDを返
   assert.equal(db.find("INSERT INTO dispatch_outbox"), undefined);
 });
 
+test("件名・CC・添付などが変わった要求は同じ送信キーの内容差し替えとして止める", async () => {
+  const { service, adapter, db } = build();
+  const first = await service.dispatch(request);
+  assert.equal(first.sent, true);
+  const changed = {
+    ...request,
+    request: { ...request.request, subject: "件名を変更", cc: ["copy@example.test"] }
+  };
+  await assert.rejects(() => service.dispatch(changed), (error: Error & { code?: string }) =>
+    error.code === "CONFLICT" && /異なる内容/.test(error.message));
+  assert.equal(adapter.sent.length, 1);
+  const outboxInsert = db.find("INSERT INTO dispatch_outbox");
+  const summary = JSON.parse(String(outboxInsert!.params[8]));
+  assert.equal(summary.bodyFingerprint, undefined, "summaryはfingerprintの値をbodyFingerprintに持つ");
+  assert.ok(summary.fingerprint);
+  assert.equal(JSON.stringify(summary).includes("本文"), false, "本文自体はoutboxへ保存しない");
+});
+
 test("同一内容の並行要求は1件だけclaimし、2件目を送信中として止める", async () => {
   const { adapter, service, state } = build();
   let release!: (value: { externalId: string }) => void;
