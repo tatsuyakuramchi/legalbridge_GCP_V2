@@ -1,9 +1,9 @@
 import { OrderSettlement, type SettlementSource } from "./OrderSettlement.js";
 import { useDocPopupClosed } from "./DocPopup.js";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, money } from "./api.js";
 import { useReadOnly } from "./read-only.js";
-import { openWorkPubLedger } from "./route.js";
+import { openWorkPubLedger, pushHash } from "./route.js";
 import { SearchSelect, searchParties, type SearchOption } from "./SearchSelect.js";
 import { EventEntryForm } from "./EventEntryForm.js";
 import { RoyaltyLedger, type DocBack } from "./RoyaltyLedger.js";
@@ -221,7 +221,8 @@ export function PayDocsWorkspace(
         <div className="row" style={{ gap: 10, alignItems: "baseline" }}>
           <h1 style={{ margin: 0 }}>支払文書</h1>
           <span className="faint">計算書・検収書・役務提供完了通知書を、回ごとに 作る → 送る → 受領 → 支払 まで見ます</span>
-          {onOpenClosing && <button className="btn btn-sm" style={{ marginLeft: "auto" }} onClick={onOpenClosing}>予定どおりにまとめて締める（一括）</button>}
+          {onOpenClosing && <button className="btn btn-sm" onClick={onOpenClosing}>締め・精算（一括）</button>}
+          <button className="btn btn-sm" onClick={() => pushHash("#/money")}>支払・入金・残高</button>
         </div>
       )}
       {!embedded && (
@@ -274,6 +275,8 @@ function PayDocsTable(
   const [partyId, setPartyId] = useState<number | null>(initialPartyId ?? null);
   const [partyLabel, setPartyLabel] = useState<string | null>(null);
   const [data, setData] = useState<PayDocsList | null>(null);
+  const loadSeq = useRef(0);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -282,6 +285,8 @@ function PayDocsTable(
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    setLoading(true); setData(null); setError(null); setSelected(new Set()); setBulk(null);
     const p = new URLSearchParams({ view });
     if (tile) p.set("tile", tile);
     if (kind) p.set("templateKey", kind);
@@ -293,14 +298,15 @@ function PayDocsTable(
     if (scope?.workId) p.set("workId", String(scope.workId));
     if (scope?.matterId) p.set("matterId", String(scope.matterId));
     if (scope?.conditionId) p.set("conditionId", String(scope.conditionId));
-    try { setData(await api.get<PayDocsList>(`/paydocs?${p}`)); setError(null); }
-    catch (e) { setError(errText(e)); }
+    try { const result = await api.get<PayDocsList>(`/paydocs?${p}`); if (seq === loadSeq.current) setData(result); }
+    catch (e) { if (seq === loadSeq.current) setError(errText(e)); }
+    finally { if (seq === loadSeq.current) setLoading(false); }
   }, [view, tile, kind, trigger, month, q, partyId, scope?.partyId, scope?.workId, scope?.matterId, scope?.conditionId]);
   // 文書のポップアップを閉じたら読み直す。
   useDocPopupClosed(() => void load());
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { setOpenKey(null); void load(); return () => { loadSeq.current++; }; }, [load]);
 
-  const rows = data?.rows ?? [];
+  const rows = loading ? [] : data?.rows ?? [];
   const open = rows.find((r) => r.key === openKey) ?? null;
   const chosen = rows.filter((r) => selected.has(r.key));
   const chosenDocs = chosen.flatMap((r) => r.doc.documents.filter((d) => !d.inbound).map((d) => d.id));
@@ -414,7 +420,7 @@ function PayDocsTable(
         </div>
       </div>
 
-      {error && <div className="alert">{error}</div>}
+      {error && <div className="alert">{error} <button className="btn btn-sm" onClick={() => void load()}>再取得</button></div>}
       {notice && <div className="note ok">{notice}</div>}
 
       {selected.size > 0 && (
@@ -441,7 +447,7 @@ function PayDocsTable(
         </div>
       )}
 
-      <div style={{ display: "grid", gridTemplateColumns: open ? "minmax(0,1fr) minmax(280px,360px)" : "minmax(0,1fr)", gap: 12, alignItems: "start" }}>
+      <div className={`paydocs-review-grid${open ? " has-detail" : ""}`}>
         <div className="panel" style={{ minWidth: 0 }}>
           <div className="tablewrap">
             <table>
@@ -458,7 +464,7 @@ function PayDocsTable(
               <tbody>
                 {!rows.length && (
                   <tr><td colSpan={10} className="faint" style={{ padding: 16 }}>
-                    {data ? (view === "todo" && !tile ? "要対応の回はありません。" : "この条件の回はありません。") : "読み込み中…"}
+                    {data ? (view === "todo" && !tile ? "要対応の回はありません。" : "この条件の回はありません。") : loading ? "読み込み中…" : "取得できませんでした。再取得してください。"}
                   </td></tr>
                 )}
                 {rows.map((r) => (
@@ -474,11 +480,13 @@ function PayDocsTable(
                     </td>
                     <td>{r.party?.name ?? "—"}{r.work && <div className="faint">{r.work.title}</div>}</td>
                     <td><SourceCell r={r} /></td>
-                    <td className="num">{r.amount === null ? "—" : money(r.amount, "JPY")}</td>
+                    <td className="num">{r.amount === null ? "—" : r.condition.currency ? money(r.amount, r.condition.currency) : `${r.amount}（通貨未取得・最小単位）`}</td>
                     <td><DocCell r={r} onOpenDocument={onOpenDocument} /></td>
                     <td><SendCell r={r} /></td>
                     <td><ReceiptCell r={r} /></td>
-                    <td><PayCell r={r} /></td>
+                    <td><PayCell r={r} />
+                      {r.payment.paymentIds.map((id) => <div key={id}><button className="linky code" onClick={() => pushHash(`#/money/${id}`)}>{r.payment.paymentIds.length === 1 && r.payment.paymentNo ? r.payment.paymentNo : `支払・入金 #${id}`}</button></div>)}
+                    </td>
                     <td style={{ whiteSpace: "nowrap" }}>
                       {r.next === "none" ? <span className="faint">—</span>
                         : <button className={`btn btn-sm${r.next === "compose" ? " primary" : ""}`} disabled={readOnly && r.next !== "remind_report" && r.next !== "remind_receipt"}

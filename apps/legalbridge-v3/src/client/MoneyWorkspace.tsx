@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useKept } from "./kept.js";
 import { ListCount, ListSearch, useDebounced } from "./ListTools.js";
 import { PaymentAllocation, type AllocationTarget } from "./PaymentAllocation.js";
@@ -9,6 +9,10 @@ import { CreateForm, int, text } from "./CreateForm.js";
 import { PaymentReport } from "./PaymentReport.js";
 import { PaymentStatementDoc } from "./PaymentStatementDoc.js";
 import { PaidOnDialog } from "./PaidOnDialog.js";
+import { useReadOnly } from "./read-only.js";
+import { pushHash } from "./route.js";
+import { paymentMatches, paymentNet, paymentToday, paymentTotals, type PaymentFilter } from "./PaymentReview.js";
+import type { PaymentRow as Payment } from "../server/payments/service.js";
 import { AmendPanel } from "./AmendPanel.js";
 
 interface Balance {
@@ -18,32 +22,38 @@ interface Balance {
   agConsumed: number; agRemaining: number; agConsumptionRate: number | null;
 }
 interface DueCheck { verdict: "ok" | "over_limit" | "unset" | "not_applicable"; days: number | null; limitDate: string | null; overBy: number | null }
-interface Payment {
-  id: number; paymentNo: string | null; direction: "in" | "out";
-  party: { name: string; kind: string } | null;
-  currency: string; amount: number; taxAmount: number; withholdingAmount: number;
-  basisReceivedOn: string | null; dueOn: string | null; paidOn: string | null; status: string;
-  allocations: Array<{ conditionNo: string | null; amount: number }>;
-  note: string | null;
-  due: DueCheck;
-}
 interface Statement {
   id: number; period: string; currency: string; grossAmount: number; mgTopup: number;
   agOffset: number; netAmount: number; taxAmount: number;
-  documentNo: string | null; conditionNo: string | null; conditionName: string; counterparty: string | null;
+  documentId: number; documentNo: string | null; conditionNo: string | null; conditionName: string; counterparty: string | null;
 }
 
 type Tab = "balances" | "payments" | "statements" | "report" | "report-doc";
 
 const DUE_LABEL: Record<DueCheck["verdict"], { text: string; tone: string }> = {
   ok: { text: "適合", tone: "ok" },
-  over_limit: { text: "期日超過", tone: "out" },
-  unset: { text: "期日未設定", tone: "out" },
+  over_limit: { text: "上限超過", tone: "out" },
+  unset: { text: "検査に必要な日付なし", tone: "out" },
   not_applicable: { text: "対象外", tone: "" }
 };
 
-export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) {
-  const [tab, setTab] = useKept<Tab>("money.tab", "balances");
+const REVIEW: Array<{key: PaymentFilter; label: string}> = [
+  {key: "all", label: "全件"}, {key: "unpaid", label: "未払・未収"},
+  {key: "overdue", label: "期日超過"}, {key: "noDue", label: "期日なし"},
+  {key: "overLimit", label: "上限超過（期日検査）"}, {key: "unallocated", label: "割当なし"},
+  {key: "paid", label: "支払・入金済"}, {key: "canceled", label: "取消"}
+];
+
+export function MoneyWorkspace({ isAdmin = false, canWrite = false, initialId, onOpenCondition, onOpenDocument }: {
+  isAdmin?: boolean; canWrite?: boolean; initialId?: number;
+  onOpenCondition?: (id: number) => void; onOpenDocument?: (id: number) => void;
+} = {}) {
+  const readOnly = useReadOnly();
+  const writable = canWrite && !readOnly;
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const request = useRef(0);
+  const [tab, setTab] = useKept<Tab>("money.tab", "payments");
   const [balances, setBalances] = useState<Balance[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [statements, setStatements] = useState<Statement[]>([]);
@@ -52,7 +62,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
   const [creating, setCreating] = useState(false);
   const [keyword, setKeyword] = useKept("money.keyword", "");
   const [dirFilter, setDirFilter] = useKept<"all" | "in" | "out">("money.dir", "all");
-  const [statusFilter, setStatusFilter] = useKept<"all" | "unallocated" | "unpaid">("money.status", "all");
+  const [statusFilter, setStatusFilter] = useKept<PaymentFilter>("money.status", "all");
   const [allocating, setAllocating] = useState<AllocationTarget | null>(null);
   /** 支払済みにする支払（実際の支払日を聞く）。 */
   const [paying, setPaying] = useState<{ id: number; paymentNo: string | null; dueOn: string | null; direction: string } | null>(null);
@@ -60,21 +70,26 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
   const [amending, setAmending] = useState<Payment | null>(null);
   const search = useDebounced(keyword);
 
-  useEffect(() => { void reload(); }, []);
+  useEffect(() => { void reload(); return () => { request.current++; }; }, []);
+  useEffect(() => { if (initialId) setTab("payments"); setAllocating(null); setPaying(null); setAmending(null); }, [initialId]);
 
   async function reload() {
+    const id = ++request.current;
+    setLoading(true); setLoadError(null);
     try {
       const [b, p, s] = await Promise.all([
         api.get<{ balances: Balance[] }>("/balances"),
         api.get<{ payments: Payment[] }>("/payments"),
         api.get<{ statements: Statement[] }>("/statements")
       ]);
-      setBalances(b.balances); setPayments(p.payments); setStatements(s.statements);
-    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
+      if (id === request.current) { setBalances(b.balances); setPayments(p.payments); setStatements(s.statements); }
+    } catch (e) { if (id === request.current) setLoadError(e instanceof ApiError ? e.message : String(e)); }
+    finally { if (id === request.current) setLoading(false); }
   }
 
   // 計算書から支払を起こす。割当が必ず付くので、根拠のない支払行が残らない。
   async function raisePayment(statementId: number) {
+    if (!writable) return;
     setError(null); setNotice(null);
     try {
       const result = await api.post<{ paymentId: number; dueOn: string | null; due: DueCheck }>(
@@ -83,6 +98,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
         ? `支払 #${result.paymentId} を作成しましたが、期日が受領日+60日を ${result.due.overBy} 日超えています`
         : `支払 #${result.paymentId} を作成しました（期日 ${result.dueOn ?? "未設定"}）`);
       setTab("payments");
+      pushHash(`#/money/${result.paymentId}`);
       await reload();
     } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
   }
@@ -92,6 +108,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
    * 取り消すと同じ実績で立て直せる（重複の検査は取消済みを見ない）。
    */
   async function cancelPayment(p: Payment) {
+    if (!writable) return;
     const reason = prompt(
       `支払 ${p.paymentNo ?? `#${p.id}`}（${money(p.amount, p.currency)}）を取り消します。理由を書いてください。`);
     if (!reason?.trim()) return;
@@ -105,10 +122,11 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
 
   /** 押した日ではなく、実際に払った日で支払済みにする（PaidOnDialog で聞く）。 */
   async function markPaid(paymentId: number, paidOn: string) {
+    if (!writable) throw new Error("書き込みできません");
     setError(null); setNotice(null);
     try {
       await api.post(`/payments/${paymentId}/paid`, { paidOn });
-      setNotice(`支払 #${paymentId} を ${paidOn} の支払済みにしました`);
+      setNotice(`支払・入金 #${paymentId} の実績日 ${paidOn} を登録しました`);
       setPaying(null);
       await reload();
     } catch (e) { throw new Error(e instanceof ApiError ? e.message : String(e)); }
@@ -116,38 +134,41 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
 
   /** サーバの上限（payments/service.ts の PAYMENT_LIST_MAX）。達していれば全部は出ていない。 */
   const truncated = payments.length >= 5000;
-  const overLimit = payments.filter((p) => p.due.verdict === "over_limit").length;
-
-  const unallocatedCount = payments.filter((p) => !p.allocations.length).length;
+  const today = paymentToday();
   const needle = search.trim().toLowerCase();
-  const shownPayments = payments.filter((p) => {
+  const basePayments = payments.filter((p) => {
     if (dirFilter !== "all" && p.direction !== dirFilter) return false;
-    if (statusFilter === "unallocated" && p.allocations.length) return false;
-    if (statusFilter === "unpaid" && p.status === "paid") return false;
-    if (!needle) return true;
-    // 相手先・支払番号・割当先の条件番号のどれかに当たれば残す。
-    return [p.party?.name, p.paymentNo, ...p.allocations.map((a) => a.conditionNo)]
+    return !needle || [p.party?.name, p.paymentNo, ...p.allocations.map((a) => a.conditionNo)]
       .some((v) => String(v ?? "").toLowerCase().includes(needle));
   });
+  const focusedPayment = initialId ? payments.find((p) => p.id === initialId) : undefined;
+  const shownPayments = initialId ? (focusedPayment ? [focusedPayment] : [])
+    : basePayments.filter((p) => paymentMatches(p, statusFilter, today));
+  const totals = paymentTotals(shownPayments);
+  const ready = !loading && !loadError;
+  const clearFocus = () => pushHash("#/money");
 
   return (
     <section className="workspace">
       <header className="workspace-head">
-        <h1>お金</h1>
-        <p>消化・支払・計算書は同じ条件の別の面。支払は必ず条件と実績に割り当てるので、根拠のない支払が残らない。</p>
+        <h1>支払・入金・残高</h1>
+        <p>登録した支払予定と実際の支払・入金、計算書の根拠、保証の消化を確認します。</p>
       </header>
 
       {error && <div className="alert">{error}</div>}
       {notice && <div className="note ok">{notice}</div>}
-      {overLimit > 0 && (
-        <div className="alert">支払期日が受領日+60日を超えているものが {overLimit} 件あります。</div>
-      )}
-
-      <div className="row" style={{ marginBottom: 10 }}>
-        {!creating && <button className="btn primary btn-sm" onClick={() => setCreating(true)}>支払を起こす</button>}
+      <div className="money-workflow">
+        <button className="btn btn-sm" onClick={() => pushHash("#/closing")}>締め・実績を確認</button>
+        <button className="btn btn-sm" onClick={() => pushHash("#/paydocs")}>支払文書を確認</button>
+        <button className="btn btn-sm" onClick={() => pushHash("#/deals")}>取引・入金の起点</button>
+        <button className="btn btn-sm" onClick={() => void reload()} disabled={loading}>再取得</button>
+        {writable && ready && !creating && <button className="btn primary btn-sm" onClick={() => setCreating(true)}>支払を起こす</button>}
       </div>
-
-      {creating && (
+      {loading && <p role="status" className="faint">金銭台帳を取得中…</p>}
+      {loadError && <div className="alert" role="alert">金銭台帳の取得に失敗しました：{loadError}。再取得してください。</div>}
+      {!writable && <p className="faint">参照のみ：支払の登録・修正・取消・実績記録はできません。</p>}
+      {ready && <>
+      {creating && writable && (
         <CreateForm
           title="支払の登録"
           submitLabel="支払を起こす"
@@ -190,12 +211,12 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
       )}
 
       <div className="tabs">
-        {([["balances", `消化と残高 ${balances.length}`],
-           ["payments", `支払 ${payments.length}`],
+        {([["balances", `保証の消化・残高 ${balances.length}`],
+           ["payments", `支払・入金 ${payments.length}`],
            ["statements", `計算書 ${statements.length}`],
            ["report", "支払報告書"],
            ["report-doc", "支払報告書（文書）"]] as const).map(([key, label]) => (
-          <button key={key} aria-selected={tab === key} onClick={() => setTab(key as Tab)}>{label}</button>
+          <button key={key} aria-selected={tab === key} onClick={() => { if (initialId && key !== "payments") clearFocus(); setTab(key as Tab); }}>{label}</button>
         ))}
       </div>
 
@@ -214,7 +235,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
               <tbody>
                 {balances.map((b) => (
                   <tr key={b.conditionId}>
-                    <td><span className="code">{b.conditionNo ?? `#${b.conditionId}`}</span>
+                    <td><button className="linky code" onClick={() => onOpenCondition?.(b.conditionId)}>{b.conditionNo ?? `#${b.conditionId}`}</button>
                         <div className="faint">{b.name}</div></td>
                     <td>{b.counterparty ?? "—"}</td>
                     <td className="num">{money(b.mgAmount, b.currency)}</td>
@@ -240,11 +261,11 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
 
       {tab === "payments" && (
         <div className="stack">
-        {paying && (
+        {paying && writable && (
           <PaidOnDialog label={paying.paymentNo ?? `支払 #${paying.id}`} dueOn={paying.dueOn} incoming={paying.direction === "in"}
             onConfirm={(paidOn) => markPaid(paying.id, paidOn)} onClose={() => setPaying(null)} />
         )}
-        {amending && (
+        {amending && writable && (
           <AmendPanel
             title={`支払 ${amending.paymentNo ?? `#${amending.id}`} を直す`}
             path={`/payments/${amending.id}`}
@@ -273,7 +294,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
             }}
             onCancel={() => setAmending(null)} />
         )}
-        {allocating && (
+        {allocating && writable && (
           <PaymentAllocation payment={allocating}
             onClose={() => setAllocating(null)}
             onSaved={() => { setAllocating(null); setNotice("割当を保存しました。"); void reload(); }} />
@@ -281,73 +302,101 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
         <div className="panel">
           <div className="panel-hd">
             <h2>支払</h2><span className="faint">期日順</span>
-            <ListSearch value={keyword} onChange={setKeyword}
-              placeholder="相手先・支払番号・条件番号" label="支払を絞り込む" />
+            {!initialId && <ListSearch value={keyword} onChange={setKeyword}
+              placeholder="相手先・支払番号・条件番号" label="支払を絞り込む" />}
           </div>
-          <ListCount shown={shownPayments.length} keyword={search} total={payments.length}
-                     onClear={() => { setKeyword(""); setDirFilter("all"); setStatusFilter("all"); }}>
-            <span className="filters">
-              {(["all", "out", "in"] as const).map((v) => (
-                <button key={v} className="chip" aria-pressed={dirFilter === v}
-                        onClick={() => setDirFilter(v)}>
-                  {v === "all" ? "すべて" : v === "out" ? "支払" : "入金"}
+          {initialId ? <div className="panel-bd row">
+            <b>指定の支払・入金 #{initialId}</b>
+            <button className="btn btn-sm" onClick={clearFocus}>全台帳に戻る</button>
+            {!focusedPayment && <span className="faint">取得範囲に見つかりません。削除・未登録とは限りません。</span>}
+          </div> : <>
+            <ListCount shown={shownPayments.length} keyword={search} total={payments.length}
+                       onClear={() => { setKeyword(""); setDirFilter("all"); setStatusFilter("all"); }}>
+              <span className="filters">
+                {(["all", "out", "in"] as const).map((v) => (
+                  <button key={v} className="chip" aria-pressed={dirFilter === v} onClick={() => setDirFilter(v)}>
+                    {v === "all" ? "入出金すべて" : v === "out" ? "支払" : "入金"}
+                  </button>
+                ))}
+              </span>
+            </ListCount>
+            <div className="money-review" role="group" aria-label="支払・入金の点検">
+              {REVIEW.map(({key,label}) => (
+                <button key={key} className="btn" aria-pressed={statusFilter === key} onClick={() => setStatusFilter(key)}>
+                  <span>{label}</span><strong>{basePayments.filter(p => paymentMatches(p,key,today)).length} 件</strong>
                 </button>
               ))}
-              <button className="chip" aria-pressed={statusFilter === "unallocated"}
-                      onClick={() => setStatusFilter(statusFilter === "unallocated" ? "all" : "unallocated")}>
-                割当なし {unallocatedCount}
-              </button>
-              <button className="chip" aria-pressed={statusFilter === "unpaid"}
-                      onClick={() => setStatusFilter(statusFilter === "unpaid" ? "all" : "unpaid")}>
-                未払い
-              </button>
-            </span>
-          </ListCount>
+            </div>
+          </>}
+          {focusedPayment && <div className="panel-bd money-focus">
+            <div><span className="faint">取引先</span><strong>{focusedPayment.party?.name ?? "—"}</strong></div>
+            <div><span className="faint">記録された期日</span><strong>{focusedPayment.dueOn ?? "未設定"}</strong></div>
+            <div><span className="faint">実際の支払・入金日</span><strong>{focusedPayment.paidOn ?? "未記録"}</strong></div>
+            <div><span className="faint">差引額（{focusedPayment.currency}）</span><strong>{money(paymentNet(focusedPayment),focusedPayment.currency)}</strong>
+            <span className="faint">税抜 {money(focusedPayment.amount,focusedPayment.currency)} ／ 税額 {money(focusedPayment.taxAmount,focusedPayment.currency)} ／ 源泉 {money(focusedPayment.withholdingAmount,focusedPayment.currency)}</span></div>
+            <div><span className="faint">割当・計算根拠</span>{focusedPayment.allocations.length ? focusedPayment.allocations.map((a,i) => <div key={i}>
+              <button className="linky" onClick={() => onOpenCondition?.(a.conditionId)}>{a.conditionNo ?? `条件 #${a.conditionId}`}</button>　{money(a.amount,focusedPayment.currency)}
+              <div className="faint">{a.eventId ? `実績 #${a.eventId}` : "実績未特定"}</div>
+            </div>) : <strong>割当なし</strong>}</div>
+            {focusedPayment.note && <div><span className="faint">備考</span><span>{focusedPayment.note}</span></div>}
+          </div>}
+          {totals.length > 0 && !focusedPayment && <div className="panel-bd money-totals">
+            <p className="faint">表示中の記録の差引額（税抜＋税額−源泉）。通貨・入出金別。取消は含めません。支払済は登録した実績で、銀行入出金との照合結果ではありません。</p>
+            <div className="tablewrap"><table><thead><tr><th>通貨</th><th>向き</th><th className="num">予定（未払・未収）</th><th className="num">支払・入金済</th></tr></thead>
+              <tbody>{totals.map(t => <tr key={t.currency+t.direction}><td>{t.currency}</td><td>{t.direction === "in" ? "入金" : "支払"}</td><td className="num">{money(t.pending,t.currency)}</td><td className="num">{money(t.paid,t.currency)}</td></tr>)}</tbody>
+            </table></div>
+          </div>}
           {truncated && (
             <div className="alert">支払が多いため、期日の早い順に {payments.length.toLocaleString("ja-JP")} 件までを出しています。これより期日の遅い支払はここに出ません。</div>
           )}
           <div className="tablewrap">
             <table>
               <thead><tr>
-                <th>支払番号</th><th>向き</th><th>相手先</th><th className="num">税抜</th><th className="num">源泉</th>
-                <th>受領日</th><th>期日</th><th>期日の検査</th><th>割当</th><th>状態</th><th></th>
+                <th>支払番号</th><th>向き</th><th>相手先</th><th className="num">税抜</th><th className="num">税額</th><th className="num">源泉</th><th className="num">差引額</th>
+                <th>受領日</th><th>期日</th><th>実際の支払・入金日</th><th>期日の検査</th><th>割当</th><th>状態</th><th></th>
               </tr></thead>
               <tbody>
                 {shownPayments.map((p) => (
                   <tr key={p.id}>
-                    <td className="code">{p.paymentNo ?? `#${p.id}`}</td>
+                    <td className="code"><button className="linky" onClick={() => pushHash(`#/money/${p.id}`)}>{p.paymentNo ?? `#${p.id}`}</button><div className="faint">{p.currency}</div></td>
                     <td>{p.direction === "in" ? "入金" : "支払"}</td>
                     <td>{p.party?.name ?? "—"}
                         {p.party?.kind === "individual" && <span className="tag" style={{ marginLeft: 5 }}>個人</span>}</td>
                     <td className="num">{money(p.amount, p.currency)}</td>
-                    <td className="num">{p.withholdingAmount ? money(p.withholdingAmount, p.currency) : "—"}</td>
+                    <td className="num">{money(p.taxAmount,p.currency)}</td>
+                    <td className="num">{money(p.withholdingAmount,p.currency)}</td>
+                    <td className="num"><b>{money(paymentNet(p),p.currency)}</b></td>
                     <td className="code">{p.basisReceivedOn ?? "—"}</td>
-                    <td className="code">{p.dueOn ?? "—"}</td>
+                    <td className="code">{p.dueOn ?? "—"}{paymentMatches(p, "overdue", today) && <div className="tag out">期日超過</div>}</td>
+                    <td className="code">{p.paidOn ?? "—"}</td>
                     <td>
                       <span className={`tag ${DUE_LABEL[p.due.verdict].tone}`}>{DUE_LABEL[p.due.verdict].text}</span>
                       {p.due.overBy && <span className="faint"> +{p.due.overBy}日</span>}
                     </td>
                     <td>
                       {p.allocations.length
-                        ? <span className="faint">{p.allocations.map((a) => a.conditionNo ?? "—").join("、")}</span>
+                        ? <div className="stack" style={{gap:2}}>{p.allocations.map((a,i) => <div key={i}>
+                            <button className="linky code" onClick={() => onOpenCondition?.(a.conditionId)}>{a.conditionNo ?? `#${a.conditionId}`}</button>
+                            <div className="faint">{money(a.amount,p.currency)}{a.eventId ? ` ／ 実績 #${a.eventId}` : " ／ 実績未特定"}</div>
+                          </div>)}</div>
                         : <span className="tag warn">割当なし</span>}
                     </td>
-                    <td><StatusTag kind="payment" value={p.status} /></td>
+                    <td>{p.direction === "in" && p.status === "paid" ? <span className="tag ok">入金済み</span> : p.direction === "in" && ["planned","approved"].includes(p.status) ? <span className="tag warn">未収</span> : <StatusTag kind="payment" value={p.status} />}</td>
                     <td className="row" style={{ gap: 6, flexWrap: "nowrap" }}>
-                      <button className="btn btn-sm" onClick={() => setAllocating({
+                      {writable && p.status !== "canceled" && <button className="btn btn-sm" onClick={() => setAllocating({
                         id: p.id, paymentNo: p.paymentNo, currency: p.currency, amount: p.amount,
                         partyName: p.party?.name ?? "—", dueOn: p.dueOn, allocations: p.allocations
-                      })}>割当</button>
-                      {p.status !== "paid" && p.status !== "canceled" && (
-                        <button className="btn btn-sm" onClick={() => setPaying({ id: p.id, paymentNo: p.paymentNo, dueOn: p.dueOn, direction: p.direction })}>支払済みに</button>
+                      })}>割当</button>}
+                      {writable && ["planned","approved"].includes(p.status) && (
+                        <button className="btn btn-sm" onClick={() => setPaying({ id: p.id, paymentNo: p.paymentNo, dueOn: p.dueOn, direction: p.direction })}>{p.direction === "in" ? "入金済みに" : "支払済みに"}</button>
                       )}
                       {/* 払い終えたものは取り消せない。お金が出たあとで約束だけ
                           無かったことにすると、帳簿と現金が合わなくなる。 */}
-                      {p.status !== "paid" && p.status !== "canceled" && (
+                      {writable && ["planned","approved"].includes(p.status) && (
                         <button className="btn btn-sm" onClick={() => void cancelPayment(p)}>取り消す</button>
                       )}
                       {/* 管理者だけ。日付・源泉・備考を直し、理由と前後の値を監査に残す（案件の画面の「修正」と同じ）。 */}
-                      {isAdmin && p.status !== "canceled" && (
+                      {writable && isAdmin && p.status !== "canceled" && (
                         <button className="btn btn-sm" aria-pressed={amending?.id === p.id}
                                 title="期日・受領日・源泉・備考を直す（理由と前後の値が監査に残る）"
                                 onClick={() => { setAmending(amending?.id === p.id ? null : p); setError(null); setNotice(null); }}>修正</button>
@@ -356,7 +405,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
                   </tr>
                 ))}
                 {!shownPayments.length && (
-                  <tr><td colSpan={11} className="faint">
+                  <tr><td colSpan={14} className="faint">
                     {payments.length ? "この絞り込みに一致する支払はありません" : "支払がありません"}
                   </td></tr>
                 )}
@@ -369,7 +418,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
 
       {tab === "statements" && (
         <div className="panel">
-          <div className="panel-hd"><h2>計算書</h2></div>
+          <div className="panel-hd"><h2>計算書</h2><span className="faint">最新200明細まで・文書単位の支払は元文書から確認</span></div>
           <div className="tablewrap">
             <table>
               <thead><tr>
@@ -380,7 +429,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
               <tbody>
                 {statements.map((s) => (
                   <tr key={s.id}>
-                    <td className="code">{s.documentNo ?? "—"}</td>
+                    <td className="code"><button className="linky" onClick={() => onOpenDocument?.(s.documentId)}>{s.documentNo ?? `#${s.documentId}`}</button></td>
                     <td>{s.period}</td>
                     <td><span className="code">{s.conditionNo ?? "—"}</span>
                         <div className="faint">{s.counterparty ?? s.conditionName}</div></td>
@@ -388,7 +437,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
                     <td className="num">{s.mgTopup ? money(s.mgTopup, s.currency) : "—"}</td>
                     <td className="num">{s.agOffset ? `▲${money(s.agOffset, s.currency)}` : "—"}</td>
                     <td className="num"><b>{money(s.netAmount, s.currency)}</b></td>
-                    <td><button className="btn btn-sm" onClick={() => raisePayment(s.id)}>支払を起こす</button></td>
+                    <td>{writable && <button className="btn btn-sm" onClick={() => raisePayment(s.id)}>支払を起こす</button>}</td>
                   </tr>
                 ))}
                 {!statements.length && <tr><td colSpan={8} className="faint">計算書がありません</td></tr>}
@@ -397,6 +446,7 @@ export function MoneyWorkspace({ isAdmin = false }: { isAdmin?: boolean } = {}) 
           </div>
         </div>
       )}
+      </>}
     </section>
   );
 }

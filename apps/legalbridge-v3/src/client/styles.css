@@ -1631,3 +1631,20 @@ table.timeline td{vertical-align:baseline}
   .order-ledger .tabs{flex-wrap:wrap}
   .order-list input,.order-ledger input,.order-ledger select{max-width:100%}
 }
+
+/* Phase 5: payment processing and traceability. */
+.money-workflow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.money-review { display: grid; grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); gap: 8px; padding: 12px; }
+.money-review .btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; white-space: normal; text-align: left; }
+.money-review .btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.money-review strong { font-size: 1.15rem; }
+.money-totals { border-top: 1px solid var(--line); }
+.money-totals table { min-width: 380px; }
+.paydocs-review-grid { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; align-items: start; }
+.paydocs-review-grid.has-detail { grid-template-columns: minmax(0,1fr) minmax(280px,360px); }
+@media (max-width: 1000px) {
+  .paydocs-review-grid.has-detail { grid-template-columns: minmax(0,1fr); }
+  .paydocs-review-grid aside { position: static !important; }
+}
+.money-focus { display: grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 12px; background: var(--accent-soft); }
+.money-focus > div { display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; min-width: 0; }

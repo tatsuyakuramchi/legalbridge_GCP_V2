@@ -26,6 +26,7 @@ const addDays = (iso: string, n: number): string =>
 export interface PdCondition {
   id: number; conditionNo: string | null; name: string;
   kind: string; pricingModel: string | null; usageType: string | null; direction: "in" | "out";
+  currency?: string | null;
   timeSettlement: boolean; statementTiming: string | null; settlementMode: string | null;
   /** 契約形式（準委任なら決済文書は役務提供完了通知書）。 */
   contractForm?: string | null;
@@ -85,7 +86,7 @@ export interface PdDocRef {
 export interface PayDocRow {
   key: string;
   condition: { id: number; conditionNo: string | null; name: string; kind: string; pricingModel: string | null;
-               usageType: string | null; direction: "in" | "out"; timeSettlement: boolean };
+               usageType: string | null; direction: "in" | "out"; timeSettlement: boolean; currency?: string | null };
   party: { id: number; name: string } | null;
   work: { id: number; title: string } | null;
   scheduleId: number | null; planId: number | null; eventIds: number[];
@@ -366,7 +367,7 @@ function buildRow(c: PdCondition, x: {
   return {
     key: x.key,
     condition: { id: c.id, conditionNo: c.conditionNo, name: c.name, kind: c.kind, pricingModel: c.pricingModel,
-                 usageType: c.usageType, direction: c.direction, timeSettlement: c.timeSettlement },
+                 usageType: c.usageType, direction: c.direction, timeSettlement: c.timeSettlement, currency: c.currency ?? null },
     party: c.party, work: c.work,
     scheduleId: x.scheduleId, planId: x.planId, eventIds,
     label: x.label, periodFrom: x.periodFrom, closeOn: x.closeOn, payOn: x.payOn, roundNo: x.roundNo,

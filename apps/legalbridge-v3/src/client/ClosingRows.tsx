@@ -1,3 +1,4 @@
+import { pushHash } from "./route.js";
 import { money } from "./api.js";
 import { PRICING_MODEL_LABEL } from "./labels.js";
 import { STEP_TONE, type PeriodRow } from "./closing-types.js";
@@ -106,7 +107,6 @@ export function ClosingRows({
                 </td>
                 <td className="num">
                   {row.plannedAmount === null ? "—"
-                    : row.plannedAmount === 0 ? <span className="faint">—</span>
                     : money(row.plannedAmount, row.currency)}
                 </td>
                 <td>
@@ -136,8 +136,8 @@ export function ClosingRows({
                   {row.paymentId === null
                     ? <span className="faint">—</span>
                     : <>
-                        <div className="code">{row.paymentNo ?? `#${row.paymentId}`}</div>
-                        <div className="faint">{row.paidOn ? `${row.paidOn} 済` : row.paymentStatus}</div>
+                        <button className="linky code" onClick={() => pushHash(`#/money/${row.paymentId}`)}>{row.paymentNo ?? `#${row.paymentId}`}</button>
+                        <div className="faint">{row.paidOn ? `実績日 ${row.paidOn}` : row.paymentStatus === "paid" ? "済（実績日なし）" : "支払登録済・実績未確認"}</div>
                       </>}
                   <DueNote row={row} />
                 </td>

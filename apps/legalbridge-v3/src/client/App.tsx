@@ -929,7 +929,7 @@ export function App() {
             initialMode={mapMode} onModeChange={setMapMode} onPartyChange={setMapParty} />
         )}
         {view === "closing" && (
-          <ClosingWorkspace onOpenCondition={openCondition} onOpenDocument={openDocumentAt}
+          <ClosingWorkspace canWrite={me?.user?.role === "admin" || me?.user?.role === "legal"} onOpenCondition={openCondition} onOpenDocument={openDocumentAt}
             onRecord={(conditionId, scheduleId) => openCondition(conditionId, scheduleId)} />
         )}
         {view === "ringi" && (
@@ -937,7 +937,7 @@ export function App() {
                           onOpen={(kind, id) => openEntity(kind, id)} onSelectId={pickFor("ringi")} />
         )}
         {view === "rpt" && <RptWorkspace />}
-        {view === "money" && <MoneyWorkspace isAdmin={isAdmin} />}
+        {view === "money" && <MoneyWorkspace isAdmin={isAdmin} canWrite={me?.user?.role === "admin" || me?.user?.role === "legal"} initialId={focusFor("money")} onOpenCondition={openCondition} onOpenDocument={openDocumentAt} />}
         {view === "drift" && (
           <DriftWorkspace key={`dr${driftMatter ?? 0}`} initialMatterId={driftMatter}
             onOpenDocument={openDocumentAt} onOpenCondition={openCondition}
