@@ -10,7 +10,7 @@ const live: GateSettings = { mode: "live", adapterConfigured: true, readOnly: fa
 const build = (settings: Partial<GateSettings> = {}, legacy?: Record<string, unknown>) => {
   const state: { row: Record<string, any> | null } = { row: null };
   const db = new FakeDatabase((text, params) => {
-    if (text.includes("SELECT detail FROM audit_events WHERE idempotency_key = ANY") && legacy) {
+    if (text.includes("SELECT detail FROM audit_events") && legacy) {
       return [{ detail: legacy }];
     }
     if (text.includes("INSERT INTO dispatch_outbox")) {
@@ -227,8 +227,8 @@ test("外部IDの無い受信は受け付けない", async () => {
 test("署名依頼は署名者・確認者の並びも冪等キーに入れる", async () => {
   const keys: string[] = [];
   const db = new FakeDatabase((text, params) => {
-    if (text.includes("SELECT detail FROM audit_events WHERE idempotency_key = ANY")) {
-      keys.push(...(params[0] as string[]));
+    if (text.includes("SELECT detail FROM audit_events")) {
+      keys.push(String(params[0]));
       return [];
     }
     if (text.includes("INSERT INTO dispatch_outbox")) return [{ id: keys.length }];
@@ -248,7 +248,7 @@ test("署名依頼は署名者・確認者の並びも冪等キーに入れる",
   await sign(["a@x.test", "b@x.test"]);
   await sign(["a@x.test", "b@x.test"], ["cc@x.test"]);
   await sign(["a@x.test", "b@x.test"], ["cc@x.test"]);
-  assert.equal(new Set(keys.filter((_, i) => i % 2 === 0)).size, 3);
+  assert.equal(new Set(keys).size, 3);
 });
 
 test("CloudSignの下書きはdraftとして状態を確定する", async () => {
