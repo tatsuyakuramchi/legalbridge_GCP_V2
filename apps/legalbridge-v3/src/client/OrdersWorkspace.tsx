@@ -8,7 +8,9 @@ import { ServiceLinesForm } from "./ServiceLinesForm.js";
 import { OrderLineLicense } from "./OrderLineLicense.js";
 import { StoreJudgeOrders } from "./StoreJudgeOrders.js";
 import { ResizeHandle, useResizableWidth } from "./ResizeHandle.js";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useDebounced } from "./ListTools.js";
+import { dueStatus, matchesOrderReview, ORDER_REVIEWS, receiptsOf, HISTORY_FILTERS, historyEvents, type OrderReviewKey, type HistoryFilter } from "./OrderReview.js";
 import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import { SearchSelect, searchParties, type SearchOption } from "./SearchSelect.js";
@@ -80,7 +82,7 @@ export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, on
 } & SettleLinks & BackLinks) {
   const [openId, setOpenId] = useState<number | null>(initialId ?? null);
   return openId
-    ? <OrderLedger id={openId} onBack={() => setOpenId(null)} onOpenDocument={onOpenDocument}
+    ? <OrderLedger key={openId} id={openId} onBack={() => setOpenId(null)} onOpenDocument={onOpenDocument}
         links={{ onOpenCondition, onIssueRound, onComposeDocument }} back={{ onOpenMatter, onOpenTask, onOpenWork }}
         onComposeMaster={onComposeMaster} />
     : <OrderList onOpen={setOpenId} />;
@@ -89,9 +91,16 @@ export function OrdersWorkspace({ onOpenDocument, initialId, onOpenCondition, on
 function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
   const readOnly = useReadOnly();
   const [filter, setFilter] = useKept("orders.filter", "open");
-  const [q, setQ] = useState("");
-  const [rows, setRows] = useState<OrderSummary[] | null>(null);
+  const [q, setQ] = useKept("orders.query", "");
+  const [review, setReview] = useKept<OrderReviewKey>("orders.review", "all");
+  const query = useDebounced(q.trim());
+  const [result, setResult] = useState<{ key: string; rows: OrderSummary[] } | null>(null);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const request = useRef(0);
+  const queryKey = JSON.stringify([filter, query]);
   const [creating, setCreating] = useState(false);
   /** 過去の発注を整理して取り込む（OrderReorg）。同じ画面の中で開く。 */
   const [reorg, setReorg] = useState(false);
@@ -104,29 +113,42 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
   const load = useCallback(async () => {
     const p = new URLSearchParams();
     if (filter) p.set("state", filter);
-    if (q.trim()) p.set("q", q.trim());
-    try { setRows(await api.get<OrderSummary[]>(`/orders?${p}`)); setError(null); }
-    catch (e) { setError(message(e)); }
-  }, [filter, q]);
+    if (query) p.set("q", query);
+    const seq = ++request.current;
+    setLoading(true); setFailure(null);
+    try {
+      const rows = await api.get<OrderSummary[]>(`/orders?${p}`);
+      if (seq === request.current) setResult({ key: queryKey, rows });
+    } catch (e) {
+      if (seq === request.current) setFailure({ key: queryKey, message: message(e) });
+    } finally { if (seq === request.current) setLoading(false); }
+  }, [filter, query, queryKey]);
   // 文書のポップアップを閉じたら読み直す。
   useDocPopupClosed(() => void load());
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { request.current++; }; }, [load]);
+  const currentFailure = query === q.trim() && failure?.key === queryKey ? failure.message : null;
+  const rows = !loading && query === q.trim() && !currentFailure && result?.key === queryKey ? result.rows : null;
+  const day = today();
+  const shown = rows?.filter((r) => matchesOrderReview(r, review, day)) ?? [];
 
   async function create() {
+    if (saving || readOnly || !title.trim()) return;
+    setSaving(true); setError(null);
     try {
       const r = await api.post<{ id: number }>("/orders", {
         title, style, counterpartyId: partyId ? Number(partyId) : null, intl
       });
       onOpen(r.id);
     } catch (e) { setError(message(e)); }
+    finally { setSaving(false); }
   }
 
   return (
-    <div className="stack">
+    <div className="stack order-list">
       <div className="panel">
         <div className="panel-hd">
           <h2>発注台帳</h2>
-          <span className="faint">仕様を固めながら進める業務委託の発注。事項と未定の事項を積み上げ、いつでもその時点で発注書を出せます</span>
+          <span className="faint">発注内容・確定予定・発行履歴を管理</span>
           <span style={{ flex: 1 }} />
           {!readOnly && <button className="btn btn-sm" onClick={() => { setReorg((v) => !v); setCreating(false); }}
             title="条件明細を直接読んで台帳に取り込む。値が古ければその場で直せる。既存の発注書は番号だけ引用する">過去の発注を整理して取り込む</button>}
@@ -159,7 +181,7 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
               <span className="faint">発注番号は作った時点で振ります（未発行でもメールの件名に書けます）。</span>
               <span style={{ flex: 1 }} />
               <button className="btn btn-sm" onClick={() => setCreating(false)}>やめる</button>
-              <button className="btn btn-sm primary" disabled={!title.trim()} onClick={() => void create()}>作る</button>
+              <button className="btn btn-sm primary" disabled={saving || !title.trim()} onClick={() => void create()}>作る</button>
             </div>
           </div>
         )}
@@ -169,16 +191,30 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
               <button key={f.key || "all"} type="button" className="chip" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}>{f.label}</button>
             ))}
           </span>
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="番号・件名・相手先" style={{ width: 220 }} />
+          <input aria-label="発注台帳を検索" value={q} onChange={(e) => setQ(e.target.value)} placeholder="番号・件名・相手先" style={{ width: 220 }} />
+          <button className="btn btn-sm" disabled={loading || query !== q.trim()} onClick={() => void load()}>再取得</button>
         </div>
+        {rows && <div className="panel-bd stack order-review">
+          <div className="row"><b>発注の点検</b><span className="faint">現在の検索・状態の取得分（最大300件）</span></div>
+          <div className="order-review-grid">
+            {ORDER_REVIEWS.map((r) => <button key={r.key} className="order-stat" aria-pressed={r.key === review} onClick={() => setReview(r.key)}>
+              <span>{r.label}</span><strong>{rows.filter((o) => matchesOrderReview(o, r.key, day)).length}<small> 件</small></strong>
+            </button>)}
+          </div>
+          <span className="faint">確定予定日は未定事項の最も近い予定日。納品日・支払期日ではありません。点検項目は重複します。</span>
+          {rows.length === 300 && <div className="note">最大300件を取得しました。検索や状態を絞って確認してください。</div>}
+        </div>}
       </div>
       {error && <div className="alert">{error}</div>}
       {reorg && <OrderReorg onCreated={(id) => onOpen(id)} onClose={() => setReorg(false)} />}
-      <div className="panel tablewrap">
+      {currentFailure && <div className="alert row">{currentFailure}<button className="btn btn-sm" onClick={() => void load()}>再試行</button></div>}
+      {!rows && !currentFailure && <div className="panel panel-bd faint" role="status">発注台帳を取得中…</div>}
+      {rows && <div className="panel tablewrap order-table-scroll">
+        <div className="panel-hd"><b>{ORDER_REVIEWS.find((r) => r.key === review)?.label}</b><span className="faint">{shown.length} / {rows.length} 件</span></div>
         <table>
-          <thead><tr><th>発注番号</th><th>件名</th><th>相手先</th><th>状態</th><th className="num">明細</th><th className="num">未定</th><th>次の予定日</th><th className="num">版</th></tr></thead>
+          <thead><tr><th>発注番号</th><th>件名</th><th>相手先</th><th>状態</th><th className="num">明細</th><th className="num">未定</th><th>最も近い確定予定日</th><th className="num">版</th></tr></thead>
           <tbody>
-            {(rows ?? []).map((r) => (
+            {shown.map((r) => (
               <tr key={r.id}>
                 <td><button className="linky code" onClick={() => onOpen(r.id)}>{r.orderNo}</button></td>
                 <td>{r.title}{r.intl && <span className="tag accent" style={{ marginLeft: 6 }}>{INTL_LABEL}</span>}<div className="faint">{STYLE_LABEL[r.style]}</div></td>
@@ -186,16 +222,26 @@ function OrderList({ onOpen }: { onOpen: (id: number) => void }) {
                 <td>{STATE_LABEL[r.state] ?? r.state}</td>
                 <td className="num">{r.lineCount}</td>
                 <td className="num">{r.openCount ? <b>{r.openCount}</b> : 0}</td>
-                <td>{r.nextDue ?? <span className="faint">—</span>}</td>
+                <td><OrderDue date={r.nextDue} alert={r.openCount > 0 && (r.state === "active" || r.state === "drafting")} /></td>
                 <td className="num">{r.revisions}</td>
               </tr>
             ))}
-            {rows && !rows.length && <tr><td colSpan={8} className="faint">台帳はありません</td></tr>}
+            {!shown.length && <tr><td colSpan={8} className="faint">該当する台帳はありません</td></tr>}
           </tbody>
         </table>
-      </div>
+      </div>}
     </div>
   );
+}
+
+function OrderDue({ date, alert }: { date: string | null; alert: boolean }) {
+  const status = dueStatus(date, today());
+  return <div className="stack" style={{ gap: 3 }}>
+    <span>{date ?? "—"}</span>
+    {alert && status !== "later" && <span className={`tag ${status === "overdue" ? "danger" : "warn"}`}>
+      {status === "overdue" ? "予定日超過" : status === "soon" ? "7日以内" : "予定日なし"}
+    </span>}
+  </div>;
 }
 
 type Tab = "content" | "lines" | "open" | "events" | "settle" | "revisions";
@@ -217,32 +263,59 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
   const [tab, setTab] = useState<Tab>("lines");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadedKind, setLoadedKind] = useState<PaperKindChoice | null>(null);
+  const request = useRef(0);
   const [showPaper, setShowPaper] = useState(false);
   // 補充・変更の書面の出し方（auto＝差分のとおり）。選ぶと「いま発行すると」と紙を組み直す。
-  const [paperKind, setPaperKind] = useState<PaperKindChoice>("auto");
+  const [paperKind, setPaperKindState] = useState<PaperKindChoice>("auto");
+  const paperKindRef = useRef<PaperKindChoice>("auto");
+  const setPaperKind = (kind: PaperKindChoice) => {
+    if (kind === paperKindRef.current) return;
+    paperKindRef.current = kind; setPaperKindState(kind); setLoading(true);
+  };
+  const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 1100px)").matches);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 1100px)");
+    const change = () => setCompact(media.matches);
+    media.addEventListener("change", change);
+    return () => media.removeEventListener("change", change);
+  }, []);
   // 右の欄の幅（既定 340。紙を読むなら 700 前後まで広げる）。
   const side = useResizableWidth("orders.side", 340, 260, 1100);
 
   const load = useCallback(async () => {
+    const kind = paperKindRef.current;
+    const seq = ++request.current;
+    const current = () => seq === request.current && kind === paperKindRef.current;
+    setLoading(true); setLoadError(null);
     try {
-      const [o, l] = await Promise.all([api.get<OrderDetail>(`/orders/${id}`), api.get<OrderOutlook>(`/orders/${id}/outlook?paperKind=${paperKind}`)]);
-      setOrder(o); setOutlook(l); setError(null);
-    } catch (e) { setError(message(e)); }
-  }, [id, paperKind]);
+      const [o, l] = await Promise.all([api.get<OrderDetail>(`/orders/${id}`), api.get<OrderOutlook>(`/orders/${id}/outlook?paperKind=${kind}`)]);
+      if (current()) { setOrder(o); setOutlook(l); setLoadedKind(kind); }
+    } catch (e) { if (current()) setLoadError(message(e)); }
+    finally { if (current()) setLoading(false); }
+  }, [id]);
   // 文書のポップアップを閉じたら読み直す。
   useDocPopupClosed(() => void load());
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { request.current++; }; }, [load, paperKind]);
+  const ready = !!order && !!outlook && !loading && !loadError && loadedKind === paperKind;
+  const busy = writing || !ready;
+  const currentOutlook = ready ? outlook : null;
+  const stripMode = tab === "lines" || compact;
+  const issueLocked = readOnly || order?.state === "closed" || order?.state === "void" || !!order?.source;
+  const kindMismatch = ready && outlook?.paperKind !== paperKind;
 
   /** 書き込んで読み直す。返り値に注意書きがあれば出す。 */
   const run = useCallback(async (fn: () => Promise<unknown>, done?: string) => {
-    setBusy(true); setError(null); setNotice(null);
+    setWriting(true); setError(null); setNotice(null);
     try {
       const r = await fn() as { warning?: string | null } | undefined;
       setNotice(r?.warning ?? done ?? null);
       await load();
     } catch (e) { setError(message(e)); }
-    finally { setBusy(false); }
+    finally { setWriting(false); }
   }, [load]);
 
   const setField = (body: Record<string, unknown>) => run(() => api.post(`/orders/${id}/fields`, body));
@@ -250,7 +323,9 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
    * 発行する（第 1 版・補充・変更）。変更は区分・理由・費用の扱いを添える。
    * 文書から条件明細へ書き戻せなかった値（実績・支払のある条件の金額など）は、条件明細で改訂するよう知らせる。
    */
-  const issue = (body: Record<string, unknown> = {}) => run(async () => {
+  const issue = (body: Record<string, unknown> = {}) => {
+    if (!ready || busy || issueLocked || kindMismatch || !outlook?.canIssue || paperKindRef.current !== loadedKind) return Promise.resolve();
+    return run(async () => {
     const r = await api.post<{ documentNo: string; kind: string; supplement?: { documentNo: string | null } | null;
       writeBack?: { skipped?: Array<{ label: string; reason: string }> } }>(`/orders/${id}/issue`, { ...body, paperKind });
     setPaperKind("auto");
@@ -258,17 +333,20 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
     const labels = [...new Set(skipped.map((x) => x.label))].join("・");
     return { warning: `発行しました（${r.supplement ? `補充 ${r.supplement.documentNo ?? ""} と 変更 ` : ""}${r.documentNo}）。版のタブに出ます`
       + (skipped.length ? `。条件明細の${labels}は自動で直していません（${skipped[0].reason}）` : "") };
-  });
+    });
+  };
 
   // 台帳から条件明細へ行ったら、条件明細の画面の上に「← 発注台帳へ戻る」を出す（戻る先を添える）。
   const from: OrderRef = { id, orderNo: order?.orderNo ?? `#${id}` };
   const links: SettleLinks = { ...outer, onOpenCondition: (cid) => outer.onOpenCondition(cid, from) };
 
-  if (!order) return <div className="stack"><button className="btn btn-sm" onClick={onBack}>← 一覧へ</button>{error && <div className="alert">{error}</div>}</div>;
+  if (!order) return <div className="stack"><button className="btn btn-sm" onClick={onBack}>← 一覧へ</button>
+    {loadError ? <div className="alert row">{loadError}<button className="btn btn-sm" onClick={() => void load()}>再試行</button></div>
+      : <div className="panel panel-bd faint" role="status">台帳を取得中…</div>}</div>;
   const locked = readOnly || order.state === "void" || order.state === "closed";
 
   return (
-    <div className="stack">
+    <div className="stack order-ledger">
       <div className="panel">
         <div className="panel-hd">
           <button className="btn btn-sm" onClick={onBack}>← 一覧へ</button>
@@ -297,7 +375,7 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
           )}
           {/* 事業部（発注者の担当者）の入力ページ。担当者は LegalBridge に入れないので、署名付きリンク（30 日）を送る。 */}
           {!locked && order.state === "active" && (
-            <button className="btn btn-sm" title="確定・延長・提出・校了・変更の求めを担当者が入れるページ（30 日有効）"
+            <button className="btn btn-sm" disabled={busy} title="確定・延長・提出・校了・変更の求めを担当者が入れるページ（30 日有効）"
               onClick={() => void run(async () => {
                 const r = await api.get<{ url: string | null; reason?: string }>(`/orders/${id}/biz-link`);
                 if (!r.url) return { warning: `リンクを作れません：${r.reason ?? ""}` };
@@ -310,12 +388,19 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
       {back && <OriginStrip orderId={id} openCount={order.openCount ?? 0} back={back} />}
       {error && <div className="alert">{error}</div>}
       {notice && <div className="note ok">{notice}</div>}
-      {/* 明細（表）は横に広いので、右の欄を上の帯にして表に幅を渡す。 */}
-      {tab === "lines" && <OutlookStrip outlook={outlook} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
+      {!ready && <div className={loadError ? "alert row" : "note row"} role="status">
+        <span>{loadError ? `最新情報を取得できません：${loadError}。再取得まで操作できません。` : "最新情報・発行見込みを取得中です。取得まで操作できません。"}</span>
+        {loadError && <button className="btn btn-sm" onClick={() => void load()}>再試行</button>}
+      </div>}
+      {ready && <OrderProgress order={order} onTab={setTab} />}
+      {order.source && <div className="note">外部ツール（GAS）で発行された台帳です。発注書の訂正・取消は作成ツールで行います。</div>}
+      {kindMismatch && <div className="alert row">選択した書面の種類は現在選べません。自動判定に戻して確認してください。
+        <button className="btn btn-sm" onClick={() => setPaperKind("auto")}>自動判定に戻す</button></div>}
+      {/* 明細・狭い画面では発行見込みを上の帯にして表に幅を渡す。 */}
+      {stripMode && currentOutlook && <OutlookStrip outlook={currentOutlook} busy={busy || kindMismatch} locked={issueLocked} showPaper={showPaper} setShowPaper={setShowPaper}
         onIssue={issue} onPaperKind={setPaperKind} />}
-      {/* 右の欄（いま発行すると・紙のプレビュー）の幅は、境目をドラッグして変えられる（この端末に覚える）。 */}
-      <div style={{ display: "grid", gridTemplateColumns: tab === "lines" ? "minmax(0, 1fr)" : `minmax(280px, 1fr) 10px ${side.width}px`, gap: tab === "lines" ? 12 : 6, alignItems: "start" }}>
-        <div className="panel">
+      <div className={`order-ledger-grid ${stripMode ? "strip-mode" : ""}`} style={{ "--order-side-width": `${side.width}px` } as CSSProperties} aria-busy={loading}>
+        <div className="panel" inert={!ready || writing}>
           <div className="panel-bd">
             <div className="tabs" role="tablist">
               {TABS.map((t) => (
@@ -381,15 +466,36 @@ function OrderLedger({ id, onBack, onOpenDocument, links: outer, back, onCompose
                   order.revisionList.filter((x) => x.status !== "void").length <= 1 ? "当初の発注として出ます" : "直前の版からの補充・変更として出ます"}）`)} />}
           </div>
         </div>
-        {tab !== "lines" && <ResizeHandle {...side} label="右の欄の幅を変える" />}
-        {tab !== "lines" && <OutlookPanel outlook={outlook} lines={order.lines} busy={busy} locked={locked} showPaper={showPaper} setShowPaper={setShowPaper}
+        {!stripMode && <ResizeHandle {...side} label="右の欄の幅を変える" />}
+        {!stripMode && <OutlookPanel outlook={currentOutlook} lines={order.lines} busy={busy || kindMismatch} locked={issueLocked} showPaper={showPaper} setShowPaper={setShowPaper}
           onIssue={issue} onPaperKind={setPaperKind} />}
       </div>
     </div>
   );
 }
 
-/** 明細（表）のときの「いま発行すると」：1 行の帯。止めている欄は数と先頭だけ、紙は下に開く。 */
+/** サーバに登録された件数を、既存の台帳タブへの入口にする。 */
+function OrderProgress({ order, onTab }: { order: OrderDetail; onTab: (tab: Tab) => void }) {
+  const receipts = receiptsOf(order.events);
+  const received = order.lines.filter((l) => receipts.has(l.conditionId)).length;
+  const fields = order.fields.filter((f) => f.state === "open");
+  const missing = fields.filter((f) => !f.dueOn).length;
+  const overdue = fields.filter((f) => dueStatus(f.dueOn, today()) === "overdue").length;
+  const active = order.state === "active" || order.state === "drafting";
+  const stats: Array<{ tab: Tab; label: string; value: string; hint: string }> = [
+    { tab: "open", label: "未定事項", value: `${order.openCount} 件`, hint: active && order.openCount ? [order.nextDue ? `最も近い予定日 ${order.nextDue}` : "予定日なし", overdue ? `超過 ${overdue}件` : "", missing ? `日付なし ${missing}件` : ""].filter(Boolean).join("・") : "理由・予定日・確定履歴" },
+    { tab: "events", label: "提出確認候補", value: `${order.mailCandidates?.length ?? 0} 件`, hint: "メール候補・経過記録" },
+    { tab: "settle", label: "受領記録のある品目", value: `${received} / ${order.lines.length}`, hint: "受領日・支払期日・検収" },
+    { tab: "revisions", label: "発注書の版", value: order.source ? (order.source.revision == null ? "外部発行" : `v${order.source.revision}`) : `${order.revisionList.length} 件`, hint: order.source ? "GASで発行・訂正" : "発行・補充・変更の履歴" }
+  ];
+  return <div className="panel panel-bd order-progress-grid">
+    {stats.map((r) => <button key={r.tab} className="order-stat" onClick={() => onTab(r.tab)}>
+      <span>{r.label}</span><strong>{r.value}</strong><small>{r.hint}</small>
+    </button>)}
+  </div>;
+}
+
+/** 明細（表）のときの「いま発行すると」：紙や停止理由は下に開く。 */
 function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue, onPaperKind }: {
   outlook: OrderOutlook | null; busy: boolean; locked: boolean; showPaper: boolean;
   setShowPaper: (v: boolean) => void; onIssue: IssueFn;
@@ -405,12 +511,16 @@ function OutlookStrip({ outlook, busy, locked, showPaper, setShowPaper, onIssue,
         <span className="faint code">{outlook.nextDocumentNo}</span>
         {outlook.openCount > 0 && <span>未定 <b>{outlook.openCount}</b> 件（理由と予定日つきで紙に出ます）</span>}
         {outlook.marks.length > 0 && <span className="faint">前回の版からの印 {outlook.marks.length} か所</span>}
-        {stops.length > 0 && <span style={{ color: "var(--out)" }} title={stops.join("\n")}>止めている事項 {stops.length}：{stops[0]}{stops.length > 1 ? " ほか" : ""}</span>}
+        {stops.length > 0 && <span style={{ color: "var(--out)" }}>止めている事項 {stops.length} 件</span>}
         {!stops.length && outlook.reason && <span className="faint">{outlook.reason}</span>}
         <span style={{ flex: 1 }} />
         <button className="btn btn-sm" disabled={!outlook.html} onClick={() => setShowPaper(!showPaper)}>{showPaper ? "紙を閉じる" : "紙を見る"}</button>
         {!locked && <IssueControl outlook={outlook} busy={busy} onIssue={onIssue} onPaperKind={onPaperKind} />}
       </div>
+      {stops.length > 0 && <details className="panel-bd order-stops" open>
+        <summary>発行を止めている事項の詳細</summary>
+        <ul>{stops.map((stop, i) => <li key={i}>{stop}</li>)}</ul>
+      </details>}
       {showPaper && outlook.html && <div className="panel-bd" style={{ paddingTop: 0 }}>
         <iframe className="preview" title="発注書のプレビュー" srcDoc={outlook.html} style={{ width: "100%", minHeight: 640 }} /></div>}
     </div>
@@ -502,7 +612,7 @@ function IssueControl({ outlook, busy, onIssue, onPaperKind }: { outlook: OrderO
   const needCost = category !== "" && category !== "other";
   const ok = category && reason.trim() && (!needCost || cost.trim());
   return (
-    <div className="mx-edit mx-pop" style={{ position: "absolute", right: 12, top: "100%", zIndex: 6, width: 380 }}>
+    <div className="mx-edit mx-pop order-issue-pop">
       <b style={{ fontSize: 12 }}>変更の書面（受注者の承諾の署名が付きます）</b>
       {outlook.kind === "split" && <span className="faint" style={{ fontSize: 11.5 }}>
         確定・延長は先に補充の書面（第{outlook.nextRevisionNo}版・署名なし）で出し、続けて変更の書面（第{outlook.nextRevisionNo + 1}版）を出します。2 通になります</span>}
@@ -514,7 +624,7 @@ function IssueControl({ outlook, busy, onIssue, onPaperKind }: { outlook: OrderO
       <input value={cost} onChange={(e) => setCost(e.target.value)} style={{ width: "100%" }}
         placeholder={needCost ? "費用の扱い（額と納期の変更。協議中なら「協議中（◯月◯日までに定める）」）" : "費用の扱い（任意）"} />
       <span className="row" style={{ gap: 4 }}>
-        <button className="btn btn-sm primary" disabled={busy || !ok}
+        <button className="btn btn-sm primary" disabled={busy || !ok || !outlook.canIssue}
           onClick={() => void onIssue({ category, reason, cost }).then(() => setAsking(false))}>{outlook.kind === "split" ? "補充と変更を発行する" : "変更を発行する"}</button>
         <button className="btn btn-sm" onClick={() => setAsking(false)}>やめる</button>
       </span>
@@ -1067,7 +1177,7 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
         </div>
       )}
       {!order.lines.length ? <p className="faint">明細の行がありません。条件明細（業務委託）を足してください。</p> : (
-        <div>
+        <div className="tablewrap order-line-table">
           <table className="mx-table">
             <thead>
               <tr>
@@ -1250,7 +1360,7 @@ function CellEditor({ def, order, current, seedText, onDone, onCancel }: {
 }
 
 function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked: boolean; busy: boolean; setField: SetField }) {
-  const open = order.fields.filter((f) => f.state === "open").sort((a, b) => String(a.dueOn).localeCompare(String(b.dueOn)));
+  const open = order.fields.filter((f) => f.state === "open").sort((a, b) => (a.dueOn ?? "9999").localeCompare(b.dueOn ?? "9999"));
   const [acting, setActing] = useState<{ key: string; conditionId: number | null; mode: "confirm" | "extend" } | null>(null);
   const [value, setValue] = useState("");
   const [basis, setBasis] = useState("");
@@ -1262,19 +1372,18 @@ function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked
   };
   if (!open.length) return <p className="faint">未定の事項はありません。</p>;
   return (
-    <table>
+    <div className="tablewrap order-table-scroll"><table>
       <thead><tr><th>品目</th><th>事項</th><th>理由</th><th>予定日</th><th className="num">延長</th><th /></tr></thead>
       <tbody>
         {open.map((f) => {
           const label = (f.conditionId === null ? ORDER_FIELDS.find((d) => d.key === f.key)?.label : LINE_FIELDS.find((d) => d.key === f.key)?.label) ?? f.key;
           const here = acting && acting.key === f.key && acting.conditionId === f.conditionId;
-          const overdue = (f.dueOn ?? "") < today();
           return (
             <tr key={`${f.conditionId}:${f.key}`}>
               <td>{lineName(f.conditionId)}</td>
               <td>{label}</td>
               <td>{f.reason}</td>
-              <td style={overdue ? { color: "var(--out)", fontWeight: 700 } : undefined}>{f.dueOn}{overdue ? "（過ぎています）" : ""}</td>
+              <td><OrderDue date={f.dueOn} alert={order.state === "active" || order.state === "drafting"} /></td>
               <td className="num">{f.extendedCount}</td>
               <td style={{ minWidth: 260 }}>
                 {!locked && !here && (
@@ -1283,26 +1392,26 @@ function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked
                     <button className="btn btn-sm" disabled={busy} onClick={() => { setActing({ key: f.key, conditionId: f.conditionId, mode: "extend" }); setDue(f.dueOn ?? ""); setReason(f.reason ?? ""); }}>延長する</button>
                   </div>
                 )}
-                {here && acting!.mode === "confirm" && (
+                {!locked && here && acting!.mode === "confirm" && (
                   <div className="stack">
                     <textarea rows={2} value={value} onChange={(e) => setValue(e.target.value)} placeholder={`${label}の値`} />
                     <input value={basis} onChange={(e) => setBasis(e.target.value)} placeholder="確定の根拠（1/20 のメールで確定 など）" />
                     <div className="row"><span style={{ flex: 1 }} />
                       <button className="btn btn-sm" onClick={() => setActing(null)}>やめる</button>
-                      <button className="btn btn-sm primary" disabled={!value.trim()} onClick={() => void setField({
+                      <button className="btn btn-sm primary" disabled={busy || !value.trim()} onClick={() => void setField({
                         conditionId: f.conditionId, key: f.key, state: "set",
                         value: f.key === "qty" ? { quantity: Number(value) } : f.key === "price" ? Number(value) : value, basis
                       }).then(() => setActing(null))}>確定</button></div>
                   </div>
                 )}
-                {here && acting!.mode === "extend" && (
+                {!locked && here && acting!.mode === "extend" && (
                   <div className="stack">
                     <input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
                     <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="理由" />
                     {<span className="faint" style={{ fontSize: 12 }}>延長は何回でもできます。延ばしたら、変更合意を書面（補充）にして受注者へ通知します{f.extendedCount >= 1 ? `（これまでに ${f.extendedCount} 回）` : ""}。</span>}
                     <div className="row"><span style={{ flex: 1 }} />
                       <button className="btn btn-sm" onClick={() => setActing(null)}>やめる</button>
-                      <button className="btn btn-sm primary" disabled={!due || !reason.trim()} onClick={() => void setField({
+                      <button className="btn btn-sm primary" disabled={busy || !due || !reason.trim()} onClick={() => void setField({
                         conditionId: f.conditionId, key: f.key, state: "open", reason, dueOn: due
                       }).then(() => setActing(null))}>延長</button></div>
                   </div>
@@ -1312,7 +1421,7 @@ function OpenTab({ order, locked, busy, setField }: { order: OrderDetail; locked
           );
         })}
       </tbody>
-    </table>
+    </table></div>
   );
 }
 
@@ -1381,6 +1490,8 @@ function EventsTab({ order, locked, busy, onAdd, onVoid, onDeem, onAcceptCandida
   onDeem: () => Promise<void>;
 }) {
   const [type, setType] = useState("submission");
+  const [history, setHistory] = useState<HistoryFilter>("all");
+  const historyRows = historyEvents(order.events, history);
   const [on, setOn] = useState(today());
   const [cid, setCid] = useState("");
   const [note, setNote] = useState("");
@@ -1412,13 +1523,15 @@ function EventsTab({ order, locked, busy, onAdd, onVoid, onDeem, onAcceptCandida
             title="校了予定日に提出があり、校了の通知が無い品目を、校了予定日で受領にする">みなし受領を確かめる</button>}
         </div>
       )}
-      <table>
+      <div className="row"><span className="chips">{HISTORY_FILTERS.map((f) => <button key={f.key} className="chip" aria-pressed={history === f.key} onClick={() => setHistory(f.key)}>{f.label}</button>)}</span>
+        <span className="faint">{historyRows.length} / {order.events.length} 件</span></div>
+      <div className="tablewrap order-table-scroll"><table>
         <thead><tr><th>日付</th><th>種類</th><th>品目</th><th>内容</th><th>記録した人</th><th /></tr></thead>
         <tbody>
-          {order.events.map((e) => (
+          {historyRows.map((e) => (
             <tr key={e.id} style={e.status === "void" ? { opacity: 0.45, textDecoration: "line-through" } : undefined}>
               <td>{e.occurredOn}</td>
-              <td>{e.label}</td>
+              <td>{e.label}{e.status === "void" && <span className="tag" style={{ marginLeft: 4 }}>無効記録</span>}</td>
               <td>{lineName(e.conditionId)}</td>
               <td className="faint">{eventText(e, order)}</td>
               <td className="faint">{e.actor}</td>
@@ -1429,9 +1542,9 @@ function EventsTab({ order, locked, busy, onAdd, onVoid, onDeem, onAcceptCandida
                 }}>無効</button>)}</td>
             </tr>
           ))}
-          {!order.events.length && <tr><td colSpan={6} className="faint">経過はまだありません</td></tr>}
+          {!historyRows.length && <tr><td colSpan={6} className="faint">該当する経過はありません</td></tr>}
         </tbody>
-      </table>
+      </table></div>
     </div>
   );
 }
@@ -1462,12 +1575,7 @@ function eventText(e: OrderDetail["events"][number], order?: OrderDetail): strin
  * 下は取引管理の表（予定 → 実績 → 検収書 → 支払）を台帳の明細に絞って出す。
  */
 function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links: SettleLinks; onOpenDocument: (id: number) => void }) {
-  const receipts = new Map<number, OrderDetail["events"][number]>();
-  for (const e of order.events) {
-    if (e.status === "active" && e.conditionId && (e.type === "final_notice" || e.type === "deemed_receipt") && !receipts.has(e.conditionId)) {
-      receipts.set(e.conditionId, e);
-    }
-  }
+  const receipts = receiptsOf(order.events);
   const openOf = (cid: number) => order.fields.filter((f) => f.conditionId === cid && f.state === "open").length;
   // 同じ相手先のほかの台帳（発行済み）。選ぶと下の表にその台帳の回も並び、「まとめて作る」で 1 通の検収書にできる。
   const partyId = order.counterparty?.id ?? null;
@@ -1498,7 +1606,7 @@ function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links
   }, [order.id, partyId]);
   return (
     <div className="stack">
-      <table className="mx-table">
+      <div className="tablewrap order-table-scroll"><table className="mx-table">
         <thead><tr><th style={{ width: 36 }}>No.</th><th>品目</th><th>受領</th><th>受領日</th><th>支払期日</th><th className="num">金額</th></tr></thead>
         <tbody>
           {order.lines.map((l, i) => {
@@ -1519,7 +1627,7 @@ function SettleTab({ order, links, onOpenDocument }: { order: OrderDetail; links
             );
           })}
         </tbody>
-      </table>
+      </table></div>
       {order.state === "drafting"
         ? <p className="faint">発注書を発行すると、ここで受領 → 検収書 → 支払を進められます。</p>
         : <>
@@ -1562,7 +1670,7 @@ function RevisionsTab({ order, onOpenDocument, locked, busy, onVoid }: {
       {order.source.url && <> <a href={order.source.url} target="_blank" rel="noreferrer">発注書を開く</a></>}</p>);
   if (!order.revisionList.length) return <p className="faint">発行した版はまだありません。右の「発行する」で第1版（未定の事項があれば暫定版）を出します。</p>;
   return (
-    <table>
+    <div className="tablewrap order-table-scroll"><table>
       <thead><tr><th>版</th><th>種別</th><th>書類番号</th><th>状態</th><th>発行</th><th></th></tr></thead>
       <tbody>
         {order.revisionList.map((r) => (
@@ -1594,7 +1702,7 @@ function RevisionsTab({ order, onOpenDocument, locked, busy, onVoid }: {
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></div>
   );
 }
 
