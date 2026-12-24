@@ -37,6 +37,28 @@ const build = (opts: {
     return undefined;
   });
 
+test("プレビューは点検結果だけを読み取り、業務更新・監査記録・PDF整理を行わない", async () => {
+  const db = build({
+    agreements: [agreement(30)], tasks: [task(-42)], payments: [royalty(5)],
+    scheduled: [{ id: 77, condition_no: "CL-2026-00042-R2", series_id: 5, effective_from: new Date(2026, 0, 1) }]
+  });
+
+  const report = await new DailyJob(db).preview();
+
+  assert.equal(report.preview, true);
+  assert.equal(report.counts.agreement_expiring, 1);
+  assert.equal(report.counts.task_overdue, 1);
+  assert.equal(report.counts.payment_due, 1);
+  assert.equal(report.notifiable, 1);
+  assert.ok(db.find("FROM agreements a"), "点検対象は読み取る");
+  assert.ok(db.find("FROM tasks t"), "タスクは読み取る");
+  assert.ok(db.find("FROM payments y"), "支払は読み取る");
+  assert.equal(db.find("INSERT INTO audit_events"), undefined, "監査イベントを追加しない");
+  assert.equal(db.find("DELETE FROM document_pdfs"), undefined, "PDFを整理しない");
+  assert.equal(db.queries.some((q) => /^\\s*(INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP)\\b/i.test(q.text)), false,
+    "プレビューはデータ変更SQLを実行しない");
+});
+
 test("満了済みと満了間近を撃ち分ける", async () => {
   const r = await new DailyJob(build({ agreements: [agreement(-10), agreement(30)] })).run();
   assert.deepEqual(r.counts, { agreement_expired: 1, agreement_expiring: 1 });
