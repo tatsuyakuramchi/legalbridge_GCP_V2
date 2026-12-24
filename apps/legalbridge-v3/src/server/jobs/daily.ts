@@ -40,6 +40,16 @@ export interface DailyFinding {
   detail: Record<string, unknown>;
 }
 
+/** 読み取り専用プレビュー。状態変更・監査記録・通知は行わない。 */
+export interface DailyPreviewReport {
+  preview: true;
+  runOn: string;
+  findings: DailyFinding[];
+  counts: Record<string, number>;
+  /** 通知対象になり得る件数。プレビュー自体は送信しない。 */
+  notifiable: number;
+}
+
 export interface DailyReport {
   runOn: string;
   findings: DailyFinding[];
@@ -66,6 +76,24 @@ export class DailyJob {
     private readonly database: Transactable,
     private readonly dispatch?: DispatchService
   ) {}
+
+  /**
+   * 読み取り専用のプレビュー。
+   * run() が行う改訂適用・地位承継・品質スキャン・PDF整理・案件精算・監査記録・通知は呼ばず、
+   * collect() の参照クエリだけで現在の点検結果を組み立てる。
+   */
+  async preview(): Promise<DailyPreviewReport> {
+    try {
+      const findings = await inTransaction(this.database, (client) => this.collect(client));
+      return {
+        preview: true,
+        runOn: dateStr(new Date()) ?? "",
+        findings,
+        counts: countBy(findings),
+        notifiable: findings.filter(isNotifiable).length
+      };
+    } catch (error) { throw translate(error); }
+  }
 
   async run(options: { notifyChannel?: string; notifyTo?: string } = {}): Promise<DailyReport> {
     try {

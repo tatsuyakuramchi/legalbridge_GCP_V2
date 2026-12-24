@@ -2050,10 +2050,11 @@ export function createRoutes(database: Transactable) {
     asyncRoute(async (req, res) => {
       res.json(await dailyJob.run(jobSchema.parse(req.body ?? {})));
     }));
-  // 洗い出しだけ見る（通知しない）。画面から今の状態を確かめるのに使う。
-  router.get("/jobs/daily/preview", asyncRoute(async (_req, res) => {
-    res.json(await dailyJob.run());
-  }));
+  // 読み取り専用のプレビュー。実際の更新・監査・通知は POST /jobs/daily または内部ジョブだけで行う。
+  router.get("/jobs/daily/preview", requireRole("admin", "legal"),
+    asyncRoute(async (_req, res) => {
+      res.json(await dailyJob.preview());
+    }));
 
   // 納期アラート。定期実行は /internal/jobs/delivery-alert（Cloud Scheduler、平日朝）。
   router.post("/jobs/delivery-alert", requireRole("admin"),
@@ -7508,6 +7509,22 @@ export function createRoutes(database: Transactable) {
     }));
 
   // ---- 外部送信 ----
+  // 結果不明・送信中の記録は admin / legal が外部側を照合してから解消する。
+  router.get("/dispatch/outbox/unresolved", requireRole("admin", "legal"), asyncRoute(async (req, res) => {
+    const limit = z.coerce.number().int().positive().max(500).optional().parse(req.query.limit);
+    res.json({ items: await dispatch.listUnresolved(limit ?? 100) });
+  }));
+  router.post("/dispatch/outbox/:id/resolve", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const input = z.object({
+        resolution: z.enum(["sent", "draft", "not_sent"]),
+        externalId: z.string().trim().max(300).nullable().optional(),
+        reason: z.string().trim().min(5).max(500)
+      }).parse(req.body ?? {});
+      res.json(await dispatch.resolveOutbox(
+        z.coerce.number().int().positive().parse(req.params.id), input, actor(res)
+      ));
+    }));
   // ---- 送る：内容確認のメール → 相手の確認 → CloudSign → 締結 ----
   /**
    * 送るメールの下書き（宛先・件名・本文）。文面は設定（mail_templates）から取る。
