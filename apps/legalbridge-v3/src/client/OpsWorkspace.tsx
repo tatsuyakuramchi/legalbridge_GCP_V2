@@ -27,6 +27,7 @@ import { GoogleLoginCard } from "./GoogleLoginCard.js";
 import { TextSnippets } from "./TextSnippets.js";
 import { StatementModels } from "./StatementModels.js";
 import { AuditReport } from "./AuditReport.js";
+import { DispatchOutboxWorkspace } from "./DispatchOutboxWorkspace.js";
 
 interface Issue {
   id: number; ruleCode: string; targetType: string; targetId: number;
@@ -73,12 +74,12 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 
 export type OpsTab = "quality" | "deadlines" | "fixes" | "leftovers" | "exports" | "imports" | "contracts" | "work-contracts" | "sending" | "snippets" | "statement-models" | "templates"
-  | "audit-report" | "audit" | "integrations" | "settings";
+  | "audit-report" | "audit" | "outbox" | "integrations" | "settings";
 
 /** 専用のフォームで編集する設定。下の一覧には生の JSON を出さない。 */
 const FORM_KEYS = new Set(["company_profile", "delivery_alert", "mail_templates", "dispatch_allowlist"]);
 
-export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, onOpenDocument, onOpenDraft, onCompose, onRemakeStatement }: {
+export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, onOpenDocument, onOpenDraft, onCompose, onRemakeStatement, canResolveOutbox = false, canWriteOutbox = false }: {
   initialTab?: OpsTab; onTabChange?: (tab: OpsTab) => void;
   /** 文書をこの画面の上に開く（作品ごとの契約の確認から）。 */
   onOpenDocument?: (id: number) => void; onOpenDraft?: (id: number) => void;
@@ -92,6 +93,8 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
   embedded?: { title: string; hint: string | null };
   /** まとめて登録・更新する を開いたときに選んでおく対象（条件明細・作品などのボタンから）。 */
   importPreset?: ImportPreset | null;
+  /** 送信結果の照合は admin / legal のみ。書込みは read-only 判定も反映する。 */
+  canResolveOutbox?: boolean; canWriteOutbox?: boolean;
 } = {}) {
   const [tab, setTabState] = useState<OpsTab>(initialTab ?? "quality");
   const setTab = (t: OpsTab) => { setTabState(t); onTabChange?.(t); };
@@ -150,6 +153,7 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
         <button aria-selected={tab === "templates"} onClick={() => setTab("templates")}>ひな形</button>
         <button aria-selected={tab === "audit-report"} onClick={() => setTab("audit-report")}>監査レポート</button>
         <button aria-selected={tab === "audit"} onClick={() => setTab("audit")}>監査記録</button>
+        <button aria-selected={tab === "outbox"} onClick={() => setTab("outbox")}>送信照合</button>
         <button aria-selected={tab === "integrations"} onClick={() => setTab("integrations")}>外部連携</button>
         {settings && <button aria-selected={tab === "settings"} onClick={() => setTab("settings")}>設定</button>}
       </div>}
@@ -280,6 +284,8 @@ export function OpsWorkspace({ initialTab, onTabChange, embedded, importPreset, 
       {tab === "templates" && <TemplateCatalog />}
 
       {tab === "audit-report" && <AuditReport />}
+
+      {tab === "outbox" && <DispatchOutboxWorkspace canResolve={canResolveOutbox} canWrite={canWriteOutbox} />}
 
       {tab === "audit" && (
         <div className="panel">
