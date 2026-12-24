@@ -730,3 +730,15 @@ test("支払の一覧：既定は 200 件で切らない（期日の遅い新し
   const all = db.queries.filter((x: { text: string }) => x.text.includes("FROM payments p"));
   assert.equal(all[all.length - 1].params.at(-1), 5000, "上限より多くは返さない");
 });
+
+test("取引先の支払・入金：名寄せ参照は読み取りだけ、状態・方向とのAND条件", async () => {
+  const db = new FakeDatabase(() => []);
+  const service = new PaymentService(db);
+  await service.list();
+  await service.list({ partyId: 42, direction: "in", status: "planned", limit: 80 });
+  const [ordinary, scoped] = db.all("FROM payments p");
+  assert.ok(ordinary && scoped);
+  assert.doesNotMatch(ordinary.text,/v_party_resolved/);
+  assert.match(scoped.text,/p.status = \$1 AND p.direction = \$2 AND \(p.party_id = \$3 OR p.party_id IN \(SELECT party_id FROM v_party_resolved WHERE resolved_id = \$3\)\)/);
+  assert.deepEqual(scoped.params, ["planned","in",42,80]);
+});

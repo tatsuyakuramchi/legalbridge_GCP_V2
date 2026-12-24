@@ -155,6 +155,7 @@ export function App() {
     const next = ({ matter: "matters", document: "documents", party: "parties",
                     work: "works", agreement: "agreements" } as const)[kind];
     if (!next) return;
+    if (kind === "agreement") setAgreementPreset(null);
     setFocus({ view: next, id });
     setView(next);
   };
@@ -231,6 +232,7 @@ export function App() {
    */
   const [agreementPreset, setAgreementPreset] =
     useState<{ partyId: number; partyName: string | null; nonce: number } | null>(null);
+  useEffect(() => { if (view !== "agreements") setAgreementPreset(null); }, [view]);
   const startAgreement = (partyId: number, partyName: string | null) => {
     setAgreementPreset({ partyId, partyName, nonce: Date.now() });
     setFocus(null);
@@ -516,6 +518,7 @@ export function App() {
       }
       if (!r || !VIEWS.current.has(r.view)) { setFocus(null); setView("home"); return; }
       const v = r.view as View;
+      if (v === "agreements") setAgreementPreset(null);
       setPick(null);
       setTaskCtx(null); setDocFlow(null); setCompose(null); setDocBack(null); setOrderReturn(null);
       if (v === "conditions") { setConditionId(r.id ?? undefined); setConditionSchedule(null); setFocus(null); setView(v); return; }
@@ -574,6 +577,7 @@ export function App() {
   const tabNow = hubNow ? activeTab(hubNow, view, subNow) : null;
   /** メニュー・タブから開く。左から開いたときは、ほかの画面から持ち込んだ絞り・作業の繋がりを解く。 */
   const go = (to: NavTarget) => {
+    if (to.view === "agreements") setAgreementPreset(null);
     if (to.view === "conditions") setConditionId(undefined);
     setOrderReturn(null);
     // 案件から開いた絞りが残っていると、件数が合わずに見落とす。
@@ -887,7 +891,8 @@ export function App() {
         )}
         {view === "parties" && (
           <PartiesWorkspace key={`p${focusFor("parties") ?? 0}`} initialId={focusFor("parties")}
-            onOpen={openEntity} onSelectId={pickFor("parties")} />
+            onOpen={openEntity} onSelectId={pickFor("parties")} onRegisterAgreement={startAgreement}
+            canWrite={me?.user?.role === "admin" || me?.user?.role === "legal"} />
         )}
         {view === "documents" && (
           <DocumentsWorkspace
@@ -909,6 +914,7 @@ export function App() {
         {view === "agreements" && (
           <AgreementsWorkspace key={`a${focusFor("agreements") ?? 0}-${agreementPreset?.nonce ?? 0}`}
             initialId={focusFor("agreements")} onOpen={openEntity}
+            canWrite={me?.user?.role === "admin" || me?.user?.role === "legal"}
             createPreset={agreementPreset
               ? { partyId: agreementPreset.partyId, partyName: agreementPreset.partyName } : null}
             // 契約の画面で条件明細を登録したら、その条件で文書を作る画面へ進む（戻る先はその契約）。

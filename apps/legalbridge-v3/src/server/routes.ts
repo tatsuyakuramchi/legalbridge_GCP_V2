@@ -517,9 +517,10 @@ export function createRoutes(database: Transactable) {
     const q = z.object({
       state: z.enum(["open", "drafting", "active", "closed", "void"]).optional(),
       q: z.string().trim().max(100).optional(),
-      partyId: z.coerce.number().int().positive().optional()
+      partyId: z.coerce.number().int().positive().optional(),
+      includeMerged: z.enum(["0","1"]).optional()
     }).parse(req.query);
-    res.json(await orders.list({ state: q.state ?? null, q: q.q ?? null, partyId: q.partyId ?? null }));
+    res.json(await orders.list({ state: q.state ?? null, q: q.q ?? null, partyId: q.partyId ?? null, includeMerged: q.includeMerged === "1" }));
   }));
   router.post("/orders", requireRole("admin", "legal"), requireWritable, asyncRoute(async (req, res) => {
     const b = z.object({
@@ -7095,7 +7096,8 @@ export function createRoutes(database: Transactable) {
     const direction = req.query.direction as "in" | "out" | undefined;
     res.json({ payments: await payments.list({
       status: req.query.status ? String(req.query.status) : undefined,
-      direction: direction === "in" || direction === "out" ? direction : undefined
+      direction: direction === "in" || direction === "out" ? direction : undefined,
+      partyId: req.query.partyId === undefined ? undefined : z.coerce.number().int().positive().parse(req.query.partyId)
     }) });
   }));
 

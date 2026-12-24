@@ -372,3 +372,15 @@ test("海外向け：条件から台帳を作るとき、相手先が非居住�
   await new OrdersService(fromDoc, {} as never).createFromDocument(12, "legal@example.test");
   assert.deepEqual(fromDoc.find("UPDATE orders SET intl = true")!.params, [31]);
 });
+
+test("取引先の発注：通常の相手先絞り込みは変えず、明示指定時だけ名寄せ先への参照を含める", async () => {
+  const { s, db } = svc();
+  await s.list({ partyId: 42 });
+  await s.list({ partyId: 42, includeMerged: true, state: "open", q: "注文" });
+  const [ordinary, resolved] = db.all("FROM orders o");
+  assert.ok(ordinary && resolved);
+  assert.doesNotMatch(ordinary.text, /v_party_resolved/);
+  assert.match(resolved.text, /o.counterparty_id = \$3 OR o.counterparty_id IN \(SELECT party_id FROM v_party_resolved WHERE resolved_id = \$3\)/);
+  assert.deepEqual(ordinary.params, [null,null,42]);
+  assert.deepEqual(resolved.params, ["open","注文",42]);
+});

@@ -1060,11 +1060,17 @@ export class PaymentService {
     } catch (error) { throw translate(error); }
   }
 
-  async list(query: { status?: string; direction?: "in" | "out"; limit?: number } = {}): Promise<PaymentRow[]> {
+  async list(query: { status?: string; direction?: "in" | "out"; limit?: number; partyId?: number } = {}): Promise<PaymentRow[]> {
     const where: string[] = [];
     const params: unknown[] = [];
     if (query.status) { params.push(query.status); where.push(`p.status = $${params.length}`); }
     if (query.direction) { params.push(query.direction); where.push(`p.direction = $${params.length}`); }
+    if (query.partyId) {
+      params.push(query.partyId);
+      // 取引先詳細からの参照のみ。名寄せで元の支払を付け替えず、統合先への参照として出す。
+      const slot = `$${params.length}`;
+      where.push(`(p.party_id = ${slot} OR p.party_id IN (SELECT party_id FROM v_party_resolved WHERE resolved_id = ${slot}))`);
+    }
     // 既定は全件（上限 PAYMENT_LIST_MAX）。以前は期日の早い順に 200 件で切っていたので、支払が 200 件を
     // 超えると、期日の遅い新しい支払（PAY-2026-90050 など）がお金の画面に出ず、検索しても見つからなかった。
     params.push(Math.min(Math.max(query.limit ?? PAYMENT_LIST_MAX, 1), PAYMENT_LIST_MAX));
