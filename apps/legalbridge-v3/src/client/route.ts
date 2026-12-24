@@ -107,6 +107,16 @@ export function openWorkRoyalty(workId: number): void {
 export const wantsWorkRoyalty = (): boolean =>
   typeof window !== "undefined" && parseHash(window.location.hash)?.params.tab === WORK_ROYALTY_TAB;
 
+/** 作品横断の権利マッピングから、個別作品の地域×言語マトリクスへ。 */
+export const WORK_MATRIX_TAB = "matrix";
+export function openWorkMatrix(workId: number): void {
+  pushHash(formatHash({ view: "works", id: workId, params: { tab: WORK_MATRIX_TAB } }));
+}
+export function wantsWorkMatrix(hash = typeof window === "undefined" ? "" : window.location.hash): boolean {
+  const route = parseHash(hash);
+  return route?.view === "works" && route.params.tab === WORK_MATRIX_TAB;
+}
+
 /**
  * 作品のページの「出版の台帳」を開く。共著者の計算書がまだの回から来たときは、その受取人と条件を添える
  * （出版の台帳がその受取人の計算書がまだの行を選び、受取人を選んだ状態にする）。

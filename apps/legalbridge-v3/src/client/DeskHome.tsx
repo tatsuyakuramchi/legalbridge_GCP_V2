@@ -5,6 +5,8 @@ import { WorkLedger } from "./WorkLedger.js";
 import { WorkRounds } from "./RoundsOverview.js";
 import { DeskContracts } from "./DeskContracts.js";
 import { PartyDocsTodo } from "./PartyDocsTodo.js";
+import { HomeLaunchpad, type HomeRole } from "./HomeLaunchpad.js";
+import type { NavTarget } from "./nav.js";
 import type { EntityKind } from "./Relations.js";
 
 /**
@@ -63,6 +65,9 @@ const actionLabel = (it: TodayItem) =>
 export function DeskHome(props: {
   /** home＝今日やること + 畳んだ作業台。desk＝作業台だけを全幅で（メニューの「作業台」）。 */
   mode?: "home" | "desk";
+  /** ホームの業務入口。作業台モードには出さない。 */
+  onNavigate?: (to: NavTarget) => void;
+  homeRole?: HomeRole;
   /** 今日やることの行の「開く」。受付箱・デイリータスク・期限の元の画面へ。 */
   onOpenItem: (item: TodayItem) => void;
   /** 作業台の中身の見出しから、元の画面（案件・取引先・作品・契約）を開く。 */
@@ -189,21 +194,13 @@ export function DeskHome(props: {
   const items = today?.items ?? [];
   const shown = showAll ? items : items.slice(0, SHOWN);
 
-  return (
-    <section className="workspace desk">
-      <div className="workspace-head">
-        <h1>{isDesk ? "作業台" : "ホーム"}</h1>
-        <p>{isDesk
-          ? "取引先・案件・作品のツリーと、その中身。取引先を開くと基本契約が並びます。"
-          : "今日やることを上に、取引先・案件・作品のツリー（作業台）を下に置いています。作業台は開いたときに読み込みます。"}</p>
-      </div>
-
-      {!isDesk && <div className="panel">
-        <div className="panel-hd">
+  const todayPanel = (
+    <div className="panel">
+        <div className="panel-hd home-today-head">
           <h2>今日やること</h2>
           {today && (
             <>
-              <span className="tag out">期限切れ {today.counts.over}</span>
+              <span className={today.counts.over ? "tag out" : "tag"}>期限切れ {today.counts.over}</span>
               <span className="tag">今日 {today.counts.today}</span>
               <span className="tag">今週 {today.counts.week}</span>
             </>
@@ -239,10 +236,22 @@ export function DeskHome(props: {
             {today && today.counts.total > items.length && <span className="faint">ほか {today.counts.total - items.length} 件は各画面で</span>}
           </div>
         )}
-      </div>}
+      </div>
+  );
+
+  return (
+    <section className="workspace desk">
+      <div className="workspace-head">
+        <h1>{isDesk ? "作業台" : "ホーム"}</h1>
+        {isDesk && <p>取引先・案件・作品のツリーと、その中身。取引先を開くと基本契約が並びます。</p>}
+      </div>
+
+      {!isDesk && (props.onNavigate
+        ? <HomeLaunchpad onNavigate={props.onNavigate} role={props.homeRole}>{todayPanel}</HomeLaunchpad>
+        : todayPanel)}
 
       <div className="panel">
-        <div className="panel-hd">
+        <div className="panel-hd desk-workspace-head">
           {!isDesk && <h2>作業台</h2>}
           {!isDesk && <span className="faint">取引先・案件・作品のツリーと、その中身</span>}
           {isDesk && <span className="faint">切り口</span>}
