@@ -86,6 +86,7 @@
 \ir 285_order_source.sql
 \ir 288_agreement_former_nos.sql
 \ir 289_order_intl.sql
+\ir 291_order_revision_superseded.sql
 
 \echo '== 3. 004_amend（もう一度） =='
 \ir 004_amend.sql

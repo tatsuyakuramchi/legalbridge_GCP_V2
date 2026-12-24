@@ -619,7 +619,7 @@ export class DocumentIssueService {
           : amendmentNo
           ?? formatDocumentNumber(prefix, year, await nextSequence(client, prefix, year));
         // 紙に印字する番号は本体（枝番なし）。改訂の印「（改訂 n）」は訂正版ごとの選択で添える。
-        const printedNo = printedDocumentNumber(documentNo, showRevisionOf(row.manual_inputs));
+        const printedNo = printedDocumentNumber(documentNo, showRevisionOf(row.manual_inputs), /^intl_/.test(template.templateKey) ? "en" : "ja");
 
         // 案件の無い文書（デイリータスク）は、繋がっている依頼から担当者を引く。
         const requestId = row.matter_id ? null
@@ -1198,21 +1198,11 @@ export class DocumentIssueService {
           throw new DomainError("VALIDATION",
             "テンプレートを持たない取込文書は作り直せません。新しく登録してください");
         }
-        // 発注書の訂正も発注台帳から（台帳の補充・変更、または既存の発注書から台帳を起こして出し直す）。
-        const tk = await client.query(
-          `SELECT t.template_key FROM document_template_versions v JOIN document_templates t ON t.id = v.template_id WHERE v.id = $1`,
-          [row.template_version_id]);
-        // 台帳から出した海外向けの発注書（manual_inputs._orderLedger）も同じ。台帳を通さない海外発注書は、これまでどおり訂正版を作れる。
-        const tkey = (tk.rows[0] as { template_key?: string } | undefined)?.template_key;
+        // 発注書も、ほかの文書と同じく文書だけの訂正版を作れる（2026-12-24。誤記・文言の訂正。docs/v3-outsourcing-orders.md §4）。
+        // 台帳を入れたとき（2026-12-01）に発注書だけ断るようにしていたが、文言の直しのたびに版を無効にして台帳から出し直す
+        // ことになり、訂正の手段が無くなっていた。台帳から出した版の訂正版は、決定のときに台帳の版（order_id・版の番号・写し）を
+        // 引き継ぐ（supersede）。取引の条件（数量・単価・納期など）を変えるのは、いままでどおり台帳の補充・変更。
         const fromLedger = (row.manual_inputs as Record<string, unknown> | null)?._orderLedger === true;
-        if ((tkey === "purchase_order" || tkey === "intl_purchase_order") && fromLedger) {
-          throw new DomainError("VALIDATION", `${row.document_no ?? "この発注書"} は発注台帳から出した発注書なので、訂正も台帳から出します。`
-            + "締結の前なら、作業台 › 発注台帳 でこの発注を開き、「版」のタブの「無効にして出し直す」で今の版を無効にし、"
-            + "台帳を直して「発行する」を押してください（全文の発注書が出ます）。締結したあとは、台帳の補充・変更の書面で出してください");
-        }
-        if (tkey === "purchase_order") {
-          throw new DomainError("VALIDATION", "発注書の訂正は発注台帳から出します。この発注書は台帳から出したものではないので、作業台 › 発注台帳 の「既存の発注書から起こす」で台帳を起こして出し直してください");
-        }
         // 訂正版の下書きが1つでも開いていたら、もう1枚作らせない。
         // 溜めても発行できるのは1枚だけ（発行した時点でこの版は退く）なので、
         // 残りは行き場のない下書きになる。
@@ -1228,7 +1218,10 @@ export class DocumentIssueService {
         // 訂正版は条件を直した結果を載せるためのものなので、元の版の明細（items）は写さない（A-104）。
         // 写すと手入力の明細として固定され、条件を直しても金額が変わらなかった。欄の手入力・経費・手数料は写す。
         // 元の版が一緒に退かせた文書の控え（_supersedesExtra）も写さない。訂正版が退かせるのは元の版だけ。
-        const { items: _droppedItems, _supersedesExtra: _droppedExtra, ...carriedInputs } = (row.manual_inputs ?? {}) as Record<string, unknown>;
+        // 台帳から出した発注書は明細も写す：明細は台帳の値を重ねたもの（未定の事項・確定や変更の印・定期払いの回数）で、
+        // 条件だけからは組み直せない。写さないと、訂正版から未定の事項や印が消える。
+        const { items: sourceItems, _supersedesExtra: _droppedExtra, ...carriedInputs } = (row.manual_inputs ?? {}) as Record<string, unknown>;
+        if (fromLedger && sourceItems !== undefined) carriedInputs.items = sourceItems;
         // 自動で組んだ特約も写さない（写すと条件を直しても特約が変わらない）。人が書いた特約はそのまま。A-105
         if (isAutoInLieuTerms(carriedInputs.SPECIAL_TERMS)) delete carriedInputs.SPECIAL_TERMS;
         const created = await client.query(
@@ -1454,6 +1447,19 @@ export class DocumentIssueService {
       `UPDATE condition_events SET document_id = $2 WHERE document_id = $1 RETURNING id`,
       [oldId, newId]);
     await client.query("UPDATE documents SET status = 'superseded' WHERE id = $1", [oldId]);
+    // 発注台帳の版の訂正版：台帳の版（どの台帳の第何版か・発行した時点の写し）を引き継ぐ。引き継がないと、台帳から見て
+    // 生きている版が無くなり、次の発行が当初の発注に戻る。写しは元のまま（訂正版で直すのは紙の文言。台帳の値は変わらない）。
+    const carried = await client.query(
+      `UPDATE documents n SET order_id = o.order_id, revision_no = o.revision_no, revision_kind = o.revision_kind,
+                              order_snapshot = o.order_snapshot
+         FROM documents o
+        WHERE n.id = $2 AND o.id = $1 AND o.order_id IS NOT NULL AND n.order_id IS NULL
+        RETURNING n.order_id`, [oldId, newId]);
+    // 発注書の個別契約の器が元の版を指していれば、訂正版へ付け替える（差し替え済みの文書を指したままにしない）。
+    if (carried.rows.length) {
+      await client.query(`UPDATE agreements SET order_document_id = $2, updated_at = now()
+          WHERE order_document_id = $1 AND NOT EXISTS (SELECT 1 FROM agreements x WHERE x.order_document_id = $2)`, [oldId, newId]);
+    }
     // 店舗イベント審判の訂正版：下書きで作った新しい条件明細を有効に、元の条件明細を無効にする（控えのある文書だけ）。
     await swapStoreEventConditions(client, newId, newDocumentNo, row.document_no, actor);
 
@@ -1514,7 +1520,7 @@ export class DocumentIssueService {
     const prev = str(((await this.database.query("SELECT document_no FROM documents WHERE id = $1",
                                                  [input.supersedesId])).rows[0] as { document_no?: string } | undefined)?.document_no);
     if (!prev) return PREVIEW_NUMBER;
-    return printedDocumentNumber(await nextRevisionNumber(this.database, prev), showRevisionOf(manual));
+    return printedDocumentNumber(await nextRevisionNumber(this.database, prev), showRevisionOf(manual), /^intl_/.test(String(input.templateKey ?? "")) ? "en" : "ja");
   }
 
   private async buildContext(
@@ -1698,12 +1704,20 @@ export function chosenRefs(manual: Record<string, unknown> | null | undefined): 
  *   _amend … 変更合意書の明細（fee-amendment.ts。専用の欄で直す）
  */
 const SERVER_HELD_INPUTS = ["_amend"];
+/**
+ * 発注台帳から出した発注書の訂正版（下書き）が持つ、台帳の値：台帳から出した印（_orderLedger）・未定の事項・補充や変更の書面の中身・
+ * 差し替え元・台帳の特約・担当者など（_ で始まる名前）と、台帳の値を重ねた明細（items）・通知先の追加。
+ * フォームが送り直さないと紙から未定の事項や印が消えるので、下書きに残っているものを引き継ぐ。
+ */
+const LEDGER_HELD_INPUTS = ["items", "notice_contacts"];
 async function serverHeldInputs(q: Queryable, documentId: number, incoming: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const need = SERVER_HELD_INPUTS.filter((k) => incoming[k] === undefined);
-  if (!need.length) return {};
   const row = (await q.query("SELECT manual_inputs FROM documents WHERE id = $1", [documentId])).rows[0] as
     { manual_inputs?: Record<string, unknown> | null } | undefined;
+  const stored = row?.manual_inputs ?? {};
+  const names = stored._orderLedger === true
+    ? [...SERVER_HELD_INPUTS, ...LEDGER_HELD_INPUTS, ...Object.keys(stored).filter((k) => k.startsWith("_"))]
+    : SERVER_HELD_INPUTS;
   const out: Record<string, unknown> = {};
-  for (const k of need) if (row?.manual_inputs?.[k] !== undefined) out[k] = row.manual_inputs[k];
+  for (const k of new Set(names)) if (incoming[k] === undefined && stored[k] !== undefined) out[k] = stored[k];
   return out;
 }

@@ -309,15 +309,29 @@ test("理由なしでは捨てられない", async () => {
     /捨てる理由を書いてください/);
 });
 
-test("台帳から出した発注書の訂正は断り、版のタブの出し直しを案内する。台帳を通さない国内の発注書は台帳を起こす案内", async () => {
-  const mk = (template_key: string, manual: Record<string, unknown>) => new DocumentIssueService(new FakeDatabase((text) =>
+test("発注書も文書だけの訂正版を作れる。台帳から出した版は明細（台帳の値を重ねたもの）も写す", async () => {
+  const items = [{ condition_id: 7, item_name: "Card illustrations", open: { qty: { reason: "x", due: "2027-01-31" } } }];
+  const mk = (manual: Record<string, unknown>) => new FakeDatabase((text) =>
     text.includes("FROM documents WHERE id = $1 FOR UPDATE")
       ? [{ id: 5, document_no: "ARC-PO-2026-0001", status: "issued", template_version_id: 2, matter_id: null, agreement_id: null, manual_inputs: manual }]
-    : text.includes("SELECT t.template_key FROM document_template_versions") ? [{ template_key }]
-    : undefined));
-  for (const key of ["purchase_order", "intl_purchase_order"]) {
-    await assert.rejects(() => mk(key, { _orderLedger: true }).reissue(5, "支払日の記載漏れ", "k"),
-      /ARC-PO-2026-0001 .*「版」のタブの「無効にして出し直す」/);
-  }
-  await assert.rejects(() => mk("purchase_order", {}).reissue(5, "誤記", "k"), /既存の発注書から起こす/);
+    : text.includes("INSERT INTO documents") ? [{ id: 9 }]
+    : text.includes("FROM document_conditions WHERE document_id = $1 ORDER BY line_no") ? []
+    : undefined);
+  const ledger = mk({ _orderLedger: true, PROJECT_TITLE: "Game X", items, _supersedesExtra: [3] });
+  assert.deepEqual(await new DocumentIssueService(ledger).reissue(5, "支払日の記載漏れ", "k"), { id: 9, supersedesId: 5 });
+  const carried = JSON.parse(String(ledger.find("INSERT INTO documents")!.params[3]));
+  assert.deepEqual(carried, { _orderLedger: true, PROJECT_TITLE: "Game X", items }, "未定の事項・印を持つ明細ごと写す（退かせた文書の控えは写さない）");
+  // 台帳を通さない発注書（台帳より前のもの）も訂正版を作れる。明細は条件から組み直す（ほかの文書と同じ）。
+  const plain = mk({ PROJECT_TITLE: "背景美術", items });
+  await new DocumentIssueService(plain).reissue(5, "誤記", "k");
+  assert.deepEqual(JSON.parse(String(plain.find("INSERT INTO documents")!.params[3])), { PROJECT_TITLE: "背景美術" });
+});
+
+test("台帳の版の訂正版を決定すると、台帳の版（台帳・版の番号・写し）を引き継ぐ", async () => {
+  const db = issuing();
+  await new DocumentIssueService(db).issue(9, "kuramochi");
+  const carry = db.find("order_snapshot = o.order_snapshot")!;
+  assert.deepEqual(carry.params, [5, 9]);
+  assert.match(carry.text, /o\.order_id IS NOT NULL AND n\.order_id IS NULL/, "台帳の版でなければ何もしない");
+  assert.equal(db.find("UPDATE agreements SET order_document_id = $2"), undefined, "台帳の版でなければ契約の器は触らない");
 });
