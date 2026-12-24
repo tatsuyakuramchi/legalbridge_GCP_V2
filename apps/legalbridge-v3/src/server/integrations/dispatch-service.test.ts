@@ -134,7 +134,7 @@ test("同一内容の並行要求は1件だけclaimし、2件目を送信中と�
   await new Promise((resolve) => setImmediate(resolve));
   const second = await service.dispatch(request);
   assert.equal(second.sent, false);
-  assert.equal(second.duplicated, true);
+  assert.equal(second.duplicated, undefined, "結果不明を送信完了の重複として扱わない");
   assert.equal(second.outcomeUnknown, true);
   assert.equal(sendCalls, 1);
   assert.equal(state.row?.status, "sending");
@@ -152,7 +152,7 @@ test("送信エラーはunknownにして再送を止める", async () => {
   const again = await service.dispatch(request);
   assert.equal(again.sent, false);
   assert.equal(again.outcomeUnknown, true);
-  assert.equal(again.duplicated, true);
+  assert.equal(again.duplicated, undefined);
 });
 
 test("送信結果のDB確定に失敗してもclaimをunknownにし、自動再送しない", async () => {
@@ -292,7 +292,7 @@ test("CloudSignの下書きはdraftとして状態を確定する", async () => 
   const cloudService = new DispatchService(
     new FakeDatabase((text, params) => {
       if (text.includes("INSERT INTO dispatch_outbox")) return [{ id: 2 }];
-      if (text.includes("SELECT detail FROM audit_events WHERE idempotency_key = ANY")) return [];
+      if (text.includes("SELECT detail FROM audit_events")) return [];
       if (text.includes("UPDATE dispatch_outbox")) return [{ id: 2 }];
       if (text.includes("INSERT INTO audit_events")) return [{ id: 1 }];
       return undefined;
