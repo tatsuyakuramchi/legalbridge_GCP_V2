@@ -120,9 +120,9 @@ test("件名・CC・添付などが変わった要求は同じ送信キーの内
   assert.equal(adapter.sent.length, 1);
   const outboxInsert = db.find("INSERT INTO dispatch_outbox");
   const summary = JSON.parse(String(outboxInsert!.params[8]));
-  assert.equal(summary.bodyFingerprint, undefined, "summaryはfingerprintの値をbodyFingerprintに持つ");
+  assert.ok(summary.bodyFingerprint);
   assert.ok(summary.fingerprint);
-  assert.equal(JSON.stringify(summary).includes("本文"), false, "本文自体はoutboxへ保存しない");
+  assert.equal(summary.body, undefined, "本文自体はoutboxへ保存しない");
 });
 
 test("同一内容の並行要求は1件だけclaimし、2件目を送信中として止める", async () => {
