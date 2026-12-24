@@ -1598,3 +1598,36 @@ table.timeline td{vertical-align:baseline}
   .rights-review-summary strong{font-size:20px}
   .rm-table tbody th.rm-work{min-width:132px;max-width:150px;overflow-wrap:anywhere}
 }
+
+/* 発注台帳: 既存の明細・発行操作を残し、点検の入口と狭い画面の表を整理する。 */
+.order-list,.order-ledger,.order-ledger-grid,.order-ledger-grid>.panel,.order-ledger .panel-bd{min-width:0;max-width:100%}
+.order-list .panel-hd,.order-ledger .panel-hd{flex-wrap:wrap}
+.order-review-grid,.order-progress-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:8px}
+.order-progress-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.order-stat{display:flex;flex-direction:column;align-items:flex-start;gap:5px;text-align:left;min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 12px;color:var(--ink);cursor:pointer;overflow-wrap:anywhere}
+.order-stat:hover,.order-stat[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent)}
+.order-stat>span{font-size:12px;font-weight:600}
+.order-stat>strong{font-size:21px;line-height:1.2}
+.order-stat small{font-size:11px;color:var(--muted);font-weight:400}
+.order-ledger-grid{display:grid;grid-template-columns:minmax(0,1fr) 10px minmax(260px,min(var(--order-side-width),calc(100% - 340px)));gap:6px;align-items:start}
+.order-ledger-grid.strip-mode{grid-template-columns:minmax(0,1fr);gap:12px}
+.order-table-scroll,.order-line-table{max-width:100%;overflow-x:auto}
+.order-table-scroll>table{min-width:640px}
+.order-list .order-table-scroll>table{min-width:900px}
+.order-line-table:has(.mx-pop){padding-bottom:230px}
+.order-stops{padding-top:0;color:var(--out)}
+.order-stops summary{cursor:pointer;font-weight:600}
+.order-stops ul{margin:6px 0 0;padding-left:22px}
+.order-issue-pop{position:absolute;right:12px;top:100%;z-index:6;width:min(380px,calc(100vw - 48px))}
+@media(max-width:1100px){
+  .order-progress-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .order-ledger-grid{grid-template-columns:minmax(0,1fr)}
+  .order-issue-pop{position:static;width:100%;max-width:100%}
+}
+@media(max-width:480px){
+  .order-stat{padding:8px}
+  .order-stat>strong{font-size:18px}
+  .order-review-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .order-ledger .tabs{flex-wrap:wrap}
+  .order-list input,.order-ledger input,.order-ledger select{max-width:100%}
+}
