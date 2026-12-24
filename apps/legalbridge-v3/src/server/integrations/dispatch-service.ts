@@ -218,6 +218,34 @@ export class DispatchService {
     keys: { key: string; legacyKey: string; fingerprint: string }
   ): Promise<{ claimed: true; id: number } | { claimed: false; row: OutboxRow | null }> {
     return inTransaction(this.database, async (client) => {
+      const readOutbox = async () => client.query(
+        `SELECT id, status, external_id, thread_ref, request_fingerprint, idempotency_key,
+                channel, target_type, target_id, actor, recipient, subject, request_summary
+           FROM dispatch_outbox WHERE idempotency_key = $1 FOR UPDATE`, [keys.key]);
+      const useExisting = async (row: OutboxRow): Promise<{ claimed: true; id: number } | { claimed: false; row: OutboxRow }> => {
+        if (row.request_fingerprint !== keys.fingerprint) {
+          throw new DomainError("CONFLICT", "同じ送信キーに異なる内容が指定されています。送信内容を確認してください。");
+        }
+        if (row.status === "retryable") {
+          const retried = await client.query(
+            `UPDATE dispatch_outbox
+                SET status = 'sending', attempt_count = attempt_count + 1,
+                    claimed_at = now(), completed_at = NULL, updated_at = now(), last_error = NULL,
+                    resolved_at = NULL, resolved_by = NULL, resolution = NULL, resolution_reason = NULL
+              WHERE id = $1 AND status = 'retryable'
+              RETURNING id`, [row.id]);
+          if (retried.rows[0]) return { claimed: true as const, id: Number(row.id) };
+          throw new DomainError("CONFLICT", "送信予約を再取得できませんでした。");
+        }
+        return { claimed: false as const, row };
+      };
+
+      // 先にoutboxを見る。新規送信後にaudit_eventsが作られていても、
+      // 内容差し替えがfingerprint不一致として検出されるようにする。
+      const prior = await readOutbox();
+      if (prior.rows[0]) return useExisting(prior.rows[0] as OutboxRow);
+
+      // 旧V3送信の監査記録にはoutboxが無い。既存キーを見つけたら互換重複として止める。
       const legacy = await client.query(
         `SELECT detail FROM audit_events
           WHERE idempotency_key = $1
@@ -245,27 +273,11 @@ export class DispatchService {
          JSON.stringify(this.summary(input.request, keys.fingerprint))]);
       if (inserted.rows[0]) return { claimed: true as const, id: Number(inserted.rows[0].id) };
 
-      const found = await client.query(
-        `SELECT id, status, external_id, thread_ref, request_fingerprint, idempotency_key,
-                channel, target_type, target_id, actor, recipient, subject, request_summary
-           FROM dispatch_outbox WHERE idempotency_key = $1 FOR UPDATE`, [keys.key]);
-      const row = found.rows[0] as OutboxRow | undefined;
+      // 先行トランザクションが同じキーをclaimした。unique制約で待った後に状態を読む。
+      const raced = await readOutbox();
+      const row = raced.rows[0] as OutboxRow | undefined;
       if (!row) throw new DomainError("UNAVAILABLE", "送信予約の状態を確認できません。再送せず管理者に確認してください。");
-      if (row.request_fingerprint !== keys.fingerprint) {
-        throw new DomainError("CONFLICT", "同じ送信キーに異なる内容が指定されています。送信内容を確認してください。");
-      }
-      if (row.status === "retryable") {
-        const retried = await client.query(
-          `UPDATE dispatch_outbox
-              SET status = 'sending', attempt_count = attempt_count + 1,
-                  claimed_at = now(), completed_at = NULL, updated_at = now(), last_error = NULL,
-                  resolved_at = NULL, resolved_by = NULL, resolution = NULL, resolution_reason = NULL
-            WHERE id = $1 AND status = 'retryable'
-            RETURNING id`, [row.id]);
-        if (retried.rows[0]) return { claimed: true as const, id: Number(row.id) };
-        throw new DomainError("CONFLICT", "送信予約を再取得できませんでした。");
-      }
-      return { claimed: false as const, row };
+      return useExisting(row);
     });
   }
 
