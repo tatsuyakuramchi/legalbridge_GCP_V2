@@ -216,7 +216,8 @@ function billingDayLabel(day: unknown, cycle: unknown, timing: unknown) {
 function billingDayLabelEn(day: unknown, cycle: unknown, timing: unknown) {
   if (day === null || day === undefined || day === "") return "";
   const number = Number(day);
-  if (Number.isNaN(number)) return "";
+  // 日にちに落とせない決まり（請求書の受領月の末日など）は英文のまま入ってくる（intl-po-sheet.ts の withRecurringPayText）。
+  if (Number.isNaN(number)) return String(day).trim();
   const cycleValue = String(cycle || "").toUpperCase().replace(/[^A-Z]/g, "");
   const period =
     cycleValue === "QUARTERLY" ? "quarter"

@@ -1204,9 +1204,14 @@ export class DocumentIssueService {
           [row.template_version_id]);
         // 台帳から出した海外向けの発注書（manual_inputs._orderLedger）も同じ。台帳を通さない海外発注書は、これまでどおり訂正版を作れる。
         const tkey = (tk.rows[0] as { template_key?: string } | undefined)?.template_key;
-        if (tkey === "purchase_order" || (tkey === "intl_purchase_order" && (row.manual_inputs as Record<string, unknown> | null)?._orderLedger === true)) {
-          throw new DomainError("VALIDATION", "発注書の訂正は発注台帳から出します。台帳から出した発注書は台帳で補充・変更を、"
-            + "それ以外の発注書は 作業台 › 発注台帳 の「既存の発注書から起こす」で台帳を起こして出し直してください");
+        const fromLedger = (row.manual_inputs as Record<string, unknown> | null)?._orderLedger === true;
+        if ((tkey === "purchase_order" || tkey === "intl_purchase_order") && fromLedger) {
+          throw new DomainError("VALIDATION", `${row.document_no ?? "この発注書"} は発注台帳から出した発注書なので、訂正も台帳から出します。`
+            + "締結の前なら、作業台 › 発注台帳 でこの発注を開き、「版」のタブの「無効にして出し直す」で今の版を無効にし、"
+            + "台帳を直して「発行する」を押してください（全文の発注書が出ます）。締結したあとは、台帳の補充・変更の書面で出してください");
+        }
+        if (tkey === "purchase_order") {
+          throw new DomainError("VALIDATION", "発注書の訂正は発注台帳から出します。この発注書は台帳から出したものではないので、作業台 › 発注台帳 の「既存の発注書から起こす」で台帳を起こして出し直してください");
         }
         // 訂正版の下書きが1つでも開いていたら、もう1枚作らせない。
         // 溜めても発行できるのは1枚だけ（発行した時点でこの版は退く）なので、

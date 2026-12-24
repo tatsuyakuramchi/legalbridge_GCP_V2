@@ -115,3 +115,27 @@ test("台帳を通さない海外発注書（一括作成・文書作成の画�
   assert.equal(norm(render(r7, manual)), norm(render(r6, manual)));
   assert.equal(buildTemplateContext("intl_purchase_order", context, manual).ipo, undefined);
 });
+
+const monthly = { condition_id: 9, item_name: "Monthly advisory services", quantity: 6, unit: "month", unit_price: 500, amount_ex_tax: 3000,
+  payment_terms: "準委任", deliverable_ownership: "発注者", calc_method: "SUBSCRIPTION", term_start: "2027-01-01", term_end: "2027-06-30" };
+const withTerms = (paymentTerms: string | null, item: Record<string, unknown>, ledger = true) => {
+  const manual = { ...(ledger ? { _orderLedger: true } : {}), items: [item] };
+  const ctx = buildTemplateContext("intl_purchase_order", { ...context, conditions: [{ id: 9, kind: "service", paymentTerms }] }, manual);
+  return text(renderDocumentHtml(r7.replace("__TERMS_BLOCK__", ""), { ORDER_NO: "ARC-PO-2026-0001", ...manual, ...ctx }, { terms_spot_intl_2026: terms }));
+};
+
+test("定期払いの Payment date：台帳の支払期日 → 条件の支払条件 → 60 日以内。not set は出さない", () => {
+  const invoice = "Payment by the last day of the month in which the Purchaser receives the invoice";
+  for (const ledger of [true, false]) {
+    const out = withTerms(invoice, monthly, ledger);
+    assert.match(out, /Payment date: by the last day of the month in which the Purchaser receives the invoice/);
+    assert.match(out, /Contract type: Quasi-mandate/);
+    assert.doesNotMatch(out, /not set/);
+  }
+  const ruled = withTerms(invoice, { ...monthly, payment_rule: "end of the following month" });
+  assert.match(ruled, /Payment date: end of the following month/);
+  assert.equal(ruled.match(/end of the following month/g)!.length, 1, "同じ文を品目の下に重ねない");
+  assert.match(withTerms(null, monthly), /Payment date: within sixty \(60\) days after receipt/);
+  assert.match(withTerms(invoice, { ...monthly, billing_day: 31, billing_timing: "NEXT_MONTH", cycle: "MONTHLY" }),
+    /Payment date: end of the following month/, "支払日の入っている行はそのまま");
+});

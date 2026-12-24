@@ -308,3 +308,16 @@ test("理由なしでは捨てられない", async () => {
     () => new DocumentIssueService(forDiscard(draft())).discardDraft(11, "  ", "kuramochi"),
     /捨てる理由を書いてください/);
 });
+
+test("台帳から出した発注書の訂正は断り、版のタブの出し直しを案内する。台帳を通さない国内の発注書は台帳を起こす案内", async () => {
+  const mk = (template_key: string, manual: Record<string, unknown>) => new DocumentIssueService(new FakeDatabase((text) =>
+    text.includes("FROM documents WHERE id = $1 FOR UPDATE")
+      ? [{ id: 5, document_no: "ARC-PO-2026-0001", status: "issued", template_version_id: 2, matter_id: null, agreement_id: null, manual_inputs: manual }]
+    : text.includes("SELECT t.template_key FROM document_template_versions") ? [{ template_key }]
+    : undefined));
+  for (const key of ["purchase_order", "intl_purchase_order"]) {
+    await assert.rejects(() => mk(key, { _orderLedger: true }).reissue(5, "支払日の記載漏れ", "k"),
+      /ARC-PO-2026-0001 .*「版」のタブの「無効にして出し直す」/);
+  }
+  await assert.rejects(() => mk("purchase_order", {}).reissue(5, "誤記", "k"), /既存の発注書から起こす/);
+});
