@@ -136,3 +136,47 @@ Q8-04のpreview分離とQ8-02の送信状態管理について、既存の画面
 
 ### 今回の対応範囲
 Q8-02は原因分析と設計ゲートの明文化まで。コード・DBスキーマ・外部アダプタ契約・本番設定は変更しない。outboxのDDLと状態遷移を実装する前に、DBスキーマ変更の明示承認を得る。
+
+
+## Q8-02 実装記録｜送信outboxによるclaimと結果照合（2026-12-24）
+
+### 実装したもの
+- `infra/v3/292_dispatch_outbox.sql` を追加し、`v3.dispatch_outbox` と状態・対象・外部IDの索引を定義。
+- `infra/v3/catchup_schema.sql` から292を実行するよう追加。ランタイム権限は `003_grants.sql` でSELECT/INSERT/UPDATEを許し、DELETE/TRUNCATEを禁止。
+- DispatchService.dispatchは外部送信前に一意キーでoutbox行を原子的にINSERTし、送信権を確保してからアダプタを呼ぶ。
+- 既存の冪等キー方式は維持し、旧audit_eventsに送信済み記録がある場合は互換照合して送信を止める。
+- outboxが存在する場合はaudit_eventsより先に照合し、件名・写し・参加者・添付等のfingerprintが異なる要求で未解決送信を迂回できないようにする。
+- 外部送信後はoutbox状態更新と送信監査イベントを同一DBトランザクションで確定する。
+- 送信例外、送信後の状態確定・監査INSERT失敗はunknownへ移す。unknown/sendingは自動再送しない。DB停止でunknown更新もできない場合はsendingが残り、これも再送禁止。
+- GET `/api/v3/dispatch/outbox/unresolved`（admin/legal）でsending/unknownを確認し、POST `/api/v3/dispatch/outbox/:id/resolve`（admin/legal・書込み可能環境）で人が外部側を照合して解消する。
+- 照合結果は `sent` / `draft` / `not_sent`。not_sentを確認した場合だけretryableへ移し、元要求とfingerprintが一致する再試行を許可する。送信済み・下書きは外部ID必須。
+- outboxには本文や添付バイナリを保存しない。照合用に宛先、件名、本文ハッシュ、添付名・MIME型・サイズ、全体fingerprintを保存する。
+
+### 状態遷移
+- 新規claim：`sending`（INSERT時点で一意に確保）
+- 外部成功：`sent` または CloudSign等の `draft`
+- 送信例外／結果確定失敗：`unknown`
+- 外部側で未送信と人が確認：`retryable`
+- `retryable` は同一fingerprintの再要求で `sending` に戻り、試行回数を加算する。
+- `sending` / `unknown` はlease切れや時間経過だけで再送可能にしない。
+
+### 制約・運用上の注意
+- 外部APIに共通冪等キーを渡す契約はなく、外部サービス側のexactly-onceを保証するものではない。アプリ内の並行claimと、結果不明の自動再送停止を保証する。
+- providerが明確な拒否を返した場合も、現行アダプタに共通の確定失敗分類がないため保守的にunknownとする。外部側履歴で未送信を確認してからnot_sentで解消する。
+- CloudSignの下書き作成後に後続処理が失敗する等、部分的な外部副作用もunknownとして照合する。
+- outboxの送信本文・添付は保存しないため、not_sent確認後の再試行は業務画面から元要求を再生成する。内容が変わった場合はfingerprint不一致で止める。
+- 宛先・件名等の照合用情報は個人情報を含み得る。アクセスはadmin/legalに限定したが、保持期間・削除方針は別途決める必要がある。
+- GET一覧は画面UIを追加していない。APIによる照合・解消経路を先に用意した段階。
+
+### 追加テスト
+- outbox claim後の送信成功と監査記録。
+- 旧audit_events記録との互換性。
+- 同一内容の並行要求を1件だけ送信すること。
+- 送信エラー・送信後のDB確定失敗でunknownとなり、自動再送されないこと。
+- 人が未送信を確認した場合だけ同一内容の再試行ができること。
+- 送信済み照合時の外部ID必須と監査記録。
+- 送信本文をoutboxに保存しないこと、内容差し替えをfingerprintで拒否すること。
+テスト・typecheckは未実行。テストコードを追加した段階であり、合格とは扱わない。
+
+### DB適用境界
+マイグレーションSQLとcatchup・権限スクリプトへの組込みまで。実DBへの適用、Cloud Build、Cloud Run、外部サービス実送信は行っていない。適用前にバックアップ、対象DB・ロール・スキーマ、既存catchupの実行順、権限差分を確認する。
