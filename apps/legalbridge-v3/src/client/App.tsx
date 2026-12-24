@@ -32,7 +32,7 @@ import type { PayDocTile } from "../server/paydocs/rows.js";
 import { RingiWorkspace } from "./RingiWorkspace.js";
 import { RptWorkspace } from "./RptWorkspace.js";
 import type { DocFlow } from "./FlowBar.js";
-import { DEPTH_EVENT, formatHash, openWorkMatrix, parseHash, pushRoute, routeDepth, routePath, type Route } from "./route.js";
+import { DEPTH_EVENT, formatHash, openWorkMatrix, openWorkRights, parseHash, pushRoute, routeDepth, routePath, type Route } from "./route.js";
 import { DocPopup, DOC_POPUP_CLOSED } from "./DocPopup.js";
 import type { ImportPreset } from "./BulkRegister.js";
 import { ConditionCheck } from "./ConditionCheck.js";
@@ -873,7 +873,7 @@ export function App() {
         {view === "rights-overview" && (
           <section className="workspace">
             <header className="workspace-head"><h1>権利処理マッピング</h1></header>
-            <RightsMatrixOverview onOpenWork={openWorkMatrix} />
+            <RightsMatrixOverview onOpenWork={openWorkMatrix} onOpenFlow={openWorkRights} />
           </section>
         )}
         {view === "works" && (

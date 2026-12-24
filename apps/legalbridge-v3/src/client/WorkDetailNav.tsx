@@ -1,5 +1,5 @@
 import React from "react";
-import { parseHash, WORK_MATRIX_TAB, WORK_PUB_TAB, WORK_ROYALTY_TAB } from "./route.js";
+import { parseHash, WORK_MATRIX_TAB, WORK_RIGHTS_TAB, WORK_PUB_TAB, WORK_ROYALTY_TAB } from "./route.js";
 /** 作品詳細の入口。既存の pane ID は URL・作業一覧・画面復帰との互換性のため変更しない。 */
 export const WORK_PANE_LABEL = {
   overview: "概要",
@@ -23,6 +23,7 @@ export function workPaneFromHash(hash: string, workId?: number): WorkPane | null
   if (route?.view !== "works" || (workId !== undefined && route.id !== workId)) return null;
   switch (route.params.tab) {
     case WORK_MATRIX_TAB: return "matrix";
+    case WORK_RIGHTS_TAB: return "rights";
     case WORK_PUB_TAB: return "pubLedger";
     case WORK_ROYALTY_TAB: return "royaltyMap";
     default: return null;
