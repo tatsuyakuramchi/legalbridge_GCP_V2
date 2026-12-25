@@ -518,7 +518,7 @@ BEGIN
     FROM (SELECT action, count(*) AS n FROM v3.audit_events
            WHERE occurred_at > TIMESTAMPTZ '${since}'
              AND NOT (action LIKE 'job.%'
-                      OR action IN ('intake.submit', 'intake.pull', 'backlog.send', 'slack.send', 'upload.store', 'cloudsign.receive')
+                      OR action IN ('intake.submit', 'intake.pull', 'intake.backlog_changed', 'backlog.send', 'slack.send', 'upload.store', 'cloudsign.receive')
                       OR (action = 'cloudsign.applied' AND COALESCE(detail->>'applied', '') = 'false'))
            GROUP BY action) x;
   IF COALESCE(n, 0) > 0 THEN
