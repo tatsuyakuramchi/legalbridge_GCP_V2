@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, ApiError } from "./api.js";
+import {useReadOnly} from "./read-only.js";
+import {useAuditQuery} from "./useAuditQuery.js";
 import { StatusTag } from "./labels.js";
 import {
   DRIFT_LABEL, FIELD_LABEL, driftSummary, repairPlan,
@@ -113,7 +115,8 @@ function Plan(
 }
 
 export function DriftWorkspace(
-  { initialMatterId, onOpenDocument, onOpenCondition, onOpenMatter }: {
+  { initialMatterId, onOpenDocument, onOpenCondition, onOpenMatter, onOpenDraft }: {
+    onOpenDraft?:(id:number)=>void;
     /** 案件の画面から開いたとき、その案件で絞った状態で出す。 */
     initialMatterId?: number | null;
     onOpenDocument?: (documentId: number) => void;
@@ -122,7 +125,7 @@ export function DriftWorkspace(
     onOpenMatter?: (matterId: number) => void;
   }
 ) {
-  const [data, setData] = useState<Loaded | null>(null);
+  const readOnly=useReadOnly();
   const [error, setError] = useState<string | null>(null);
   const [scope, setScope] = useState<number | null>(initialMatterId ?? null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
@@ -139,12 +142,8 @@ export function DriftWorkspace(
 
   // 全社ぶんを1回引いて、範囲は画面で切り替える。案件を選ぶたびに引き直すと、
   // 「案件の一覧」自体が絞られて選び直せなくなる。
-  useEffect(() => {
-    setError(null);
-    api.get<Loaded>("/drift")
-      .then(setData)
-      .catch((e: ApiError) => { setError(e.message); setData({ rows: [], drafts: [] }); });
-  }, [version]);
+  const query=useAuditQuery<Loaded>("/drift",version);
+  const data=query.status==="ready"?query.data:null;
 
   const matters = useMemo(() => {
     const seen = new Map<number, string>();
@@ -169,10 +168,10 @@ export function DriftWorkspace(
 
   // まとめて直すのは実績・支払・訂正版に触るので管理者だけ（A-041 と同じ扱い）。
   // 決定は文書の画面と同じ権限にそろえる（ここだけ厳しいと運用が分かれる）。
-  const canFix = role === "admin";
-  const canIssue = role === "admin" || role === "legal";
+  const canFix = !readOnly && role === "admin";
+  const canIssue = !readOnly && (role === "admin" || role === "legal");
 
-  if (error) return <div className="alert">{error}</div>;
+  if (query.status==="error"||error) return <div className="alert">{query.status==="error"?query.error:error} <button className="btn" onClick={()=>{setError(null);setVersion(v=>v+1);}}>再取得</button></div>;
   if (!data) return <div className="faint">読み込んでいます…</div>;
 
   // すでに開いている訂正版の下書き。作りかけのものをもう一度作ろうとすると
@@ -182,6 +181,7 @@ export function DriftWorkspace(
   const pickedRows = rows.filter((r) => picked.has(r.row.conditionId));
 
   async function fix() {
+    if(!canFix||busy||!reason.trim()||!pickedRows.length)return;
     setBusy(true); setError(null);
     const said: string[] = [];
     for (const r of pickedRows) {
@@ -213,16 +213,6 @@ export function DriftWorkspace(
     setBusy(false); setVersion((x) => x + 1);
   }
 
-  async function issue(draftId: number) {
-    setBusy(true);
-    try {
-      await api.post(`/documents/${draftId}/issue`, {});
-      setNotice([`下書き #${draftId} を決定しました`]);
-      setVersion((x) => x + 1);
-    } catch (e) { setNotice([`下書き #${draftId}：${(e as ApiError).message}`]); }
-    finally { setBusy(false); }
-  }
-
   return (
     <div className="stack">
       <h1>金額の取り残し</h1>
@@ -240,6 +230,7 @@ export function DriftWorkspace(
           <option value="">案件で絞る…</option>
           {matters.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
+        <button className="btn" disabled={busy} onClick={()=>setVersion(v=>v+1)}>再取得</button>
         <span className="faint" style={{ marginLeft: "auto" }}>
           判定は工程表の「金額・日付が食い違い」と同じものです
         </span>
@@ -286,7 +277,7 @@ export function DriftWorkspace(
           <div key={r.row.conditionId} className="fixrow hit">
             <div className="fixhd">
               <label className="row" style={{ gap: 6 }}>
-                <input type="checkbox" checked={on} disabled={!plan.steps.some((s) => s.kind === "auto")}
+                <input type="checkbox" checked={on} disabled={!canFix||busy||!plan.steps.some((s) => s.kind === "auto")}
                        onChange={(e) => setPicked((prev) => {
                          const next = new Set(prev);
                          if (e.target.checked) next.add(r.row.conditionId); else next.delete(r.row.conditionId);
@@ -359,9 +350,7 @@ export function DriftWorkspace(
                         <button className="btn btn-sm" onClick={() => onOpenDocument(d.id)}>開く</button>}
                     </td>
                     <td>
-                      <button className="btn btn-sm primary" disabled={busy || !canIssue}
-                              title="番号が振られ、元の版が退きます。送信はしません"
-                              onClick={() => void issue(d.id)}>決定する</button>
+                      {canIssue&&onOpenDraft&&<button className="btn btn-sm primary" disabled={busy} title="最新の内容・プレビューを確認して決定します" onClick={()=>onOpenDraft(d.id)}>内容を確認して決定</button>}
                     </td>
                   </tr>
                 ))}

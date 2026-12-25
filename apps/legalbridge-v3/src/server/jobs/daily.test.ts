@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FakeDatabase } from "../core/fake-db.js";
+import { DispatchTestDatabase } from "../integrations/dispatch-test-db.js";
 import { DailyJob, formatBody, isLicensePeriodic, type DailyFinding } from "./daily.js";
 import { DispatchService } from "../integrations/dispatch-service.js";
 import { MemoryAdapter } from "../integrations/adapters.js";
@@ -24,7 +24,7 @@ const build = (opts: {
   agreements?: any[]; tasks?: any[]; payments?: any[];
   scheduled?: any[]; previous?: any[];
 } = {}) =>
-  new FakeDatabase((t) => {
+  new DispatchTestDatabase((t) => {
     if (t.includes("FROM agreements a")) return opts.agreements ?? [];
     if (t.includes("FROM tasks t")) return opts.tasks ?? [];
     if (t.includes("FROM payments y")) return opts.payments ?? [];

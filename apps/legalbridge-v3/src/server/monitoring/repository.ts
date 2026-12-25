@@ -18,6 +18,8 @@ export interface WorkMonitorRow {
     conditionId: number; conditionNo: string | null; counterparty: string | null;
     check: EnvelopeCheck;
   }>;
+  /** 取得条件が無いため上限を照合できない展開。上限内と混同しない。 */
+  unconfirmed: WorkMonitorRow["violations"];
 }
 
 /**
@@ -62,6 +64,7 @@ export class MonitoringRepository {
           [workId]);
 
         const violations: WorkMonitorRow["violations"] = [];
+        const unconfirmed: WorkMonitorRow["unconfirmed"] = [];
         for (const g of granted.rows as Array<Record<string, any>>) {
           const check = checkAgainstEnvelope({
             scopes: ((g.scopes as Array<{ scopeType: string; label: string }>) ?? [])
@@ -70,8 +73,8 @@ export class MonitoringRepository {
             exclusivity: g.exclusivity ?? null,
             sublicensable: g.sublicensable ?? null
           }, envelope);
-          if (check.verdict === "outside") {
-            violations.push({
+          if (check.verdict !== "inside") {
+            (check.verdict === "outside" ? violations : unconfirmed).push({
               conditionId: Number(g.id),
               conditionNo: str(g.condition_no),
               counterparty: str(g.party_name),
@@ -88,7 +91,7 @@ export class MonitoringRepository {
           grantedCount: Number(target.granted ?? 0),
           termLimit: envelope.termLimit,
           termLimitedBy: envelope.termLimitedBy,
-          violations
+          violations, unconfirmed
         });
       }
       return rows;

@@ -58,12 +58,12 @@ export interface AuditReport {
   };
   departments: Array<{ month: string; department: string; matters: number; outsourcing: number; purchaseOrders: number }>;
   intake: Array<{ month: string; department: string; requests: number; accepted: number }>;
-  dueVerdicts: Array<{ partyKind: string; payKind: PayKind; verdict: DueVerdict; count: number; amount: number; maxDays: number | null }>;
+  dueVerdicts: Array<{ partyKind: string; payKind: PayKind; verdict: DueVerdict; count: number; amount: number; currency:string; maxDays: number | null }>;
   dueExceptions: Array<{
-    paymentNo: string | null; party: string; partyKind: string; payKind: PayKind; amount: number;
+    paymentNo: string | null; party: string; partyKind: string; payKind: PayKind; amount: number; currency:string;
     basisReceivedOn: string | null; dueOn: string | null; days: number | null; status: string;
   }>;
-  outsourcingWithoutPo: Array<{ paymentNo: string | null; party: string; amount: number; createdOn: string | null; conditions: string }>;
+  outsourcingWithoutPo: Array<{ paymentNo: string | null; party: string; amount: number; currency:string; createdOn: string | null; conditions: string }>;
   unattributedMatters: Array<{ matterNo: string | null; title: string; kind: string; owner: string | null; counterparties: string; createdOn: string | null }>;
   quality: Array<{ ruleCode: string; severity: string; open: number; resolved: number; ignored: number; lastDetected: string | null }>;
   jobs: Array<{ action: string; runs: number; days: number; lastRun: string | null }>;
@@ -183,19 +183,19 @@ export class AuditReportRepository {
 
       const verdicts = await q(`
         WITH op AS (${OUT_PAYMENTS})
-        SELECT party_kind, pay_kind, verdict, count(*) AS n, sum(amount) AS amount, max(days) AS max_days
-          FROM op GROUP BY 1, 2, 3
-         ORDER BY (pay_kind = 'outsourcing') DESC, pay_kind, (party_kind = 'individual') DESC, verdict`);
+        SELECT party_kind, pay_kind, verdict, currency, count(*) AS n, sum(amount) AS amount, max(days) AS max_days
+          FROM op GROUP BY 1, 2, 3, 4
+         ORDER BY (pay_kind = 'outsourcing') DESC, pay_kind, (party_kind = 'individual') DESC, verdict, currency`);
 
       const exceptions = await q(`
         WITH op AS (${OUT_PAYMENTS})
-        SELECT payment_no, party_name, party_kind, pay_kind, amount, basis_received_on, due_on, days, status
+        SELECT payment_no, party_name, party_kind, pay_kind, amount, currency, basis_received_on, due_on, days, status
           FROM op WHERE verdict <> 'ok'
          ORDER BY (pay_kind = 'outsourcing') DESC, (party_kind = 'individual') DESC, days DESC NULLS LAST, payment_no`);
 
       const withoutPo = await q(`
         WITH op AS (${OUT_PAYMENTS})
-        SELECT op.payment_no, op.party_name, op.amount,
+        SELECT op.payment_no, op.party_name, op.amount, op.currency,
                (op.created_at AT TIME ZONE 'Asia/Tokyo')::date AS created_on,
                COALESCE(string_agg(DISTINCT c.condition_no, ', '), '') AS conditions
           FROM op
@@ -207,7 +207,7 @@ export class AuditReportRepository {
                JOIN document_conditions dc ON dc.condition_id = a2.condition_id
                JOIN (${PURCHASE_ORDERS}) po ON po.id = dc.document_id
               WHERE a2.payment_id = op.id)
-         GROUP BY op.id, op.payment_no, op.party_name, op.amount, op.created_at
+         GROUP BY op.id, op.payment_no, op.party_name, op.amount, op.currency, op.created_at
          ORDER BY op.created_at DESC`);
 
       const unattributed = await q(`
@@ -268,17 +268,17 @@ export class AuditReportRepository {
         })),
         dueVerdicts: verdicts.map((r) => ({
           partyKind: String(r.party_kind), payKind: String(r.pay_kind) as PayKind,
-          verdict: String(r.verdict) as DueVerdict, count: num(r.n), amount: num(r.amount),
+          verdict: String(r.verdict) as DueVerdict, count: num(r.n), amount: num(r.amount), currency:String(r.currency??""),
           maxDays: numOrNull(r.max_days)
         })),
         dueExceptions: exceptions.map((r) => ({
           paymentNo: str(r.payment_no), party: String(r.party_name ?? ""), partyKind: String(r.party_kind),
-          payKind: String(r.pay_kind) as PayKind, amount: num(r.amount),
+          payKind: String(r.pay_kind) as PayKind, amount: num(r.amount), currency:String(r.currency??""),
           basisReceivedOn: dateStr(r.basis_received_on), dueOn: dateStr(r.due_on),
           days: numOrNull(r.days), status: String(r.status)
         })),
         outsourcingWithoutPo: withoutPo.map((r) => ({
-          paymentNo: str(r.payment_no), party: String(r.party_name ?? ""), amount: num(r.amount),
+          paymentNo: str(r.payment_no), party: String(r.party_name ?? ""), amount: num(r.amount), currency:String(r.currency??""),
           createdOn: dateStr(r.created_on), conditions: String(r.conditions ?? "")
         })),
         unattributedMatters: unattributed.map((r) => ({
@@ -366,7 +366,8 @@ export const AUDIT_CSV = {
       { header: "判定", value: (x: Row<"dueVerdicts">) => VERDICT_LABEL[x.verdict] },
       { header: "件数", value: (x: Row<"dueVerdicts">) => x.count },
       { header: "金額（税抜）", value: (x: Row<"dueVerdicts">) => x.amount },
-      { header: "最長日数", value: (x: Row<"dueVerdicts">) => x.maxDays }
+      { header: "最長日数", value: (x: Row<"dueVerdicts">) => x.maxDays },
+      { header: "通貨", value: (x: Row<"dueVerdicts">) => x.currency }
     ] as Array<Column<any>>
   },
   dueExceptions: {
@@ -381,7 +382,8 @@ export const AUDIT_CSV = {
       { header: "受領日", value: (x: Row<"dueExceptions">) => x.basisReceivedOn },
       { header: "期日", value: (x: Row<"dueExceptions">) => x.dueOn },
       { header: "日数", value: (x: Row<"dueExceptions">) => x.days },
-      { header: "状態", value: (x: Row<"dueExceptions">) => x.status }
+      { header: "状態", value: (x: Row<"dueExceptions">) => x.status },
+      { header: "通貨", value: (x: Row<"dueExceptions">) => x.currency }
     ] as Array<Column<any>>
   },
   outsourcingWithoutPo: {
@@ -392,7 +394,8 @@ export const AUDIT_CSV = {
       { header: "相手先", value: (x: Row<"outsourcingWithoutPo">) => x.party },
       { header: "金額（税抜）", value: (x: Row<"outsourcingWithoutPo">) => x.amount },
       { header: "登録日", value: (x: Row<"outsourcingWithoutPo">) => x.createdOn },
-      { header: "条件", value: (x: Row<"outsourcingWithoutPo">) => x.conditions }
+      { header: "条件", value: (x: Row<"outsourcingWithoutPo">) => x.conditions },
+      { header: "通貨", value: (x: Row<"outsourcingWithoutPo">) => x.currency }
     ] as Array<Column<any>>
   },
   unattributedMatters: {

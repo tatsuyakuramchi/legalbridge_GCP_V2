@@ -2,3 +2,6 @@
 dumps/
 data/
 keys/
+
+# Phase 8 local preview configuration (contains local passwords)
+.env.phase8

@@ -15,7 +15,9 @@ import { MoneyWorkspace } from "./MoneyWorkspace.js";
 import { WorksWorkspace, type DocBack } from "./WorksWorkspace.js";
 import { RightsMatrixOverview } from "./RightsMatrixOverview.js";
 import { PartiesWorkspace } from "./PartiesWorkspace.js";
-import { FlowMonitorWorkspace } from "./FlowMonitorWorkspace.js";
+import { FlowMonitorWorkspace, flowTab, type FlowTab } from "./FlowMonitorWorkspace.js";
+import {AuditOverview} from "./AuditOverview.js";
+import {canAuditWrite,type AuditTarget} from "./AuditReview.js";
 import { DriftWorkspace } from "./DriftWorkspace.js";
 import { OpsWorkspace, HomeWorkspace, type OpsTab } from "./OpsWorkspace.js";
 import { DeskHome, type TodayItem } from "./DeskHome.js";
@@ -66,6 +68,7 @@ export function App() {
   const [focus, setFocus] = useState<{ view: View; id: number } | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [opsTab, setOpsTab] = useState<OpsTab | undefined>();
+  const [flowMonitorTab,setFlowMonitorTab] = useState<FlowTab>(()=>flowTab(parseHash(window.location.hash)?.params.sub));
   /** まとめて登録・更新する を開いたときに選んでおく対象。 */
   const [importPreset, setImportPreset] = useState<ImportPreset | null>(null);
   /** 最後に押したメニューの項目（同じ画面が 2 つの項目にあるとき、どちらを光らせるか）。 */
@@ -149,6 +152,16 @@ export function App() {
     if (kind === "agreement") setAgreementPreset(null);
     setFocus({ view: next, id });
     setView(next);
+  };
+
+  const openAuditTarget=(kind:AuditTarget,id:number)=>{
+    if(kind==="task")return openTask(id);
+    if(kind==="payment"||kind==="order"||kind==="intake"){
+      setConditionId(undefined);setPick(null);
+      const next=kind==="payment"?"money":kind==="order"?"orders":"intake";
+      setFocus({view:next,id});setView(next);return;
+    }
+    openEntity(kind,id);
   };
 
   /** ホームの以前の盤面（10 本の集計）。押したときだけ出す（docs/desk-home.md）。 */
@@ -523,6 +536,7 @@ export function App() {
       if (v === "ops") { setOpsTab((r.params.sub as OpsTab | undefined) ?? undefined); setFocus(null); setView(v); return; }
       if (v === "agreement-map") { setMapMode(r.params.mode === "tidy" ? "tidy" : "map"); setMapParty(r.id ?? undefined); }
       if (v === "drift") setDriftMatter(r.id ?? null);
+      if (v === "flows") setFlowMonitorTab(flowTab(r.params.sub));
       setConditionId(undefined);
       setFocus(r.id ? { view: v, id: r.id } : null);
       setView(v);
@@ -545,6 +559,7 @@ export function App() {
     else if (view === "conditions") id = conditionId;
     else if (view === "documents") { id = openDocument?.id; if (openDocument?.edit) params.draft = "1"; if (docStep) params.step = docStep; }
     else if (view === "ops") { if (opsTab) params.sub = opsTab; }
+    else if (view==="flows"&&flowMonitorTab!=="outsourcing") params.sub=flowMonitorTab;
     else if (view === "agreement-map") { id = mapParty ?? focusFor(view); if (mapMode === "tidy") params.mode = "tidy"; }
     else if (view === "drift") id = driftMatter ?? undefined;
     else id = focusFor(view);
@@ -557,10 +572,12 @@ export function App() {
     const cur = window.location.hash;
     if (routePath(formatHash(r)) === routePath(cur) && cur.includes("?")) return;
     pushRoute(r);
-  }, [view, focus, pick, conditionId, openDocument, opsTab, mapMode, mapParty, driftMatter]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [view, focus, pick, conditionId, openDocument, opsTab, mapMode, mapParty, driftMatter, flowMonitorTab]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- 左のメニュー（docs/navigation.md）----
   const isAdmin = me?.user?.role === "admin";
+  const canReport= isAdmin||me?.user?.role==="legal";
+  const auditWritable=canAuditWrite(me?.user?.role,Boolean(me?.readOnly));
   /** いまの画面の sub（運用はタブ、作業テーブルは一括のモード）。光らせる項目とタブを決める。 */
   const subNow = view === "ops" ? (opsTab ?? "quality")
     : view === "workbench" && workbench?.entry.kind === "bulk" ? workbench.entry.mode : null;
@@ -579,6 +596,7 @@ export function App() {
     setDocFlow(null);
     setFocus(null);
     if (to.view === "ops") setOpsTab(to.sub as OpsTab);
+    if (to.view==="flows") setFlowMonitorTab(flowTab(to.sub));
     if (to.view === "paydocs") { setPayPane(null); setPayOrder(null); }
     if (to.view === "ops") setImportPreset(null);
     if (to.view === "workbench") {
@@ -939,15 +957,15 @@ export function App() {
         {view === "money" && <MoneyWorkspace isAdmin={isAdmin} canWrite={me?.user?.role === "admin" || me?.user?.role === "legal"} initialId={focusFor("money")} onOpenCondition={openCondition} onOpenDocument={openDocumentAt} />}
         {view === "drift" && (
           <DriftWorkspace key={`dr${driftMatter ?? 0}`} initialMatterId={driftMatter}
-            onOpenDocument={openDocumentAt} onOpenCondition={openCondition}
+            onOpenDocument={openDocumentAt} onOpenDraft={(id)=>openDocumentAt(id,null,null,true)} onOpenCondition={openCondition}
             onOpenMatter={(id) => openEntity("matter", id)} />
         )}
-        {view === "flows" && <FlowMonitorWorkspace onOpenCondition={openCondition} />}
-        {view === "condition-check" && <ConditionCheck onOpenCondition={openCondition} onOpenWork={(id) => openEntity("work", id)} onOpenDocument={(id) => openDocumentAt(id)} />}
-        {view === "ops" && <OpsWorkspace key={`${opsTab ?? "quality"}:${importPreset?.kind ?? ""}:${importPreset?.mode ?? ""}`}
+        {view === "flows" && <FlowMonitorWorkspace onOpenCondition={openCondition} onOpenWork={id=>openEntity("work",id)} onOpenPayment={id=>openAuditTarget("payment",id)} tab={flowMonitorTab} onTabChange={setFlowMonitorTab} />}
+        {view === "condition-check" && <ConditionCheck canWrite={auditWritable} onOpenCondition={openCondition} onOpenWork={(id) => openEntity("work", id)} onOpenDocument={(id) => openDocumentAt(id)} />}
+        {view === "ops" && opsTab==="overview" && <AuditOverview onGo={go} canReport={canReport}/>}
+        {view === "ops" && opsTab!=="overview" && <OpsWorkspace key={`${opsTab ?? "quality"}:${importPreset?.kind ?? ""}:${importPreset?.mode ?? ""}`}
                                          initialTab={opsTab} onTabChange={setOpsTab} importPreset={importPreset}
-                                         canResolveOutbox={me?.user?.role === "admin" || me?.user?.role === "legal"}
-                                         canWriteOutbox={(me?.user?.role === "admin" || me?.user?.role === "legal") && !me?.readOnly}
+                                         canWrite={auditWritable} canReport={canReport} isAdmin={isAdmin} onOpenTarget={openAuditTarget}
                                          onOpenDocument={(id) => openDocumentAt(id)} onOpenDraft={(id) => openDocumentAt(id, null, null, true)}
                                          onCompose={(conditionIds, eventIds, matterId, templateKey) => startCompose(conditionIds, eventIds, matterId, templateKey)}
             onRemakeStatement={mapLinks.remakeStatement}
