@@ -6,6 +6,7 @@
 -- ここで、引き金の無い v3 の表に引き金を付け、いま入っている行を「足した行」として記録する
 -- （本番に同じ行があれば持ち帰りで「済み」になるだけなので、重ねて流しても二重にはならない）。
 -- 採番表 document_sequences は対象外。記録が始まっていなければ何もしない。
+-- 190 の控えの表（condition_holder_190_*。主キーの無い写し）も対象外。push-export と同じく持ち帰らない。
 -- =====================================================================
 \set ON_ERROR_STOP on
 
@@ -22,6 +23,7 @@ BEGIN
     SELECT c.oid, c.relname
       FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
      WHERE ns.nspname = 'v3' AND c.relkind = 'r' AND c.relname <> 'document_sequences'
+       AND c.relname NOT LIKE 'condition\_holder\_190\_%'
        AND NOT EXISTS (SELECT 1 FROM pg_trigger tg WHERE tg.tgrelid = c.oid AND tg.tgname = 'zz_backup_capture')
      ORDER BY c.relname
   LOOP
@@ -51,4 +53,5 @@ COMMIT;
 SELECT c.relname AS "引き金の無い表（0 行なら全部に付いている）"
   FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace
  WHERE ns.nspname = 'v3' AND c.relkind = 'r' AND c.relname <> 'document_sequences'
+   AND c.relname NOT LIKE 'condition\_holder\_190\_%'
    AND NOT EXISTS (SELECT 1 FROM pg_trigger tg WHERE tg.tgrelid = c.oid AND tg.tgname = 'zz_backup_capture');
