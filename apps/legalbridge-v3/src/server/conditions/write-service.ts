@@ -759,6 +759,28 @@ export class ConditionWriteService {
   }
 
   /**
+   * 同じ条件を複数の作品へ 1 度で登録する（1 本のライセンスアウト契約書に作品がまとめて載っているとき）。
+   * 条件は共通で、作品と条件名だけが違う。作品ごとに 1 本ずつ作る。全部入るか、1 本も入らないか。
+   */
+  async createForWorks(input: ConditionInput, works: Array<{ workId: number; name: string }>, actor: string):
+    Promise<{ conditions: Array<{ id: number; conditionNo: string | null; workId: number }> }> {
+    if (!works.length) throw new DomainError("VALIDATION", "作品を 1 つ以上選んでください");
+    if (new Set(works.map((w) => w.workId)).size !== works.length) throw new DomainError("VALIDATION", "同じ作品が 2 回選ばれています");
+    const inputs = works.map((w) => ({ ...input, workId: w.workId, name: String(w.name ?? "").trim() }));
+    for (const one of inputs) {
+      if (!one.name) throw new DomainError("VALIDATION", `作品 ${one.workId} の製品名（条件名）がありません`);
+      validateConditionInput(one);
+    }
+    try {
+      return await inTransaction(this.database, async (client) => {
+        const conditions: Array<{ id: number; conditionNo: string | null; workId: number }> = [];
+        for (const one of inputs) conditions.push({ ...(await this.createWithin(client, one, actor)), workId: one.workId! });
+        return { conditions };
+      });
+    } catch (error) { throw translate(error); }
+  }
+
+  /**
    * 許諾の条件を作品1点ぶんまとめて登録する。利用形態ごとに1本。
    *
    * 条件は利用形態ごとに1本（料率1つ）で持つ。実績・計算・支払・改訂が

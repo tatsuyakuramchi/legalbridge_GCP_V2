@@ -7,7 +7,7 @@ import { msrpRateReceipt, oemPriceName } from "../server/royalty/usage-type.js";
  *
  * 取引モデル（再許諾／自社製造・他社販売／自社製造・自社販売）× 相手先 のかたまりごとに、「いつの分か」を 1 行ずつ
  * 下へ積む（新しい分が上）。時限式は締めから「待ち」の行が版（言語）ごとに並び、イベント式は製造のたびに足す。
- * 入れる値：再許諾＝MSRP × 料率 × 個数 か 基準価格 × 個数（受領額）、他社販売（OEM）＝製造数 × MSRP か卸価格（許諾先の条件で決める）、
+ * 入れる値：再許諾＝MSRP × 料率 × 個数 か 基準価格 × 個数 か 受領額そのまま（入金額）、他社販売（OEM）＝製造数 × MSRP か卸価格（許諾先の条件で決める）、
  * 自社販売＝販売数 × 基準価格。アドバンスは受領額。作者への許諾料は どれも 算定の基礎 × 作者の料率。
  * 非加算個数（見本など）・許諾地域・版名（FF版など）も入れる。計算書の製品名は「作品名 英語版（北米）」「作品名 FF版」。
  * 作者ごとの未計算の行から、選んで計算書を作る。
@@ -72,7 +72,7 @@ export function versionText(r: { languages: string[]; regions: string[]; edition
   return (v || "—") + (r.regions.length ? `（${r.regions.join("・")}）` : "");
 }
 
-/** 入れ方。unit＝個数 × 単価／amount＝受領額そのもの（アドバンス）／msrp＝MSRP × 料率 × 個数（再許諾）。 */
+/** 入れ方。unit＝個数 × 単価／amount＝受領額そのもの（アドバンス・再許諾の入金額）／msrp＝MSRP × 料率 × 個数（再許諾）。 */
 export type EntryMethod = "unit" | "amount" | "msrp";
 
 /**
@@ -403,7 +403,7 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
               <Q q={amountMode ? "いくら受け取りましたか？"
                     : block.usageType === "sublicense" ? "いくつ売れて、いくら受け取りますか？"
                     : block.usageType === "oem" ? "いくつ作りましたか？" : "いくつ売れましたか？"}
-                 hint={amountMode ? (fee === "advance" ? "アドバンスの受領額" : "受領額")
+                 hint={amountMode ? (fee === "advance" ? "アドバンスの受領額" : block.usageType === "sublicense" ? "入金された許諾料（受領額）× 作者の料率 で出します" : "受領額")
                     : block.usageType === "sublicense" ? "受領額を MSRP × 料率 × 個数、または 基準価格 × 個数 で出します"
                     : block.usageType === "oem" ? `${unitName} × 製造個数（許諾先の条件で決める）`
                     : "販売数 × 基準価格"}>
@@ -412,6 +412,8 @@ export function RoyaltyMap({ workId, onCompose, onOpenCondition, onOpenDocument,
                     onChange={() => setDraft({ ...draft, method: "msrp", unit: "" })} />MSRP × 料率 × 個数</label>
                   <label className="rq-check"><input type="radio" checked={draft.method === "unit"}
                     onChange={() => setDraft({ ...draft, method: "unit", unit: unitDefault(block, "unit") })} />基準価格 × 個数</label>
+                  <label className="rq-check"><input type="radio" checked={draft.method === "amount"}
+                    onChange={() => setDraft({ ...draft, method: "amount" })} />受領額そのまま（入金額）</label>
                   <span className="rq-break" />
                 </>)}
                 {amountMode ? (
