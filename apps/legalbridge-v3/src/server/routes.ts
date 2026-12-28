@@ -3161,6 +3161,27 @@ export function createRoutes(database: Transactable) {
     }));
 
   /**
+   * 許諾先（OUT）の条件を、複数の作品へ 1 度で登録する（1 本の契約書に作品がまとめて載っているとき）。
+   * 条件は共通で、作品と製品名（条件名）だけ作品ごと。全部入るか、1 本も入らないか。
+   */
+  const outBatchSchema = conditionSchema.omit({ name: true, workId: true }).extend({
+    works: z.array(z.object({
+      workId: z.coerce.number().int().positive(),
+      name: z.string().trim().min(1).max(300)
+    })).min(1).max(100)
+  });
+  router.post("/conditions/out-batch", requireRole("admin", "legal"), requireWritable,
+    asyncRoute(async (req, res) => {
+      const { works, ...input } = outBatchSchema.parse(req.body ?? {});
+      if (input.direction !== "out" || input.kind !== "license") {
+        throw new DomainError("VALIDATION", "まとめて登録できるのは許諾先（OUT）の利用許諾条件だけです");
+      }
+      res.status(201).json(await conditionWrites.createForWorks(
+        { ...input, name: "", scopes: input.scopes?.map((s) => ({ ...s, code: s.code ?? null })) },
+        works, actor(res)));
+    }));
+
+  /**
    * 出版の条件を作品1点ぶん（紙・電子）まとめて登録する。
    * 出版条件書の一覧は、ここで作った2本を1行に畳んで出す。
    */
