@@ -84,3 +84,20 @@ test("許諾範囲も同じトランザクションで入れる", async () => {
   assert.equal(scopes.length, 1, "空のラベルは入れない");
   assert.equal(scopes[0].params[2], "日本");
 });
+
+test("同じ条件を複数の作品へ 1 度で登録する（作品ごとに 1 本）", async () => {
+  const db = build();
+  const r = await new ConditionWriteService(db).createForWorks(base,
+    [{ workId: 9, name: "作品A｜英語｜取引先A" }, { workId: 10, name: "作品B｜英語｜取引先A" }], "k");
+  assert.deepEqual(r.conditions.map((c) => c.workId), [9, 10]);
+  assert.equal(db.queries.filter((c) => c.text.includes("INSERT INTO conditions")).length, 2);
+});
+
+test("まとめて登録：作品が無い・同じ作品が 2 回・値の無い計算方式は 1 本も入れない", async () => {
+  const db = build();
+  const svc = new ConditionWriteService(db);
+  await assert.rejects(() => svc.createForWorks(base, [], "k"), /1 つ以上/);
+  await assert.rejects(() => svc.createForWorks(base, [{ workId: 9, name: "a" }, { workId: 9, name: "b" }], "k"), /2 回/);
+  await assert.rejects(() => svc.createForWorks({ ...base, ratePpm: null }, [{ workId: 9, name: "a" }], "k"), /料率を入れてください/);
+  assert.equal(db.queries.filter((c) => c.text.includes("INSERT INTO conditions")).length, 0);
+});
