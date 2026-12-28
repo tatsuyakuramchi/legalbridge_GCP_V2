@@ -674,7 +674,7 @@ SET client_min_messages = notice;
 --   同じ ID・番号をローカルでも写しの時点より後に作っていたら止める（どちらが正か決められない）。
 --   写しの時点より前からある行を両方で直していたら、carry_both に従う（既定は止める）。
 DO \$carry\$
-DECLARE bad text; both text := current_setting('push.carry_both'); added bigint; gone bigint; S timestamptz := TIMESTAMPTZ '${since}';
+DECLARE bad text; carry_mode text := current_setting('push.carry_both'); added bigint; gone bigint; S timestamptz := TIMESTAMPTZ '${since}';
 BEGIN
   SELECT string_agg(DISTINCT format('依頼 %s（本番 #%s／ローカル #%s）', c.request_no, c.id, l.id), '、') INTO bad
     FROM carry_intake_requests c JOIN v3.intake_requests l
@@ -696,11 +696,11 @@ BEGIN
     UNION ALL
     SELECT format('作業 #%s', c.id) FROM carry_tasks c JOIN v3.tasks l ON l.id = c.id WHERE l.updated_at > S) y;
   IF bad IS NOT NULL THEN
-    IF both = 'local' THEN
+    IF carry_mode = 'local' THEN
       DELETE FROM carry_intake_requests c USING v3.intake_requests l WHERE l.id = c.id AND l.updated_at > S;
       DELETE FROM carry_tasks c USING v3.tasks l WHERE l.id = c.id AND l.updated_at > S;
       RAISE NOTICE '両方で直した行はローカルを残した: %', bad;
-    ELSIF both = 'prod' THEN
+    ELSIF carry_mode = 'prod' THEN
       RAISE NOTICE '両方で直した行は本番を残した: %', bad;
     ELSE
       RAISE EXCEPTION '本番とローカルの両方で直した行があります: %。-v carry_both=prod（本番を残す）か carry_both=local（ローカルを残す）を付けて流し直す', bad;
