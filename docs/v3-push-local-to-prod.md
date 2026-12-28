@@ -6,7 +6,7 @@
 写しを取った時点から本番 V3 に書き込みがあってよいのは、次の「持ち帰れる操作」だけ。
 流す SQL の先頭で確かめ、それ以外の操作があれば何もせずに止まる。
 
-- 依頼の受付・メールや Backlog からの取り込み（intake.submit・intake.pull）
+- 依頼の受付・メールや Backlog からの取り込み、Backlog 側の状態変更の反映（intake.submit・intake.pull・intake.backlog_changed）
 - 依頼者の資料のアップロード（upload.store）
 - Backlog・Slack への送信（backlog.send・slack.send）
 - 当たらなかった CloudSign の通知（cloudsign.receive、applied=false の cloudsign.applied）

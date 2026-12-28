@@ -588,6 +588,8 @@ export function createRoutes(database: Transactable) {
       termEnd: z.string().date().nullable().optional(),
       deliverableOwnership: z.enum(["orderer", "contractor"]).nullable().optional(),
       spec: z.string().trim().max(4000).nullable().optional(),
+      // 作品の紐づけ（発注台帳の明細の表から付ける・付け替える・外す）。
+      workId: z.coerce.number().int().positive().nullable().optional(),
       periodUnitLabel: z.string().trim().max(20).nullable().optional(),
       // レベニューシェアで、初回の算定からイニシャルを差し引くか（系列の選択。251）。
       initialOffset: z.boolean().optional(),
@@ -595,10 +597,21 @@ export function createRoutes(database: Transactable) {
       periodCount: z.coerce.number().int().min(1).max(120).optional()
     }).parse(req.body ?? {});
     const { ratePct, periodUnitLabel, periodCount, initialOffset, ...rest } = b;
+    if (rest.workId) {
+      const w = await database.query("SELECT 1 FROM works WHERE id = $1", [rest.workId]);
+      if (!w.rows.length) return res.status(400).json({ error: `作品 ${rest.workId} が見つかりません` });
+    }
     if (initialOffset !== undefined) await setRevenueInitialOffset(database, id, initialOffset, actor(res));
     const patch = { ...rest, ...(ratePct === undefined ? {} : { ratePpm: ratePct === null ? null : Math.round(ratePct * 10000) }) };
     if (Object.keys(patch).length) {
       await conditionWrites.updateEconomics(id, patch, actor(res), null, { inPlace: true, allowPaid: true });
+    }
+    if (rest.workId !== undefined) {
+      // 作品を替えたら、前の作品のパートは外す（パートは作品ごと）。
+      await database.query(
+        `UPDATE conditions c SET work_part_id = NULL
+          WHERE c.id = $1 AND c.work_part_id IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM work_parts p WHERE p.id = c.work_part_id AND p.work_id = c.work_id)`, [id]);
     }
     if (periodUnitLabel !== undefined) {
       await database.query("UPDATE conditions SET period_unit_label = $2 WHERE id = $1", [id, periodUnitLabel || null]);
