@@ -79,6 +79,8 @@ export interface OrderLine {
   status: string | null;
   /** 条件の通貨。受領の額（最小通貨単位）を画面に出すときに使う。 */
   currency: string;
+  /** 品目（条件）に結び付いた作品。台帳の明細の表で付け替えられる。 */
+  work: { id: number; title: string; code: string | null } | null;
 }
 
 export interface OrderEvent {
@@ -361,8 +363,10 @@ export class OrdersService {
     if (!row) throw new DomainError("NOT_FOUND", `発注台帳 ${id} が見つかりません`);
     const [lines, fields, events, revisions] = await Promise.all([
       this.database.query(
-        `SELECT l.condition_id, l.line_no, c.condition_no, c.name, c.kind, c.status, c.currency
+        `SELECT l.condition_id, l.line_no, c.condition_no, c.name, c.kind, c.status, c.currency,
+                w.id AS work_id, w.title AS work_title, w.work_code
            FROM order_lines l JOIN conditions c ON c.id = l.condition_id
+           LEFT JOIN works w ON w.id = c.work_id
           WHERE l.order_id = $1 ORDER BY l.line_no, l.condition_id`, [id]),
       this.fieldRows(this.database, id),
       this.database.query(
@@ -382,7 +386,9 @@ export class OrdersService {
       lines: lines.rows.map((l) => ({
         conditionId: Number((l as Row).condition_id), lineNo: Number((l as Row).line_no),
         conditionNo: str((l as Row).condition_no), name: String((l as Row).name ?? ""),
-        kind: str((l as Row).kind), status: str((l as Row).status), currency: String((l as Row).currency ?? "JPY")
+        kind: str((l as Row).kind), status: str((l as Row).status), currency: String((l as Row).currency ?? "JPY"),
+        work: (l as Row).work_id ? { id: Number((l as Row).work_id), title: String((l as Row).work_title ?? ""),
+                                     code: str((l as Row).work_code) } : null
       })),
       fields,
       events: events.rows.map((e) => {

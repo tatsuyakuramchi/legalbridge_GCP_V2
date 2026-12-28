@@ -15,7 +15,7 @@ import { api, ApiError } from "./api.js";
 import { useReadOnly } from "./read-only.js";
 import { SearchSelect, searchParties, type SearchOption } from "./SearchSelect.js";
 import { DealsWorkspace, type DealHandoff } from "./DealsWorkspace.js";
-import { searchMatters } from "./MatterAxis.js";
+import { searchMatters, searchWorks } from "./MatterAxis.js";
 import { LINE_FIELDS, ORDER_FIELDS, lineText, type LineKey } from "../server/orders/ledger.js";
 import type { OrderDetail, OrderOutlook, OrderSummary } from "../server/orders/service.js";
 
@@ -1040,6 +1040,52 @@ const yenText = (raw: string, currency = "JPY") => (raw && Number.isFinite(Numbe
 /** 受領の額（予定・実績に書いた最小通貨単位の額。EUR ならセント）の見え方。表示の単位に戻して通貨を付ける。 */
 const minorText = (amount: unknown, currency = "JPY") =>
   yenText(String(Number(amount ?? 0) / (["JPY", "KRW", "VND"].includes(currency) ? 1 : 100)), currency);
+/**
+ * 明細の行の作品（品目 = 条件明細に結び付く作品）。台帳の表の上で付ける・付け替える・外す。
+ * 作品が無いと、利用許諾条件を作れず、作品台帳にも出ない。保存は条件明細をその場で直す口（/orders/reorg/conditions/:id）。
+ */
+function LineWork({ line, locked, onChanged }: { line: OrderDetail["lines"][number]; locked: boolean; onChanged: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [picked, setPicked] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function save(workId: number | null) {
+    setBusy(true); setError(null);
+    try {
+      await api.patch(`/orders/reorg/conditions/${line.conditionId}`, { workId });
+      setEditing(false); setPicked("");
+      onChanged();
+    } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div style={{ fontSize: 11.5, marginTop: 2 }}>
+      {!editing ? (
+        <div className="row" style={{ gap: 6, alignItems: "baseline", flexWrap: "wrap" }}>
+          {line.work
+            ? <span>作品：{line.work.title}
+                {line.work.code && <span className="faint code" style={{ marginLeft: 4 }}>{line.work.code}</span>}</span>
+            : <span className="tag warn" style={{ fontSize: 11 }}>作品なし</span>}
+          {!locked && <button type="button" className="linky" onClick={() => { setEditing(true); setError(null); }}>
+            {line.work ? "付け替える" : "＋ 作品を紐づける"}</button>}
+        </div>
+      ) : (
+        <div className="stack" style={{ gap: 4, minWidth: 220 }}>
+          <SearchSelect value={picked} onChange={setPicked} search={searchWorks} placeholder="作品名・作品コードで探す" />
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="btn btn-sm" disabled={busy || !picked || Number(picked) === line.work?.id}
+              onClick={() => void save(Number(picked))}>紐づける</button>
+            {line.work && <button type="button" className="btn btn-sm" disabled={busy}
+              title="この品目から作品を外します" onClick={() => void save(null)}>外す</button>}
+            <button type="button" className="linky" disabled={busy} onClick={() => { setEditing(false); setPicked(""); }}>やめる</button>
+          </div>
+        </div>
+      )}
+      {error && <div className="alert" style={{ marginTop: 2 }}>{error}</div>}
+    </div>
+  );
+}
+
 /** 品目（条件）の通貨。台帳に無い条件は円として出す。 */
 const lineCurrency = (order: OrderDetail | null | undefined, conditionId: number | null | undefined) =>
   order?.lines.find((l) => l.conditionId === conditionId)?.currency ?? "JPY";
@@ -1201,7 +1247,8 @@ function LinesTab({ order, outlook, locked, busy, onSaveAll, onAdd, onRemove, on
                   <tr key={line.conditionId}>
                     <td>{i + 1}</td>
                     <td><b>{line.name}</b><div className="faint code" style={{ fontSize: 11 }}>{line.conditionNo}</div>
-                      <OrderLineLicense conditionId={line.conditionId} locked={locked} onChanged={onReload} />
+                      <LineWork line={line} locked={locked} onChanged={onReload} />
+                      <OrderLineLicense key={`${line.conditionId}:${line.work?.id ?? 0}`} conditionId={line.conditionId} locked={locked} onChanged={onReload} />
                       <div className="row" style={{ gap: 8, marginTop: 2 }}>
                         <button className="linky" style={{ fontSize: 11.5 }} disabled={busy}
                           title="算定方式・期間・支払・権利の範囲など、条件明細の細かい欄をこの画面で直します"

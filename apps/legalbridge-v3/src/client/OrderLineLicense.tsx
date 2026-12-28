@@ -84,7 +84,7 @@ function LicenseDialog({ detail, onClose, onCreated }: { detail: Detail; onClose
   const baseAgreementId = detail.agreement ? String(detail.agreement.id) : "";
   const workId = detail.work ? String(detail.work.id) : "";
   const missing = [
-    !workId ? "作品（先に「条件明細を直す」で品目に作品を付ける）" : null,
+    !workId ? "作品（先に品目の「＋ 作品を紐づける」で作品を付ける）" : null,
     lic.mode === "in_lieu" ? "計算方法（初版の利用許諾料を報酬として払う形は、条件明細の編集画面で）" : null,
     ...licenseFeeMissing(lic),
     licensePeriodMissing(lic)

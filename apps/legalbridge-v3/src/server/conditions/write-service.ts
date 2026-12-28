@@ -1389,7 +1389,7 @@ export class ConditionWriteService {
         if (String(c.deliverable_ownership ?? "") !== "contractor") {
           throw new DomainError("VALIDATION", "条件明細の権利の帰属が「受注者」ではありません。先に「条件明細を直す」で受注者にしてください");
         }
-        if (!c.work_id) throw new DomainError("VALIDATION", "作品が付いていません。先に「条件明細を直す」で作品を付けてください");
+        if (!c.work_id) throw new DomainError("VALIDATION", "作品が付いていません。先に発注台帳の明細の「＋ 作品を紐づける」で作品を付けてください");
         if (!c.counterparty_id) throw new DomainError("VALIDATION", "相手先（受注者）がありません");
         const workId = Number(c.work_id), partId = c.work_part_id ? Number(c.work_part_id) : null;
         const counterpartyId = Number(c.counterparty_id);
