@@ -5,8 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { HomeLaunchpad, PRIMARY_LINKS, WORKFLOW_LINKS, dataLinks } from "./HomeLaunchpad.js";
 import { activeHub, activeTab, visibleTabs } from "./nav.js";
 
-test("業務入口は作品・発注・取引先の3つ。既存画面に直接開く", () => {
-  assert.deepEqual(PRIMARY_LINKS.map((link) => link.to.view), ["works", "orders", "desk"]);
+test("業務入口は 4 つの台帳（取引先・契約と文書・作品・発注）。既存画面に直接開く", () => {
+  assert.deepEqual(PRIMARY_LINKS.map((link) => link.to.view), ["parties", "agreements", "works", "orders"]);
   assert.deepEqual(WORKFLOW_LINKS.map((link) => link.to.view), ["rights-overview", "closing", "workbench", "ops"]);
 });
 
@@ -33,9 +33,7 @@ test("ホームのHTMLに業務入口を表示し、データ連携はロール�
   const render = (role: "admin" | "legal" | "requester") =>
     renderToStaticMarkup(createElement(HomeLaunchpad, { role, onNavigate: () => {} }));
   const admin = render("admin");
-  assert.match(admin, /作品台帳/);
-  assert.match(admin, /発注台帳/);
-  assert.match(admin, /取引先・契約/);
+  for (const label of ["取引先", "契約・文書", "作品", "発注"]) assert.ok(admin.includes(`<strong>${label}</strong>`), label);
   assert.match(admin, /権利処理マッピング/);
   assert.match(admin, /GAS 連携設定/);
   assert.doesNotMatch(render("legal"), /GAS 連携設定/);

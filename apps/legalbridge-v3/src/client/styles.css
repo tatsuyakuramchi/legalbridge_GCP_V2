@@ -1,8 +1,8 @@
 :root{
-  --ground:#F5F6F3; --surface:#fff; --sunken:#EEF0EB;
+  --ground:#F4F5F1; --surface:#fff; --sunken:#EEF0EB;
   --ink:#16202A; --muted:#5F6B75; --faint:#818C94;
   --line:#D9DFD6; --line-strong:#BEC7BB;
-  --accent:#24466E; --accent-soft:#E4EAF2;
+  --accent:#0D5C63; --accent-soft:#E1ECEE;
   --in:#1C6B66; --in-soft:#DDECEA;
   --out:#97363F; --out-soft:#F5E3E4;
   --ok:#446F40; --ok-soft:#E3EEDF;
@@ -14,7 +14,7 @@
     --ground:#11161A; --surface:#191F25; --sunken:#0D1216;
     --ink:#E7EBE6; --muted:#98A3AB; --faint:#78848C;
     --line:#2B333A; --line-strong:#3B454D;
-    --accent:#84A9D8; --accent-soft:#1D2A3A;
+    --accent:#6CC5C5; --accent-soft:#16302F;
     --in:#5CB8B1; --in-soft:#14302E;
     --out:#D8929A; --out-soft:#331A1D;
     --ok:#8CBA84; --ok-soft:#1B2A19;
@@ -28,16 +28,20 @@ button,input,select{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 .app{display:grid;grid-template-columns:210px minmax(0,1fr);min-height:100vh}
-.rail{background:var(--surface);border-right:1px solid var(--line);padding:16px 0 12px;
+/* 左の桁は濃い色にして本文と分ける（docs/v4-ui-structure.md §3）。桁の中だけ色の変数を差し替えるので、
+   中に置く部品（検索・通知・札）は同じクラスのまま濃い地に合う。 */
+.rail{--surface:#16202A;--sunken:#24313D;--ink:#fff;--muted:#C9D3DA;--faint:#9AA8B2;
+  --line:#2B3844;--line-strong:#3D4C59;--accent:#6CC5C5;--accent-soft:#24313D;
+  background:var(--surface);color:var(--muted);border-right:1px solid var(--line);padding:16px 0 12px;
   display:flex;flex-direction:column;gap:2px;position:sticky;top:0;height:100vh;
   /* 画面が低い・拡大しているとき、下の項目（運用・アカウント）が届かなくなっていた。
      レール自体を縦に送れるようにする。 */
   overflow-y:auto;overflow-x:hidden}
 .wordmark{padding:0 18px 14px;display:flex;flex-direction:column}
-.wordmark b{font-size:16px;letter-spacing:.05em}
+.wordmark b{font-size:16px;letter-spacing:.05em;color:var(--ink)}
 .wordmark span{font-size:10px;letter-spacing:.16em;color:var(--faint)}
 .nav-sec{padding:10px 18px 4px;font-size:10px;letter-spacing:.14em;color:var(--faint)}
-.nav-item{width:100%;text-align:left;padding:6px 18px;background:none;border:0;
+.nav-item{width:100%;text-align:left;padding:7px 18px;background:none;border:0;
   border-left:2px solid transparent;cursor:pointer;color:var(--muted)}
 .nav-item:hover{background:var(--sunken)}
 .nav-item[aria-current="page"]{border-left-color:var(--accent);background:var(--accent-soft);
@@ -63,7 +67,7 @@ button,input,select{font:inherit;color:inherit}
 .home-launchpad section{min-width:0}
 .home-launchpad h2{margin:0 0 8px;font-size:12px;font-weight:700;color:var(--muted)}
 .home-primary-grid,.home-workflow-grid,.home-data-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
-.home-primary-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr))}
+.home-primary-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))}
 .home-link{width:100%;min-width:0;display:flex;align-items:center;justify-content:space-between;gap:12px;
   text-align:left;cursor:pointer;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
 .home-link:hover{border-color:var(--accent);background:var(--accent-soft)}

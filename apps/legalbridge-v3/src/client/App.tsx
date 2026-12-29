@@ -629,7 +629,7 @@ export function App() {
                 aria-label={railSlim ? "ナビゲーションを開く" : "ナビゲーションを畳む"}>
           {railSlim ? "»" : "«"}
         </button>
-        <div className="wordmark"><b>LegalBridge</b><span>Core</span></div>
+        <div className="wordmark"><b>LegalBridge</b><span>法務</span></div>
         <GlobalSearch onOpen={openHit} />
         {/* アプリの中の通知（発注台帳のアラートなど）。押すとその台帳へ。 */}
         <NotificationBell slim={railSlim} onOpen={(link) => {
@@ -643,7 +643,7 @@ export function App() {
               <button key={hub.key} className="nav-item"
                       aria-current={hubNow?.key === hub.key ? "page" : undefined}
                       onClick={() => openHub(hub)}>{hub.label}
-                      {hub.key === "home" && intakeCount > 0 && (
+                      {hub.key === "intake" && intakeCount > 0 && (
                         <span className="tag warn" style={{ marginLeft: 6 }} title="受付箱の未処理・更新あり">{intakeCount}</span>
                       )}
                       {hub.key === "matters" && dailyCount > 0 && (

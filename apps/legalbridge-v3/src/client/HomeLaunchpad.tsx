@@ -9,14 +9,16 @@ export interface HomeLink {
 }
 
 export const PRIMARY_LINKS: HomeLink[] = [
-  { label: "作品台帳", description: "作品・権利・利用条件・許諾料", to: { view: "works" } },
-  { label: "発注台帳", description: "業務委託・条件確定・納品・検収", to: { view: "orders" } },
-  { label: "取引先・契約", description: "取引先・基本契約・個別契約", to: { view: "desk" } },
+  // 4 つの台帳（docs/v4-ui-structure.md）。並びは左のメニューと同じ。
+  { label: "取引先", description: "相手先・担当者・その相手との契約と発注", to: { view: "parties" } },
+  { label: "契約・文書", description: "契約と、その下の書面（作る・送る・締結）", to: { view: "agreements" } },
+  { label: "作品", description: "作品・権利・許諾の条件と払い方", to: { view: "works" } },
+  { label: "発注", description: "業務委託・明細と払い方・納品・検収", to: { view: "orders" } },
 ];
 
 export const WORKFLOW_LINKS: HomeLink[] = [
   { label: "権利処理マッピング", description: "作品横断の許諾地域・言語", to: { view: "rights-overview" } },
-  { label: "支払・金銭管理", description: "締め・精算・支払文書・残高", to: { view: "closing" } },
+  { label: "支払・締め", description: "締め・精算・支払文書・残高", to: { view: "closing" } },
   { label: "文書作成", description: "作業テーブル・文書の作成と発行", to: { view: "workbench" } },
   { label: "期限・点検", description: "期日・データ品質・監査", to: { view: "ops", sub: "deadlines" } },
 ];
@@ -50,7 +52,7 @@ export function HomeLaunchpad({ onNavigate, role, children }: {
   return (
     <div className="home-launchpad">
       <section aria-labelledby="home-primary-title">
-        <h2 id="home-primary-title">台帳・取引</h2>
+        <h2 id="home-primary-title">台帳</h2>
         <div className="home-primary-grid">{cards(PRIMARY_LINKS)}</div>
       </section>
       {children}
